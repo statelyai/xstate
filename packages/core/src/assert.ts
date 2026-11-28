@@ -27,9 +27,19 @@ import { xstateError } from './xstateError.ts';
 // member like `{ type: 'greet.${string}' }` is kept for `'greet.hello'`.
 //
 // The branch is `never` wherever `ExtractEvent` narrows a concrete union by
-// looking at the union as a whole: catch-all unions, which keep only the
-// members assignable to the descriptor, or else their catch-all members. There
-// the asserted type is `ExtractEvent` alone, exactly as before.
+// looking at the union as a whole, so that the asserted type there is
+// `ExtractEvent` alone, exactly as before:
+//
+// - catch-all unions, which keep only the members assignable to the descriptor,
+//   or else their catch-all members;
+// - several descriptors at once, where a member's `type` may be covered by one
+//   descriptor and not by the others.
+type IsUnion<TType, TComparison = TType> = TType extends TComparison
+  ? [TComparison] extends [TType]
+    ? false
+    : true
+  : never;
+
 type AssertedEvent<
   TEvent extends EventObject,
   TDescriptor extends EventDescriptor<TEvent>
@@ -37,13 +47,15 @@ type AssertedEvent<
   | ExtractEvent<TEvent, TDescriptor>
   | (string extends TEvent['type']
       ? never
-      : TEvent extends { type: infer TType extends string }
-        ? true extends
-            | (TType extends NormalizeDescriptor<TDescriptor> ? true : false)
-            | (NormalizeDescriptor<TDescriptor> extends TType ? true : false)
-          ? TEvent
-          : never
-        : never);
+      : IsUnion<TDescriptor> extends true
+        ? never
+        : TEvent extends { type: infer TType extends string }
+          ? true extends
+              | (TType extends NormalizeDescriptor<TDescriptor> ? true : false)
+              | (NormalizeDescriptor<TDescriptor> extends TType ? true : false)
+            ? TEvent
+            : never
+          : never);
 
 /**
  * Asserts that the given event object is of the specified type or types. Throws

@@ -179,3 +179,26 @@ describe('assertEvent with a template-literal event member', () => {
     }
   });
 });
+
+describe('assertEvent with an array of descriptors', () => {
+  type Events =
+    | { type: `greet.${string}`; raw: unknown }
+    | { type: 'leave'; message: string }
+    | { type: 'other'; count: number };
+
+  it('narrows a generic event for a single descriptor', () => {
+    function handle<TEvent extends Events>(event: TEvent) {
+      assertEvent(event, 'leave');
+      event.message satisfies string;
+    }
+  });
+
+  it('does not expose a payload for a generic event with several descriptors', () => {
+    // A `greet.${string}` event can have the type `greet.hello` without `message`.
+    function handle<TEvent extends Events>(event: TEvent) {
+      assertEvent(event, ['greet.hello', 'leave']);
+      // @ts-expect-error a matching greet event has no `message`
+      event.message;
+    }
+  });
+});
