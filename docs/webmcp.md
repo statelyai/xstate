@@ -2,9 +2,7 @@
 
 [WebMCP](https://webmachinelearning.github.io/webmcp/) lets a web page register tools that browser agents can call. The `@xstate/webmcp` package turns the events of an XState actor into WebMCP tools. Each tool validates its input with the event schema and sends the event to the actor.
 
-```bash
-npm install @xstate/webmcp
-```
+`@xstate/webmcp` is available in the XState source repository. It has no npm release yet.
 
 ## Turn events into tools
 
@@ -96,4 +94,4 @@ webMCP.register();
 
 ## Next steps
 
-See the [`@xstate/webmcp` README](https://github.com/statelyai/xstate/tree/main/packages/xstate-webmcp#readme) for tool results, overrides, registration options, `@xstate/store` support, and testing with `createMockModelContext`.
+See the [`@xstate/webmcp` README](https://github.com/statelyai/xstate/tree/next/packages/xstate-webmcp#readme) for tool results, overrides, registration options, `@xstate/store` support, and testing with `createMockModelContext`.

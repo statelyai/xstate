@@ -4,9 +4,7 @@ Expose XState actors and `@xstate/store` stores as [WebMCP](https://webmachinele
 
 ## Installation
 
-```bash
-npm install @xstate/webmcp
-```
+`@xstate/webmcp` is available in the XState source repository. It has no npm release yet.
 
 The package has no runtime dependencies. It works with any `xstate` actor or `@xstate/store` store.
 
