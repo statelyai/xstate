@@ -605,10 +605,7 @@ export function createDurable<TLogic extends AnyActorLogic>(
             // Runtime operations can queue behind asynchronous child startup.
             // Calculate the remaining time when dispatching to the adapter.
             if (operation === 'scheduleTimer' && timerDeadline) {
-              args[2] = Math.min(
-                timerDeadline.delay,
-                Math.max(0, timerDeadline.deadline - now())
-              );
+              args[2] = Math.max(0, timerDeadline.deadline - now());
             }
             if (operation === 'scheduleTimer') {
               const source = args[0] as AnyActor;

@@ -184,7 +184,7 @@ must deduplicate scheduling by `(source.address, id)` and preserve any deadline
 it already accepted; accepting a restored timer must not extend that deadline.
 A checkpoint persisted after durable scheduling succeeds, or taken from a
 running wall-clock actor, carries `scheduledAt`. In that case the remaining delay is calculated when the scheduling operation
-reaches the adapter, clamped between zero and the declared delay. Waiting to
+reaches the adapter, with overdue timers clamped to zero. Waiting to
 execute effects or starting children does not extend the deadline. The logical
 timer and effect descriptor retain the declared delay, keeping restoration
 effect IDs and descriptors stable across retries. Host-owned deadlines remain
@@ -549,6 +549,11 @@ responsibility. A full integration needs host-native mappings for timers,
 messaging and child actors. Approximations break subtle semantics: for
 example, awaiting a sleep inline cannot implement a cancelable timer while
 also receiving intervening events.
+
+The [Effect Cluster workflow example](https://github.com/statelyai/xstate/tree/next/examples/effect-workflows#effect-cluster-workflow)
+hosts one machine in a Cluster entity. It commits the request ID together
+with the checkpoint, restarts an interrupted invocation on reactivation, and
+restores the remaining time on a pending timer.
 
 ## What next?
 

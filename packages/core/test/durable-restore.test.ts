@@ -251,7 +251,7 @@ describe('durable checkpoint restoration', () => {
   it.each([
     [900, 400],
     [0, 0],
-    [2000, 500]
+    [2000, 1500]
   ])(
     'honors a persisted wall-clock start %s (remaining %s)',
     async (scheduledAt, remaining) => {
