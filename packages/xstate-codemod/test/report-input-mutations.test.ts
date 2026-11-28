@@ -143,6 +143,42 @@ createAsyncLogic({ run: async (args) => {
     ]);
   });
 
+  it('follows quoted input property names', () => {
+    const input = `import { fromPromise } from 'xstate';
+const a = fromPromise(async ({ 'input': data }) => {
+  data.value = 1;
+});
+const b = fromPromise(async (args) => {
+  const { 'input': data } = args;
+  data.items.push(1);
+});`;
+    expect(lines(input)).toEqual([
+      ['input-assignment', 3],
+      ['input-push', 7]
+    ]);
+  });
+
+  it('keeps provenance through conditional and input-derived assignments', () => {
+    const input = `import { fromPromise } from 'xstate';
+const logic = fromPromise(async ({ input }) => {
+  if (false) input = {};
+  input.before = true;
+  input = input;
+  input.self = true;
+  input = input.child;
+  input.childValue = true;
+  input = {};
+  const local = input;
+  input.local = true;
+  local.value = true;
+});`;
+    expect(lines(input)).toEqual([
+      ['input-assignment', 4],
+      ['input-assignment', 6],
+      ['input-assignment', 8]
+    ]);
+  });
+
   it('follows in-file named logic functions', () => {
     const input = `import { createAsyncLogic } from 'xstate';
 async function run({ input }) {

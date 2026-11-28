@@ -183,9 +183,10 @@ export const reportInputMutations: Transform = {
     const trackInputProperty = (pattern: Node) => {
       if (!Node.isObjectBindingPattern(pattern)) return;
       for (const element of pattern.getElements()) {
-        const key = (
-          element.getPropertyNameNode() ?? element.getNameNode()
-        ).getText();
+        const property = element.getPropertyNameNode() ?? element.getNameNode();
+        const key = Node.isStringLiteral(property)
+          ? property.getLiteralValue()
+          : property.getText();
         if (key === 'input') trackPattern(element.getNameNode());
       }
     };
@@ -217,26 +218,57 @@ export const reportInputMutations: Transform = {
       if (body) bodies.push(body);
     }
 
-    const wasReplacedBefore = (ident: Node, binding: Node) =>
-      sourceFile
-        .getDescendantsOfKind(SyntaxKind.BinaryExpression)
-        .some((assignment) => {
+    const isBindingPath = (node: Node, binding: Node): boolean => {
+      const value = unwrap(node);
+      if (Node.isIdentifier(value)) {
+        return (
+          value
+            .getSymbol()
+            ?.getDeclarations()
+            .some((declaration) => declaration === binding) ?? false
+        );
+      }
+      if (
+        Node.isPropertyAccessExpression(value) ||
+        Node.isElementAccessExpression(value)
+      ) {
+        return isBindingPath(value.getExpression(), binding);
+      }
+      return false;
+    };
+
+    const wasReplacedBefore = (ident: Node, binding: Node) => {
+      let statement: Node | undefined = ident;
+      while (statement && !Node.isBlock(statement.getParent())) {
+        statement = statement.getParent();
+      }
+      const block = statement?.getParentIfKind(SyntaxKind.Block);
+      if (!statement || !block) return false;
+      return block
+        .getStatements()
+        .filter((candidate) => candidate.getStart() < statement.getStart())
+        .some((candidate) => {
+          if (!Node.isExpressionStatement(candidate)) return false;
+          const assignment = unwrap(candidate.getExpression());
+          if (!Node.isBinaryExpression(assignment)) return false;
           if (
-            assignment.getStart() >= ident.getStart() ||
             assignment.getOperatorToken().getKind() !== SyntaxKind.EqualsToken
           ) {
             return false;
           }
           const left = unwrap(assignment.getLeft());
-          return (
+          const replacesBinding =
             Node.isIdentifier(left) &&
             (left
               .getSymbol()
               ?.getDeclarations()
               .some((declaration) => declaration === binding) ??
-              false)
+              false);
+          return (
+            replacesBinding && !isBindingPath(assignment.getRight(), binding)
           );
         });
+    };
 
     const refersToBinding = (ident: Node, bindings: Set<Node>) => {
       if (!Node.isIdentifier(ident)) return false;
