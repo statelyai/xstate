@@ -63,19 +63,29 @@ delays.
 Supply a `WorkflowStore` that commits the checkpoint and accepted request ID
 in one compare-and-swap write. The entity saves the active invocation before
 starting its Effect. The same start request returns the current state
-without applying another transition. A different request ID is rejected.
+without applying another transition. A replay of the original persisted
+`Start` envelope can return its saved response. Call `Get` when the caller
+requires the latest state. A different request ID is rejected.
 
 After a runner restart, the first request to the entity restores the job.
 An interrupted Effect can run again. The Effect receives the same job ID
 on every attempt, so an external service can use it as an idempotency key.
+If a checkpoint read or write fails, the entity discards its local execution.
+The next request reloads the authoritative checkpoint before work resumes.
 Restoring a waiting job uses the original timer deadline. An overdue timer
 fires after the entity is reactivated. This example uses runner-local
 timers and requires a request to reactivate a job after a restart.
 
+The entity enables Effect Cluster keep-alive while an invocation or timer is
+active. Terminal jobs use finite idle eviction, so completed jobs release
+runner capacity. Pass the `inspect` option to `workflowLayer` to forward the
+durable actor tree to a Stately inspector.
+
 The integration test uses Effect Cluster's in-process `TestRunner` and a
 temporary file for workflow checkpoints. It replaces the runner during an
-invocation and again while a timer is pending. Run it from the repository
-root.
+invocation and again while a timer is pending. It also covers the
+commit-before-work gate and recovery from a transient checkpoint failure. Run
+it from the repository root.
 
 ```bash
 pnpm exec vitest run examples/effect-workflows/test/cluster.test.ts

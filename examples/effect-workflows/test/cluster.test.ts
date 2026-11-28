@@ -8,8 +8,16 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
-import { TestRunner } from 'effect/cluster';
+import { Deferred, Duration, Effect, Layer, ManagedRuntime } from 'effect';
+import {
+  MessageStorage,
+  RunnerHealth,
+  Runners,
+  RunnerStorage,
+  Sharding,
+  ShardingConfig,
+  TestRunner
+} from 'effect/cluster';
 import { SimulatedClock } from 'xstate';
 import {
   ClusterWorkflow,
@@ -17,7 +25,14 @@ import {
   type WorkflowStore
 } from '../src/cluster.ts';
 
-function diskStore(directory: string): WorkflowStore {
+function diskStore(
+  directory: string,
+  hooks: {
+    beforeCommit?: (
+      next: Parameters<WorkflowStore['commit']>[2]
+    ) => Promise<void>;
+  } = {}
+): WorkflowStore {
   const file = join(directory, 'checkpoint.json');
   function load(): Awaited<ReturnType<WorkflowStore['load']>> {
     try {
@@ -36,6 +51,7 @@ function diskStore(directory: string): WorkflowStore {
   return {
     load: async () => load(),
     async commit(_id, expected, next) {
+      await hooks.beforeCommit?.(next);
       if (load()?.checkpoint.nextTransitionIndex !== expected) {
         throw new Error('Checkpoint revision changed.');
       }
@@ -44,6 +60,156 @@ function diskStore(directory: string): WorkflowStore {
     }
   };
 }
+
+const run = (jobId: string, rpc: 'Start' | 'Get', requestId = 'request-1') =>
+  Effect.flatMap(ClusterWorkflow.client, (client) =>
+    rpc === 'Start' ? client(jobId).Start({ requestId }) : client(jobId).Get()
+  );
+
+const testRunnerLayer = (
+  options?: Parameters<typeof ShardingConfig.layer>[0]
+) =>
+  Sharding.layer.pipe(
+    Layer.provideMerge(Runners.layerNoop),
+    Layer.provideMerge(MessageStorage.layerMemory),
+    Layer.provide([RunnerStorage.layerMemory, RunnerHealth.layerNoop]),
+    Layer.provide(ShardingConfig.layer(options))
+  );
+
+const memoryStore = (): WorkflowStore => {
+  const records = new Map<string, Awaited<ReturnType<WorkflowStore['load']>>>();
+  return {
+    load: async (entityId) => records.get(entityId),
+    async commit(entityId, expected, next) {
+      if (records.get(entityId)?.checkpoint.nextTransitionIndex !== expected) {
+        throw new Error('Checkpoint revision changed.');
+      }
+      records.set(entityId, next);
+    }
+  };
+};
+
+it('commits the working checkpoint before starting the Effect', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'xstate-cluster-'));
+  const commitEntered = Deferred.makeUnsafe<void>();
+  const releaseCommit = Deferred.makeUnsafe<void>();
+  let workStarted = false;
+  const inspectionTypes: string[] = [];
+  const runner = ManagedRuntime.make(
+    workflowLayer({
+      store: diskStore(directory, {
+        beforeCommit: async () => {
+          Deferred.doneUnsafe(commitEntered, Effect.void);
+          await Effect.runPromise(Deferred.await(releaseCommit));
+        }
+      }),
+      work: () =>
+        Effect.sync(() => {
+          workStarted = true;
+          return 'receipt';
+        }),
+      inspect: (event) => inspectionTypes.push(event.type)
+    }).pipe(Layer.provideMerge(TestRunner.layer))
+  );
+  try {
+    const start = runner.runPromise(run('job-gated', 'Start'));
+    await Effect.runPromise(Deferred.await(commitEntered));
+    expect(workStarted).toBe(false);
+    Deferred.doneUnsafe(releaseCommit, Effect.void);
+    expect((await start).state).toBe('working');
+    await vi.waitFor(() => expect(workStarted).toBe(true));
+    expect(inspectionTypes).toContain('@xstate.actor');
+  } finally {
+    await runner.dispose();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('reloads the authoritative checkpoint after a transient commit failure', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'xstate-cluster-'));
+  const base = diskStore(directory);
+  let commits = 0;
+  let attempts = 0;
+  const store: WorkflowStore = {
+    load: base.load,
+    async commit(entityId, expected, next) {
+      commits++;
+      if (commits === 2) throw new Error('Temporary database outage.');
+      await base.commit(entityId, expected, next);
+    }
+  };
+  const runner = ManagedRuntime.make(
+    workflowLayer({
+      store,
+      work: () =>
+        Effect.sync(() => {
+          attempts++;
+          return 'receipt';
+        })
+    }).pipe(Layer.provideMerge(TestRunner.layer))
+  );
+  try {
+    expect((await runner.runPromise(run('job-recovery', 'Start'))).state).toBe(
+      'working'
+    );
+    await vi.waitFor(async () => {
+      expect((await runner.runPromise(run('job-recovery', 'Get'))).state).toBe(
+        'waiting'
+      );
+    });
+    expect(attempts).toBe(2);
+    expect(commits).toBe(3);
+  } finally {
+    await runner.dispose();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('releases runner capacity after a workflow reaches a terminal state', async () => {
+  const simulated = new SimulatedClock();
+  const runner = ManagedRuntime.make(
+    workflowLayer({
+      store: memoryStore(),
+      maxIdleTime: Duration.millis(1),
+      clock: {
+        now: () => simulated.now(),
+        schedule(delay, fire) {
+          const timer = simulated.setTimeout(fire, delay);
+          return () => simulated.clearTimeout(timer);
+        }
+      },
+      work: () => Effect.succeed('receipt')
+    }).pipe(
+      Layer.provideMerge(
+        testRunnerLayer({
+          maxResidentEntities: 1,
+          entityMessagePollInterval: Duration.millis(10)
+        })
+      )
+    )
+  );
+  try {
+    await runner.runPromise(run('job-capacity-1', 'Start'));
+    await vi.waitFor(async () => {
+      expect(
+        (await runner.runPromise(run('job-capacity-1', 'Get'))).state
+      ).toBe('waiting');
+    });
+    simulated.increment(1000);
+    await vi.waitFor(async () => {
+      expect(
+        (await runner.runPromise(run('job-capacity-1', 'Get'))).state
+      ).toBe('completed');
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 5250));
+    expect(
+      (await runner.runPromise(run('job-capacity-2', 'Start'))).state
+    ).toBe('working');
+  } finally {
+    await runner.dispose();
+  }
+}, 10_000);
 
 it('resumes the work, deduplicates Start, and restores the deadline in a new Cluster runner', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'xstate-cluster-'));
@@ -91,12 +257,8 @@ it('resumes the work, deduplicates Start, and restores the deadline in a new Clu
   const request = { requestId: 'request-1' };
   const awaitSignal = (signal: Deferred.Deferred<void>) =>
     Effect.runPromise(Deferred.await(signal).pipe(Effect.timeout('3 seconds')));
-  const start = Effect.flatMap(ClusterWorkflow.client, (client) =>
-    client(jobId).Start(request)
-  );
-  const get = Effect.flatMap(ClusterWorkflow.client, (client) =>
-    client(jobId).Get()
-  );
+  const start = run(jobId, 'Start', request.requestId);
+  const get = run(jobId, 'Get');
   const first = openRunner();
   try {
     const started = await first.runPromise(start);
