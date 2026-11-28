@@ -277,6 +277,7 @@ function snapshotData(
     toJSON,
     // Stores such as Convex reject `_`-prefixed field names.
     _stateInputs: stateInputs,
+    _parallelRegionOutputs: parallelRegionOutputs,
     _nextTimerId: nextTimerId,
     _nextTimerOccurrence: nextTimerOccurrence,
     _nextActorIds: nextActorIds,
@@ -286,6 +287,7 @@ function snapshotData(
     {
       ...data,
       stateInputs,
+      ...(parallelRegionOutputs && { parallelRegionOutputs }),
       nextTimerId,
       ...(nextTimerOccurrence > 0 && { nextTimerOccurrence }),
       nextActorIds,
@@ -554,6 +556,7 @@ class SystemReduction {
             {
               ...data,
               _stateInputs: data.stateInputs,
+              _parallelRegionOutputs: data.parallelRegionOutputs,
               _nextTimerId: data.nextTimerId,
               _nextTimerOccurrence: (data.timers ?? []).reduce(
                 (next: number, timer: LogicalTimer) =>

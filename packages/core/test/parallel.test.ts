@@ -1,5 +1,13 @@
 import z from 'zod';
-import { createMachine, createActor, StateValue, types } from '../src/index.ts';
+import {
+  createMachine,
+  createActor,
+  initialSystemTransition,
+  StateValue,
+  systemTransition,
+  types
+} from '../src/index.ts';
+import { restoreActor } from '../src/persist/index.ts';
 
 import { testMultiTransition, trackEntries } from './utils.ts';
 
@@ -1603,6 +1611,103 @@ describe('parallel states', () => {
 });
 
 describe('parallel onDone output aggregation', () => {
+  it.each(['live', 'restored', 'system'])(
+    'uses each region’s original output across macrosteps (%s)',
+    (mode) => {
+      const transferOutput = vi.fn(
+        ({ event }: { event: { type: string; url?: string } }) => event.url
+      );
+      const machine = createMachine({
+        id: 'root',
+        initial: 'outer',
+        context: { output: null as unknown },
+        states: {
+          outer: {
+            type: 'parallel',
+            states: {
+              transfer: {
+                initial: 'sending',
+                states: {
+                  sending: { on: { UPLOADED: { target: 'sent' } } },
+                  sent: { type: 'final', output: transferOutput }
+                }
+              },
+              checks: {
+                type: 'parallel',
+                states: {
+                  virus: {
+                    initial: 'checking',
+                    states: {
+                      checking: { on: { CHECKED: { target: 'passed' } } },
+                      passed: { type: 'final', output: 'clean' }
+                    }
+                  },
+                  hash: {
+                    initial: 'checking',
+                    states: {
+                      checking: { on: { CHECKED: { target: 'passed' } } },
+                      passed: { type: 'final', output: 'verified' }
+                    }
+                  }
+                }
+              }
+            },
+            onDone: ({ event }) => ({
+              target: 'complete',
+              context: { output: event.output }
+            })
+          },
+          complete: { type: 'final' }
+        }
+      });
+      const uploaded = { type: 'UPLOADED', url: '/file.png' };
+      const checked = { type: 'CHECKED' };
+
+      for (const [first, second] of [
+        [checked, uploaded],
+        [uploaded, checked]
+      ]) {
+        let output: unknown;
+        if (mode === 'system') {
+          const logic = { root: machine };
+          const [initial] = initialSystemTransition(logic);
+          const [firstSnapshot] = systemTransition(
+            logic,
+            initial,
+            'root',
+            first
+          );
+          const [completed] = systemTransition(
+            logic,
+            JSON.parse(JSON.stringify(firstSnapshot)),
+            'root',
+            second
+          );
+          expect(completed.actors.root.snapshot.value).toBe('complete');
+          output = completed.actors.root.snapshot.context.output;
+        } else {
+          let actor = createActor(machine).start();
+          actor.send(first);
+          if (mode === 'restored') {
+            const snapshot = JSON.parse(
+              JSON.stringify(actor.getPersistedSnapshot())
+            );
+            actor.stop();
+            actor = restoreActor(machine, snapshot).start();
+          }
+          actor.send(second);
+          expect(actor.getSnapshot().value).toBe('complete');
+          output = actor.getSnapshot().context.output;
+        }
+        expect(output).toEqual({
+          transfer: '/file.png',
+          checks: { virus: 'clean', hash: 'verified' }
+        });
+      }
+      expect(transferOutput).toHaveBeenCalledTimes(2);
+    }
+  );
+
   it('should aggregate region outputs into a keyed object', () => {
     const outputSpy = vi.fn();
     const machine = createMachine({

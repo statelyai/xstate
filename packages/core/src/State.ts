@@ -319,6 +319,11 @@ interface MachineSnapshotBase<
   /** @internal */
   _stateInputs: Record<string, Record<string, unknown>>;
   /** @internal */
+  _parallelRegionOutputs?: StateConfig<
+    TContext,
+    TEvent
+  >['_parallelRegionOutputs'];
+  /** @internal */
   _nextTimerId: number;
   /** @internal Next scheduling occurrence, independent of anonymous timer keys. */
   _nextTimerOccurrence: number;
@@ -611,6 +616,7 @@ const machineSnapshotToJSON = function toJSON(this: AnyMachineSnapshot) {
   const {
     nodes,
     _stateInputs,
+    _parallelRegionOutputs,
     _nextTimerId,
     _nextTimerOccurrence,
     _nextActorIds,
@@ -694,6 +700,9 @@ export function createMachineSnapshot<
     timers: compactTimers(config.timers),
     historyValue: compactSnapshotRecord(config.historyValue),
     _stateInputs: compactSnapshotRecord(config._stateInputs),
+    ...(config._parallelRegionOutputs && {
+      _parallelRegionOutputs: config._parallelRegionOutputs
+    }),
     _nextTimerId: config._nextTimerId ?? 0,
     _nextTimerOccurrence: config._nextTimerOccurrence ?? 0,
     _nextActorIds: config._nextActorIds,
@@ -737,6 +746,9 @@ export function cloneMachineSnapshot<TState extends AnyMachineSnapshot>(
       timers: compactTimers(configWithSnapshot.timers),
       historyValue: compactSnapshotRecord(configWithSnapshot.historyValue),
       _stateInputs: compactSnapshotRecord(configWithSnapshot._stateInputs),
+      ...(configWithSnapshot._parallelRegionOutputs && {
+        _parallelRegionOutputs: configWithSnapshot._parallelRegionOutputs
+      }),
       _nextTimerId: configWithSnapshot._nextTimerId ?? 0,
       _nextTimerOccurrence: configWithSnapshot._nextTimerOccurrence ?? 0,
       _nextActorIds: configWithSnapshot._nextActorIds,
@@ -805,6 +817,7 @@ export function getPersistedSnapshot<
   const {
     nodes,
     _stateInputs,
+    _parallelRegionOutputs,
     _nextTimerId,
     _nextTimerOccurrence,
     _nextActorIds,
@@ -830,7 +843,8 @@ export function getPersistedSnapshot<
         context,
         output: jsonValues.output,
         error: jsonValues.error,
-        stateInputs: _stateInputs
+        stateInputs: _stateInputs,
+        parallelRegionOutputs: _parallelRegionOutputs
       },
       machine.id
     );
@@ -981,6 +995,13 @@ export function getPersistedSnapshot<
   if (_stateInputs && Object.keys(_stateInputs).length > 0) {
     persisted.stateInputs = _stateInputs;
   }
+  if (_parallelRegionOutputs) {
+    persisted.parallelRegionOutputs = persistContext(
+      _parallelRegionOutputs,
+      () => getSnapshotActorRef(snapshot)?.actor.id ?? machine.id,
+      'parallelRegionOutputs'
+    );
+  }
   // Stores such as Convex reject `_`-prefixed field names.
   persisted.nextTimerId = _nextTimerId;
   if (_nextTimerOccurrence > 0) {
@@ -1004,7 +1025,13 @@ function warnOnNonJsonPayload(
   persisted: Record<string, unknown>,
   machineId: string
 ) {
-  for (const key of ['context', 'output', 'error', 'stateInputs']) {
+  for (const key of [
+    'context',
+    'output',
+    'error',
+    'stateInputs',
+    'parallelRegionOutputs'
+  ]) {
     const found = findNonJsonPath(persisted[key], key);
     if (found) {
       console.warn(
