@@ -12,7 +12,7 @@
     "tools"
   ],
   "author": "David Khourshid <davidkpiano@gmail.com>",
-  "homepage": "https://github.com/statelyai/xstate/tree/main/packages/xstate-webmcp#readme",
+  "homepage": "https://github.com/statelyai/xstate/tree/next/packages/xstate-webmcp#readme",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
