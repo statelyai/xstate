@@ -16,6 +16,7 @@ const workflowView = Schema.Struct({
   result: Schema.NullOr(Schema.String)
 });
 export const ClusterWorkflow = Entity.make('XStateExampleWorkflow', [
+  // Persisted envelopes may replay old replies. Call Get for current state.
   Rpc.make('Start', {
     payload: { requestId: Schema.NonEmptyString },
     success: workflowView,
