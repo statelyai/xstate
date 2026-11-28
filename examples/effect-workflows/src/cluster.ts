@@ -1,4 +1,3 @@
-import { createInspector } from '@statelyai/sdk';
 import { Deferred, Duration, Effect, Queue, Schema, Semaphore } from 'effect';
 import { ClusterSchema, Entity, Sharding } from 'effect/cluster';
 import { Rpc } from 'effect/rpc';
@@ -22,6 +21,15 @@ export const ClusterWorkflow = Entity.make('XStateExampleWorkflow', [
     success: workflowView,
     error: Schema.String
   }).annotate(ClusterSchema.Persisted, true),
+  Rpc.make('Run', {
+    payload: { requestId: Schema.NonEmptyString },
+    primaryKey: ({ requestId }) => requestId,
+    success: workflowView,
+    error: Schema.String
+  })
+    .annotate(ClusterSchema.Persisted, true)
+    .annotate(ClusterSchema.Uninterruptible, 'client')
+    .annotate(ClusterSchema.InterruptOnTermination, true),
   Rpc.make('Get', { success: workflowView, error: Schema.String })
 ]);
 interface StoredWorkflow {
@@ -74,18 +82,22 @@ export function workflowLayer<R>(options: {
   clock?: typeof wallClock;
   inspect?: NonNullable<Parameters<typeof createDurable>[2]>['inspect'];
   maxIdleTime?: Duration.Input;
+  completionDelay?: number;
 }) {
   const {
     store,
     work,
     clock = wallClock,
+    completionDelay = 1000,
     maxIdleTime = Duration.minutes(1)
   } = options;
   return ClusterWorkflow.toLayer(
     Effect.gen(function* () {
       const inspector =
         !options.inspect && process.env.INSPECT === '1'
-          ? createInspector()
+          ? (yield* Effect.promise(
+              () => import('@statelyai/sdk')
+            )).createInspector()
           : undefined;
       const inspect = options.inspect ?? inspector?.inspect;
       const { entityId } = yield* Entity.CurrentAddress;
@@ -96,6 +108,7 @@ export function workflowLayer<R>(options: {
       const worker = new AbortController();
       const mailbox = yield* Queue.unbounded<AnyEventObject>();
       const initialized = yield* Deferred.make<void>();
+      const finished = yield* Deferred.make<typeof workflowView.Type>();
       const permit = yield* Semaphore.make(1);
       const timers = new Map<string, () => void>();
       const deferredStarts: Array<(committed: boolean) => void> = [];
@@ -140,7 +153,7 @@ export function workflowLayer<R>(options: {
               onError: { target: 'failed' }
             }
           },
-          waiting: { after: { 1000: { target: 'completed' } } },
+          waiting: { after: { [completionDelay]: { target: 'completed' } } },
           completed: { type: 'final' },
           failed: { type: 'final' }
         }
@@ -218,6 +231,9 @@ export function workflowLayer<R>(options: {
           snapshot = next;
           await setKeepAlive(next.status === 'active' && stored !== undefined);
           committed = true;
+          if (next.status !== 'active') {
+            Deferred.doneUnsafe(finished, Effect.succeed(view(next)));
+          }
         } finally {
           for (const start of deferredStarts.splice(0)) start(committed);
         }
@@ -257,6 +273,7 @@ export function workflowLayer<R>(options: {
                     return Effect.fail(error.message);
                   }
                   fault = error;
+                  Deferred.doneUnsafe(finished, Effect.die(error));
                   return Effect.promise(() => setKeepAlive(false)).pipe(
                     Effect.andThen(Effect.die(error))
                   );
@@ -286,26 +303,34 @@ export function workflowLayer<R>(options: {
           );
         }
       })().catch(() => {});
+      const start = (requestId: string) =>
+        operation(async () => {
+          const current = await ready();
+          if (stored) {
+            return stored.requestId === requestId ? view(current) : undefined;
+          }
+          return view(
+            await apply(
+              durable.transition(current, { type: 'START' }),
+              requestId
+            )
+          );
+        }).pipe(
+          Effect.flatMap((result) =>
+            result
+              ? Effect.succeed(result)
+              : Effect.fail('This workflow already has a start request.')
+          )
+        );
       return ClusterWorkflow.of({
         Get: () => operation(async () => view(await ready())),
-        Start: ({ payload: { requestId } }) =>
-          operation(async () => {
-            const current = await ready();
-            if (stored) {
-              return stored.requestId === requestId ? view(current) : undefined;
-            }
-            return view(
-              await apply(
-                durable.transition(current, { type: 'START' }),
-                requestId
-              )
-            );
-          }).pipe(
-            Effect.flatMap((result) =>
-              result
-                ? Effect.succeed(result)
-                : Effect.fail('This workflow already has a start request.')
-            )
+        Start: ({ payload }) => start(payload.requestId),
+        // Cluster keeps this message pending until the terminal
+        // checkpoint commits. A new owner receives it after failover.
+        Run: ({ payload }) =>
+          start(payload.requestId).pipe(
+            Effect.andThen(Deferred.await(finished)),
+            Rpc.fork
           )
       });
     }),
