@@ -38,11 +38,27 @@ export interface WorkflowStore {
     next: StoredWorkflow
   ): Promise<void>;
 }
+const MAX_TIMEOUT_MS = 2_147_483_647;
 const wallClock = {
   now: Date.now,
   schedule(delay: number, fire: () => void) {
-    const timer = setTimeout(fire, delay);
-    return () => clearTimeout(timer);
+    const deadline = Date.now() + Math.max(0, delay);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        fire();
+        return;
+      }
+      timer = setTimeout(scheduleNext, Math.min(remaining, MAX_TIMEOUT_MS));
+    };
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }
 };
 const timerId = (timer: TimerKey) =>
@@ -65,13 +81,13 @@ export function workflowLayer<R>(options: {
     clock = wallClock,
     maxIdleTime = Duration.minutes(1)
   } = options;
-  const inspector =
-    !options.inspect && process.env.INSPECT === '1'
-      ? createInspector()
-      : undefined;
-  const inspect = options.inspect ?? inspector?.inspect;
   return ClusterWorkflow.toLayer(
     Effect.gen(function* () {
+      const inspector =
+        !options.inspect && process.env.INSPECT === '1'
+          ? createInspector()
+          : undefined;
+      const inspect = options.inspect ?? inspector?.inspect;
       const { entityId } = yield* Entity.CurrentAddress;
       const context = yield* Effect.context<
         R | Entity.CurrentAddress | Sharding.Sharding
