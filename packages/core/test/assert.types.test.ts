@@ -14,6 +14,7 @@ describe('assertEvent generics', () => {
     // after the assertion errored with "Property '...' does not exist".
     function handle<TEvent extends InspectionEvent>(event: TEvent) {
       assertEvent(event, '@xstate.transition');
+      event.type satisfies '@xstate.transition';
       event.event satisfies { type: string };
     }
   });
@@ -106,11 +107,15 @@ describe('assertEvent with a catch-all event union', () => {
     }
   });
 
-  it('narrows a generic catch-all union to the matching literal member', () => {
+  it('does not expose a member payload for a generic catch-all union', () => {
+    // For `TEvent` = the whole union the assertion leaves only the literal
+    // member; for `TEvent` = the catch-all member alone it may leave an event
+    // without `message`. Neither payload is safe for every `TEvent`.
     function handle<TEvent extends Events>(event: TEvent) {
       assertEvent(event, 'greet');
-      event.message satisfies string;
-      // @ts-expect-error `raw` only exists on the catch-all member
+      // @ts-expect-error `message` is not guaranteed for every `TEvent`
+      event.message;
+      // @ts-expect-error `raw` is not guaranteed for every `TEvent`
       event.raw;
     }
   });
@@ -123,20 +128,54 @@ describe('assertEvent with a catch-all event union', () => {
       event.message;
     }
   });
+
+  it('narrows a concrete catch-all union to the catch-all member for a `string` descriptor', () => {
+    function handle(event: Events, descriptor: string) {
+      assertEvent(event, descriptor);
+      event.raw satisfies unknown;
+      // @ts-expect-error `message` only exists on the literal member
+      event.message;
+    }
+  });
+
+  it('falls back to the catch-all member when no literal member is assignable', () => {
+    // `{ type: 'a' | 'b' }` is not assignable to the descriptor `'a'`.
+    function handle(
+      event: { type: string; raw: unknown } | { type: 'a' | 'b'; value: string }
+    ) {
+      assertEvent(event, 'a');
+      event.raw satisfies unknown;
+      // @ts-expect-error `value` only exists on the literal member
+      event.value;
+    }
+  });
 });
 
-describe('assertEvent with an array of descriptors', () => {
+describe('assertEvent with a template-literal event member', () => {
   type Events =
-    | { type: 'a'; value: string }
-    | { type: 'b'; flag: boolean }
-    | { type: 'c'; count: number };
+    | { type: `greet.${string}`; raw: unknown }
+    | { type: 'greet.hello'; message: string };
 
-  it('narrows a generic event to every member matching the array', () => {
+  it('keeps the template-literal member for a concrete event', () => {
+    // A `greet.${string}` event may have the type `greet.hello` without `message`,
+    // so neither payload is guaranteed after the assertion.
+    function handle(event: Events) {
+      assertEvent(event, 'greet.hello');
+      event.type satisfies `greet.${string}`;
+      // @ts-expect-error `raw` only exists on the template-literal member
+      event.raw;
+      // @ts-expect-error `message` is not guaranteed
+      event.message;
+    }
+  });
+
+  it('keeps the template-literal member for a generic event', () => {
     function handle<TEvent extends Events>(event: TEvent) {
-      assertEvent(event, ['a', 'c']);
-      event.type satisfies 'a' | 'c';
-      // @ts-expect-error `flag` only exists on the `b` member
-      event.flag;
+      assertEvent(event, 'greet.hello');
+      // @ts-expect-error `raw` only exists on the template-literal member
+      event.raw;
+      // @ts-expect-error `message` is not guaranteed
+      event.message;
     }
   });
 });

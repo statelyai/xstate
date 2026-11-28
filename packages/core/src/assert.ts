@@ -20,25 +20,30 @@ import { xstateError } from './xstateError.ts';
 // `ExtractEvent` nests a `TEvent['type']` check inside its distribution over
 // `TEvent`, which TypeScript leaves opaque while `TEvent` is still generic.
 // Matching `{ type: infer TType }` and testing the fresh `TType` parameter
-// resolves independently of that distribution. Testing the inferred parameter
-// also lets the descriptor check distribute over a union-typed `type` field,
-// so an event like `{ type: 'a' | 'b' }` is still matched by the descriptor
-// `'a'`.
+// resolves independently of that distribution. The test mirrors
+// `EventDescriptorMatches`: `true` is the check type so a member whose `type`
+// is itself a union (e.g. `'a' | 'b'`) still matches a descriptor for one of
+// its constituents, and the descriptor is also tested against `TType`, so a
+// member like `{ type: 'greet.${string}' }` is kept for `'greet.hello'`.
+//
+// The branch is `never` wherever `ExtractEvent` narrows a concrete union by
+// looking at the union as a whole: catch-all unions, which keep only the
+// members assignable to the descriptor, or else their catch-all members. There
+// the asserted type is `ExtractEvent` alone, exactly as before.
 type AssertedEvent<
   TEvent extends EventObject,
   TDescriptor extends EventDescriptor<TEvent>
 > =
   | ExtractEvent<TEvent, TDescriptor>
-  | (TEvent extends { type: infer TType extends string }
-      ? // `true` is the check type here to match both `true` and `boolean`, so a
-        // member whose `type` is itself a union (e.g. `'a' | 'b'`) still matches
-        // a descriptor for one of its constituents.
-        true extends (
-          TType extends NormalizeDescriptor<TDescriptor> ? true : false
-        )
-        ? TEvent
-        : never
-      : never);
+  | (string extends TEvent['type']
+      ? never
+      : TEvent extends { type: infer TType extends string }
+        ? true extends
+            | (TType extends NormalizeDescriptor<TDescriptor> ? true : false)
+            | (NormalizeDescriptor<TDescriptor> extends TType ? true : false)
+          ? TEvent
+          : never
+        : never);
 
 /**
  * Asserts that the given event object is of the specified type or types. Throws
