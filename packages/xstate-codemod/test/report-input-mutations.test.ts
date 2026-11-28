@@ -179,6 +179,38 @@ const logic = fromPromise(async ({ input }) => {
     ]);
   });
 
+  it('uses the last replacement in enclosing blocks, in order', () => {
+    const input = `import { fromPromise } from 'xstate';
+const a = fromPromise(async ({ input }) => {
+  input = { items: [] };
+  if (ready) {
+    input.items.push(1);
+  }
+});
+const b = fromPromise(async ({ input }) => {
+  const original = input;
+  input = {};
+  input = original;
+  input.value = 1;
+});
+const c = fromPromise(async ({ input }) => {
+  const original = input;
+  input = original;
+  input.value = 1;
+  input = {};
+  if (ready) {
+    input = original;
+    input.inner = 1;
+  }
+  input.after = 1;
+});`;
+    expect(lines(input)).toEqual([
+      ['input-assignment', 12],
+      ['input-assignment', 17],
+      ['input-assignment', 21]
+    ]);
+  });
+
   it('follows in-file named logic functions', () => {
     const input = `import { createAsyncLogic } from 'xstate';
 async function run({ input }) {

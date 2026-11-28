@@ -218,69 +218,57 @@ export const reportInputMutations: Transform = {
       if (body) bodies.push(body);
     }
 
-    const isBindingPath = (node: Node, binding: Node): boolean => {
-      const value = unwrap(node);
-      if (Node.isIdentifier(value)) {
-        return (
-          value
-            .getSymbol()
-            ?.getDeclarations()
-            .some((declaration) => declaration === binding) ?? false
-        );
-      }
-      if (
-        Node.isPropertyAccessExpression(value) ||
-        Node.isElementAccessExpression(value)
-      ) {
-        return isBindingPath(value.getExpression(), binding);
-      }
-      return false;
-    };
+    const declares = (ident: Node, binding: Node) =>
+      Node.isIdentifier(ident) &&
+      (ident
+        .getSymbol()
+        ?.getDeclarations()
+        .some((declaration) => declaration === binding) ??
+        false);
 
-    const wasReplacedBefore = (ident: Node, binding: Node) => {
-      let statement: Node | undefined = ident;
-      while (statement && !Node.isBlock(statement.getParent())) {
-        statement = statement.getParent();
-      }
-      const block = statement?.getParentIfKind(SyntaxKind.Block);
-      if (!statement || !block) return false;
-      return block
-        .getStatements()
-        .filter((candidate) => candidate.getStart() < statement.getStart())
-        .some((candidate) => {
-          if (!Node.isExpressionStatement(candidate)) return false;
-          const assignment = unwrap(candidate.getExpression());
-          if (!Node.isBinaryExpression(assignment)) return false;
+    /**
+     * The right-hand side of the last `binding = value` statement that always
+     * runs before `node`. Only direct statements of the blocks enclosing
+     * `node` count, so assignments in conditional branches are ignored.
+     * Inner blocks run after the statements that precede them in outer
+     * blocks, so the innermost block with an assignment wins.
+     */
+    const lastReplacement = (node: Node, binding: Node): Node | undefined => {
+      for (let child = node; child.getParent(); child = child.getParent()!) {
+        const block = child.getParent()!;
+        if (!Node.isBlock(block)) continue;
+        let last: Node | undefined;
+        for (const statement of block.getStatements()) {
+          if (statement === child) break;
+          if (!Node.isExpressionStatement(statement)) continue;
+          const assignment = unwrap(statement.getExpression());
           if (
-            assignment.getOperatorToken().getKind() !== SyntaxKind.EqualsToken
+            Node.isBinaryExpression(assignment) &&
+            assignment.getOperatorToken().getKind() ===
+              SyntaxKind.EqualsToken &&
+            declares(unwrap(assignment.getLeft()), binding)
           ) {
-            return false;
+            last = assignment.getRight();
           }
-          const left = unwrap(assignment.getLeft());
-          const replacesBinding =
-            Node.isIdentifier(left) &&
-            (left
-              .getSymbol()
-              ?.getDeclarations()
-              .some((declaration) => declaration === binding) ??
-              false);
-          return (
-            replacesBinding && !isBindingPath(assignment.getRight(), binding)
-          );
-        });
+        }
+        if (last) return last;
+      }
+      return undefined;
     };
 
-    const refersToBinding = (ident: Node, bindings: Set<Node>) => {
+    const refersToBinding = (ident: Node, bindings: Set<Node>): boolean => {
       if (!Node.isIdentifier(ident)) return false;
       return (
         ident
           .getSymbol()
           ?.getDeclarations()
-          .some(
-            (declaration) =>
-              bindings.has(declaration) &&
-              !wasReplacedBefore(ident, declaration)
-          ) ?? false
+          .some((declaration) => {
+            if (!bindings.has(declaration)) return false;
+            // A replacement keeps provenance only if its value is input
+            // (itself, an alias, or a path below one).
+            const replacement = lastReplacement(ident, declaration);
+            return !replacement || refersToInput(replacement);
+          }) ?? false
       );
     };
 
