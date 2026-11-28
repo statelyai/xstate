@@ -500,7 +500,7 @@ const donutStore = createStore({
 
 ## WebMCP
 
-Use [`@xstate/webmcp`](https://github.com/statelyai/xstate/tree/main/packages/xstate-webmcp) to expose store events as [WebMCP](https://webmachinelearning.github.io/webmcp/) tools for browser agents. Each exposed event needs a schema with a description in `schemas.events`:
+Use [`@xstate/webmcp`](https://github.com/statelyai/xstate/tree/next/packages/xstate-webmcp) to expose store events as [WebMCP](https://webmachinelearning.github.io/webmcp/) tools for browser agents. Each exposed event needs a schema with a description in `schemas.events`:
 
 ```ts
 import { createStore } from '@xstate/store';
