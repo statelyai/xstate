@@ -948,6 +948,10 @@ class FunctionBuilder {
           `named assign '${name}' needs manual migration to a context patch`
         );
       }
+      const isReferenceLiteral = (node: Node) =>
+        Node.isArrayLiteralExpression(node) ||
+        Node.isObjectLiteralExpression(node) ||
+        Node.isRegularExpressionLiteral(node);
       if (
         Node.isObjectLiteralExpression(arg) &&
         arg.getProperties().some((property) => {
@@ -956,9 +960,10 @@ class FunctionBuilder {
             : Node.isShorthandPropertyAssignment(property)
               ? property.getNameNode()
               : undefined;
+          if (!value || isFunctionLike(unwrap(value))) return false;
           return (
-            value &&
-            !isFunctionLike(unwrap(value)) &&
+            isReferenceLiteral(value) ||
+            value.getFirstDescendant(isReferenceLiteral) !== undefined ||
             !outerValueReferences(value).next().done
           );
         })

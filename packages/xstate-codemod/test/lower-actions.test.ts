@@ -524,6 +524,21 @@ defaults.count = 2;`);
       expect(output).toContain("actions: 'reset'");
     });
 
+    it.each(['[]', '{ count: 0 }', '/reset/g', 'true ? [] : []'])(
+      'reports a named assignment that would recreate %s on each call',
+      (value) => {
+        const { output, notes } = lower(`import { setup, assign } from 'xstate';
+const m = setup({ actions: { reset: assign({ items: ${value} }) } }).createMachine({
+  on: { GO: { actions: 'reset' } }
+});`);
+        expect(notes.join('\n')).toContain(
+          'captures a construction-time value and needs manual migration'
+        );
+        expect(output).toContain(`reset: assign({ items: ${value} })`);
+        expect(output).toContain("actions: 'reset'");
+      }
+    );
+
     it.each([
       {
         actions: `enqueueActions(({ enqueue }) => {
