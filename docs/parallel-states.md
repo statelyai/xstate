@@ -140,6 +140,8 @@ Send `NEXT` for the first step and `CONTINUE` for the second. Both receiving reg
 
 A parallel state completes only when every region has reached a [final state](final-states.md). Its `onDone` transition is then taken, with an output object keyed by region.
 
+When a compound or nested parallel region finishes before its siblings, the aggregate includes the output produced when that region completed.
+
 ```ts
 upload: {
   type: 'parallel',

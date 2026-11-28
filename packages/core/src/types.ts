@@ -1775,6 +1775,8 @@ export interface StateConfig<
   /** @internal */
   _stateInputs?: Record<string, Record<string, unknown>>;
   /** @internal */
+  _parallelRegionOutputs?: Record<string, { output?: unknown }>;
+  /** @internal */
   _nextTimerId?: number;
   _nextTimerOccurrence?: number;
   /**
