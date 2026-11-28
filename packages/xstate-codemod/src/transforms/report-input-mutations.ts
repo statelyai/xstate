@@ -26,7 +26,7 @@ const ARRAY_MUTATORS = new Set([
 ]);
 
 const HINT =
-  'v6 development builds deep-freeze context, and `input` built from context shares those frozen objects, so this write throws `TypeError: Cannot assign to read only property`. Return a new object instead of mutating `input`, or copy it before handing it to UI that binds to it. See "Context is frozen in development" in docs/xstate-v5-to-v6.md.';
+  'v6 development builds deep-freeze context. `input` built from context may share frozen objects, so writes to shared values throw `TypeError: Cannot assign to read only property`. Verify the value provenance, return a new object instead of mutating shared input, or copy it before handing it to UI that binds to it. See "Context is frozen in development" in docs/xstate-v5-to-v6.md.';
 
 const COMPOUND_ASSIGNMENTS = new Set([
   SyntaxKind.EqualsToken,
@@ -108,27 +108,51 @@ function getLogicFunction(arg: Node | undefined): Node | undefined {
 /**
  * Reports (does NOT transform) in-place writes to `input` inside promise and
  * callback logic. Input is usually built from context, which v6 deep-freezes
- * in development, so these writes throw at runtime.
+ * in development, so writes to shared values throw at runtime.
  */
 export const reportInputMutations: Transform = {
   name: 'report-input-mutations',
   description:
-    'Detect (report only) assignments, `delete`, and array mutator calls on `input` inside fromPromise/fromCallback/createAsyncLogic/createCallbackLogic bodies, which throw on frozen context in v6 development builds.',
+    'Detect (report only) assignments, `delete`, and array mutator calls on `input` inside fromPromise/fromCallback/createAsyncLogic/createCallbackLogic bodies, which can throw when input shares frozen context in v6 development builds.',
   apply(sourceFile: SourceFile): TransformResult {
     const notes: string[] = [];
     const sites: ManualSite[] = [];
     const filePath = sourceFile.getFilePath();
 
-    const creators = new Set<string>();
+    const creators = new Set<Node>();
+    const namespaces = new Set<Node>();
     for (const imp of sourceFile.getImportDeclarations()) {
       if (imp.getModuleSpecifierValue() !== 'xstate') continue;
       for (const spec of imp.getNamedImports()) {
         if (LOGIC_CREATORS.has(spec.getNameNode().getText())) {
-          creators.add((spec.getAliasNode() ?? spec.getNameNode()).getText());
+          creators.add(spec);
         }
       }
+      const namespace = imp.getNamespaceImport();
+      const namespaceDeclaration = namespace?.getParent();
+      if (namespaceDeclaration) namespaces.add(namespaceDeclaration);
     }
-    if (creators.size === 0) return { changed: false, notes, sites };
+    if (creators.size === 0 && namespaces.size === 0) {
+      return { changed: false, notes, sites };
+    }
+
+    const declaredBy = (ident: Node, set: Set<Node>) =>
+      (Node.isIdentifier(ident) &&
+        ident
+          .getSymbol()
+          ?.getDeclarations()
+          .some((declaration) => set.has(declaration))) ??
+      false;
+
+    const isCreator = (callee: Node) => {
+      const value = unwrap(callee);
+      if (Node.isIdentifier(value)) return declaredBy(value, creators);
+      return (
+        Node.isPropertyAccessExpression(value) &&
+        LOGIC_CREATORS.has(value.getName()) &&
+        declaredBy(unwrap(value.getExpression()), namespaces)
+      );
+    };
 
     // Declarations whose binding refers to (part of) `input`.
     const inputBindings = new Set<Node>();
@@ -156,13 +180,21 @@ export const reportInputMutations: Transform = {
       }
     };
 
+    const trackInputProperty = (pattern: Node) => {
+      if (!Node.isObjectBindingPattern(pattern)) return;
+      for (const element of pattern.getElements()) {
+        const key = (
+          element.getPropertyNameNode() ?? element.getNameNode()
+        ).getText();
+        if (key === 'input') trackPattern(element.getNameNode());
+      }
+    };
+
     for (const call of sourceFile.getDescendantsOfKind(
       SyntaxKind.CallExpression
     )) {
       const callee = call.getExpression();
-      if (!Node.isIdentifier(callee) || !creators.has(callee.getText())) {
-        continue;
-      }
+      if (!isCreator(callee)) continue;
       const fn = getLogicFunction(call.getArguments()[0]);
       if (
         !fn ||
@@ -180,38 +212,67 @@ export const reportInputMutations: Transform = {
       const name = param.getNameNode();
       if (Node.isIdentifier(name)) {
         argBindings.add(param);
-      } else if (Node.isObjectBindingPattern(name)) {
-        for (const element of name.getElements()) {
-          const key = (
-            element.getPropertyNameNode() ?? element.getNameNode()
-          ).getText();
-          if (key !== 'input') continue;
-          const binding = element.getNameNode();
-          if (Node.isIdentifier(binding)) inputBindings.add(element);
-          else trackPattern(binding);
-        }
-      }
+      } else trackInputProperty(name);
       const body = fn.getBody();
       if (body) bodies.push(body);
     }
 
-    const declaredBy = (ident: Node, set: Set<Node>) =>
-      (Node.isIdentifier(ident) &&
+    const wasReplacedBefore = (ident: Node, binding: Node) =>
+      sourceFile
+        .getDescendantsOfKind(SyntaxKind.BinaryExpression)
+        .some((assignment) => {
+          if (
+            assignment.getStart() >= ident.getStart() ||
+            assignment.getOperatorToken().getKind() !== SyntaxKind.EqualsToken
+          ) {
+            return false;
+          }
+          const left = unwrap(assignment.getLeft());
+          return (
+            Node.isIdentifier(left) &&
+            (left
+              .getSymbol()
+              ?.getDeclarations()
+              .some((declaration) => declaration === binding) ??
+              false)
+          );
+        });
+
+    const refersToBinding = (ident: Node, bindings: Set<Node>) => {
+      if (!Node.isIdentifier(ident)) return false;
+      return (
         ident
           .getSymbol()
           ?.getDeclarations()
-          .some((d) => set.has(d))) ??
-      false;
+          .some(
+            (declaration) =>
+              bindings.has(declaration) &&
+              !wasReplacedBefore(ident, declaration)
+          ) ?? false
+      );
+    };
 
     /** Whether `node` is `input`, an alias of it, or `args.input`. */
     const isInputRoot = (node: Node): boolean => {
       const value = unwrap(node);
-      if (Node.isIdentifier(value)) return declaredBy(value, inputBindings);
+      if (Node.isIdentifier(value)) {
+        return refersToBinding(value, inputBindings);
+      }
       if (
         Node.isPropertyAccessExpression(value) &&
         value.getName() === 'input'
       ) {
-        return declaredBy(unwrap(value.getExpression()), argBindings);
+        return refersToBinding(unwrap(value.getExpression()), argBindings);
+      }
+      if (Node.isElementAccessExpression(value)) {
+        const argument = value.getArgumentExpression();
+        if (
+          argument &&
+          Node.isStringLiteral(argument) &&
+          argument.getLiteralValue() === 'input'
+        ) {
+          return refersToBinding(unwrap(value.getExpression()), argBindings);
+        }
       }
       return false;
     };
@@ -250,9 +311,13 @@ export const reportInputMutations: Transform = {
             continue;
           }
           const init = decl.getInitializer();
-          if (!init || !refersToInput(init)) continue;
+          if (!init) continue;
           const before = inputBindings.size;
-          trackPattern(decl.getNameNode());
+          if (refersToBinding(unwrap(init), argBindings)) {
+            trackInputProperty(decl.getNameNode());
+          } else if (refersToInput(init)) {
+            trackPattern(decl.getNameNode());
+          }
           if (inputBindings.size > before) grew = true;
         }
       }
@@ -268,53 +333,56 @@ export const reportInputMutations: Transform = {
       sites.push({ file: filePath, line, column, api, hint: HINT });
     };
 
-    for (const body of bodies) {
-      body.forEachDescendant((node) => {
-        if (Node.isBinaryExpression(node)) {
-          const op = node.getOperatorToken().getKind();
-          if (COMPOUND_ASSIGNMENTS.has(op) && isInputPath(node.getLeft())) {
-            report(node, 'input-assignment');
-          }
-          return;
+    const visit = (node: Node) => {
+      if (Node.isBinaryExpression(node)) {
+        const op = node.getOperatorToken().getKind();
+        if (COMPOUND_ASSIGNMENTS.has(op) && isInputPath(node.getLeft())) {
+          report(node, 'input-assignment');
         }
+        return;
+      }
+      if (
+        Node.isPrefixUnaryExpression(node) ||
+        Node.isPostfixUnaryExpression(node)
+      ) {
+        const op = node.getOperatorToken();
         if (
-          Node.isPrefixUnaryExpression(node) ||
-          Node.isPostfixUnaryExpression(node)
+          (op === SyntaxKind.PlusPlusToken ||
+            op === SyntaxKind.MinusMinusToken) &&
+          isInputPath(node.getOperand())
         ) {
-          const op = node.getOperatorToken();
+          report(node, 'input-assignment');
+        }
+        return;
+      }
+      if (Node.isDeleteExpression(node)) {
+        if (isInputPath(node.getExpression())) report(node, 'input-delete');
+        return;
+      }
+      if (Node.isCallExpression(node)) {
+        const callee = unwrap(node.getExpression());
+        if (Node.isPropertyAccessExpression(callee)) {
+          const method = callee.getName();
           if (
-            (op === SyntaxKind.PlusPlusToken ||
-              op === SyntaxKind.MinusMinusToken) &&
-            isInputPath(node.getOperand())
+            ARRAY_MUTATORS.has(method) &&
+            refersToInput(callee.getExpression())
           ) {
-            report(node, 'input-assignment');
-          }
-          return;
-        }
-        if (Node.isDeleteExpression(node)) {
-          if (isInputPath(node.getExpression())) report(node, 'input-delete');
-          return;
-        }
-        if (Node.isCallExpression(node)) {
-          const callee = unwrap(node.getExpression());
-          if (Node.isPropertyAccessExpression(callee)) {
-            const method = callee.getName();
-            if (
-              ARRAY_MUTATORS.has(method) &&
-              refersToInput(callee.getExpression())
-            ) {
-              report(node, `input-${method}`);
-            } else if (
-              method === 'assign' &&
-              unwrap(callee.getExpression()).getText() === 'Object' &&
-              node.getArguments()[0] &&
-              refersToInput(node.getArguments()[0])
-            ) {
-              report(node, 'input-object-assign');
-            }
+            report(node, `input-${method}`);
+          } else if (
+            method === 'assign' &&
+            unwrap(callee.getExpression()).getText() === 'Object' &&
+            node.getArguments()[0] &&
+            refersToInput(node.getArguments()[0])
+          ) {
+            report(node, 'input-object-assign');
           }
         }
-      });
+      }
+    };
+
+    for (const body of bodies) {
+      visit(body);
+      body.forEachDescendant(visit);
     }
 
     sites.sort((a, b) => a.line - b.line || a.column - b.column);

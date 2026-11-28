@@ -36,6 +36,7 @@ export const logicNotesDecrypt = fromPromise(async ({ input }) => {
       ['input-assignment', 5, 3]
     ]);
     expect(sites[0].hint).toContain('Context is frozen in development');
+    expect(sites[0].hint).toContain('may share frozen objects');
     expect(sites[0].hint).toContain('docs/xstate-v5-to-v6.md');
     expect(notes[0]).toMatch(/notes\.ts:4:3 — 'input-assignment'/);
   });
@@ -93,6 +94,52 @@ const d = createCallbackLogic(({ input }) => {
       ['input-assignment', 9],
       ['input-reverse', 14],
       ['input-assignment', 15]
+    ]);
+  });
+
+  it('supports namespace imports and ignores shadowed creator bindings', () => {
+    const input = `import * as xs from 'xstate';
+import { fromPromise as promiseLogic } from 'xstate';
+xs.fromPromise(async ({ input }) => input.items.pop());
+function local(promiseLogic, xs) {
+  promiseLogic(({ input }) => input.items.push(1));
+  xs.fromPromise(({ input }) => input.items.push(2));
+}`;
+    expect(lines(input)).toEqual([['input-pop', 3]]);
+  });
+
+  it('reports concise callback bodies', () => {
+    const input = `import { fromPromise } from 'xstate';
+const logic = fromPromise(async ({ input }) => input.items.push(1));`;
+    expect(lines(input)).toEqual([['input-push', 2]]);
+  });
+
+  it('stops following a replaced input but keeps earlier aliases', () => {
+    const input = `import { fromPromise } from 'xstate';
+const logic = fromPromise(async ({ input }) => {
+  input.before = true;
+  const original = input;
+  input = { after: false };
+  input.after = true;
+  original.after = true;
+});`;
+    expect(lines(input)).toEqual([
+      ['input-assignment', 3],
+      ['input-assignment', 7]
+    ]);
+  });
+
+  it('follows body destructuring and literal args input access', () => {
+    const input = `import { createAsyncLogic } from 'xstate';
+createAsyncLogic({ run: async (args) => {
+  const { input: data, other } = args;
+  data.note.text = 'ready';
+  args['input'].items.push(1);
+  other.value = false;
+} });`;
+    expect(lines(input)).toEqual([
+      ['input-assignment', 4],
+      ['input-push', 5]
     ]);
   });
 
