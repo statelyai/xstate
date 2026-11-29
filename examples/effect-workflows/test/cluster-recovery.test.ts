@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Observation } from './fixtures/cluster-worker.ts';
+import type { Command, Observation } from './fixtures/cluster-worker.ts';
 
 async function freePort() {
   const server = createServer().listen(0, '127.0.0.1');
@@ -24,7 +24,7 @@ async function freePort() {
 function openWorker(
   database: string,
   port: number,
-  mode: 'block' | 'finish',
+  mode: 'block' | 'finish' | 'legacy',
   delay: number
 ) {
   const child = fork(
@@ -56,6 +56,9 @@ function openWorker(
   return {
     child,
     messages,
+    send(command: Command) {
+      child.send(command);
+    },
     async waitFor<T extends Observation['type']>(
       type: T,
       predicate: (message: Extract<Observation, { type: T }>) => boolean = () =>
@@ -93,13 +96,14 @@ function openWorker(
   };
 }
 
-it.each(['work', 'timer'] as const)(
+it.each(['work', 'timer', 'legacy timer'] as const)(
   'automatically recovers after a worker is killed during %s',
   async (phase) => {
+    const isTimer = phase !== 'work';
     const directory = await mkdtemp(join(tmpdir(), 'xstate-cluster-recovery-'));
     const database = join(directory, 'cluster.sqlite');
     const jobId = 'job-1';
-    const delay = phase === 'timer' ? 4000 : 1000;
+    const delay = isTimer ? 4000 : 1000;
     let first: ReturnType<typeof openWorker> | undefined;
     let second: ReturnType<typeof openWorker> | undefined;
     try {
@@ -107,16 +111,17 @@ it.each(['work', 'timer'] as const)(
       first = openWorker(
         database,
         firstPort,
-        phase === 'work' ? 'block' : 'finish',
+        phase === 'legacy timer' ? 'legacy' : isTimer ? 'finish' : 'block',
         delay
       );
       await first.waitFor('ready');
-      first.child.send(jobId);
+      first.send({ type: 'submit', jobId });
+      const { requestId } = await first.waitFor('request');
       expect(await first.waitFor('work')).toEqual({ type: 'work', jobId });
 
       const secondPort = await freePort();
       let deadline: number | undefined;
-      if (phase === 'timer') {
+      if (isTimer) {
         await first.waitFor('commit', ({ state }) => state === 'waiting');
         const timer = await first.waitFor('timer');
         deadline = timer.at + timer.delay;
@@ -131,13 +136,25 @@ it.each(['work', 'timer'] as const)(
         )
       ).toBe(false);
 
-      second = openWorker(database, secondPort, 'finish', delay);
+      second = openWorker(database, secondPort, 'finish', 1000);
       await second.waitFor('ready');
+      second.send({ type: 'observeReply', requestId });
       const completed = await second.waitFor(
         'commit',
         ({ state }) => state === 'completed'
       );
       expect(completed.result).toBe('receipt');
+      expect(await second.waitFor('reply')).toEqual({
+        type: 'reply',
+        exit: {
+          _tag: 'Success',
+          value: {
+            state: 'completed',
+            revision: completed.revision,
+            result: 'receipt'
+          }
+        }
+      });
       if (deadline === undefined) {
         expect(await second.waitFor('work')).toEqual({ type: 'work', jobId });
       } else {

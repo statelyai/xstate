@@ -1,7 +1,13 @@
 import * as NodeClusterSocket from '@effect/platform-node/NodeClusterSocket';
 import * as SqliteClient from '@effect/sql-sqlite-node/SqliteClient';
 import { Effect, Layer, ManagedRuntime, Option } from 'effect';
-import { RunnerAddress } from 'effect/cluster';
+import {
+  EntityAddress,
+  EntityId,
+  MessageStorage,
+  RunnerAddress,
+  Snowflake
+} from 'effect/cluster';
 import { SqlClient } from 'effect/sql';
 import {
   ClusterWorkflow,
@@ -11,10 +17,22 @@ import {
 
 export type Observation =
   | { type: 'ready' }
+  | { type: 'request'; requestId: string }
+  | { type: 'reply'; exit: unknown }
   | { type: 'work'; jobId: string }
   | { type: 'timer'; at: number; delay: number }
-  | { type: 'commit'; state: unknown; at: number; result: unknown }
+  | {
+      type: 'commit';
+      state: unknown;
+      at: number;
+      result: unknown;
+      revision: number;
+    }
   | { type: 'error'; error: string };
+
+export type Command =
+  | { type: 'submit'; jobId: string }
+  | { type: 'observeReply'; requestId: string };
 
 const [filename, port, workMode, delay] = process.argv.slice(2);
 const observe = (observation: Observation) => process.send!(observation);
@@ -40,7 +58,21 @@ const workflow = Layer.unwrap(
       },
       async commit(id, expected, next) {
         const revision = next.checkpoint.nextTransitionIndex;
-        const record = JSON.stringify(next);
+        const { checkpoint } = next;
+        const { snapshot } = checkpoint;
+        const timers = snapshot.timers?.map((timer) =>
+          timer.event.type === 'xstate.after'
+            ? { ...timer, event: { ...timer.event, delay: timer.delay } }
+            : timer
+        );
+        const record = JSON.stringify(
+          workMode === 'legacy' && timers?.length
+            ? {
+                ...next,
+                checkpoint: { ...checkpoint, snapshot: { ...snapshot, timers } }
+              }
+            : next
+        );
         const rows = await Effect.runPromise(
           expected === undefined
             ? sql`
@@ -54,14 +86,15 @@ const workflow = Layer.unwrap(
               `
         );
         if (rows.length !== 1) throw new Error('Checkpoint revision changed.');
-        const snapshot = next.checkpoint.snapshot as {
+        const view = snapshot as {
           value?: unknown;
           context?: { result?: unknown };
         };
         observe({
           type: 'commit',
-          state: snapshot.value,
-          result: snapshot.context?.result,
+          state: view.value,
+          result: view.context?.result,
+          revision,
           at: Date.now()
         });
       }
@@ -117,14 +150,46 @@ function reportError(error: unknown) {
   });
 }
 
-process.once('message', (jobId: string) => {
-  void runtime
-    .runPromise(
-      Effect.flatMap(ClusterWorkflow.client, (client) =>
-        client(jobId).Run({ requestId: 'start-1' }, { discard: true })
-      )
-    )
-    .catch(reportError);
+const submit = Effect.fn(function* (jobId: string) {
+  const client = yield* ClusterWorkflow.client;
+  const storage = yield* MessageStorage.MessageStorage;
+  const entityId = EntityId.make(jobId);
+  const shardId = yield* ClusterWorkflow.getShardId(entityId);
+  const address = EntityAddress.make({
+    entityType: ClusterWorkflow.type,
+    entityId,
+    shardId
+  });
+  const id = 'start-1';
+  yield* client(jobId).Run({ requestId: id }, { discard: true });
+  const requestId = yield* storage.requestIdForPrimaryKey({
+    address,
+    tag: 'Run',
+    id
+  });
+  observe({ type: 'request', requestId: String(Option.getOrThrow(requestId)) });
+});
+
+const observeReply = Effect.fn(function* (requestId: string) {
+  const storage = yield* MessageStorage.MessageStorage;
+  const id = Snowflake.Snowflake(requestId);
+  for (;;) {
+    const replies = yield* storage.repliesForUnfiltered([id]);
+    const terminal = replies.find((reply) => reply._tag === 'WithExit');
+    if (terminal) {
+      observe({ type: 'reply', exit: terminal.exit });
+      return;
+    }
+    yield* Effect.sleep('50 millis');
+  }
+});
+
+process.once('message', (command: Command) => {
+  const result =
+    command.type === 'submit'
+      ? runtime.runPromise(submit(command.jobId))
+      : runtime.runPromise(observeReply(command.requestId));
+  void result.catch(reportError);
 });
 void runtime
   .runPromise(Effect.void)

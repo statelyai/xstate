@@ -72,6 +72,8 @@ worker dies, the runner that takes over the shard receives the pending request
 and restores the job. An interrupted Effect can run again with the same job ID.
 Use that ID as the idempotency key for external writes. A restored timer uses its
 original deadline and fires on reactivation if that deadline has passed.
+The `completion` delay name stays the same across workers. Old checkpoints
+with a numeric timer key are migrated when loaded, preserving the deadline.
 
 Supply a `WorkflowStore` that commits the checkpoint and accepted request ID in
 one compare-and-swap write. The entity commits the active invocation before
@@ -87,7 +89,9 @@ the durable actor tree to a Stately inspector.
 The integration tests use an in-process runner for duplicate delivery and
 checkpoint failures. The process tests share one SQLite database for Cluster
 messages and workflow checkpoints. They kill the first worker during an Effect
-or while the timer is pending. The replacement worker receives no client request.
+or while the timer is pending. Timer recovery uses a different delay on the
+replacement worker and covers both named and legacy numeric keys. The tests read
+the terminal reply for the original `Run` request from Cluster storage.
 
 ```bash
 pnpm --filter @xstate/example-effect-workflows test cluster
