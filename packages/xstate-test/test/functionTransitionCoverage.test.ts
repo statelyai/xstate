@@ -277,7 +277,8 @@ describe('function transition coverage', () => {
       states: {
         a: { on: { GO: () => ({ target: 'routing' }) } },
         routing: {
-          always: [() => ({ target: 'approved' }), { target: 'declined' }]
+          always: () => ({ target: 'approved' }),
+          on: { CANCEL: { target: 'declined' } }
         },
         approved: {},
         declined: {}
@@ -288,14 +289,14 @@ describe('function transition coverage', () => {
     });
 
     expect(coverage.transitions.uncovered).toEqual([
-      JSON.stringify(['transition', 'm.routing', '@eventless', 1])
+      JSON.stringify(['transition', 'm.routing', 'CANCEL', 0])
     ]);
     expect(coverage.transitionTargets.uncovered).toEqual([
       JSON.stringify([
         'transitionTarget',
         'm.routing',
-        '@eventless',
-        1,
+        'CANCEL',
+        0,
         ['m.declined']
       ])
     ]);
