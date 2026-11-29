@@ -205,7 +205,7 @@ loading: {
     src: loadUser,
     input: ({ context }) => ({ id: context.userId }),
     registryKey: 'request',
-    timeout: 5_000, // milliseconds or a duration string
+    timeout: 5_000, // milliseconds or a function returning milliseconds
     onTimeout: { target: 'timedOut' },
     onDone: ({ context, event }) => ({
       target: 'ready',

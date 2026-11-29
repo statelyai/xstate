@@ -46,6 +46,8 @@ it.each([
 it.each([
   ['1h10m10s', 4210000],
   ['60m', 3600000],
+  ['1h05m', 3900000],
+  ['0.0005h', 1800],
   ['0.5h', 1800000],
   ['1m0.5s', 60500],
   ['2s0.5ms', 2000.5],
@@ -186,6 +188,26 @@ it('keeps omitted and valid async timeouts distinct', () => {
     }
     actor.stop();
   }
+});
+
+it('preserves saved delay values and accepts shorthand after keys in JSON', () => {
+  const [, effects] = initialTransition(
+    machineFromJSON({
+      delays: { saved: '5m' },
+      initial: 'waiting',
+      states: {
+        waiting: {
+          after: { saved: { target: 'done' }, '5m': { target: 'done' } }
+        },
+        done: {}
+      }
+    })
+  );
+
+  expect(effects).toMatchObject([
+    { type: '@xstate.raise', delay: 5 },
+    { type: '@xstate.raise', delay: 300000 }
+  ]);
 });
 
 it('still rejects an empty JSON delay descriptor', () => {

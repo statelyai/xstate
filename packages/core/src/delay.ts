@@ -36,7 +36,8 @@ function parseShorthandDuration(duration: string): number | undefined {
 }
 
 export function parseDurationToMilliseconds(
-  duration: string
+  duration: string,
+  allowShorthand = true
 ): number | undefined {
   const normalizedDuration = duration.trim();
 
@@ -63,7 +64,7 @@ export function parseDurationToMilliseconds(
   );
 
   if (!iso8601DurationMatch?.groups) {
-    return parseShorthandDuration(duration);
+    return allowShorthand ? parseShorthandDuration(duration) : undefined;
   }
 
   const { weeks, days, hours, minutes, seconds } = iso8601DurationMatch.groups;
@@ -90,7 +91,8 @@ export function parseDurationToMilliseconds(
  * @experimental
  */
 export function parseDelayToMilliseconds(
-  delay: string | number | undefined
+  delay: string | number | undefined,
+  allowShorthand = true
 ): number | undefined {
   if (delay === undefined) {
     return undefined;
@@ -100,5 +102,5 @@ export function parseDelayToMilliseconds(
     return delay;
   }
 
-  return parseDurationToMilliseconds(delay);
+  return parseDurationToMilliseconds(delay, allowShorthand);
 }

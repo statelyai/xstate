@@ -47,6 +47,10 @@ describe('delay names in `after`', () => {
             '60m': { target: 'b' },
             '0.5h': { target: 'b' },
             '1h10m10s': { target: 'b' },
+            '1h05m': { target: 'b' },
+            '1h5m': { target: 'b' },
+            '0.0005h': { target: 'b' },
+            '00.00005h': { target: 'b' },
             '1m0.5s': { target: 'b' },
             '2s0.5ms': { target: 'b' },
             PT1M30S: { target: 'b' }
@@ -134,6 +138,35 @@ describe('delay names in `after`', () => {
     }
 
     expect(true).toBe(true);
+  });
+
+  it('rejects signed shorthand unless it names a configured delay', () => {
+    if (false) {
+      setup({ delays: { short: 100 } }).createMachine({
+        initial: 'a',
+        states: {
+          a: {
+            after: {
+              // @ts-expect-error - signs are not part of shorthand
+              '-1h': { target: 'b' },
+              // @ts-expect-error - compound components are unsigned
+              '1h-5m': { target: 'b' },
+              // @ts-expect-error - only decimal digits are allowed
+              '1e3m': { target: 'b' },
+              // @ts-expect-error - only decimal digits are allowed
+              '0x1h': { target: 'b' }
+            }
+          },
+          b: {}
+        }
+      });
+    }
+
+    createMachine({
+      delays: { '-1h': 100 },
+      initial: 'a',
+      states: { a: { after: { '-1h': { target: 'b' } } }, b: {} }
+    });
   });
 
   it('accepts the duration forms the runtime parses', () => {
