@@ -1772,7 +1772,7 @@ listed in `coverage.temporal.inconclusive`.
 | Field | Description |
 | --- | --- |
 | `states`, `stateNodes`, `configurations`, `statuses`, `eventTypes`, `transitions`, `frontiers` | `TestCoverageDimension`: `counts`, `covered`, `uncovered`, `unreachable`, `unknown`. |
-| `transitionTargets` | A dimension of `["transitionTarget", source, eventType, index, targetIds]` ids. `targetIds` is the sorted list of target state node ids the transition resolved to, or `[]` for a targetless transition. The first four entries match the transition's id in `transitions`. Static transitions are declared up front; function transition branches appear once a run takes them. |
+| `transitionTargets` | A dimension of `["transitionTarget", source, eventType, index, targetIds]` ids. `targetIds` is the sorted list of target state node ids the transition resolved to, or `[]` for a targetless transition. `source`, `eventType`, and `index` match the transition's id in `transitions`, `["transition", source, eventType, index]`. Static transitions are declared up front; function transition branches appear once a run takes them. |
 | `transitionPairs` | A dimension of `"<first> -> <second>"` ids plus `truncated`. Only pairs of transitions with static targets are declared up front, up to 2,000; a pair involving a transition whose target is computed by a function appears once a run takes it. |
 | `requirements` | A dimension of `meta.requirements` ids plus `sources`, the state nodes and transitions that declare each id. |
 | `eventCases` | `{ [caseId]: { weight, generated, applicable, executed, ignored } }`. |
