@@ -202,7 +202,12 @@ describe('compact FSM eventless transitions', () => {
   );
 
   it('settles an event-triggered chain when always changes nothing', () => {
-    const always = vi.fn(() => ({ target: 'active' as const }));
+    const always = vi.fn(() => {
+      if (always.mock.calls.length > 1) {
+        throw new Error('always evaluated more than once');
+      }
+      return { target: 'active' as const };
+    });
     const machine = createFSM({
       initial: 'idle',
       states: {
