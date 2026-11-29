@@ -68,12 +68,28 @@ function migrateCheckpoint(checkpoint: WorkflowCheckpoint, stateId: string) {
   return { ...checkpoint, snapshot: { ...snapshot, timers } };
 }
 
+const maxNativeTimeout = 2_147_483_647;
 const wallClock = {
   now: Date.now,
-  schedule: (delay: number, fire: () => void) =>
-    Effect.runCallback(
-      Effect.sleep(delay).pipe(Effect.andThen(Effect.sync(fire)))
-    )
+  schedule(delay: number, fire: () => void) {
+    const deadline = Date.now() + Math.max(0, delay);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        fire();
+        return;
+      }
+      timer = setTimeout(scheduleNext, Math.min(remaining, maxNativeTimeout));
+    };
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }
 };
 class WorkflowRequestError extends Error {}
 export function workflowLayer<R>({
