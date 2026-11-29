@@ -196,6 +196,9 @@ only the settled snapshot. During construction, callbacks receive
 transition with no target or with the current state as its target. Both
 transitions would remain enabled, even if they assign context. Remove the
 transition or use a function that returns `undefined` when it should stop.
+Accessor properties are not evaluated during construction. A getter-defined
+target can still create a loop, so use a transition function that can return
+`undefined` instead.
 
 An eventless callback is evaluated again after an enabled transition, even
 when the state and context are unchanged. There is no transition-count limit.
