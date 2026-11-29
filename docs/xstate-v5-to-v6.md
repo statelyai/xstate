@@ -1645,6 +1645,7 @@ It runs these transforms in order. `--transform name,name` selects a subset.
 | `report-inspection-events` | Reports, without rewriting, string literals naming v5 inspection event types: `@xstate.event`, `@xstate.snapshot`, `@xstate.action`, `@xstate.microstep`, and `@xstate.deadletter`. v6 emits only `@xstate.actor` and `@xstate.transition`, so comparisons against the old types never match; TypeScript reports them only when the handler is typed with `InspectionEvent`. Scans every file, including files that do not import `xstate`. |
 | `report-action-shapes` | Reports, without rewriting, `entry` and `exit` values that are not functions (strings, arrays, objects, identifiers, or calls such as `assign(...)`), and `actions`, `guard`, and `cond` keys on transition objects under `on`, `after`, `always`, `onDone`, `onError`, `onSnapshot`, or an object `initial`, including each element of a transition array, and the transition arrays themselves. v6 rejects these shapes: `entry` and `exit` take a single function `(args, enq) => { ... }`, and transitions queue effects on `enq` and return `{ target }` or `undefined` instead of listing `actions` and `guard`. |
 | `report-implementations` | Reports, without rewriting, a second argument to `createMachine(config, implementations)` that `lower-actions` did not move into the config, such as a variable. v6 ignores the second argument. |
+| `report-input-mutations` | Reports, without rewriting, in-place writes to `input` inside `fromPromise`, `fromCallback`, `createAsyncLogic`, and `createCallbackLogic` logic functions: assignments and compound assignments such as `input.note.text = text`, `++` and `--`, `delete`, `Object.assign(input.x, ...)`, and array mutator calls such as `input.list.push(...)`. It follows `args.input`, destructured and renamed `input` bindings, and `const` aliases such as `const note = input.note`. Input built from context shares the objects that v6 development builds freeze, so these writes throw a `TypeError` (see [Context is frozen in development](#context-is-frozen-in-development)). Return a new object instead, or copy the value before passing it to UI that binds to it. |
 
 `string-targets` wraps string elements inside transition arrays but keeps the arrays. `lower-actions` rewrites a transition array as one function when any element has `actions` or `guard`; `report-action-shapes` reports the arrays that remain. The v6 `createMachine` types reject transition arrays in `on` and `always` (for example, `on: { X: [ … ] }`); replace each with one transition function (§15, §16).
 
@@ -1822,7 +1823,7 @@ These keys throw an error:
 `createActor(...)` also throws on any option it does not read, and the message lists the supported options:
 
 ```
-Unknown actor option "inptu". Supported options: clock, logger, syncSnapshot, id, registryKey, input, src, inspect, onRejectedEvent, onUnhandledEvent.
+Unknown actor option "inptu". Supported options: clock, logger, syncSnapshot, id, registryKey, input, simulate, src, inspect, onRejectedEvent, onUnhandledEvent.
 ```
 
 These keys change nothing in v6. Development builds log a warning:
@@ -1897,11 +1898,11 @@ To handle the failure in the machine, add `onError` to the state, or run the cal
 
 ### Parallel regions
 
-Transitions inside parallel states exit fewer states than in v5. Entry and exit actions and the resulting state value can differ for the same events.
+Some transitions in parallel states exit fewer states than in v5. Entry and exit actions and the resulting state value can differ for the same events.
 
-- A transition whose targets are all inside one region exits and reenters only that region. In v5, sibling regions were also exited and reset to their initial states.
-- A transition from one region to a target in another region exits only the region that contains the target. The source region stays in its current state. Add `reenter: true` to exit the full transition domain as v5 did.
-- A `reenter: true` transition inside one region reenters only that region. Sibling regions do not run their entry actions again.
+- A non-reentering transition defined on the parallel state whose targets all belong to one region limits exits to that region. In v5, sibling regions were also exited and reset to their initial states.
+- A transition from one region to a target in another exits and reenters their common parallel state. Untargeted regions restart at their initial states. See the [before-and-after examples](parallel-states.md#transitions-between-regions) for coordinating regions while preserving their active states.
+- A `reenter: true` transition defined on one region that targets its descendant reenters that region. Sibling regions stay active.
 - A transition from a final state yields to a conflicting transition from a sibling region that is still active.
 
 ```ts

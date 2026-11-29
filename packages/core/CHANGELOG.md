@@ -1,5 +1,68 @@
 # xstate
 
+## 6.0.0-beta.6
+
+### Minor Changes
+
+- c67e53a: Add a `generate` option to `xstate test` to sample event payloads and one startup input from JSON Schemas embedded in a machine definition. Set a seed to reproduce sampling or supply explicit cases for individual event types.
+  
+  Effect Schema string generators honor Unicode code point bounds. Generators report an error when a refinement rejects 1,000 consecutive candidates.
+- 7ff5654: Add `durable.inspect(observer)` to subscribe to inspection after creating a durable execution. Subscribing does not replay past actor announcements.
+- fde9eff: Add typed transition rejections with `schemas.rejections`, `reject([...])`, and `snapshot.check(event)`. Checks return acceptance status and rejection reasons without executing effects. Parallel regions can partially accept an event. JSON definitions support guarded `reject` branches.
+  
+  ```ts
+  on: {
+    submit: ({ context, reject }) => {
+      if (!context.email) {
+        return reject([{ type: 'email.required' }]);
+      }
+      return { target: 'submitting' };
+    }
+  }
+  ```
+- 2df08f5: Enable `actor.simulate.childDone({ id, output })` with `createActor(machine, { simulate: true })`. Tests can finish an invoked child with a chosen output and still exercise child cleanup, the terminal snapshot, and the parent's `onDone` transition.
+  
+  Reject application sends of reserved lifecycle notifications. Host runtimes should pass co-located notifications through `deliverEvent` without cloning them and supply the current remote child as the source for verified remote notifications.
+
+### Patch Changes
+
+- 6b8dce9: Check that named action, guard, and actor overrides in `setup(...).createMachine(...)` satisfy their original setup types.
+- 10b3679: In `setup()`, an invoke's `onSnapshot` callback now types `event.snapshot` from the registered actor when `src` is its name:
+  
+  ```ts
+  const watchItems = createObservableLogic<string[], { topic: string }>({
+    /* ... */
+  });
+  
+  setup({ actors: { watchItems } }).createMachine({
+    invoke: {
+      src: 'watchItems',
+      input: { topic: 'news' },
+      onSnapshot: ({ event }) => {
+        event.snapshot; // ObservableSnapshot<string[], { topic: string }>
+      }
+    }
+  });
+  ```
+  
+  Previously `event.snapshot` was `any`, while `onDone` and `onError` were already typed from the registered actor.
+
+## 6.0.0-beta.5
+
+### Patch Changes
+
+- a82fa99: Select event transitions from each active leaf in parallel states, matching `always`. A shared ancestor transition can now run alongside a region transition for the same event if they exit no states in common. For example, the ancestor can exit the parallel state while a region runs a targetless handler. To restrict where an event handler is selected, define it in the regions that should handle it.
+  
+  Check active leaves in definition order for both event and `always` transitions. Changing the active leaf in a region no longer changes which region has priority when their transitions conflict.
+- 8f2d4f0: Document when a completing machine captures its output. Context updates from completion exits appear in the completed snapshot's context after the output has been captured.
+- a3354a9: Accept `route: true` in machine configs and let transition functions call `enq.raise({ type: 'xstate.route', to: '#id' })`.
+  
+  Keep inferred declarations compact when a machine defines multiple routes.
+- 0cb0e9c: Breaking change in v6 beta. A transition between parallel regions now exits and reenters the common parallel state, matching SCXML. Untargeted regions restart at their initial states, entry and exit handlers run again, and invoked actors in exited states stop. To move only the receiving region, raise an event with `enq.raise(...)` and handle it inside that region.
+- 3893cf0: Release the first snapshot in pure-transition lineages when only a later snapshot remains in use, while preserving lazy actor identity.
+- 337d346: Reject seconds duration strings without a number, such as `s` and `.s`, instead of treating them as zero milliseconds. Async actors reject unparseable timeouts without starting work. Configured delays with those names still work, including zero-valued delays loaded from JSON or SCXML configuration.
+- ef35593: Reject `waitFor` with a predicate's thrown value and release its timer, actor subscription, and abort listener instead of leaving the wait pending.
+
 ## 6.0.0-beta.4
 
 ### Patch Changes

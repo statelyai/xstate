@@ -11,7 +11,8 @@ installed package version.
 For coding agents, start with `docs/agents.md`. Run `npx xstate docs` to locate
 the installed documentation and read its machine-readable stability manifest.
 The data-only CLI also supports `inspect`, `validate`, `simulate`, `test`,
-`replay` and `diff`; see the agent guide for their contracts and limits.
+`replay` and `diff`. See the agent guide for their contracts, including how to
+generate event examples from JSON Schemas with `xstate test`.
 
 Online, start with the [quick start](https://github.com/statelyai/xstate/blob/next/docs/quick-start.md)
 or the [v5 to v6 migration guide](https://github.com/statelyai/xstate/blob/next/docs/xstate-v5-to-v6.md).
@@ -148,7 +149,7 @@ context when reading snapshots.
 
 Use `s.createInvoke({ src, input, onDone })` inline in `s.createMachine(...)` for an actor used in one state. It infers the actor's input and output and the enclosing state's narrowed context without registering that actor in `setup.actors`. See [typed inline invokes](https://github.com/statelyai/xstate/blob/next/docs/invoke.md#typed-inline-invokes).
 
-Pass an async function directly as `src`, with `schemas.input`, `schemas.output`, and `schemas.error` on the same invoke. Output also infers from the async return when its schema is omitted. Existing logic values use their own schemas.
+Pass an async function directly as `src`, with `schemas.input`, `schemas.output`, and `schemas.error` on the same invoke. Output also infers from the async return when its schema is omitted. Existing logic values use their own schemas. For an actor registered in `setup.actors`, pass its name as `src` to infer `onSnapshot` and keep the source replaceable with `.provide({ actors })`.
 
 The helper requires input for actors whose input excludes `undefined`, and checks child IDs and source compatibility against `schemas.children` declared in the setup or machine.
 
@@ -158,7 +159,7 @@ Graph traversal requires samples for known event types with required payloads. P
 
 <!-- JSON loading and runtime validation from packages/core/src/machineFromJSON.ts -->
 
-Revive JSON definitions with `machineFromJSON(json, { schemas, validator, ...sources })` to restore runtime validation. The loader validates config keys and references. See [serialization](https://github.com/statelyai/xstate/blob/next/docs/serialization.md).
+Revive JSON definitions with `machineFromJSON(json, { schemas, validator, ...sources })` to restore runtime validation. The loader validates config keys and references. Guarded JSON branches can return `reject: [...]`; use `snapshot.check(event)` to read rejection reasons. See [rejections](https://github.com/statelyai/xstate/blob/next/docs/rejections.md). See [serialization](https://github.com/statelyai/xstate/blob/next/docs/serialization.md).
 
 For flat finite state machines, `xstate/fsm` provides a tiny pure transition
 table with context and TypeScript support:
