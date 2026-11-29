@@ -561,10 +561,38 @@ function getRegions(node: AnyStateNode): AnyStateNode[] {
   return Object.values(node.states).filter((child) => child.type !== 'history');
 }
 
+function isProperDescendant(node: AnyStateNode, ancestor: AnyStateNode) {
+  return node !== ancestor && isDescendantOrSelf(node, ancestor);
+}
+
+/** Resolves history targets to their default targets. */
+function getEffectiveTargets(targets: readonly AnyStateNode[]): AnyStateNode[] {
+  return targets.flatMap((target) =>
+    target.type === 'history' ? getHistoryDefaultTargets(target) : [target]
+  );
+}
+
+function narrowParallelDomain(
+  domain: AnyStateNode,
+  targets: readonly AnyStateNode[]
+): AnyStateNode {
+  let narrowed = domain;
+  while (narrowed.type === 'parallel') {
+    const region = getRegions(narrowed).find((child) =>
+      targets.every((target) => isDescendantOrSelf(target, child))
+    );
+    if (!region) {
+      break;
+    }
+    narrowed = region;
+  }
+  return narrowed;
+}
+
 /**
- * Approximates the transition domain: the node whose descendants on the path
- * to the targets are entered. Ancestors at or above it stay active and are not
- * entered again.
+ * Mirrors core's transition domain: the node whose descendants on the path to
+ * the targets are entered. Ancestors at or above it stay active and are not
+ * entered again. `undefined` means every ancestor is entered.
  */
 function getEntryBoundary({
   targets,
@@ -574,20 +602,32 @@ function getEntryBoundary({
   if (!source) {
     return undefined;
   }
-  if (targets.every((target) => isDescendantOrSelf(target, source))) {
-    return reenter && targets.includes(source) ? source.parent : source;
+  const effective = getEffectiveTargets(targets);
+  if (effective.every((target) => isDescendantOrSelf(target, source))) {
+    // A reentering transition exits and reenters its source.
+    return reenter ? source.parent : narrowParallelDomain(source, effective);
   }
+  const sourceAndTargets = [...effective, source];
   for (let ancestor = source.parent; ancestor; ancestor = ancestor.parent) {
-    if (targets.every((target) => isDescendantOrSelf(target, ancestor!))) {
-      // A transition across the regions of a parallel node exits and
-      // reenters the parallel node.
-      while (ancestor && ancestor.type === 'parallel') {
-        ancestor = ancestor.parent;
+    if (sourceAndTargets.every((node) => isProperDescendant(node, ancestor!))) {
+      if (
+        ancestor.type === 'parallel' &&
+        narrowParallelDomain(ancestor, sourceAndTargets) === ancestor
+      ) {
+        // A transition across the regions of a parallel node exits and
+        // reenters the parallel node.
+        let parent = ancestor.parent;
+        while (parent && parent.type !== 'compound') {
+          parent = parent.parent;
+        }
+        return parent;
       }
-      return ancestor;
+      return reenter ? ancestor : narrowParallelDomain(ancestor, effective);
     }
   }
-  return undefined;
+  return reenter
+    ? undefined
+    : narrowParallelDomain(source.machine.root, effective);
 }
 
 function getTargetSetKey({ targets, source, reenter }: TargetSet): string {
@@ -634,11 +674,11 @@ function collectReachableNodes(
       return;
     }
     state.transitions.add(key);
-    const { targets } = targetSet;
     const boundary = getEntryBoundary(targetSet);
-    for (const target of targets) {
+    for (const target of targetSet.targets) {
       visit(target, true);
     }
+    const targets = getEffectiveTargets(targetSet.targets);
     // Entering a nested target also enters its ancestors below the domain,
     // but not their initial states. A parallel ancestor enters its other
     // regions by default, unless the same transition targets a node inside
@@ -677,8 +717,8 @@ function collectReachableNodes(
     const [node, entered] = queue.shift()!;
     if (entered) {
       // Default entry stays inside `node`.
-      for (const child of node.initial?.target ?? []) {
-        visit(child, true);
+      if (node.initial?.target?.length) {
+        enter({ targets: node.initial.target, source: node });
       }
       if (node.type === 'parallel') {
         for (const region of getRegions(node)) {

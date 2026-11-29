@@ -489,4 +489,118 @@ describe('function transition coverage', () => {
     expect(coverage.stateNodes.unknown).not.toContain('m.p.r2.c');
     expect(coverage.stateNodes.uncovered).toContain('m.p.r2.c');
   });
+
+  it('narrows a non-reentering domain through nested parallel regions', async () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'outside',
+      states: {
+        outside: {
+          on: { GO: { target: ['#m.p.q.r1.b', '#m.p.q.r2.d'] } }
+        },
+        p: {
+          type: 'parallel',
+          on: { NEXT: { target: '#m.p.q.r1.b' } },
+          states: {
+            q: {
+              type: 'parallel',
+              states: {
+                r1: { initial: 'a', states: { a: {}, b: {} } },
+                r2: { initial: 'c', states: { c: {}, d: {} } }
+              }
+            },
+            s: { initial: 'x', states: { x: {} } }
+          }
+        }
+      }
+    });
+    const { coverage } = await testPaths(machine, {
+      fromEvents: [{ type: 'GO' }]
+    });
+
+    expect(coverage.stateNodes.unreachable).toEqual([
+      'm.p.q.r1.a',
+      'm.p.q.r2.c'
+    ]);
+  });
+
+  it('enters sibling regions when a parallel source is reentered', async () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'outside',
+      states: {
+        outside: {
+          on: { GO: { target: ['#m.p.r1.b', '#m.p.r2.d'] } }
+        },
+        p: {
+          type: 'parallel',
+          on: { RESET: { target: '#m.p.r1.b', reenter: true } },
+          states: {
+            r1: { initial: 'a', states: { a: {}, b: {} } },
+            r2: { initial: 'c', states: { c: {}, d: {} } }
+          }
+        }
+      }
+    });
+    const { coverage } = await testPaths(machine, {
+      fromEvents: [{ type: 'GO' }]
+    });
+
+    expect(coverage.stateNodes.unreachable).toEqual(['m.p.r1.a']);
+    expect(coverage.stateNodes.uncovered).toEqual(['m.p.r2.c']);
+  });
+
+  it('uses history default targets to decide region default entry', async () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'outside',
+      states: {
+        outside: {
+          on: { GO: { target: ['#m.p.hist', '#m.p.r1.b'] } }
+        },
+        p: {
+          type: 'parallel',
+          states: {
+            r1: { initial: 'a', states: { a: {}, b: {} } },
+            r2: { initial: 'c', states: { c: {}, d: {} } },
+            hist: { type: 'history', target: 'r2.d' }
+          }
+        }
+      }
+    });
+    const { coverage } = await testPaths(machine, {
+      fromEvents: [{ type: 'GO' }]
+    });
+
+    expect(coverage.stateNodes.unreachable).toEqual(['m.p.r1.a', 'm.p.r2.c']);
+  });
+
+  it('enters the ancestors of deep initial targets', async () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'a',
+      states: {
+        a: { on: { GO: () => ({ target: 'b' }) } },
+        b: { on: { NEXT: { target: 'group' } } },
+        group: {
+          initial: '#deep',
+          states: {
+            nested: {
+              on: { RESET: { target: '#m.a' } },
+              initial: 'leaf',
+              states: { leaf: { id: 'deep' } }
+            }
+          }
+        }
+      }
+    });
+    const { coverage } = await testPaths(machine, {
+      fromEvents: [{ type: 'GO' }]
+    });
+
+    expect(coverage.stateNodes.unknown).toEqual([]);
+    expect(coverage.transitions.uncovered).toContain(
+      JSON.stringify(['transition', 'm.group.nested', 'RESET', 0])
+    );
+  });
 });
