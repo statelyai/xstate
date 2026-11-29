@@ -333,7 +333,8 @@ export interface MutableTestCoverage {
    * transient ones a settled snapshot never shows.
    */
   transitionSources: Set<string>;
-  transitionEntered: Set<string>;
+  /** Target id sets of executed transitions, keyed by their joined ids. */
+  transitionEntered: Map<string, readonly string[]>;
   requirements: MutableDimension;
   requirementSources: Record<string, string[]>;
   requirementsByStateNode: Map<string, readonly string[]>;
@@ -537,16 +538,26 @@ interface Reachability {
   readonly entered: Set<string>;
 }
 
+function isDescendantOrSelf(node: AnyStateNode, ancestor: AnyStateNode) {
+  for (let current: AnyStateNode | undefined = node; current;) {
+    if (current === ancestor) {
+      return true;
+    }
+    current = current.parent;
+  }
+  return false;
+}
+
 /**
- * Collects the state node ids reachable through config targets. `entered`
- * nodes are entered as transition targets: their default descendants and their
- * ancestors become active. `active` nodes are known to be active, so only the
- * transitions out of them are followed. Nodes already in `state` are not
- * traversed again.
+ * Collects the state node ids reachable through config targets. Each `entered`
+ * group is the target set of one transition: its nodes and their default
+ * descendants are entered, and their ancestors become active. `active` nodes
+ * are known to be active, so only the transitions out of them are followed.
+ * Nodes already in `state` are not traversed again.
  */
 function collectReachableNodes(
   seeds: {
-    readonly entered?: readonly AnyStateNode[];
+    readonly entered?: readonly (readonly AnyStateNode[])[];
     readonly active?: readonly AnyStateNode[];
   },
   state: Reachability = { reachable: new Set(), entered: new Set() }
@@ -562,50 +573,59 @@ function collectReachableNodes(
     }
     queue.push([node, entered]);
   };
-  const enter = (node: AnyStateNode) => {
-    visit(node, true);
-    // Entering a nested target also activates its ancestors, and the other
-    // regions of any parallel ancestor by default, but not the ancestors'
-    // own initial states.
-    let child = node;
-    for (let parent = node.parent; parent; parent = parent.parent) {
-      visit(parent, false);
-      if (parent.type === 'parallel') {
-        for (const region of Object.values(parent.states)) {
-          if (region !== child) {
-            visit(region, true);
+  const enter = (targets: readonly AnyStateNode[]) => {
+    for (const target of targets) {
+      visit(target, true);
+    }
+    // Entering a nested target also activates its ancestors, but not their
+    // own initial states. A parallel ancestor enters its other regions by
+    // default, unless the same transition targets a node inside them.
+    for (const target of targets) {
+      let child = target;
+      for (let parent = target.parent; parent; parent = parent.parent) {
+        visit(parent, false);
+        if (parent.type === 'parallel') {
+          for (const region of Object.values(parent.states)) {
+            if (
+              region !== child &&
+              !targets.some((other) => isDescendantOrSelf(other, region))
+            ) {
+              visit(region, true);
+            }
           }
         }
+        child = parent;
       }
-      child = parent;
     }
   };
   for (const node of seeds.active ?? []) {
     visit(node, false);
   }
-  for (const node of seeds.entered ?? []) {
-    enter(node);
+  for (const targets of seeds.entered ?? []) {
+    enter(targets);
   }
   while (queue.length) {
     const [node, entered] = queue.shift()!;
     // `node.transitions` already includes `on`, `after`, the compound/parallel
     // `onDone` transitions and the `invoke` `onDone`/`onError`/`onSnapshot`
     // transitions, because `formatTransitions()` folds all of them into it.
-    const targets = [
-      ...(entered ? (node.initial?.target ?? []) : []),
-      ...(entered && node.type === 'parallel'
+    const groups: (readonly AnyStateNode[] | undefined)[] = [
+      entered ? node.initial?.target : undefined,
+      entered && node.type === 'parallel'
         ? Object.values(node.states)
-        : []),
-      ...(entered && node.type === 'history'
+        : undefined,
+      entered && node.type === 'history'
         ? getHistoryDefaultTargets(node)
-        : []),
+        : undefined,
       ...[...node.transitions.values()].flatMap((definitions) =>
-        definitions.flatMap((definition) => definition.target ?? [])
+        definitions.map((definition) => definition.target)
       ),
-      ...(node.always ?? []).flatMap((definition) => definition.target ?? [])
+      ...(node.always ?? []).map((definition) => definition.target)
     ];
-    for (const target of targets) {
-      enter(target);
+    for (const targets of groups) {
+      if (targets?.length) {
+        enter(targets);
+      }
     }
   }
   return state;
@@ -834,7 +854,7 @@ export function createTestCoverage(logic: unknown): MutableTestCoverage {
     transitionPairsTruncated: false,
     graph: null,
     transitionSources: new Set(),
-    transitionEntered: new Set(),
+    transitionEntered: new Map(),
     requirements: dimension(),
     requirementSources: {},
     requirementsByStateNode: new Map(),
@@ -869,7 +889,7 @@ export function createTestCoverage(logic: unknown): MutableTestCoverage {
   }
 
   const nodes = [machine.root, ...getDescendantStateNodes(machine.root)];
-  const reachability = collectReachableNodes({ entered: [machine.root] });
+  const reachability = collectReachableNodes({ entered: [[machine.root]] });
   const { reachable } = reachability;
   coverage.graph = {
     nodes: new Map(nodes.map((node) => [node.id, node])),
@@ -978,8 +998,9 @@ export function recordPropertyTransitions(
     ids.push(id);
     incrementCoverage(coverage.transitions, id);
     coverage.transitionSources.add(selected.source.id);
-    for (const target of selected.target ?? []) {
-      coverage.transitionEntered.add(target.id);
+    if (selected.target?.length) {
+      const targetIds = selected.target.map((target) => target.id);
+      coverage.transitionEntered.set(targetIds.join('\n'), targetIds);
     }
     // A resolved function transition carries the targets it chose.
     incrementCoverage(
@@ -1133,7 +1154,9 @@ function withObservedReachability(
     [...Object.keys(coverage.stateNodes.counts), ...coverage.transitionSources],
     reachability.reachable
   );
-  const entered = toNodes(coverage.transitionEntered, reachability.entered);
+  const entered = [...coverage.transitionEntered.values()]
+    .filter((ids) => ids.some((id) => !reachability.entered.has(id)))
+    .map((ids) => ids.flatMap((id) => graph.nodes.get(id) ?? []));
   if (!active.length && !entered.length) {
     return coverage;
   }

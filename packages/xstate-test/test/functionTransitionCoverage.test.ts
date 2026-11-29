@@ -376,4 +376,29 @@ describe('function transition coverage', () => {
     expect(coverage.eventTypes.uncovered).toEqual([]);
     expect(() => assertTestCoverage(coverage, { eventTypes: 1 })).not.toThrow();
   });
+
+  it('does not enter the defaults of regions a transition targets explicitly', async () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'outside',
+      states: {
+        outside: {
+          on: { GO: { target: ['#m.p.r1.b', '#m.p.r2.d'] } }
+        },
+        p: {
+          type: 'parallel',
+          states: {
+            r1: { initial: 'a', states: { a: {}, b: {} } },
+            r2: { initial: 'c', states: { c: {}, d: {} } }
+          }
+        }
+      }
+    });
+    const { coverage } = await testPaths(machine, {
+      fromEvents: [{ type: 'GO' }]
+    });
+
+    expect(coverage.stateNodes.unreachable).toEqual(['m.p.r1.a', 'm.p.r2.c']);
+    expect(coverage.stateNodes.uncovered).toEqual([]);
+  });
 });
