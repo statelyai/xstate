@@ -270,6 +270,15 @@ export interface TestCoverage {
   readonly eventCases: Readonly<Record<string, TestEventCaseCounts>>;
   /** Transition definitions, attributed from the microsteps XState took. */
   readonly transitions: TestCoverageDimension;
+  /**
+   * Transition definitions paired with the target state nodes they resolved
+   * to, as `["transitionTarget", source, eventType, index, [...targetIds]]`.
+   * Each branch of a function transition gets its own id. Static transitions
+   * are declared up front with their config targets; function transition
+   * branches are added when a run takes them, so `total` grows with runs and
+   * an untaken branch is never listed as uncovered.
+   */
+  readonly transitionTargets: TestCoverageDimension;
   /** Pairs of consecutive executed transitions, as `${t1} -> ${t2}`. */
   readonly transitionPairs: TestTransitionPairCoverageDimension;
   /** Requirement ids declared via `meta.requirements`. */
@@ -314,8 +323,11 @@ export interface MutableTestCoverage {
   eventTypes: MutableDimension;
   eventCases: Record<string, TestEventCaseCounts>;
   transitions: MutableDimension;
+  transitionTargets: MutableDimension;
   transitionPairs: MutableDimension;
   transitionPairsTruncated: boolean;
+  /** The static graph, used to refine reachability with visited state nodes. */
+  graph: StaticGraph | null;
   requirements: MutableDimension;
   requirementSources: Record<string, string[]>;
   requirementsByStateNode: Map<string, readonly string[]>;
@@ -340,6 +352,18 @@ export interface MutableTestCoverage {
   transitionIds: WeakMap<AnyTransitionDefinition, string>;
   maximumObservedSequenceLength: number;
   pendingActorSteps: number;
+}
+
+interface StaticGraph {
+  readonly nodes: ReadonlyMap<string, AnyStateNode>;
+  /** State node ids reachable from the root through config targets. */
+  readonly reachable: ReadonlySet<string>;
+  /** Transition id to its source state node id and event type. */
+  readonly transitions: Map<string, { source: string; eventType: string }>;
+  /** Transition target id to its transition id. */
+  readonly transitionTargets: Map<string, string>;
+  /** Transition pair id to its two transition ids. */
+  readonly transitionPairs: Map<string, readonly [string, string]>;
 }
 
 function dimension(): MutableDimension {
@@ -500,9 +524,21 @@ function resolveStateNodePath(node: AnyStateNode, path: string): AnyStateNode {
   return current;
 }
 
-function collectReachableNodes(root: AnyStateNode): Set<string> {
-  const reachable = new Set<string>([root.id]);
-  const queue: AnyStateNode[] = [root];
+/**
+ * Collects the state node ids reachable from `seeds` through config targets.
+ * Ids already in `reachable` are not traversed again.
+ */
+function collectReachableNodes(
+  seeds: readonly AnyStateNode[],
+  reachable = new Set<string>()
+): Set<string> {
+  const queue: AnyStateNode[] = [];
+  for (const seed of seeds) {
+    if (!reachable.has(seed.id)) {
+      reachable.add(seed.id);
+      queue.push(seed);
+    }
+  }
   while (queue.length) {
     const node = queue.shift()!;
     // `node.transitions` already includes `on`, `after`, the compound/parallel
@@ -541,11 +577,22 @@ function registerTransition(
     index
   ]);
   const sourceUnreachable = !reachable.has(transition.source.id);
-  coverage.transitionIds.set(transition, id);
-  declare(coverage.transitions, id, {
+  const declaration = {
     unreachable: sourceUnreachable && !reachabilityUnknown,
     unknown: sourceUnreachable && reachabilityUnknown
+  };
+  coverage.transitionIds.set(transition, id);
+  declare(coverage.transitions, id, declaration);
+  coverage.graph?.transitions.set(id, {
+    source: transition.source.id,
+    eventType: transition.eventType || '@eventless'
   });
+  // A function transition's targets are only known once it runs.
+  if (!transition.to) {
+    const targetId = getPropertyTransitionTargetId(id, transition.target);
+    declare(coverage.transitionTargets, targetId, declaration);
+    coverage.graph?.transitionTargets.set(targetId, id);
+  }
   declareAggregate(coverage.eventTypes, transition.eventType || '@eventless', {
     unreachable: sourceUnreachable && !reachabilityUnknown,
     unknown: sourceUnreachable && reachabilityUnknown
@@ -564,6 +611,23 @@ const TRANSITION_PAIR_UNIVERSE_LIMIT = 2000;
  * since even the static pair universe can grow as O(T^2).
  */
 const TRANSITION_PAIR_MACHINE_LIMIT = 500;
+
+/**
+ * Derives a transition target id from a transition id, such as
+ * `["transition","m.a","GO",0]` to `["transitionTarget","m.a","GO",0,["m.b"]]`.
+ */
+function getPropertyTransitionTargetId(
+  transitionId: string,
+  targets: readonly AnyStateNode[] | undefined
+): string {
+  const targetIds = JSON.stringify(
+    (targets ?? []).map((target) => target.id).sort()
+  );
+  return `["transitionTarget"${transitionId.slice(
+    '["transition"'.length,
+    -1
+  )},${targetIds}]`;
+}
 
 function getPropertyTransitionPairId(first: string, second: string): string {
   return `${first} -> ${second}`;
@@ -641,16 +705,13 @@ function declareTransitionPairs(
         const secondDeclaration = coverage.transitions.declarations.get(
           second.id
         );
-        declare(
-          coverage.transitionPairs,
-          getPropertyTransitionPairId(first.id, second.id),
-          {
-            unreachable:
-              !!firstDeclaration?.unreachable ||
-              !!secondDeclaration?.unreachable,
-            unknown: !!firstDeclaration?.unknown || !!secondDeclaration?.unknown
-          }
-        );
+        const pairId = getPropertyTransitionPairId(first.id, second.id);
+        coverage.graph?.transitionPairs.set(pairId, [first.id, second.id]);
+        declare(coverage.transitionPairs, pairId, {
+          unreachable:
+            !!firstDeclaration?.unreachable || !!secondDeclaration?.unreachable,
+          unknown: !!firstDeclaration?.unknown || !!secondDeclaration?.unknown
+        });
       }
     }
   }
@@ -720,8 +781,10 @@ export function createTestCoverage(logic: unknown): MutableTestCoverage {
     eventTypes: dimension(),
     eventCases: {},
     transitions: dimension(),
+    transitionTargets: dimension(),
     transitionPairs: dimension(),
     transitionPairsTruncated: false,
+    graph: null,
     requirements: dimension(),
     requirementSources: {},
     requirementsByStateNode: new Map(),
@@ -747,6 +810,7 @@ export function createTestCoverage(logic: unknown): MutableTestCoverage {
       coverage.configurations,
       coverage.eventTypes,
       coverage.transitions,
+      coverage.transitionTargets,
       coverage.transitionPairs
     ]) {
       declare(target, '(not statically enumerable)', { unknown: true });
@@ -755,7 +819,14 @@ export function createTestCoverage(logic: unknown): MutableTestCoverage {
   }
 
   const nodes = [machine.root, ...getDescendantStateNodes(machine.root)];
-  const reachable = collectReachableNodes(machine.root);
+  const reachable = collectReachableNodes([machine.root]);
+  coverage.graph = {
+    nodes: new Map(nodes.map((node) => [node.id, node])),
+    reachable,
+    transitions: new Map(),
+    transitionTargets: new Map(),
+    transitionPairs: new Map()
+  };
   const hasReachableDynamicTransition = nodes.some(
     (node) =>
       reachable.has(node.id) &&
@@ -855,6 +926,11 @@ export function recordPropertyTransitions(
     const id = getPropertyTransitionId(coverage, selected);
     ids.push(id);
     incrementCoverage(coverage.transitions, id);
+    // A resolved function transition carries the targets it chose.
+    incrementCoverage(
+      coverage.transitionTargets,
+      getPropertyTransitionTargetId(id, selected.target)
+    );
     recordRequirements(coverage, coverage.requirementsByTransition.get(id));
   }
   if (ids.length) {
@@ -949,6 +1025,76 @@ export function recordPropertyEventCase(
   counts[stage]++;
 }
 
+function promoteUnknown(
+  dimension: MutableDimension,
+  isReachable: (id: string) => boolean
+): MutableDimension {
+  const declarations = new Map(dimension.declarations);
+  for (const [id, declaration] of declarations) {
+    if (declaration.unknown && isReachable(id)) {
+      declarations.set(id, { ...declaration, unknown: false });
+    }
+  }
+  return { counts: dimension.counts, declarations };
+}
+
+/**
+ * Static reachability follows config targets only, so a state node that only a
+ * function transition targets is declared `unknown`. Once a run visits such a
+ * node, it and everything reachable from it through config targets is known to
+ * be reachable, so those state nodes and the transitions out of them are
+ * reported as `uncovered` instead of `unknown` until a run covers them.
+ */
+function withObservedReachability(
+  coverage: MutableTestCoverage
+): Pick<
+  MutableTestCoverage,
+  | 'stateNodes'
+  | 'eventTypes'
+  | 'transitions'
+  | 'transitionTargets'
+  | 'transitionPairs'
+> {
+  const { graph } = coverage;
+  const seeds = graph
+    ? Object.keys(coverage.stateNodes.counts)
+        .filter((id) => !graph.reachable.has(id))
+        .flatMap((id) => graph.nodes.get(id) ?? [])
+    : [];
+  if (!graph || !seeds.length) {
+    return coverage;
+  }
+  const reachable = collectReachableNodes(seeds, new Set(graph.reachable));
+  const isTransitionReachable = (id: string) => {
+    const transition = graph.transitions.get(id);
+    return !!transition && reachable.has(transition.source);
+  };
+  const reachableEventTypes = new Set<string>();
+  for (const { source, eventType } of graph.transitions.values()) {
+    if (reachable.has(source)) {
+      reachableEventTypes.add(eventType);
+    }
+  }
+  return {
+    stateNodes: promoteUnknown(coverage.stateNodes, (id) => reachable.has(id)),
+    eventTypes: promoteUnknown(coverage.eventTypes, (id) =>
+      reachableEventTypes.has(id)
+    ),
+    transitions: promoteUnknown(coverage.transitions, isTransitionReachable),
+    transitionTargets: promoteUnknown(coverage.transitionTargets, (id) =>
+      isTransitionReachable(graph.transitionTargets.get(id) ?? '')
+    ),
+    transitionPairs: promoteUnknown(coverage.transitionPairs, (id) => {
+      const parts = graph.transitionPairs.get(id);
+      return (
+        !!parts &&
+        isTransitionReachable(parts[0]) &&
+        isTransitionReachable(parts[1])
+      );
+    })
+  };
+}
+
 function finalizeDimension(dimension: MutableDimension): TestCoverageDimension {
   const covered = Object.keys(dimension.counts).sort();
   const uncovered: string[] = [];
@@ -1002,6 +1148,7 @@ export function finalizeTestCoverage(
     (exploration.attemptedRuns || coverage.runs) - coverage.shrinkRuns;
   const temporalCounts = coverage.temporal.counts;
   const temporalIds = Object.keys(temporalCounts).sort();
+  const observed = withObservedReachability(coverage);
   return {
     runs: coverage.runs,
     steps: coverage.steps,
@@ -1016,18 +1163,19 @@ export function finalizeTestCoverage(
     sutComparisons: coverage.sutComparisons,
     oracleComparisons: coverage.oracleComparisons,
     states: finalizeDimension(coverage.states),
-    stateNodes: finalizeDimension(coverage.stateNodes),
+    stateNodes: finalizeDimension(observed.stateNodes),
     configurations: finalizeDimension(coverage.configurations),
     statuses: finalizeDimension(coverage.statuses),
-    eventTypes: finalizeDimension(coverage.eventTypes),
+    eventTypes: finalizeDimension(observed.eventTypes),
     eventCases: Object.fromEntries(
       Object.entries(coverage.eventCases)
         .sort(([left], [right]) => left.localeCompare(right))
         .map(([id, counts]) => [id, { ...counts }])
     ),
-    transitions: finalizeDimension(coverage.transitions),
+    transitions: finalizeDimension(observed.transitions),
+    transitionTargets: finalizeDimension(observed.transitionTargets),
     transitionPairs: {
-      ...finalizeDimension(coverage.transitionPairs),
+      ...finalizeDimension(observed.transitionPairs),
       truncated: coverage.transitionPairsTruncated
     },
     requirements: {
