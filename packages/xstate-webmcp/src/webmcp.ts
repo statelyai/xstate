@@ -129,7 +129,10 @@ export interface WebMCPToolConfig<
   annotations?: WebMCPToolAnnotations;
   execute: (
     input: ToolInput<TInput>,
-    context: WebMCPToolContext<TTarget>
+    // `NoInfer` keeps TypeScript 5.4-5.6 from instantiating the target type
+    // while inferring `TInput` and `TResult`, which fails with "Type
+    // instantiation is excessively deep" for large machines.
+    context: NoInfer<WebMCPToolContext<TTarget>>
   ) => TResult | Promise<TResult>;
 }
 
