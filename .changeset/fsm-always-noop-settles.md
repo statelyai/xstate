@@ -2,13 +2,17 @@
 "xstate": patch
 ---
 
-An `xstate/fsm` `always` transition that leaves the state and context unchanged now ends the eventless chain instead of looping forever.
+In `xstate/fsm`, a literal `always` transition with no target or with its own state as the target now throws a configuration error. Remove the transition or use an `always` function that returns `undefined` when it should stop.
 
 ```ts
-const machine = createFSM({
+createFSM({
+  context: { ready: false },
   initial: 'idle',
-  states: { idle: { always: { target: 'idle' } } }
+  states: {
+    idle: {
+      always: ({ context }) =>
+        context.ready ? undefined : { context: { ready: true } }
+    }
+  }
 });
-
-machine.initialState.value; // 'idle'
 ```

@@ -148,66 +148,36 @@ describe('compact FSM eventless transitions', () => {
 
   it.each([
     ['an empty transition', {}],
-    ['a self-target', { target: 'idle' as const }],
+    ['a self-target', { target: 'loop' as const }],
     ['an empty context patch', { context: {} }],
-    ['a patch with current values', { context: { count: 0 } }]
-  ])(
-    'settles initialization when always is %s that changes nothing',
-    (_, always) => {
-      let evaluations = 0;
-      const machine = createFSM<{ count: number }>({
+    ['a context patch', { context: { count: 1 } }]
+  ])('diagnoses %s that always stays in its state', (_, always) => {
+    expect(() =>
+      createFSM<{ count: number }>({
         initial: 'idle',
         context: { count: 0 },
-        states: {
-          idle: {
-            always: () => {
-              if (++evaluations > 1) {
-                throw new Error('always evaluated more than once');
-              }
-              return always;
-            }
-          }
-        }
-      });
-      expect(machine.initialState.value).toBe('idle');
-      expect(machine.initialState.context).toEqual({ count: 0 });
-      expect(evaluations).toBe(1);
-    }
-  );
+        states: { idle: {}, loop: { always } }
+      })
+    ).toThrow('State "loop" has an unconditional eventless self-loop.');
+  });
 
-  it.each([
-    ['an empty transition', () => ({})],
-    [
-      'the current context',
-      ({ context }: { context: { count: number } }) => ({ context })
-    ]
-  ])(
-    'settles initialization when an always callback returns %s',
-    (_, callback) => {
-      const always = vi.fn((args) => {
-        if (always.mock.calls.length > 1) {
-          throw new Error('always evaluated more than once');
-        }
-        return callback(args);
-      });
-      const machine = createFSM<{ count: number }>({
-        initial: 'idle',
-        context: { count: 0 },
-        states: { idle: { always } }
-      });
-      expect(machine.initialState.value).toBe('idle');
-      expect(machine.initialState.context).toEqual({ count: 0 });
-      expect(always).toHaveBeenCalledTimes(1);
-    }
-  );
-
-  it('settles an event-triggered chain when always changes nothing', () => {
-    const always = vi.fn(() => {
-      if (always.mock.calls.length > 1) {
-        throw new Error('always evaluated more than once');
-      }
-      return { target: 'active' as const };
+  it('rechecks an eventless callback after an unchanged initial step', () => {
+    const always = vi
+      .fn((): { target?: 'idle' } | undefined => undefined)
+      .mockReturnValueOnce({});
+    const machine = createFSM({
+      initial: 'idle',
+      states: { idle: { always } }
     });
+
+    expect(machine.initialState.value).toBe('idle');
+    expect(always).toHaveBeenCalledTimes(2);
+  });
+
+  it('rechecks an eventless callback after an unchanged event-triggered step', () => {
+    const always = vi
+      .fn((): { target: 'active' } | undefined => undefined)
+      .mockReturnValueOnce({ target: 'active' });
     const machine = createFSM({
       initial: 'idle',
       states: {
@@ -215,9 +185,32 @@ describe('compact FSM eventless transitions', () => {
         active: { always }
       }
     });
+
     const [next] = machine.transition(machine.initialState, { type: 'GO' });
     expect(next.value).toBe('active');
-    expect(always).toHaveBeenCalledTimes(1);
+    expect(always).toHaveBeenCalledTimes(2);
+  });
+
+  it('rechecks an eventless transition with a computed target', () => {
+    const target = vi
+      .fn((): 'done' | 'idle' => 'done')
+      .mockReturnValueOnce('idle');
+    const machine = createFSM({
+      initial: 'idle',
+      states: {
+        idle: {
+          always: {
+            get target() {
+              return target();
+            }
+          }
+        },
+        done: {}
+      }
+    });
+
+    expect(machine.initialState.value).toBe('done');
+    expect(target).toHaveBeenCalledTimes(2);
   });
 
   it('exposes only settled actor snapshots', () => {

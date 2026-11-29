@@ -192,13 +192,14 @@ return `undefined` do not start another eventless chain. Subscribers receive
 only the settled snapshot. During construction, callbacks receive
 `{ type: 'xstate.init' }`; afterward, they receive the triggering event.
 
-The chain also ends when the enabled `always` transition changes nothing: it
-has no target or targets the current state, and its context patch is empty or
-only repeats own context keys with `Object.is`-equal values. Adding an own key
-whose value was previously inherited counts as a change.
+`createFSM` throws during construction if a state declares a literal `always`
+transition with no target or with the current state as its target. Both
+transitions would remain enabled, even if they assign context. Remove the
+transition or use a function that returns `undefined` when it should stop.
 
-There is no transition-count limit. A cycle that keeps changing the state or
-context, such as `a → b → a`, does not terminate.
+An eventless callback is evaluated again after an enabled transition, even
+when the state and context are unchanged. There is no transition-count limit.
+A cycle such as `a → b → a` can run indefinitely.
 Each state supports one `always` transition. Transition arrays and a separate
 guard API are not supported.
 
