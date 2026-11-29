@@ -1,7 +1,10 @@
-import { createMachine } from 'xstate';
+import * as fc from 'fast-check';
+import { createMachine, initialTransition } from 'xstate';
 import {
   assertTestCoverage,
+  fastCheckAdapter,
   formatTestCoverage,
+  propertyTest,
   testCoverageToJSON,
   testPaths
 } from '../src/index.ts';
@@ -265,5 +268,111 @@ describe('function transition coverage', () => {
       JSON.stringify(['transition', 'm.c', 'DONE', 0])
     ]);
     expect(coverage.transitions.unknown).toEqual([]);
+  });
+
+  it('follows states a function transition enters transiently', async () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'a',
+      states: {
+        a: { on: { GO: () => ({ target: 'routing' }) } },
+        routing: {
+          always: [() => ({ target: 'approved' }), { target: 'declined' }]
+        },
+        approved: {},
+        declined: {}
+      }
+    });
+    const { coverage } = await testPaths(machine, {
+      fromEvents: [{ type: 'GO' }]
+    });
+
+    expect(coverage.transitions.uncovered).toEqual([
+      JSON.stringify(['transition', 'm.routing', '@eventless', 1])
+    ]);
+    expect(coverage.transitionTargets.uncovered).toEqual([
+      JSON.stringify([
+        'transitionTarget',
+        'm.routing',
+        '@eventless',
+        1,
+        ['m.declined']
+      ])
+    ]);
+    // State node coverage counts settled snapshots, so the transient
+    // `routing` state is reachable but not covered.
+    expect(coverage.stateNodes.uncovered).toEqual(['m.declined', 'm.routing']);
+  });
+
+  it('activates the ancestors of nested targets', async () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'a',
+      states: {
+        a: { on: { GO: () => ({ target: 'b' }) } },
+        b: { on: { NEXT: { target: 'group.child' } } },
+        group: {
+          initial: 'first',
+          on: { RESET: { target: 'a' } },
+          states: { first: {}, child: {} }
+        }
+      }
+    });
+    const { coverage } = await testPaths(machine, {
+      fromEvents: [{ type: 'GO' }]
+    });
+
+    expect(coverage.transitions.uncovered).toContain(
+      JSON.stringify(['transition', 'm.group', 'RESET', 0])
+    );
+    expect(coverage.stateNodes.uncovered).toEqual(['m.group', 'm.group.child']);
+    // An explicit child target does not enter the parent's initial state.
+    expect(coverage.stateNodes.unknown).toEqual(['m.group.first']);
+  });
+
+  it('treats parts reachable from a start snapshot as uncovered', async () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'idle',
+      states: {
+        idle: {},
+        review: { on: { SUBMIT: { target: 'done' } } },
+        done: {}
+      }
+    });
+    const [snapshot] = initialTransition(machine);
+    const { coverage } = await propertyTest(machine, {
+      adapter: fastCheckAdapter({ seed: 1, numRuns: 2, maxCommands: 1 }),
+      start: {
+        snapshot: machine.resolveState({ value: 'review' }) as typeof snapshot,
+        serializeSnapshot: (value) => value.toJSON()
+      },
+      events: { PING: fc.constant({}) },
+      invariant: () => {}
+    });
+
+    expect(coverage.transitions.uncovered).toEqual([
+      JSON.stringify(['transition', 'm.review', 'SUBMIT', 0])
+    ]);
+    expect(coverage.stateNodes.uncovered).toEqual(['m.done', 'm.idle']);
+    expect(coverage.eventTypes.uncovered).toEqual(['SUBMIT']);
+  });
+
+  it('does not count wildcard descriptors as uncovered event types', async () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'a',
+      states: {
+        a: { on: { GO: () => ({ target: 'b' }) } },
+        b: { on: { 'item.*': {} } }
+      }
+    });
+    const { coverage } = await testPaths(machine, {
+      fromEvents: [{ type: 'GO' }, { type: 'item.added' }]
+    });
+
+    expect(coverage.transitions.uncovered).toEqual([]);
+    expect(coverage.eventTypes.uncovered).toEqual([]);
+    expect(() => assertTestCoverage(coverage, { eventTypes: 1 })).not.toThrow();
   });
 });

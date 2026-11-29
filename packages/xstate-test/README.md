@@ -533,12 +533,20 @@ Function transition branches are added when a run takes them: a branch that no
 run took is not listed in `uncovered`, and the dimension's total grows as runs
 take new branches.
 
-Reachability is computed from config targets. A state node that only a
-function transition targets is `unknown` until a run visits it, and so are
-the transitions out of it. Once a run visits a state node, that node, the
+Ids are built from targets, not from return statements. Two branches of one
+function transition that return the same targets share an id. To tell them
+apart, use [source-backed transition coverage](https://github.com/statelyai/xstate/blob/next/docs/model-based-testing.md#source-backed-transition-coverage).
+
+Reachability is computed from config targets, starting at the initial state.
+A state node that only a function transition targets is `unknown` until a run
+visits it, and so are the transitions out of it. A state node that only a
+`start` snapshot activates is `unreachable` until a run visits it. Once a run
+visits a state node, even one it leaves within the same step, that node, the
 state nodes reachable from it through config targets, and the transitions out
 of them are `uncovered` until a run covers them. Parts of the machine that no
-run reached keep their `unreachable` or `unknown` status.
+run reached keep their `unreachable` or `unknown` status. `stateNodes` counts
+only settled snapshots, so a state node that runs only pass through stays
+`uncovered`.
 
 Coverage is relative to the events you supplied and the bounds you set. Full
 transition coverage means every declared transition was taken at least once,

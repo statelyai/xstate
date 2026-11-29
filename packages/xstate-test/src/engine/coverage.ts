@@ -328,6 +328,12 @@ export interface MutableTestCoverage {
   transitionPairsTruncated: boolean;
   /** The static graph, used to refine reachability with visited state nodes. */
   graph: StaticGraph | null;
+  /**
+   * State nodes that executed transitions left from or entered, including
+   * transient ones a settled snapshot never shows.
+   */
+  transitionSources: Set<string>;
+  transitionEntered: Set<string>;
   requirements: MutableDimension;
   requirementSources: Record<string, string[]>;
   requirementsByStateNode: Map<string, readonly string[]>;
@@ -357,7 +363,7 @@ export interface MutableTestCoverage {
 interface StaticGraph {
   readonly nodes: ReadonlyMap<string, AnyStateNode>;
   /** State node ids reachable from the root through config targets. */
-  readonly reachable: ReadonlySet<string>;
+  readonly reachability: Reachability;
   /** Transition id to its source state node id and event type. */
   readonly transitions: Map<string, { source: string; eventType: string }>;
   /** Transition target id to its transition id. */
@@ -524,43 +530,85 @@ function resolveStateNodePath(node: AnyStateNode, path: string): AnyStateNode {
   return current;
 }
 
+interface Reachability {
+  /** State node ids that can be active. */
+  readonly reachable: Set<string>;
+  /** State node ids that can be entered by default, entering their initial states. */
+  readonly entered: Set<string>;
+}
+
 /**
- * Collects the state node ids reachable from `seeds` through config targets.
- * Ids already in `reachable` are not traversed again.
+ * Collects the state node ids reachable through config targets. `entered`
+ * nodes are entered as transition targets: their default descendants and their
+ * ancestors become active. `active` nodes are known to be active, so only the
+ * transitions out of them are followed. Nodes already in `state` are not
+ * traversed again.
  */
 function collectReachableNodes(
-  seeds: readonly AnyStateNode[],
-  reachable = new Set<string>()
-): Set<string> {
-  const queue: AnyStateNode[] = [];
-  for (const seed of seeds) {
-    if (!reachable.has(seed.id)) {
-      reachable.add(seed.id);
-      queue.push(seed);
+  seeds: {
+    readonly entered?: readonly AnyStateNode[];
+    readonly active?: readonly AnyStateNode[];
+  },
+  state: Reachability = { reachable: new Set(), entered: new Set() }
+): Reachability {
+  const queue: [node: AnyStateNode, entered: boolean][] = [];
+  const visit = (node: AnyStateNode, entered: boolean) => {
+    if (entered ? state.entered.has(node.id) : state.reachable.has(node.id)) {
+      return;
     }
+    state.reachable.add(node.id);
+    if (entered) {
+      state.entered.add(node.id);
+    }
+    queue.push([node, entered]);
+  };
+  const enter = (node: AnyStateNode) => {
+    visit(node, true);
+    // Entering a nested target also activates its ancestors, and the other
+    // regions of any parallel ancestor by default, but not the ancestors'
+    // own initial states.
+    let child = node;
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      visit(parent, false);
+      if (parent.type === 'parallel') {
+        for (const region of Object.values(parent.states)) {
+          if (region !== child) {
+            visit(region, true);
+          }
+        }
+      }
+      child = parent;
+    }
+  };
+  for (const node of seeds.active ?? []) {
+    visit(node, false);
+  }
+  for (const node of seeds.entered ?? []) {
+    enter(node);
   }
   while (queue.length) {
-    const node = queue.shift()!;
+    const [node, entered] = queue.shift()!;
     // `node.transitions` already includes `on`, `after`, the compound/parallel
     // `onDone` transitions and the `invoke` `onDone`/`onError`/`onSnapshot`
     // transitions, because `formatTransitions()` folds all of them into it.
-    const candidates = [
-      ...(node.initial?.target ?? []),
-      ...(node.type === 'parallel' ? Object.values(node.states) : []),
-      ...(node.type === 'history' ? getHistoryDefaultTargets(node) : []),
+    const targets = [
+      ...(entered ? (node.initial?.target ?? []) : []),
+      ...(entered && node.type === 'parallel'
+        ? Object.values(node.states)
+        : []),
+      ...(entered && node.type === 'history'
+        ? getHistoryDefaultTargets(node)
+        : []),
       ...[...node.transitions.values()].flatMap((definitions) =>
         definitions.flatMap((definition) => definition.target ?? [])
       ),
       ...(node.always ?? []).flatMap((definition) => definition.target ?? [])
     ];
-    for (const target of candidates) {
-      if (!reachable.has(target.id)) {
-        reachable.add(target.id);
-        queue.push(target);
-      }
+    for (const target of targets) {
+      enter(target);
     }
   }
-  return reachable;
+  return state;
 }
 
 function registerTransition(
@@ -785,6 +833,8 @@ export function createTestCoverage(logic: unknown): MutableTestCoverage {
     transitionPairs: dimension(),
     transitionPairsTruncated: false,
     graph: null,
+    transitionSources: new Set(),
+    transitionEntered: new Set(),
     requirements: dimension(),
     requirementSources: {},
     requirementsByStateNode: new Map(),
@@ -819,10 +869,11 @@ export function createTestCoverage(logic: unknown): MutableTestCoverage {
   }
 
   const nodes = [machine.root, ...getDescendantStateNodes(machine.root)];
-  const reachable = collectReachableNodes([machine.root]);
+  const reachability = collectReachableNodes({ entered: [machine.root] });
+  const { reachable } = reachability;
   coverage.graph = {
     nodes: new Map(nodes.map((node) => [node.id, node])),
-    reachable,
+    reachability,
     transitions: new Map(),
     transitionTargets: new Map(),
     transitionPairs: new Map()
@@ -926,6 +977,10 @@ export function recordPropertyTransitions(
     const id = getPropertyTransitionId(coverage, selected);
     ids.push(id);
     incrementCoverage(coverage.transitions, id);
+    coverage.transitionSources.add(selected.source.id);
+    for (const target of selected.target ?? []) {
+      coverage.transitionEntered.add(target.id);
+    }
     // A resolved function transition carries the targets it chose.
     incrementCoverage(
       coverage.transitionTargets,
@@ -1025,25 +1080,35 @@ export function recordPropertyEventCase(
   counts[stage]++;
 }
 
-function promoteUnknown(
+function promoteReachable(
   dimension: MutableDimension,
   isReachable: (id: string) => boolean
 ): MutableDimension {
   const declarations = new Map(dimension.declarations);
   for (const [id, declaration] of declarations) {
-    if (declaration.unknown && isReachable(id)) {
-      declarations.set(id, { ...declaration, unknown: false });
+    if ((declaration.unknown || declaration.unreachable) && isReachable(id)) {
+      declarations.set(id, { unknown: false, unreachable: false });
     }
   }
   return { counts: dimension.counts, declarations };
 }
 
 /**
- * Static reachability follows config targets only, so a state node that only a
- * function transition targets is declared `unknown`. Once a run visits such a
- * node, it and everything reachable from it through config targets is known to
- * be reachable, so those state nodes and the transitions out of them are
- * reported as `uncovered` instead of `unknown` until a run covers them.
+ * Event coverage counts delivered event types, so wildcard descriptors and
+ * eventless transitions are never counted and are not promoted.
+ */
+function isCountableEventType(eventType: string): boolean {
+  return eventType !== '@eventless' && !eventType.includes('*');
+}
+
+/**
+ * Static reachability follows config targets from the initial state only, so a
+ * state node that only a function transition targets is declared `unknown`,
+ * and one that only a custom start snapshot activates is declared
+ * `unreachable`. Once a run visits such a node, even transiently, it and
+ * everything reachable from it through config targets is known to be
+ * reachable, so those state nodes and the transitions out of them are reported
+ * as `uncovered` until a run covers them.
  */
 function withObservedReachability(
   coverage: MutableTestCoverage
@@ -1056,35 +1121,51 @@ function withObservedReachability(
   | 'transitionPairs'
 > {
   const { graph } = coverage;
-  const seeds = graph
-    ? Object.keys(coverage.stateNodes.counts)
-        .filter((id) => !graph.reachable.has(id))
-        .flatMap((id) => graph.nodes.get(id) ?? [])
-    : [];
-  if (!graph || !seeds.length) {
+  if (!graph) {
     return coverage;
   }
-  const reachable = collectReachableNodes(seeds, new Set(graph.reachable));
+  const { reachability } = graph;
+  const toNodes = (ids: Iterable<string>, known: ReadonlySet<string>) =>
+    [...ids].flatMap((id) =>
+      known.has(id) ? [] : (graph.nodes.get(id) ?? [])
+    );
+  const active = toNodes(
+    [...Object.keys(coverage.stateNodes.counts), ...coverage.transitionSources],
+    reachability.reachable
+  );
+  const entered = toNodes(coverage.transitionEntered, reachability.entered);
+  if (!active.length && !entered.length) {
+    return coverage;
+  }
+  const { reachable } = collectReachableNodes(
+    { active, entered },
+    {
+      reachable: new Set(reachability.reachable),
+      entered: new Set(reachability.entered)
+    }
+  );
   const isTransitionReachable = (id: string) => {
     const transition = graph.transitions.get(id);
     return !!transition && reachable.has(transition.source);
   };
   const reachableEventTypes = new Set<string>();
   for (const { source, eventType } of graph.transitions.values()) {
-    if (reachable.has(source)) {
+    if (reachable.has(source) && isCountableEventType(eventType)) {
       reachableEventTypes.add(eventType);
     }
   }
   return {
-    stateNodes: promoteUnknown(coverage.stateNodes, (id) => reachable.has(id)),
-    eventTypes: promoteUnknown(coverage.eventTypes, (id) =>
+    stateNodes: promoteReachable(coverage.stateNodes, (id) =>
+      reachable.has(id)
+    ),
+    eventTypes: promoteReachable(coverage.eventTypes, (id) =>
       reachableEventTypes.has(id)
     ),
-    transitions: promoteUnknown(coverage.transitions, isTransitionReachable),
-    transitionTargets: promoteUnknown(coverage.transitionTargets, (id) =>
+    transitions: promoteReachable(coverage.transitions, isTransitionReachable),
+    transitionTargets: promoteReachable(coverage.transitionTargets, (id) =>
       isTransitionReachable(graph.transitionTargets.get(id) ?? '')
     ),
-    transitionPairs: promoteUnknown(coverage.transitionPairs, (id) => {
+    transitionPairs: promoteReachable(coverage.transitionPairs, (id) => {
       const parts = graph.transitionPairs.get(id);
       return (
         !!parts &&
