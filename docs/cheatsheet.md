@@ -194,7 +194,7 @@ enq.raise({ type: 'search' }, { delay: 300, id: 'debounce' });
 enq.cancel('debounce');
 ```
 
-Durations: `250`, `'250ms'`, `'5s'`, `'1.5s'`, and ISO 8601 such as `'PT1M30S'`, `'PT2H'`, `'P1D'`. Plain `'5m'` and `'1h'` are not accepted. See [delays](delays.md) and [timeouts](timeouts.md).
+Durations include `250` milliseconds, shorthand such as `'250ms'`, `'0.5h'`, and `'1h10m10s'`, and ISO 8601 such as `'PT1M30S'` or `'P1D'`. See [delays](delays.md) and [timeouts](timeouts.md).
 
 ## Invoke
 

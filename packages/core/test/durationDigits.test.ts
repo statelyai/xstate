@@ -43,6 +43,67 @@ it.each([
   expect(parseDurationToMilliseconds(duration)).toBe(expected);
 });
 
+it.each([
+  ['1h10m10s', 4210000],
+  ['60m', 3600000],
+  ['0.5h', 1800000],
+  ['1m0.5s', 60500],
+  ['2s0.5ms', 2000.5],
+  ['PT1H10M10S', 4210000]
+] as const)('schedules an after transition with %s', (delay, milliseconds) => {
+  const clock = new SimulatedClock();
+  const actor = createActor(
+    createMachine({
+      initial: 'waiting',
+      states: {
+        waiting: { after: { [delay]: { target: 'done' } } },
+        done: { type: 'final' }
+      }
+    }),
+    { clock }
+  ).start();
+
+  clock.increment(milliseconds - 1);
+  expect(actor.getSnapshot().value).toBe('waiting');
+  clock.increment(1);
+  expect(actor.getSnapshot().value).toBe('done');
+});
+
+it.each(['1h10m10s', '0.5h', 'PT1H10M10S'])(
+  'uses a configured delay before parsing %s',
+  (delay) => {
+    const [, effects] = initialTransition(
+      createMachine({
+        delays: { [delay]: 0 },
+        initial: 'waiting',
+        states: {
+          waiting: { after: { [delay]: { target: 'done' } } },
+          done: {}
+        }
+      })
+    );
+
+    expect(effects).toHaveLength(1);
+    expect(effects[0]).toMatchObject({ type: '@xstate.raise', delay: 0 });
+  }
+);
+
+it.each([
+  '10s1m',
+  '1m2m',
+  '1.5h10m',
+  '1h 10m',
+  '1h10mx',
+  ' 5m ',
+  '5M',
+  '0.5hr',
+  '1e3m',
+  '-1m',
+  `${'9'.repeat(309)}h`
+])('rejects invalid shorthand: %s', (delay) => {
+  expect(parseDurationToMilliseconds(delay)).toBeUndefined();
+});
+
 it('preserves a configured delay whose name has no digits', () => {
   const [snapshot, effects] = initialTransition(
     createMachine({
@@ -108,7 +169,7 @@ it.each(['s', '.s', 'invalid'])(
 );
 
 it('keeps omitted and valid async timeouts distinct', () => {
-  for (const timeout of [undefined, '0s', '.5s']) {
+  for (const timeout of [undefined, '0s', '.5s', '0m0.5s', 'PT0.5S']) {
     const clock = new SimulatedClock();
     const actor = createActor(
       createAsyncLogic({ timeout, run: () => new Promise<never>(() => {}) }),

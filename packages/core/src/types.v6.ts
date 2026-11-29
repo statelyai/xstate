@@ -1895,13 +1895,23 @@ type IsoTimeParts =
   | `${DurationInt}M${IsoSeconds}S`
   | `${DurationInt}H${DurationInt}M${IsoSeconds}S`;
 
+type ShorthandHours = '' | `${DurationInt}h`;
+type ShorthandMinutes = `${ShorthandHours}${'' | `${DurationInt}m`}`;
+type ShorthandSeconds = `${ShorthandMinutes}${'' | `${DurationInt}s`}`;
+type ShorthandDuration =
+  | `${DurationDecimal}h`
+  | `${ShorthandHours}${DurationDecimal}m`
+  | `${ShorthandMinutes}${DurationDecimal}s`
+  | `${ShorthandSeconds}${DurationDecimal}ms`;
+
 /**
  * @public Duration-string `after` keys, which are parsed rather than looked
- * up: numeric strings (milliseconds), `ms` / `s` suffixes (case-insensitive)
- * and uppercase ISO 8601 durations (`PT1M30S`, `P1D`, `P1DT12H`).
+ * up when no named delay matches: numeric strings (milliseconds), shorthand
+ * (`1h10m10s`, `0.5h`) and ISO 8601 (`PT1M30S`, `P1D`).
  */
 export type DelayDurationKey =
   | `${number}`
+  | ShorthandDuration
   | `${DurationInt}${'ms' | 'MS' | 'Ms' | 'mS'}`
   | `${DurationDecimal}${'s' | 'S'}`
   | `P${IsoDateParts}`

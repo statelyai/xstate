@@ -44,6 +44,11 @@ describe('delay names in `after`', () => {
             1000: { target: 'b' },
             '250ms': { target: 'b' },
             '1.5s': { target: 'b' },
+            '60m': { target: 'b' },
+            '0.5h': { target: 'b' },
+            '1h10m10s': { target: 'b' },
+            '1m0.5s': { target: 'b' },
+            '2s0.5ms': { target: 'b' },
             PT1M30S: { target: 'b' }
           }
         },
@@ -106,8 +111,8 @@ describe('delay names in `after`', () => {
         states: {
           a: {
             after: {
-              // @ts-expect-error - milliseconds must be an integer
-              '1.5ms': { target: 'b' }
+              // @ts-expect-error - only the final segment may be fractional
+              '1.5m1s': { target: 'b' }
             }
           },
           b: {}

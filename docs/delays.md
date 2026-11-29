@@ -41,10 +41,12 @@ The delay above is 300ms. It is computed once on each entry to `waiting`; later 
 
 ## Duration formats
 
-A delay is a number of milliseconds, or a duration string: `'250ms'`, `'5s'`, `'1.5s'`, or an ISO 8601 duration such as `'PT1M30S'`, `'PT2H'` or `'P1D'`. Plain `'5m'` and `'1h'` are not accepted. A seconds duration must contain a number: bare `'s'` and `'.s'` are invalid, not zero-delay timers.
+A delay is a number of milliseconds, a shorthand duration such as `'250ms'`, `'60m'`, or `'1h10m10s'`, or an ISO 8601 duration such as `'PT1M30S'`, `'PT2H'`, or `'P1D'`.
+
+Write shorthand as one or more number and unit pairs. Use each unit at most once, in descending order (`h`, `m`, `s`, `ms`), with no whitespace or signs. The final pair may contain a decimal, as in `'0.5h'` or `'1m0.5s'`. Use lowercase units. Single seconds and integer millisecond durations also accept uppercase units and surrounding whitespace.
 
 ```ts
-loading: { after: { '5s': { target: 'timedOut' } } }
+loading: { after: { '1h10m10s': { target: 'timedOut' } } }
 ```
 
 A string is looked up in the configured delays first, and parsed as a duration only when no delay of that name exists.

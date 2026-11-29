@@ -94,6 +94,24 @@ describe('state-level timeout', () => {
     });
   });
 
+  it('accepts a compound fractional duration string', () => {
+    const [, effects] = initialTransition(
+      createMachine({
+        initial: 'waiting',
+        states: {
+          waiting: {
+            timeout: '1m0.5s',
+            onTimeout: { target: 'expired' }
+          },
+          expired: {}
+        }
+      })
+    );
+
+    expect(effects).toHaveLength(1);
+    expect(effects[0]).toMatchObject({ type: '@xstate.raise', delay: 60500 });
+  });
+
   it('cancels the timeout when the state is exited by another event', () => {
     vi.useFakeTimers();
 

@@ -66,7 +66,7 @@ Beyond simplifying the action/guard surface, v6 introduces a number of features 
 | [Internal events](#12-internal-events)                                            | `schemas.internalEvents: { tick, 'change.*' }` - events that can be raised inside the machine but rejected by the public actor protocol.                                                          |
 | [Choice states](#13-choice-states)                                                | First-class `type: 'choice'` for declarative branch routing (replaces transient `always` chains).                                                                                                 |
 | [State timeouts](#14-state-and-async-timeouts)                                    | `timeout` + `onTimeout` per state - independent of `after`; auto-cancelled on exit.                                                                                                               |
-| [Duration strings](#14-state-and-async-timeouts)                                  | `'250ms'`, `'5s'` / `'1.5s'`, and ISO 8601 (`'PT1M30S'`, `'P1DT12H'`) accepted by state timeouts and async-logic timeouts.                                                                        |
+| [Duration strings](#14-state-and-async-timeouts)                                  | `'250ms'`, `'1h10m10s'`, and ISO 8601 (`'PT1M30S'`, `'P1DT12H'`) accepted by state timeouts and async-logic timeouts.                                                                        |
 | [`actor.select`](#22-actorselect)                                                 | Derive a subscribable, memoized selection from an actor's snapshot - `actor.select(s => s.context.x)`.                                                                                            |
 | [Route states](#23-route-states)                                                  | A state with `route` can be navigated to directly via `actor.send({ type: 'xstate.route', to: '#id' })`, gated by an inline route guard/resolver.                                                 |
 | [Actor registry](#24-actor-registry)                                              | `actor.system.get(registryKey)` / `system.get(registryKey)` look up actors by `registryKey` without passing refs. The root actor can be named via `system.createActor(machine, { registryKey })`. |
@@ -1038,15 +1038,7 @@ states: {
 
 ### Accepted duration formats
 
-State `timeout` and `createAsyncLogic({ timeout })` accept `number` (ms) or `string` in one of these forms:
-
-| Form              | Example                                                        | Notes                           |
-| ----------------- | -------------------------------------------------------------- | ------------------------------- |
-| Milliseconds      | `'250ms'`                                                      | integer + `ms` suffix           |
-| Seconds           | `'5s'`, `'1.5s'`                                               | integer or decimal + `s` suffix |
-| ISO 8601 duration | `'PT5S'`, `'PT1M30S'`, `'PT2H'`, `'P1D'`, `'P1W'`, `'P1DT12H'` | always starts with `P`          |
-
-Plain `'5m'`, `'1h'`, `'1d'`, `'1w'` (without the `P`/`PT` prefix) are not accepted - use the ISO 8601 form for anything beyond seconds and milliseconds.
+State `timeout` and `createAsyncLogic({ timeout })` accept milliseconds as a number or [a duration string](delays.md#duration-formats). Use shorthand such as `'250ms'`, `'1.5s'`, `'60m'`, and `'1h10m10s'`, or ISO 8601 such as `'PT1M30S'` and `'P1DT12H'`.
 
 `after` delays accept the same duration formats. A string delay is resolved against the machine's named `delays` first; only strings that don't match a named delay are parsed as durations.
 
