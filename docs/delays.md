@@ -53,7 +53,7 @@ A string is looked up in the configured delays first, and parsed as a duration o
 
 For named delay values in saved JSON or SCXML configurations, use milliseconds as a number or an ISO 8601 string such as `'PT5M'`. Compound shorthand is supported in `after` keys.
 
-The default clock uses the host's `setTimeout`. For delays longer than 2,147,483,647 milliseconds (about 24.8 days), supply a [custom clock](create-actor.md#custom-clocks) that can schedule them.
+The default clock schedules delays longer than 2,147,483,647 milliseconds (about 24.8 days) in smaller intervals. Canceling the delay, exiting its state, or stopping the actor clears the pending interval. A [custom clock](create-actor.md#custom-clocks) receives the full delay.
 
 ## Delayed events
 

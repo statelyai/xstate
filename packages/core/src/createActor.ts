@@ -143,15 +143,52 @@ export enum ProcessingStatus {
   Stopped = 2
 }
 
-const defaultOptions = Object.freeze({
-  clock: {
-    setTimeout: (fn, ms) => {
-      return setTimeout(fn, ms);
-    },
-    clearTimeout: (id) => {
-      return clearTimeout(id);
+const maxNativeTimeout = 2_147_483_647;
+
+class LongTimeout {
+  private timer: ReturnType<typeof setTimeout>;
+
+  constructor(callback: () => void, delay: number) {
+    const deadline = performance.now() + delay;
+
+    const tick = () => {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) {
+        callback();
+        return;
+      }
+
+      this.timer = setTimeout(
+        tick,
+        Math.min(maxNativeTimeout, Math.ceil(remaining))
+      );
+    };
+
+    this.timer = setTimeout(tick, maxNativeTimeout);
+  }
+
+  cancel() {
+    clearTimeout(this.timer);
+  }
+}
+
+const defaultClock: Clock = {
+  setTimeout(callback, delay) {
+    return Number.isFinite(delay) && delay > maxNativeTimeout
+      ? new LongTimeout(callback, delay)
+      : setTimeout(callback, delay);
+  },
+  clearTimeout(timer: ReturnType<typeof setTimeout> | LongTimeout) {
+    if (timer instanceof LongTimeout) {
+      timer.cancel();
+    } else {
+      clearTimeout(timer);
     }
-  } as Clock,
+  }
+};
+
+const defaultOptions = Object.freeze({
+  clock: defaultClock,
   logger: console.log.bind(console)
 });
 

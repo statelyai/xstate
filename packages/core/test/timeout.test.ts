@@ -12,6 +12,88 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('long delays with the default clock', () => {
+  const nativeTimerLimit = 2147483647;
+  const duration = nativeTimerLimit * 2 + 10;
+  const machine = createMachine({
+    initial: 'waiting',
+    states: {
+      waiting: {
+        after: { [duration]: { target: 'expired' } },
+        on: { CANCEL: { target: 'canceled' } }
+      },
+      expired: {},
+      canceled: {}
+    }
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout']
+    });
+  });
+
+  it('waits for the full delay across multiple native timers', () => {
+    const actor = createActor(machine).start();
+
+    vi.advanceTimersByTime(nativeTimerLimit);
+    expect(actor.getSnapshot().value).toBe('waiting');
+    expect(vi.getTimerCount()).toBe(1);
+
+    vi.advanceTimersByTime(nativeTimerLimit + 9);
+    expect(actor.getSnapshot().value).toBe('waiting');
+
+    vi.advanceTimersByTime(1);
+    expect(actor.getSnapshot().value).toBe('expired');
+    expect(vi.getTimerCount()).toBe(0);
+    actor.stop();
+  });
+
+  it.each([0, nativeTimerLimit])(
+    'clears the pending native timer on state exit after %i ms',
+    (elapsed) => {
+      const actor = createActor(machine).start();
+
+      vi.advanceTimersByTime(elapsed);
+      expect(actor.getSnapshot().value).toBe('waiting');
+      expect(vi.getTimerCount()).toBe(1);
+
+      actor.send({ type: 'CANCEL' });
+      expect(vi.getTimerCount()).toBe(0);
+
+      vi.advanceTimersByTime(duration);
+      expect(actor.getSnapshot().value).toBe('canceled');
+      actor.stop();
+    }
+  );
+
+  it('clears a rearmed async deadline when the actor stops', () => {
+    let signal: AbortSignal | undefined;
+    const actor = createActor(
+      createAsyncLogic({
+        timeout: '720h',
+        run: ({ signal: runSignal }) => {
+          signal = runSignal;
+          return new Promise<never>(() => {});
+        }
+      })
+    );
+    actor.subscribe({ error: () => {} });
+    actor.start();
+
+    vi.advanceTimersByTime(nativeTimerLimit);
+    expect(actor.getSnapshot().status).toBe('active');
+    expect(vi.getTimerCount()).toBe(1);
+
+    actor.stop();
+    expect(signal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+
+    vi.advanceTimersByTime(2592000000);
+    expect(actor.getSnapshot().status).toBe('stopped');
+  });
+});
+
 describe('async logic timeout', () => {
   it('aborts and errors when createAsyncLogic exceeds its timeout', () => {
     vi.useFakeTimers();
