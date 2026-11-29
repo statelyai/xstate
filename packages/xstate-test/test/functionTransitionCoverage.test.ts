@@ -401,4 +401,92 @@ describe('function transition coverage', () => {
     expect(coverage.stateNodes.unreachable).toEqual(['m.p.r1.a', 'm.p.r2.c']);
     expect(coverage.stateNodes.uncovered).toEqual([]);
   });
+
+  it('does not treat history nodes as parallel regions', async () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'outside',
+      states: {
+        outside: {
+          on: { GO: { target: ['#m.p.r1.b', '#m.p.r2.d'] } }
+        },
+        p: {
+          type: 'parallel',
+          states: {
+            r1: { initial: 'a', states: { a: {}, b: {} } },
+            r2: { initial: 'c', states: { c: {}, d: {} } },
+            hist: { type: 'history', target: 'r1' }
+          }
+        }
+      }
+    });
+    const { coverage } = await testPaths(machine, {
+      fromEvents: [{ type: 'GO' }]
+    });
+
+    expect(coverage.stateNodes.unreachable).toEqual([
+      'm.p.hist',
+      'm.p.r1.a',
+      'm.p.r2.c'
+    ]);
+  });
+
+  it('keeps default entry inside the entered node', async () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'outside',
+      states: {
+        outside: {
+          on: { GO: { target: ['#m.p.r1.b', '#m.p.r2.d'] } }
+        },
+        p: {
+          type: 'parallel',
+          states: {
+            r1: {
+              initial: 'a',
+              states: { a: {}, b: { initial: 'leaf', states: { leaf: {} } } }
+            },
+            r2: { initial: 'c', states: { c: {}, d: {} } }
+          }
+        }
+      }
+    });
+    const { coverage } = await testPaths(machine, {
+      fromEvents: [{ type: 'GO' }]
+    });
+
+    expect(coverage.stateNodes.unreachable).toEqual(['m.p.r1.a', 'm.p.r2.c']);
+  });
+
+  it('follows executed target sets that differ from static ones', async () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'outside',
+      states: {
+        outside: {
+          on: {
+            STATIC: { target: ['#m.p.r1.b', '#m.p.r2.d'] },
+            FN: () => ({ target: '#m.p.r1.b' })
+          }
+        },
+        p: {
+          type: 'parallel',
+          always: { target: 'after' },
+          states: {
+            r1: { initial: 'a', states: { a: {}, b: {} } },
+            r2: { initial: 'c', states: { c: {}, d: {} } }
+          }
+        },
+        after: {}
+      }
+    });
+    const { coverage } = await testPaths(machine, {
+      fromEvents: [{ type: 'FN' }]
+    });
+
+    // `FN` enters `r2` by default, so `c` is reachable even though no settled
+    // snapshot shows it.
+    expect(coverage.stateNodes.unknown).not.toContain('m.p.r2.c');
+    expect(coverage.stateNodes.uncovered).toContain('m.p.r2.c');
+  });
 });
