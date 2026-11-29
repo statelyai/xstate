@@ -75,6 +75,8 @@ on: {
 ```
 
 Use `assertEvent(...)` only when shared code must narrow a union to one or more known event types.
+It also narrows a generic event parameter when you assert a single exact name.
+If template-literal event types can match the same name, check the payload before reading a property that only one member declares.
 
 ## Typestates
 
