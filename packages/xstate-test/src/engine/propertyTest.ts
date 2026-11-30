@@ -2809,7 +2809,16 @@ export class PropertyScenarioRunner<
    */
   public diverge(summary: string, cause?: unknown): never {
     this.assertStarted();
-    this.fail(summary, cause, Math.max(0, this.stableStep - 1));
+    // Replaying a fixture re-sends its commands but cannot repeat the
+    // comparison with the planned path, so a divergence gets no fixture to
+    // save or replay.
+    this.fail(
+      summary,
+      cause,
+      Math.max(0, this.stableStep - 1),
+      undefined,
+      false
+    );
   }
 
   /**
@@ -2873,11 +2882,14 @@ export class PropertyScenarioRunner<
     message: string,
     cause: unknown,
     failedAt: number,
-    temporalFailure?: PortableTemporalFailure
+    temporalFailure?: PortableTemporalFailure,
+    replayable = true
   ): never {
     let fixture: TestFixture | undefined;
     try {
-      fixture = this.getReplayFixture(failedAt, temporalFailure);
+      fixture = replayable
+        ? this.getReplayFixture(failedAt, temporalFailure)
+        : undefined;
     } catch {
       // Never mask the underlying failure with a fixture-construction error.
       fixture = undefined;

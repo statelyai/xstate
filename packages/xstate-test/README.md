@@ -1211,7 +1211,7 @@ fails is deleted, and the campaign runs.
 | Option | Default | Description |
 | --- | --- | --- |
 | `dir` | `'.xstate-test'` | The directory failures are saved in. |
-| `replay` | `'first'` | `'first'` replays saved fixtures, then runs the campaign. `'only'` replays them and skips the campaign. `false` saves without replaying. |
+| `replay` | `'first'` | `'first'` replays saved fixtures, then runs the campaign. `'only'` replays them and skips the campaign; `testPaths()` replays them even when path planning fails. `false` saves without replaying. |
 | `key` | machine id and a hash | The subdirectory of `dir`. Defaults to the machine's `id` plus a hash of the event cases, the oracles configured, and the mode. |
 
 `failures: true` uses the defaults. `testPaths()` accepts the same option.
@@ -1221,7 +1221,9 @@ Two tests that run the same machine with different oracles, such as a
 
 Add `.xstate-test/` to `.gitignore` to keep failures local, or commit it so
 CI replays the failures found on developer machines first. A run that
-starts from a `start` snapshot is not saved.
+starts from a `start` snapshot is not saved. A `testPaths()` path that
+diverges from its planned states is not saved either: replaying a fixture
+re-sends its events but does not compare the run with the planned path.
 
 `createTestFailureStore(options)` returns the store `failures` creates. Any
 object with `load(key)`, `onFailure(fixture, key, failure)`, and optionally
@@ -1782,7 +1784,7 @@ transition that declares it is covered.
 | `message` | `summary` and the cause's message; a `Reproduce:` line with the fast-check `seed`, `path`, and `replayPath`; a `Fixture:` line when `fixture` is set; `Shrunk N time(s)` when fast-check shrank the counterexample; `Saved: <file>` when `failures` saved it; then the trace, one line per entry, and fast-check's report when `verbose` is set. |
 | `trace` | `TestTrace`: `start`, `initialSnapshot`, `timeline`, `events`, `commands`, `steps`, `finalSnapshot`, `finalObservation`, `swarm`, `mode`, `outcomes`. |
 | `cause` | The error thrown by the oracle or the SUT. |
-| `fixture` | A `TestFixture` for `replayTest()`. |
+| `fixture` | A `TestFixture` for `replayTest()`. Not set when a `testPaths()` path diverged from its planned states. |
 | `replay` | fast-check metadata: `engine`, `engineVersion`, `seed`, `path`, `replayPath`, `numShrinks`, `data`. |
 | `coverage` | Coverage up to the failure. |
 
