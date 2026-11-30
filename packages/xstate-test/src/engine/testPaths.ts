@@ -172,7 +172,7 @@ interface PathOptions<
  * `testPaths()`, so `xstate/graph` never depends on fast-check.
  * @experimental
  */
-interface SeededGeneratorKind extends PropertyGeneratorKind {
+export interface SeededGeneratorKind extends PropertyGeneratorKind {
   readonly generator: TestGenerator<this['target']>;
 }
 

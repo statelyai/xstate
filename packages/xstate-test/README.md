@@ -1214,7 +1214,8 @@ fails is deleted, and the campaign runs.
 | `replay` | `'first'` | `'first'` replays saved fixtures, then runs the campaign. `'only'` replays them and skips the campaign. `false` saves without replaying. |
 | `key` | machine id and a hash | The subdirectory of `dir`. Defaults to the machine's `id` plus a hash of the event cases, the oracles configured, and the mode. |
 
-`failures: true` uses the defaults. `testPaths()` accepts the same option.
+`failures: true` uses the defaults. `testPaths()` accepts the same option,
+from both `@xstate/test` and `@xstate/test/paths`.
 Two tests that run the same machine with different oracles, such as a
 `sut` that differs only in its implementation, share the default key; set
 `key` so each replays only its own failures.
