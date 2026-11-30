@@ -913,7 +913,12 @@ export function recordPropertyTransitions(
     ids.push(id);
     incrementCoverage(coverage.transitions, id);
     coverage.transitionSources.add(selected.source.id);
-    if (selected.target?.length) {
+    // A history target restores whatever the history saved, which the entry
+    // set cannot know, so only the recorded snapshots count as evidence.
+    if (
+      selected.target?.length &&
+      !selected.target.some((target) => target.type === 'history')
+    ) {
       coverage.transitionEntered.set(getTransitionEntryKey(selected), selected);
     }
     // A resolved function transition carries the targets it chose.
@@ -1029,11 +1034,14 @@ function promoteReachable(
 }
 
 /**
- * Event coverage counts delivered event types, so wildcard descriptors and
- * eventless transitions are never counted and are not promoted.
+ * Event coverage counts delivered event types, so wildcard descriptors (`*`
+ * and `prefix.*`) and eventless transitions are never counted and are not
+ * promoted.
  */
 function isCountableEventType(eventType: string): boolean {
-  return eventType !== '@eventless' && !eventType.includes('*');
+  return (
+    eventType !== '@eventless' && eventType !== '*' && !eventType.endsWith('.*')
+  );
 }
 
 /**

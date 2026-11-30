@@ -546,7 +546,9 @@ state nodes reachable from it through config targets, and the transitions out
 of them are `uncovered` until a run covers them. Parts of the machine that no
 run reached keep their `unreachable` or `unknown` status. `stateNodes` counts
 only settled snapshots, so a state node that runs only pass through stays
-`uncovered`.
+`uncovered`. When a run takes a transition to a history state, only its settled
+snapshots count as visits, because the state nodes it enters depend on the
+saved history.
 
 Coverage is relative to the events you supplied and the bounds you set. Full
 transition coverage means every declared transition was taken at least once,

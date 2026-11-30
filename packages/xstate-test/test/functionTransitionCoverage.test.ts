@@ -377,6 +377,22 @@ describe('function transition coverage', () => {
     expect(() => assertTestCoverage(coverage, { eventTypes: 1 })).not.toThrow();
   });
 
+  it('counts exact event types that contain an asterisk', async () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'a',
+      states: {
+        a: { on: { GO: () => ({ target: 'b' }) } },
+        b: { on: { 'build*ready': {} } }
+      }
+    });
+    const { coverage } = await testPaths(machine, {
+      fromEvents: [{ type: 'GO' }]
+    });
+
+    expect(coverage.eventTypes.uncovered).toEqual(['build*ready']);
+  });
+
   it('does not enter the defaults of regions a transition targets explicitly', async () => {
     const machine = createMachine({
       id: 'm',
@@ -573,6 +589,38 @@ describe('function transition coverage', () => {
     });
 
     expect(coverage.stateNodes.unreachable).toEqual(['m.p.r1.a', 'm.p.r2.c']);
+  });
+
+  it('does not replay a history default for a restored history', async () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'outside',
+      states: {
+        outside: {
+          on: {
+            GO: { target: '#m.p.b' },
+            RETURN: () => ({ target: '#m.p.hist' })
+          }
+        },
+        p: {
+          initial: 'b',
+          on: { LEAVE: { target: '#m.outside' } },
+          states: {
+            a: { on: { NEXT: { target: 'b' } } },
+            b: {},
+            hist: { type: 'history', target: 'a' }
+          }
+        }
+      }
+    });
+    const { coverage } = await testPaths(machine, {
+      fromEvents: [{ type: 'GO' }, { type: 'LEAVE' }, { type: 'RETURN' }]
+    });
+
+    expect(coverage.stateNodes.unknown).toContain('m.p.a');
+    expect(coverage.transitions.unknown).toContain(
+      JSON.stringify(['transition', 'm.p.a', 'NEXT', 0])
+    );
   });
 
   it('enters the ancestors of deep initial targets', async () => {
