@@ -1229,6 +1229,12 @@ object with `load(key)`, `onFailure(fixture, key, failure)`, and optionally
 `remove(stored, key)` works as a store, such as one backed by a database;
 this is the `TestFailureStore` interface.
 
+`failures: true` and `failures: { dir, replay, key }` use the file-system
+store, which requires Node.js: it loads `node:fs/promises`, `node:path`, and
+`node:crypto` when a run reads or writes failures. Importing `@xstate/test`
+or `@xstate/test/paths` does not load them. In other runtimes, pass a custom
+`TestFailureStore`.
+
 ### Record an offline regression suite
 
 `generateTestSuite()` runs a passing campaign and keeps a small set of fixtures
