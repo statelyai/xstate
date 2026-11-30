@@ -221,28 +221,75 @@ it('validates and applies wrapped transitions from createInvoke', async () => {
   }
 });
 
-it('uses wrapper input when a createInvoke transition omits input', () => {
-  const s = setup({
-    schemas: { context: types<{ x: number }>() },
-    states: {
-      loading: {},
-      ready: { schemas: { input: types<{ value: number }>() } }
-    }
-  });
-  s.createMachine({
-    context: { x: 1 },
-    initial: 'loading',
-    states: {
-      loading: {
-        invoke: s.createInvoke({
-          src: wrapperInputWorker,
-          onDone: {
-            input: { value: 42 },
-            to: () => ({ target: 'ready' as const })
+it('preserves typed rejections from an object-wrapped transition', () => {
+  const machine = setup({
+    schemas: { rejections: { blocked: types<{ count: number }>() } }
+  }).createMachine({
+    id: 'wrapped',
+    on: {
+      Go: {
+        to: ({ reject }) => {
+          if (false) {
+            // @ts-expect-error Unknown rejection type.
+            reject([{ type: 'unknown' }]);
+            // @ts-expect-error The rejection payload is required.
+            reject([{ type: 'blocked' }]);
           }
-        })
-      },
-      ready: {}
+          return reject([{ type: 'blocked', count: 1 }]);
+        }
+      }
     }
   });
+  const actor = createActor(machine).start();
+  expect(actor.getSnapshot().check({ type: 'Go' })).toEqual({
+    status: 'rejected',
+    rejections: [
+      { source: 'wrapped', reasons: [{ type: 'blocked', count: 1 }] }
+    ]
+  });
+  actor.stop();
 });
+
+it.each([undefined, 7])(
+  'uses wrapper state input as the fallback for invoke callback input %s',
+  async (value) => {
+    const inputs: { value: number }[] = [];
+    const s = setup({
+      schemas: { context: types<{ x: number }>() },
+      states: {
+        loading: {},
+        ready: { schemas: { input: types<{ value: number }>() } }
+      }
+    });
+    const machine = s.createMachine({
+      context: { x: 1 },
+      initial: 'loading',
+      states: {
+        loading: {
+          invoke: s.createInvoke({
+            src: wrapperInputWorker,
+            onDone: {
+              input: { value: 42 },
+              to: () =>
+                value === undefined
+                  ? { target: 'ready' as const }
+                  : { target: 'ready' as const, input: { value } }
+            }
+          })
+        },
+        ready: {
+          entry: ({ input }) => {
+            inputs.push(input);
+          }
+        }
+      }
+    });
+    const actor = createActor(machine).start();
+    try {
+      await waitFor(actor, (snapshot) => snapshot.matches('ready'));
+      expect(inputs).toEqual([{ value: value ?? 42 }]);
+    } finally {
+      actor.stop();
+    }
+  }
+);

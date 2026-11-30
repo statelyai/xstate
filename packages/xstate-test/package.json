@@ -1,11 +1,12 @@
 {
   "name": "@xstate/test",
-  "version": "2.0.0-beta.1",
+  "version": "2.0.0-beta.4",
   "description": "Model-based and property-based testing for XState, built on fast-check",
   "type": "module",
   "sideEffects": false,
   "exports": {
     ".": "./dist/xstate-test.js",
+    "./paths": "./dist/xstate-test-paths.js",
     "./schema": "./dist/xstate-test-schema.js",
     "./vitest": "./dist/xstate-test-vitest.js",
     "./playwright": "./dist/xstate-test-playwright.js",
@@ -30,7 +31,7 @@
     "zod": "^3.25.0 || ^4.0.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.40.0",
+    "@playwright/test": "^1.65.1",
     "effect": "4.0.6",
     "fast-check": "^4.9.0",
     "vitest": "^3.2.7",
@@ -41,6 +42,7 @@
     "umdName": "XStateTest",
     "entrypoints": [
       "./index.ts",
+      "./paths.ts",
       "./effect-schema.ts",
       "./schema.ts",
       "./playwright.ts",
@@ -48,6 +50,9 @@
     ]
   },
   "peerDependenciesMeta": {
+    "fast-check": {
+      "optional": true
+    },
     "effect": {
       "optional": true
     },

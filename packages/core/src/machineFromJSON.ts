@@ -1,3 +1,4 @@
+import { reject } from './rejections.ts';
 import { cloneJSON } from './serialize';
 import {
   Action,
@@ -109,7 +110,8 @@ export interface InvokeJSON {
 }
 
 /** @public */
-export interface TransitionJSON {
+interface AcceptedTransitionJSON {
+  reject?: never;
   target?: string | string[];
   matches?: Record<string, unknown>;
   context?: MachineContext;
@@ -120,6 +122,22 @@ export interface TransitionJSON {
   meta?: MetaObject;
   input?: unknown;
 }
+
+/** @public */
+export type TransitionJSON =
+  | AcceptedTransitionJSON
+  | {
+      reject: readonly [AnyEventObject, ...AnyEventObject[]];
+      matches?: Record<string, unknown>;
+      guard?: ConditionJSON;
+      description?: string;
+      meta?: MetaObject;
+      target?: never;
+      context?: never;
+      actions?: never;
+      input?: never;
+      reenter?: never;
+    };
 
 type TransitionConfigJSON = TransitionJSON | ResolvableJSON;
 
@@ -402,6 +420,7 @@ function createExpressionResolver(
       actors: x.actors,
       guards: x.guards,
       delays: x.delays,
+      reject: x.reject,
       ...extra
     };
   }
@@ -471,6 +490,7 @@ function validateChoiceConfig(choice: StateNodeJSON['choice'], path: string) {
 }
 
 const transitionJSONKeys = [
+  'reject',
   'target',
   'matches',
   'context',
@@ -668,6 +688,21 @@ function assertMachineJSON(
         );
       }
       assertKnownKeys(t, transitionJSONKeys, transitionPath);
+      if (t.reject !== undefined) {
+        reject(t.reject);
+        if (
+          t.target !== undefined ||
+          t.context !== undefined ||
+          t.actions !== undefined ||
+          t.input !== undefined ||
+          t.reenter !== undefined
+        ) {
+          throw new Error(
+            `Rejecting transition at ${transitionPath} cannot have target, context, actions, input, or reenter.`
+          );
+        }
+        assertResolvable(t.reject, `${transitionPath}.reject`);
+      }
       assertCondition(t.guard, `${transitionPath}.guard`);
       assertActions(t.actions, `${transitionPath}.actions`);
       assertResolvable(t.context, `${transitionPath}.context`);
@@ -746,7 +781,10 @@ function assertMachineJSON(
           Number.isNaN(Number(delay)) &&
           parseDelayToMilliseconds(delay) === undefined &&
           !json.delays?.[delay] &&
-          !resolvedSources.delays[delay]
+          !resolvedSources.delays[delay] &&
+          json.delays?.[delay] !== 0 &&
+          (json.delays?.[delay] !== undefined ||
+            resolvedSources.delays[delay] !== 0)
         ) {
           throw new Error(`Missing delay source "${delay}"`);
         }
@@ -1046,9 +1084,12 @@ export function machineFromJSON(
         `${actionPath}.actions.${action.type}`,
         stack.concat(action.type)
       );
-      if (result.context) context = result.context;
+      if (result.context) {
+        context ??= {};
+        Object.assign(context, result.context);
+      }
     }
-    return { context: context ? { ...x.context, ...context } : undefined };
+    return { context };
   }
 
   function iterActions(actions: ActionJSON | ActionJSON[], path: string) {
@@ -1085,6 +1126,27 @@ export function machineFromJSON(
             transitionPath
           );
       }
+      if (item.reject !== undefined) {
+        return {
+          description: item.description,
+          meta: item.meta,
+          matches: item.matches,
+          guard: resolveCondition(
+            item.guard,
+            'guard',
+            `${transitionPath}.guard`
+          ),
+          to: (x: any) =>
+            reject(
+              resolveValue(
+                item.reject,
+                'transition',
+                makeScope(x),
+                `${transitionPath}.reject`
+              )
+            )
+        };
+      }
       const context = item.context
         ? (x: any) =>
             resolveValue(
@@ -1111,7 +1173,7 @@ export function machineFromJSON(
         to: dynamic
           ? (x: any, enq: any) => {
               const resolvedContext = context?.(x);
-              const result = item.actions?.length
+              const actionContext = item.actions?.length
                 ? executeActions(
                     item.actions,
                     resolvedContext
@@ -1119,11 +1181,13 @@ export function machineFromJSON(
                       : x,
                     enq,
                     `${transitionPath}.actions`
-                  )
+                  ).context
                 : undefined;
               return {
                 target: item.target,
-                context: result?.context ?? resolvedContext,
+                context: actionContext
+                  ? { ...resolvedContext, ...actionContext }
+                  : resolvedContext,
                 reenter: item.reenter
               };
             }
