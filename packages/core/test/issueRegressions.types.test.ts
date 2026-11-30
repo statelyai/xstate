@@ -17,6 +17,11 @@ import {
 import { restoreActor } from '../src/persist/index.ts';
 
 function expectType<T>(_v: T) {}
+type Equals<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
+    ? true
+    : false;
+function expectTrue<_T extends true>() {}
 
 describe('types', () => {
   it('#4915 createActor does not require input when restoring a snapshot', () => {
@@ -355,9 +360,12 @@ describe('types', () => {
             // Registered logic object + input mapper + function onDone
             {
               src: validate,
-              input: ({ context }) => ({ type: 'VALIDATE', id: context.id }),
+              input: ({ context }) => {
+                expectTrue<Equals<typeof context, { id: string }>>();
+                return { type: 'VALIDATE', id: context.id };
+              },
               onDone: ({ event }) => {
-                expectType<{ ok: boolean }>(event.output);
+                expectTrue<Equals<typeof event.output, { ok: boolean }>>();
                 return { target: 'b' };
               },
               onError: { target: 'b' }
@@ -365,9 +373,12 @@ describe('types', () => {
             // Registered string key + input mapper + function onDone
             {
               src: 'validate',
-              input: ({ context }) => ({ type: 'VALIDATE', id: context.id }),
+              input: ({ context }) => {
+                expectTrue<Equals<typeof context, { id: string }>>();
+                return { type: 'VALIDATE', id: context.id };
+              },
               onDone: ({ event }) => {
-                expectType<{ ok: boolean }>(event.output);
+                expectTrue<Equals<typeof event.output, { ok: boolean }>>();
                 return { target: 'b' };
               }
             },
@@ -376,7 +387,7 @@ describe('types', () => {
               src: validate,
               input: { type: 'VALIDATE', id: 'x' },
               onDone: ({ event }) => {
-                expectType<{ ok: boolean }>(event.output);
+                expectTrue<Equals<typeof event.output, { ok: boolean }>>();
                 return { target: 'b' };
               }
             },
@@ -395,7 +406,7 @@ describe('types', () => {
               src: literalInput,
               input: () => 'START',
               onDone: ({ event }) => {
-                expectType<boolean>(event.output);
+                expectTrue<Equals<typeof event.output, boolean>>();
                 return { target: 'b' };
               }
             },
@@ -403,7 +414,7 @@ describe('types', () => {
               src: tupleInput,
               input: ({ context }) => [context.id, 1],
               onDone: ({ event }) => {
-                expectType<number>(event.output);
+                expectTrue<Equals<typeof event.output, number>>();
                 return { target: 'b' };
               }
             },
@@ -411,7 +422,7 @@ describe('types', () => {
             {
               src: unregistered,
               input: ({ context }) => {
-                expectType<{ id: string }>(context);
+                expectTrue<Equals<typeof context, { id: string }>>();
                 return { custom: context.id };
               },
               onDone: { target: 'b' }
@@ -435,17 +446,23 @@ describe('types', () => {
           invoke: [
             {
               src: ({ actors }) => actors.validate,
-              input: ({ context }) => ({ type: 'VALIDATE', id: context.id }),
+              input: ({ context }) => {
+                expectTrue<Equals<typeof context, { id: string }>>();
+                return { type: 'VALIDATE', id: context.id };
+              },
               onDone: ({ event }) => {
-                expectType<{ ok: boolean }>(event.output);
+                expectTrue<Equals<typeof event.output, { ok: boolean }>>();
                 return { target: 'b' };
               }
             },
             {
               src: () => 'validate',
-              input: ({ context }) => ({ type: 'VALIDATE', id: context.id }),
+              input: ({ context }) => {
+                expectTrue<Equals<typeof context, { id: string }>>();
+                return { type: 'VALIDATE', id: context.id };
+              },
               onDone: ({ event }) => {
-                expectType<{ ok: boolean }>(event.output);
+                expectTrue<Equals<typeof event.output, { ok: boolean }>>();
                 return { target: 'b' };
               }
             }
@@ -475,9 +492,12 @@ describe('types', () => {
             {
               id: 'v',
               src: validate,
-              input: ({ context }) => ({ type: 'VALIDATE', id: context.id }),
+              input: ({ context }) => {
+                expectTrue<Equals<typeof context, { id: string }>>();
+                return { type: 'VALIDATE', id: context.id };
+              },
               onDone: ({ event }) => {
-                expectType<{ ok: boolean }>(event.output);
+                expectTrue<Equals<typeof event.output, { ok: boolean }>>();
                 return { target: 'b' };
               }
             },
@@ -485,7 +505,7 @@ describe('types', () => {
               id: 'u',
               src: unregistered,
               input: ({ context }) => {
-                expectType<{ id: string }>(context);
+                expectTrue<Equals<typeof context, { id: string }>>();
                 return { custom: context.id };
               },
               onDone: { target: 'b' }
@@ -506,16 +526,19 @@ describe('types', () => {
           invoke: [
             {
               src: validate,
-              input: ({ context }) => ({ type: 'VALIDATE', id: context.id }),
+              input: ({ context }) => {
+                expectTrue<Equals<typeof context, { id: string }>>();
+                return { type: 'VALIDATE', id: context.id };
+              },
               onDone: ({ event }) => {
-                expectType<{ ok: boolean }>(event.output);
+                expectTrue<Equals<typeof event.output, { ok: boolean }>>();
                 return { target: 'b' };
               }
             },
             {
               src: unregistered,
               input: ({ context }) => {
-                expectType<{ id: string }>(context);
+                expectTrue<Equals<typeof context, { id: string }>>();
                 return { custom: context.id };
               },
               onDone: { target: 'b' }
