@@ -113,3 +113,14 @@ export {
   mergeEventGenerators
 } from './schema.ts';
 export type { EventsFromSchemasOptions, SchemaConverter } from './schema.ts';
+export {
+  createSourceCoverageSession,
+  type SourceCoverageControl,
+  type SourceCoverageSessionStep,
+  type SourceCoverageSessionOptions
+} from './sourceCoverage.ts';
+export {
+  createTestModel,
+  type TestModel,
+  type TestModelDriver
+} from './model.ts';

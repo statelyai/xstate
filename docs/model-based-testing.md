@@ -7,6 +7,11 @@ A machine describes what a feature should do. Model-based testing uses that mach
 
 This page tests a hand-written shopping cart against a cart machine. For every option, see the [`@xstate/test` README](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#readme).
 
+For a specification written with TypeScript functions, see
+[standalone models](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#standalone-models).
+To exercise every enabled event case from each reachable state in a machine, see
+[exact event cases](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#exact-event-cases-for-a-machine).
+
 ## Install
 
 ```bash
@@ -243,7 +248,9 @@ Static directed graphs omit function transitions whose targets require execution
 
 Graph traversal executes transition functions. If one throws, `getAdjacencyMap()`, `getShortestPaths()`, `getSimplePaths()` and `getPathsFromEvents()` throw an error that identifies the serialized source state and event. The original thrown value is available as `error.cause`. Payload-dependent transitions need representative events through the `events` option. A transition that returns `undefined` for a sample is refused; the returned paths only describe states reachable with the supplied samples.
 
-`xstate/graph` in v5 also exported `createTestModel` and `TestModel`. v6 removes them; `testPaths()` replaces `path.test()`.
+XState v6 removes the v5 `createTestModel` and `TestModel` exports from `xstate/graph`. Use `testPaths()` from `@xstate/test/paths` in place of `path.test()`.
+
+The experimental [`createTestModel()` in `@xstate/test/paths`](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#standalone-models) runs and replays standalone specifications written with TypeScript functions.
 
 ## Read a failure
 
@@ -350,3 +357,64 @@ fast-check chooses whether each charge succeeds or fails, when the result arrive
 - [Derive event generators from Zod or Effect schemas](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#derive-event-generators-from-schemas).
 - [Test transitions and actors directly](testing.md).
 - [Work through the checkout example](https://github.com/statelyai/xstate/tree/next/examples/model-based-testing), which runs every simple path and random sequences against a plain class.
+
+## Source-backed transition coverage
+
+The experimental `createSourceCoverageSession` adapter connects v6 execution
+to source instrumentation from `@statelyai/sdk/source-coverage`. Use
+`@statelyai/graph` to plan, reduce, shrink and replay witnesses against the
+independently extracted source obligation universe.
+
+```ts
+import { createSourceCoverageSession } from '@xstate/test';
+import { getSourceCoverageWitnesses } from '@statelyai/graph';
+
+// `machine` and `control` come from the instrumented module. Give every
+// campaign the exact runtime identity installed in its execution environment.
+const result = await getSourceCoverageWitnesses({
+  manifest,
+  createSession: (input) => createSourceCoverageSession(machine, control, {
+    input,
+    runtimeId: 'xstate@6.0.0-alpha.70',
+    validateEvent: (event, snapshot) => {
+      // Supply real payload validation or a host model-event policy here.
+      // Type-only schemas cannot validate payload fields.
+    }
+  }),
+  events: [{ type: 'START' }, { type: 'PAY', amount: 5 }],
+  maxDepth: 20,
+  maxExecutions: 10000
+});
+
+if (!result.report.complete) {
+  console.log(result.report.uncovered);
+}
+```
+
+Importing an instrumented module executes application code; use a trusted test
+host. Each session calculates a step once and attributes outcomes from that same
+calculation. It restores the previous file-local observer even when calculation
+or a check throws. Effects and asynchronous actors are not executed by this
+adapter. Supply modeled service outcomes or use an executed SUT harness when
+checking integration behavior.
+
+The optional `check(snapshot, event)` callback must be synchronous and treat
+snapshots as immutable. It runs for the initial snapshot with `event` set to
+`undefined`, and after each event calculation. Returning a promise or another
+thenable throws during initialization or rejects the step. Async event validation
+remains supported through `validateEvent`. Await each `step()` before starting
+another; overlapping calls are rejected.
+
+A failed check or snapshot serialization leaves the last accepted model snapshot
+unchanged and returns no coverage result. The adapter cannot undo external work
+started by a callback. Reset any SUT changed by a callback before retrying the
+comparison.
+
+Source outcomes distinguish separate return sites and finite conditional target
+alternatives, even when destinations coincide. Refusals are reported separately
+from taken transitions. This criterion does not enumerate every context value,
+condition combination, event sequence or concurrent schedule. A complete source
+coverage report requires complete extraction and an execution witness for each
+required outcome. A search budget being exhausted is not evidence of
+unreachability. Witnesses are bound to source and runtime identity and must be
+replayed by the execution host; reading a JSON claim alone does not re-execute it.
