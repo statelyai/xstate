@@ -107,5 +107,17 @@ describe('testPaths() failure replay', () => {
     expect((replayed as ModelTestFailureError).summary).toMatch(
       /replayed from/
     );
+
+    // Without an explicit key, the default key depends on the planned paths,
+    // so a planning failure still throws instead of passing on an empty lookup.
+    const unkeyed = await catchFailure(() =>
+      testPaths(counter, {
+        events,
+        sut,
+        limit: 50,
+        failures: { dir, replay: 'only' }
+      })
+    );
+    expect(unkeyed.message).toMatch(/Path generation exceeded `limit`/);
   });
 });

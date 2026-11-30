@@ -2803,15 +2803,14 @@ export class PropertyScenarioRunner<
   }
 
   /**
-   * Fails the run with `summary`, recording a trace and a replay fixture the
-   * same way an oracle failure does. Used by drivers that detect the run
-   * departed from the sequence they planned.
+   * Fails the run with `summary`, recording a trace the same way an oracle
+   * failure does. Used by drivers that detect the run departed from the
+   * sequence they planned. The failure has no replay fixture: replaying a
+   * fixture re-sends its commands but cannot repeat the comparison with the
+   * planned path, so there is nothing to save or replay.
    */
   public diverge(summary: string, cause?: unknown): never {
     this.assertStarted();
-    // Replaying a fixture re-sends its commands but cannot repeat the
-    // comparison with the planned path, so a divergence gets no fixture to
-    // save or replay.
     this.fail(
       summary,
       cause,

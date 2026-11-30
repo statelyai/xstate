@@ -1137,7 +1137,9 @@ them.
 ### Replay a failure
 
 A `ModelTestFailureError` carries a `fixture`: a JSON-safe record of the sequence
-that failed. Save it, and replay it with `replayTest()`:
+that failed. A `testPaths()` path that diverges from its planned states has no
+`fixture`, because a replay does not compare the run with the planned path.
+Save the fixture, and replay it with `replayTest()`:
 
 ```ts
 import { ModelTestFailureError, replayTest, type TestFixture } from '@xstate/test';
@@ -1211,7 +1213,7 @@ fails is deleted, and the campaign runs.
 | Option | Default | Description |
 | --- | --- | --- |
 | `dir` | `'.xstate-test'` | The directory failures are saved in. |
-| `replay` | `'first'` | `'first'` replays saved fixtures, then runs the campaign. `'only'` replays them and skips the campaign; `testPaths()` replays them even when path planning fails. `false` saves without replaying. |
+| `replay` | `'first'` | `'first'` replays saved fixtures, then runs the campaign. `'only'` replays them and skips the campaign; `testPaths()` replays them even when path planning fails, if `key` is set. `false` saves without replaying. |
 | `key` | machine id and a hash | The subdirectory of `dir`. Defaults to the machine's `id` plus a hash of the event cases, the oracles configured, and the mode. |
 
 `failures: true` uses the defaults. `testPaths()` accepts the same option.
@@ -1628,7 +1630,8 @@ await replayTest(machine, fixture, {
 Planning uses user events, including no-ops, in pure mode. The `limit` budget
 applies to both finding and combining walks. If planning fails,
 `testPaths()` reports the reason and any missing requirements before creating
-SUT sessions.
+SUT sessions. With `failures: { replay: 'only', key }`, it replays the saved
+failures instead.
 
 `testPaths()` rejects `commands`. It resolves with `results`, one
 `{ path, passed, error }` per path, and sets `coverage.exploration.strategy`

@@ -1107,8 +1107,13 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     planPaths();
   } catch (error) {
     // `replay: 'only'` replays saved failures and runs no planned walk, so a
-    // model that path planning cannot finish still replays them.
-    if (options.failures?.replay !== 'only') {
+    // model that path planning cannot finish still replays them. Only with an
+    // explicit key: the default key hashes the event cases the planned paths
+    // use, so without them the lookup could miss the saved failures and pass.
+    if (
+      options.failures?.replay !== 'only' ||
+      options.failures.key === undefined
+    ) {
       throw error;
     }
     paths = [];
