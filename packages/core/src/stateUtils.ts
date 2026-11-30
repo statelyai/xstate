@@ -803,6 +803,12 @@ function isHistoryNode(
   return stateNode.type === 'history';
 }
 
+/**
+ * Returns the state nodes active when `stateNode` is entered by default: the
+ * node, its initial descendants, and their ancestors below it.
+ *
+ * @experimental
+ */
 export function getInitialStateNodes(stateNode: AnyStateNode) {
   const set = new Set<AnyStateNode>();
 
@@ -1561,6 +1567,8 @@ const resolveStaticTransition: TransitionResultResolver = (transition) => ({
  * transition, such as one returned by `getMicrosteps()`, for a function
  * transition. History targets resolve from `historyValue`, which defaults to
  * no recorded history.
+ *
+ * @experimental
  */
 export function getTransitionEntrySet(
   transition: AnyTransitionDefinition,
