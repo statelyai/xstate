@@ -1,19 +1,33 @@
 import {
+  Context,
+  DateTime,
   Deferred,
   Duration,
   Effect,
   identity,
+  Option,
+  PrimaryKey,
   Queue,
   Schema,
   Semaphore
 } from 'effect';
-import { ClusterSchema, Entity, Sharding } from 'effect/cluster';
+import {
+  ClusterSchema,
+  DeliverAt,
+  Entity,
+  Envelope,
+  Message,
+  MessageStorage,
+  Sharding
+} from 'effect/cluster';
+import { Headers } from 'effect/http';
 import { Rpc } from 'effect/rpc';
 import {
   createAsyncLogic,
   setup,
   types,
   type AnyEventObject,
+  type EventObject,
   type LogicalTimer
 } from 'xstate';
 import { createDurable, type DurableCheckpoint } from 'xstate/durable';
@@ -25,13 +39,38 @@ const workflowView = Schema.Struct({
 const viewRpc = { success: workflowView, error: Schema.String };
 const startRpc = { ...viewRpc, payload: { requestId: Schema.NonEmptyString } };
 
+class TimerWake extends Schema.Class<TimerWake>('TimerWake')({
+  occurrence: Schema.Int,
+  dueAt: Schema.Number
+}) {
+  [PrimaryKey.symbol]() {
+    return JSON.stringify([this.occurrence, this.dueAt]);
+  }
+
+  [DeliverAt.symbol]() {
+    return DateTime.makeUnsafe(this.dueAt);
+  }
+}
+
+const wakeRpc = Rpc.make('Wake', {
+  payload: TimerWake,
+  success: Schema.Boolean,
+  error: Schema.String
+}).annotate(ClusterSchema.Persisted, true);
+const changeTimerRpc = Rpc.make('ChangeTimer', {
+  ...viewRpc,
+  payload: { action: Schema.Literals(['cancel', 'replace']) }
+});
+
 export const ClusterWorkflow = Entity.make('XStateExampleWorkflow', [
   Rpc.make('Start', startRpc).annotate(ClusterSchema.Persisted, true),
   Rpc.make('Run', { ...startRpc, primaryKey: ({ requestId }) => requestId })
     .annotate(ClusterSchema.Persisted, true)
     .annotate(ClusterSchema.Uninterruptible, 'client')
     .annotate(ClusterSchema.InterruptOnTermination, true),
-  Rpc.make('Get', viewRpc)
+  Rpc.make('Get', viewRpc),
+  changeTimerRpc,
+  wakeRpc
 ]);
 
 type WorkflowCheckpoint = DurableCheckpoint & {
@@ -43,6 +82,7 @@ interface StoredWorkflow {
   machineVersion: string | undefined;
   requestId: string;
   checkpoint: WorkflowCheckpoint;
+  wake?: typeof TimerWake.Encoded;
 }
 export interface WorkflowStore {
   load(entityId: string): Promise<StoredWorkflow | undefined>;
@@ -50,6 +90,13 @@ export interface WorkflowStore {
     entityId: string,
     expectedRevision: number | undefined,
     next: StoredWorkflow
+  ): Promise<void>;
+  /** Commit the checkpoint and run saveWake in the same SQL transaction. */
+  commitWithWake?(
+    entityId: string,
+    expectedRevision: number | undefined,
+    next: StoredWorkflow,
+    saveWake: Effect.Effect<void, unknown>
   ): Promise<void>;
 }
 function migrateCheckpoint(checkpoint: WorkflowCheckpoint, stateId: string) {
@@ -98,7 +145,8 @@ export function workflowLayer<R>({
   clock = wallClock,
   inspect,
   maxIdleTime = Duration.minutes(1),
-  completionDelay = 1000
+  completionDelay = 1000,
+  durableTimerThreshold = 60_000
 }: {
   store: WorkflowStore;
   work: (jobId: string) => Effect.Effect<string, unknown, R>;
@@ -106,6 +154,7 @@ export function workflowLayer<R>({
   inspect?: NonNullable<Parameters<typeof createDurable>[2]>['inspect'];
   maxIdleTime?: Duration.Input;
   completionDelay?: number;
+  durableTimerThreshold?: number;
 }) {
   const handlers = Effect.gen(function* () {
     const inspector =
@@ -114,7 +163,29 @@ export function workflowLayer<R>({
             () => import('@statelyai/sdk')
           )).createInspector()
         : undefined;
-    const { entityId } = yield* Entity.CurrentAddress;
+    const address = yield* Entity.CurrentAddress;
+    const { entityId } = address;
+    const storage = yield* MessageStorage.MessageStorage;
+    const sharding = yield* Sharding.Sharding;
+    const saveWake = (wake: TimerWake) =>
+      Effect.flatMap(sharding.getSnowflake, (requestId) =>
+        storage.saveRequest(
+          new Message.OutgoingRequest({
+            envelope: Envelope.makeRequest<typeof wakeRpc>({
+              requestId,
+              address,
+              tag: wakeRpc._tag,
+              payload: wake,
+              headers: Headers.empty
+            }),
+            context: Context.empty(),
+            lastReceivedReply: Option.none(),
+            rpc: wakeRpc,
+            respond: () => Effect.void,
+            annotations: wakeRpc.annotations
+          })
+        )
+      ).pipe(Effect.asVoid);
     const runPromise = Effect.runPromiseWith(
       yield* Effect.context<R | Entity.CurrentAddress | Sharding.Sharding>()
     );
@@ -122,6 +193,7 @@ export function workflowLayer<R>({
     const mailbox = yield* Queue.unbounded<AnyEventObject>();
     const finished = yield* Deferred.make<typeof workflowView.Type>();
     const permit = yield* Semaphore.make(1);
+    let parkTimer = false;
     let cancelTimer: (() => void) | undefined;
     const deferredStarts: Array<(committed: boolean) => void> = [];
     let keepAlive = false;
@@ -148,7 +220,14 @@ export function workflowLayer<R>({
     const machine = setup({
       actors: { task },
       delays: { completion: completionDelay },
-      schemas: { events: { START: types<void>() } }
+      schemas: {
+        events: {
+          START: types<void>(),
+          CANCEL: types<void>(),
+          REPLACE: types<void>(),
+          'xstate.timer': types<{ occurrence: number; event: EventObject }>()
+        }
+      }
     }).createMachine({
       id: 'cluster-workflow',
       version: '1',
@@ -166,7 +245,14 @@ export function workflowLayer<R>({
             onError: { target: 'failed' }
           }
         },
-        waiting: { after: { completion: { target: 'completed' } } },
+        waiting: {
+          on: {
+            CANCEL: { target: 'cancelled' },
+            REPLACE: { target: 'waiting', reenter: true }
+          },
+          after: { completion: { target: 'completed' } }
+        },
+        cancelled: { type: 'final' },
         completed: { type: 'final' },
         failed: { type: 'final' }
       }
@@ -196,9 +282,11 @@ export function workflowLayer<R>({
             throw new Error('Only root timers are supported.');
 
           cancelTimer?.();
-          cancelTimer = clock.schedule(delay, () => {
-            enqueue({ type: 'xstate.timer', ...timer });
-          });
+          cancelTimer = parkTimer
+            ? undefined
+            : clock.schedule(delay, () => {
+                enqueue({ type: 'xstate.timer', ...timer });
+              });
         },
         cancelTimer: () => cancelTimer?.()
       },
@@ -211,17 +299,54 @@ export function workflowLayer<R>({
     async function apply([next, effects]: Step, requestId?: string) {
       let committed = false;
       try {
+        const timer = next.timers?.[0];
+        parkTimer =
+          timer !== undefined &&
+          (requestId === undefined
+            ? stored?.wake !== undefined
+            : store.commitWithWake !== undefined &&
+              timer.delay > durableTimerThreshold);
         await durable.executeEffects(effects);
         if (worker.signal.aborted) throw new Error('The worker stopped.');
         if (requestId !== undefined) {
-          const checkpoint = durable.checkpoint(next);
-          const record = { machineId, machineVersion, requestId, checkpoint };
+          const checkpoint: WorkflowCheckpoint = durable.checkpoint(next);
+          const pending = checkpoint.snapshot.timers?.[0];
           const revision = stored?.checkpoint.nextTransitionIndex;
-          await store.commit(entityId, revision, record);
+          const record: StoredWorkflow = {
+            machineId,
+            machineVersion,
+            requestId,
+            checkpoint
+          };
+          if (parkTimer && store.commitWithWake) {
+            if (
+              pending?.occurrence === undefined ||
+              pending.scheduledAt === undefined
+            ) {
+              throw new Error(
+                'A durable timer must have an occurrence and a start time.'
+              );
+            }
+            const wake = new TimerWake({
+              occurrence: pending.occurrence,
+              dueAt: pending.scheduledAt + pending.delay
+            });
+            record.wake = wake;
+            await store.commitWithWake(
+              entityId,
+              revision,
+              record,
+              saveWake(wake)
+            );
+          } else {
+            await store.commit(entityId, revision, record);
+          }
           stored = record;
         }
         snapshot = next;
-        await setKeepAlive(next.status === 'active' && stored !== undefined);
+        await setKeepAlive(
+          next.status === 'active' && stored !== undefined && !parkTimer
+        );
         committed = true;
         if (next.status !== 'active') {
           Deferred.doneUnsafe(finished, Effect.succeed(view(next)));
@@ -303,6 +428,43 @@ export function workflowLayer<R>({
     return ClusterWorkflow.of({
       Get: () => operation(async () => view(await ready())),
       Start: ({ payload }) => start(payload.requestId),
+      ChangeTimer: ({ payload }) =>
+        operation(async () => {
+          const current = await ready();
+          if (!stored || current.value !== 'waiting') {
+            throw new WorkflowRequestError(
+              'The workflow has no pending timer.'
+            );
+          }
+          const event = {
+            type: payload.action === 'cancel' ? 'CANCEL' : 'REPLACE'
+          } as const;
+          return view(
+            await apply(durable.transition(current, event), stored.requestId)
+          );
+        }),
+      Wake: ({ payload }) =>
+        operation(async () => {
+          const current = await ready();
+          const timer = stored?.checkpoint.snapshot.timers?.[0];
+          if (
+            !stored ||
+            !timer ||
+            stored.wake?.occurrence !== payload.occurrence ||
+            stored.wake.dueAt !== payload.dueAt
+          ) {
+            return false;
+          }
+          await apply(
+            durable.transition(current, {
+              type: 'xstate.timer',
+              occurrence: payload.occurrence,
+              event: timer.event
+            }),
+            stored.requestId
+          );
+          return true;
+        }),
       // A pending Run is delivered to the next owner after failover.
       Run: ({ payload }) =>
         start(payload.requestId).pipe(

@@ -554,7 +554,9 @@ The [Effect Cluster workflow example](https://github.com/statelyai/xstate/tree/n
 hosts one machine in a Cluster entity. It commits the request ID together
 with the checkpoint. A persisted Cluster request lets a replacement worker
 recover automatically. It restarts an interrupted invocation or waits until
-the original timer deadline.
+the original timer deadline. A store that commits the checkpoint and a delayed
+Cluster message in one transaction can also let a long timer wake an evicted
+workflow on the current shard owner.
 
 ## What next?
 

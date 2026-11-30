@@ -6,6 +6,7 @@ import {
   EntityId,
   MessageStorage,
   RunnerAddress,
+  Sharding,
   Snowflake
 } from 'effect/cluster';
 import { SqlClient } from 'effect/sql';
@@ -15,14 +16,20 @@ import {
   type WorkflowStore
 } from '../../src/cluster.ts';
 
+type Wake = NonNullable<Parameters<WorkflowStore['commit']>[2]['wake']>;
+
 export type Observation =
   | { type: 'ready' }
   | { type: 'request'; requestId: string }
   | { type: 'reply'; exit: unknown }
+  | { type: 'wakeReply'; jobId: string; wake: Wake; exit: unknown }
+  | { type: 'evicted' }
   | { type: 'work'; jobId: string }
   | { type: 'timer'; at: number; delay: number }
   | {
       type: 'commit';
+      jobId: string;
+      wake?: Wake;
       state: unknown;
       at: number;
       result: unknown;
@@ -32,7 +39,11 @@ export type Observation =
 
 export type Command =
   | { type: 'submit'; jobId: string }
-  | { type: 'observeReply'; requestId: string };
+  | { type: 'observeReply'; requestId: string }
+  | { type: 'start'; jobId: string }
+  | { type: 'change'; jobId: string; action: 'cancel' | 'replace' }
+  | { type: 'observeWake'; jobId: string; wake: Wake }
+  | { type: 'observeEviction' };
 
 const [filename, port, workMode, delay] = process.argv.slice(2);
 const observe = (observation: Observation) => process.send!(observation);
@@ -47,6 +58,8 @@ const workflow = Layer.unwrap(
         record TEXT NOT NULL
       )
     `;
+    const messages = yield* MessageStorage.MessageStorage;
+    const durableTimers = workMode === 'durable';
     const store: WorkflowStore = {
       async load(id) {
         const [row] = await Effect.runPromise(
@@ -56,52 +69,71 @@ const workflow = Layer.unwrap(
         );
         return row && JSON.parse(row.record);
       },
-      async commit(id, expected, next) {
-        const revision = next.checkpoint.nextTransitionIndex;
-        const { checkpoint } = next;
-        const { snapshot } = checkpoint;
-        const timers = snapshot.timers?.map((timer) =>
-          timer.event.type === 'xstate.after'
-            ? { ...timer, event: { ...timer.event, delay: timer.delay } }
-            : timer
-        );
-        const record = JSON.stringify(
-          workMode === 'legacy' && timers?.length
-            ? {
-                ...next,
-                checkpoint: { ...checkpoint, snapshot: { ...snapshot, timers } }
-              }
-            : next
-        );
-        const rows = await Effect.runPromise(
-          expected === undefined
-            ? sql`
+      commit: (id, expected, next) => commit(id, expected, next),
+      ...(durableTimers && { commitWithWake: commit })
+    };
+    async function commit(
+      id: string,
+      expected: number | undefined,
+      next: Parameters<WorkflowStore['commit']>[2],
+      wake?: Effect.Effect<void, unknown>
+    ) {
+      const revision = next.checkpoint.nextTransitionIndex;
+      const { checkpoint } = next;
+      const { snapshot } = checkpoint;
+      const timers = snapshot.timers?.map((timer) =>
+        timer.event.type === 'xstate.after'
+          ? { ...timer, event: { ...timer.event, delay: timer.delay } }
+          : timer
+      );
+      const record = JSON.stringify(
+        workMode === 'legacy' && timers?.length
+          ? {
+              ...next,
+              checkpoint: { ...checkpoint, snapshot: { ...snapshot, timers } }
+            }
+          : next
+      );
+      const write =
+        expected === undefined
+          ? sql`
                 INSERT INTO xstate_workflows (id, revision, record)
                 VALUES (${id}, ${revision}, ${record})
                 ON CONFLICT (id) DO NOTHING RETURNING revision
               `
-            : sql`
+          : sql`
                 UPDATE xstate_workflows SET revision = ${revision}, record = ${record}
                 WHERE id = ${id} AND revision = ${expected} RETURNING revision
-              `
-        );
-        if (rows.length !== 1) throw new Error('Checkpoint revision changed.');
-        const view = snapshot as {
-          value?: unknown;
-          context?: { result?: unknown };
-        };
-        observe({
-          type: 'commit',
-          state: view.value,
-          result: view.context?.result,
-          revision,
-          at: Date.now()
-        });
-      }
-    };
+              `;
+      const save = Effect.gen(function* () {
+        const rows = yield* write;
+        if (rows.length !== 1) {
+          return yield* Effect.fail(new Error('Checkpoint revision changed.'));
+        }
+        if (wake) yield* wake;
+      });
+      await Effect.runPromise(wake ? messages.withTransaction(save) : save);
+      const view = snapshot as {
+        value?: unknown;
+        context?: { result?: unknown };
+      };
+      observe({
+        type: 'commit',
+        jobId: id,
+        wake: next.wake,
+        state: view.value,
+        result: view.context?.result,
+        revision,
+        at: Date.now()
+      });
+    }
     return workflowLayer({
       store,
       completionDelay: Number(delay),
+      ...(durableTimers && {
+        durableTimerThreshold: 100,
+        maxIdleTime: '20 millis' as const
+      }),
       work: (jobId) =>
         Effect.sync(() => observe({ type: 'work', jobId })).pipe(
           Effect.andThen(
@@ -150,46 +182,85 @@ function reportError(error: unknown) {
   });
 }
 
-const submit = Effect.fn(function* (jobId: string) {
-  const client = yield* ClusterWorkflow.client;
+const findRequest = Effect.fn(function* (
+  jobId: string,
+  tag: string,
+  id: string
+) {
   const storage = yield* MessageStorage.MessageStorage;
   const entityId = EntityId.make(jobId);
   const shardId = yield* ClusterWorkflow.getShardId(entityId);
-  const address = EntityAddress.make({
-    entityType: ClusterWorkflow.type,
-    entityId,
-    shardId
-  });
-  const id = 'start-1';
-  yield* client(jobId).Run({ requestId: id }, { discard: true });
-  const requestId = yield* storage.requestIdForPrimaryKey({
-    address,
-    tag: 'Run',
-    id
-  });
-  observe({ type: 'request', requestId: String(Option.getOrThrow(requestId)) });
+  return Option.getOrThrow(
+    yield* storage.requestIdForPrimaryKey({
+      address: EntityAddress.make({
+        entityType: ClusterWorkflow.type,
+        entityId,
+        shardId
+      }),
+      tag,
+      id
+    })
+  );
 });
 
-const observeReply = Effect.fn(function* (requestId: string) {
+const awaitReply = Effect.fn(function* (id: Snowflake.Snowflake) {
   const storage = yield* MessageStorage.MessageStorage;
-  const id = Snowflake.Snowflake(requestId);
   for (;;) {
     const replies = yield* storage.repliesForUnfiltered([id]);
     const terminal = replies.find((reply) => reply._tag === 'WithExit');
-    if (terminal) {
-      observe({ type: 'reply', exit: terminal.exit });
-      return;
-    }
+    if (terminal) return terminal.exit;
     yield* Effect.sleep('50 millis');
   }
 });
 
-process.once('message', (command: Command) => {
-  const result =
-    command.type === 'submit'
-      ? runtime.runPromise(submit(command.jobId))
-      : runtime.runPromise(observeReply(command.requestId));
-  void result.catch(reportError);
+const handle = Effect.fn(function* (command: Command) {
+  switch (command.type) {
+    case 'submit': {
+      const client = yield* ClusterWorkflow.client;
+      const id = 'start-1';
+      yield* client(command.jobId).Run({ requestId: id }, { discard: true });
+      const requestId = yield* findRequest(command.jobId, 'Run', id);
+      observe({ type: 'request', requestId: String(requestId) });
+      return;
+    }
+    case 'start': {
+      const client = yield* ClusterWorkflow.client;
+      yield* client(command.jobId).Start({ requestId: 'start-1' });
+      return;
+    }
+    case 'change': {
+      const client = yield* ClusterWorkflow.client;
+      yield* client(command.jobId).ChangeTimer({ action: command.action });
+      return;
+    }
+    case 'observeReply': {
+      const exit = yield* awaitReply(Snowflake.Snowflake(command.requestId));
+      observe({ type: 'reply', exit });
+      return;
+    }
+    case 'observeWake': {
+      const { jobId, wake } = command;
+      const id = yield* findRequest(
+        jobId,
+        'Wake',
+        JSON.stringify([wake.occurrence, wake.dueAt])
+      );
+      const exit = yield* awaitReply(id);
+      observe({ type: 'wakeReply', jobId, wake, exit });
+      return;
+    }
+    case 'observeEviction': {
+      const sharding = yield* Sharding.Sharding;
+      while ((yield* sharding.activeEntityCount) !== 0) {
+        yield* Effect.sleep('50 millis');
+      }
+      observe({ type: 'evicted' });
+    }
+  }
+});
+
+process.on('message', (command: Command) => {
+  void runtime.runPromise(handle(command)).catch(reportError);
 });
 void runtime
   .runPromise(Effect.void)
