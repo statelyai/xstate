@@ -454,8 +454,12 @@ sut: {
 or per path. The session it returns is disposed at the end of the run, whether
 the run passed or failed. After every stable step, the runner compares
 `projectSut(read())` with `projectModel(snapshot)` using `equivalent`, which
-defaults to structural, key-order-insensitive deep equality. Provide both `read()` and `projectModel()` for observation comparison. Omit
-both to check the SUT through `states` assertions.
+defaults to structural, key-order-insensitive deep equality. Provide both
+`read()` and `projectModel()` for observation comparison. Use
+`assertTestCoverage(coverage, { sutComparisons: 1 })` to require at least one
+comparison. For a projection-only replay, require one comparison for the
+initial state and one for each event. Assertion-only tests can omit the
+projection.
 
 The [session members](#sut) are listed in the reference.
 

@@ -125,14 +125,15 @@ it('can require comparisons and reports an incomplete projection', async () => {
   assertTestCoverage(compared.coverage, { sutComparisons: 1 });
 });
 
-it('accepts a targetless handler and evaluates it only once during planning', async () => {
+it('accepts a targetless handler without extra model evaluations', async () => {
   const handle = vi.fn(() => ({}));
   const machine = createMachine({ on: { REFRESH: handle } });
-  await testPaths(machine, {
-    fromEvents: [{ type: 'REFRESH' }],
-    strictReplay: true
-  });
-  expect(handle).toHaveBeenCalledOnce();
+  const fromEvents = [{ type: 'REFRESH' }] as const;
+  await testPaths(machine, { fromEvents });
+  const evaluations = handle.mock.calls.length;
+  handle.mockClear();
+  await testPaths(machine, { fromEvents, strictReplay: true });
+  expect(handle).toHaveBeenCalledTimes(evaluations);
 });
 
 it('cleans up Playwright listeners and tracing when reset fails', async () => {

@@ -14,4 +14,4 @@ assertTestCoverage(coverage, {
 
 Use `strictReplay: true` with `fromEvents` to reject unhandled events before the system under test starts. Supply `strictReplay.allowUnhandled` for intentional no-ops.
 
-Supply both `projectModel()` and the system under test's `read()` for observation comparisons, or omit both for assertion-only tests. Playwright sessions release listeners and tracing when reset fails.
+Use `assertTestCoverage(coverage, { sutComparisons: 1 })` to require at least one observation comparison. Playwright sessions release listeners and tracing when reset fails.
