@@ -7,7 +7,6 @@ import { createWorkflowMachine } from './cluster-machine.ts';
 import {
   ClusterWorkflow,
   TimerWake,
-  changeTimerRpc,
   saveWakeEffect,
   workflowView
 } from './cluster-schema.ts';
