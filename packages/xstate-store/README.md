@@ -20,6 +20,19 @@ XState Store is a library for **simple event-based state management**. If you wa
 npm install @xstate/store
 ```
 
+## Use Store without the XState peer
+
+<!-- core and root exports from src/core.ts, src/index.ts, and package.json -->
+
+Import from `@xstate/store/core` in TypeScript applications that do not install XState.
+
+```ts
+import { createStore } from '@xstate/store/core';
+```
+
+The core entry shares the stores, atoms, and types of the root entry. For actor
+integration, install XState and import `fromStore` from `@xstate/store`.
+
 ## Quick start
 
 ```ts
