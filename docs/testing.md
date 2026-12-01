@@ -182,3 +182,15 @@ For an order workflow, test the successful payment path and a declined payment r
 `getPathsFromEvents(logic, events, options)` from `xstate/graph` follows only the supplied event sequence. It can replay finite sequences even when the logic has an unbounded reachable context, such as a counter. It honors `input`, `fromState`, `filterEvents`, `stopWhen`, and `toState`; a filtered or stopped step throws an invalid-transition error. `limit` bounds the number of replayed events. Custom state and event serializers may return any string, including empty strings and names such as `constructor`.
 
 `xstate/graph` only generates paths. To run a path against an implementation and compare it with the machine after every step, pass it to `testPaths(machine, { paths, sut })` from `@xstate/test`. See [Model-based testing](model-based-testing.md).
+
+`xstate/graph` also exports two static helpers for tools that analyze a machine without running it. `getInitialStateNodes(machine.root)` returns the state nodes of the initial configuration. `getTransitionEntrySet(transition)` returns the state nodes a transition enters, including the default descendants of its targets, the untargeted regions of parallel states, and the ancestors inside its transition domain. History targets resolve to their default targets unless you pass a history value. The transition's `target` and `reenter` are used as given, so pass a transition returned by `getMicrosteps()` to get the entry set of a function transition:
+
+```ts
+import { getMicrosteps, initialTransition } from 'xstate';
+import { getTransitionEntrySet } from 'xstate/graph';
+
+const [snapshot] = initialTransition(machine);
+const [[, , [taken]]] = getMicrosteps(machine, snapshot, { type: 'SUBMIT' });
+
+getTransitionEntrySet(taken).map((stateNode) => stateNode.id);
+```

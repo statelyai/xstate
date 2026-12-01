@@ -328,6 +328,8 @@ const { coverage } = await propertyTest(cartMachine, { events, sut: cartSut });
 assertTestCoverage(coverage, { transitions: 1, stateNodes: 1 });
 ```
 
+A function transition has one id in `transitions`, whichever target it returns. The `transitionTargets` dimension records each transition with the target state nodes it resolved to, so each target a function transition returned gets its own id. Function transition targets are added only when a run takes them, so a `transitionTargets: 1` threshold cannot detect a target that no run reached. To require a specific branch, check `coverage.transitionTargets.covered` for its id. See [Coverage](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#coverage).
+
 For a projection-based test, add `sutComparisons: 1` to the coverage assertion to require at least one app comparison.
 
 To stop when the required coverage is reached, use the same policy for

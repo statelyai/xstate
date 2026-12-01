@@ -153,6 +153,7 @@ type DimensionKey =
   | 'statuses'
   | 'eventTypes'
   | 'transitions'
+  | 'transitionTargets'
   | 'transitionPairs'
   | 'requirements'
   | 'frontiers';
@@ -164,6 +165,7 @@ const DIMENSION_KEYS: readonly DimensionKey[] = [
   'statuses',
   'eventTypes',
   'transitions',
+  'transitionTargets',
   'transitionPairs',
   'requirements',
   'frontiers'
@@ -228,6 +230,19 @@ function formatTestCoverageId(id: string): string {
   if (kind === 'transition' && rest.length === 3) {
     const [source, eventType, index] = rest as [string, string, unknown];
     return `${source} --${eventType}--> #${String(index)}`;
+  }
+  if (kind === 'transitionTarget' && rest.length === 4) {
+    const [source, eventType, index, targets] = rest as [
+      string,
+      string,
+      unknown,
+      unknown
+    ];
+    const targetList =
+      Array.isArray(targets) && targets.length
+        ? targets.join(', ')
+        : '(targetless)';
+    return `${source} --${eventType}--> #${String(index)} -> ${targetList}`;
   }
   if (kind === 'event-case' && rest.length === 2) {
     const [eventType, caseName] = rest as [string, string];

@@ -523,10 +523,36 @@ when the graph is too large to enumerate.
 
 Both entry points resolve with `{ coverage }`. Coverage counts what the runs
 exercised across these dimensions: `states`, `stateNodes`, `configurations`,
-`statuses`, `eventTypes`, `transitions`, `transitionPairs`, `requirements`,
-and `frontiers`. Each dimension sorts its ids into `covered`,
-`uncovered`, `unreachable`, and `unknown`. Transition hits come from the
-microsteps XState took, not from the states that were visited.
+`statuses`, `eventTypes`, `transitions`, `transitionTargets`,
+`transitionPairs`, `requirements`, and `frontiers`. Each dimension sorts its
+ids into `covered`, `uncovered`, `unreachable`, and `unknown`. Transition hits
+come from the microsteps XState took, not from the states that were visited.
+
+A function transition, such as `on: { SUBMIT: ({ event }) => ... }`, is one
+transition definition with one id in `transitions`, whichever target it
+returns. `transitionTargets` records each transition together with the target
+state nodes it resolved to, so each branch of a function transition gets its
+own id. Static transitions are declared up front with their config targets.
+Function transition branches are added when a run takes them: a branch that no
+run took is not listed in `uncovered`, and the dimension's total grows as runs
+take new branches.
+
+Ids are built from targets, not from return statements. Two branches of one
+function transition that return the same targets share an id. To tell them
+apart, use [source-backed transition coverage](https://github.com/statelyai/xstate/blob/next/docs/model-based-testing.md#source-backed-transition-coverage).
+
+Reachability is computed from config targets, starting at the initial state.
+A state node that only a function transition targets is `unknown` until a run
+visits it, and so are the transitions out of it. A state node that only a
+`start` snapshot activates is `unreachable` until a run visits it. Once a run
+visits a state node, even one it leaves within the same step, that node, the
+state nodes reachable from it through config targets, and the transitions out
+of them are `uncovered` until a run covers them. Parts of the machine that no
+run reached keep their `unreachable` or `unknown` status. `stateNodes` counts
+only settled snapshots, so a state node that runs only pass through stays
+`uncovered`. When a run takes a transition to a history state, only its settled
+snapshots count as visits, because the state nodes it enters depend on the
+saved history.
 
 Coverage is relative to the events you supplied and the bounds you set. Full
 transition coverage means every declared transition was taken at least once,
@@ -1056,6 +1082,11 @@ assertTestCoverage(coverage, { transitions: 1, stateNodes: 1, unknown: 'fail' })
 By default, ratios use covered and uncovered entries. Unknown entries and
 entries classified as unreachable are excluded from that ratio. Add
 `sutComparisons: 1` to require at least one model-to-SUT comparison.
+
+A `transitionTargets` threshold counts static transitions and the function
+transition branches that runs took. It cannot detect a function transition
+branch that no run took. To require specific branches, check
+`coverage.transitionTargets.covered` for their ids.
 
 To stop a campaign as soon as coverage is reached, use `until`. Runs are
 executed in batches of `batchRuns` (default `25`), up to `maxRuns` (default
@@ -1754,6 +1785,7 @@ listed in `coverage.temporal.inconclusive`.
 | Field | Description |
 | --- | --- |
 | `states`, `stateNodes`, `configurations`, `statuses`, `eventTypes`, `transitions`, `frontiers` | `TestCoverageDimension`: `counts`, `covered`, `uncovered`, `unreachable`, `unknown`. |
+| `transitionTargets` | A dimension of `["transitionTarget", source, eventType, index, targetIds]` ids. `targetIds` is the sorted list of target state node ids the transition resolved to, or `[]` for a targetless transition. `source`, `eventType`, and `index` match the transition's id in `transitions`, `["transition", source, eventType, index]`. Static transitions are declared up front; function transition branches appear once a run takes them. |
 | `transitionPairs` | A dimension of `"<first> -> <second>"` ids plus `truncated`. Only pairs of transitions with static targets are declared up front, up to 2,000; a pair involving a transition whose target is computed by a function appears once a run takes it. |
 | `requirements` | A dimension of `meta.requirements` ids plus `sources`, the state nodes and transitions that declare each id. |
 | `eventCases` | `{ [caseId]: { weight, generated, applicable, executed, ignored } }`. |

@@ -35,8 +35,23 @@ const archive = createMachine({
   }
 });
 
+// A run visits `written`, so transitions out of it are known. Only a function
+// transition could enter `hidden`, and none does, so its `READ` stays unknown.
+const unvisited = createMachine({
+  id: 'unvisited',
+  initial: 'empty',
+  schemas: {
+    events: { WRITE: types<{ value: string }>(), READ: types<{}>() }
+  },
+  states: {
+    empty: { on: { WRITE: () => ({ target: 'written' }) } },
+    written: {},
+    hidden: { on: { READ: { target: 'written' } } }
+  }
+});
+
 it('fails strict coverage and keeps exploring when required coverage is unknown', async () => {
-  const { coverage } = await propertyTest(archive, {
+  const { coverage } = await propertyTest(unvisited, {
     seed: 42,
     maxRuns: 10,
     batchRuns: 5,
@@ -137,7 +152,7 @@ it('rejects open coverage dimensions in strict assertions', async () => {
 });
 
 it('inherits the unknown coverage policy in nested stop conditions', async () => {
-  const { coverage } = await propertyTest(archive, {
+  const { coverage } = await propertyTest(unvisited, {
     seed: 42,
     maxRuns: 20,
     batchRuns: 5,
