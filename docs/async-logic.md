@@ -8,7 +8,7 @@ An async request goes through several situations: it starts, it is in flight, an
 Model those situations as states, and run the request as an actor invoked by the state that represents it.
 
 ```ts
-import { createActor, createAsyncLogic, createMachine } from 'xstate';
+import { createActor, createAsyncLogic, setup } from 'xstate';
 
 type User = { id: number; name: string };
 
@@ -20,18 +20,19 @@ const loadUser = createAsyncLogic<User, { id: number }>({
   }
 });
 
-const userMachine = createMachine({
+const userMachine = setup({ actors: { loadUser } }).createMachine({
   context: { user: null as User | null },
   initial: 'idle',
   states: {
     idle: { on: { load: { target: 'loading' } } },
     loading: {
+      on: { cancel: { target: 'idle' } },
       invoke: {
-        src: loadUser,
+        src: 'loadUser',
         input: { id: 42 },
-        onDone: ({ context, event }) => ({
+        onDone: ({ event }) => ({
           target: 'success',
-          context: { ...context, user: event.output }
+          context: { user: event.output }
         }),
         onError: { target: 'failure' }
       }
@@ -53,9 +54,9 @@ Entering `loading` starts the request. Leaving `loading` stops it. The request c
 
 Async logic receives an `AbortSignal` that is aborted when its actor stops. Pass it to `fetch` and other abortable APIs, and any transition out of `loading` cancels the request: a `cancel` event, a new search, an unmounted screen, a parent actor stopping.
 
-Stale responses cannot arrive. The state that was waiting for the response has already been exited, and the request was aborted when it was.
+Sending `cancel` returns the parent to `idle`. XState ignores a later resolution from that stopped child. An external API that ignores the signal can still finish its own work.
 
-## Failure and retry are data, not exceptions
+## Handle failure and retry
 
 `onError` is a transition like any other. A `failure` state can hold the error, offer a `retry` event, count attempts in context, and wait before trying again. The retry policy is part of the diagram instead of being scattered across `catch` blocks.
 

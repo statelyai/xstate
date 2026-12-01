@@ -62,8 +62,12 @@ function Player() {
 - [Shared actors](solid/shared-actors.md)
 - [Server rendering](solid/server-rendering.md)
 
+## Choose who owns the actor
+
+Use the component binding when unmounting the component should stop the actor. If a player must keep playing while a route changes, create the actor in a parent that stays mounted and pass its reference to the route. Read a selector there. On the server, create a fresh actor for each request.
+
 ## Other frameworks and no framework
 
 Any environment that can call `createActor(...)`, `actor.subscribe(...)`, and [`actor.select(...)`](selectors.md) can integrate XState. Actors also run without any framework: on servers for [backend workflows](backend-workflows.md), in workers, and in plain scripts.
 
-For simple event-based state without statecharts, see [`@xstate/store`](../../xstate-store/v4/quick-start.md), which ships bindings for React, Vue, Svelte, Solid, Preact, and Angular.
+For simple event-based state without statecharts, see [`@xstate/store`](store/quick-start.md), which ships bindings for React, Vue, Svelte, Solid, Preact, and Angular.

@@ -12,12 +12,12 @@ XState models how a workflow responds to events. Effect runs the work inside it.
 
 ## Install
 
-This package is experimental. It targets XState v6 alpha and Effect 4.
+This package is experimental. It targets XState v6 beta and Effect 4.
 
 In these docs, "transition effects" are the executable effect descriptors (`ExecutableEffect`) that an XState transition returns. "Effect" means an Effect.ts program.
 
 ```bash
-npm install @xstate/effect@latest xstate@alpha effect@^4
+npm install @xstate/effect@beta xstate@beta effect@^4
 ```
 
 ## Model a release approval

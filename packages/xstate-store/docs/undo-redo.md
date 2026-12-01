@@ -6,12 +6,23 @@ description: Add history controls to an XState Store.
 Use the undo extension from `@xstate/store/undo`.
 
 ```ts
+import { createStore } from '@xstate/store';
 import { undoRedo } from '@xstate/store/undo';
 
+const store = createStore({
+  context: { title: 'Draft' },
+  on: { rename: (_, event: { title: string }) => ({ title: event.title }) }
+});
 const historyStore = store.with(undoRedo());
+
+historyStore.trigger.rename({ title: 'Release notes' });
+historyStore.trigger.undo();
+console.log(historyStore.getSnapshot().context.title); // 'Draft'
+historyStore.trigger.redo();
+console.log(historyStore.getSnapshot().context.title); // 'Release notes'
 ```
 
-Send undo and redo events through the returned store. Keep transient UI data outside history when users should not undo it.
+Use `historyStore.can.undo()` and `historyStore.can.redo()` to enable or disable the corresponding controls. Send all edits and history events through the returned store. Keep transient UI data outside history when users should not undo it.
 
 The event strategy replays store events. The snapshot strategy restores saved contexts.
 

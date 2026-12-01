@@ -39,10 +39,10 @@ const machine = createMachine({
 // lazy context from input
 context: ({ input }) => ({ total: input.total })
 
-// context in a transition: return the complete next context
+// Return a shallow context patch.
 on: {
   add: ({ context, event }) => ({
-    context: { ...context, total: context.total + event.amount }
+    context: { total: context.total + event.amount }
   })
 }
 ```
@@ -530,7 +530,7 @@ type Input = InputFrom<typeof machine>;
 type Output = OutputFrom<typeof machine>;
 ```
 
-`types<T>()` provides inference only; use Zod or another Standard Schema to validate at runtime. See [TypeScript](typescript.md).
+`types<T>()` provides inference only; enable `standardSchemaValidator()` with Zod or another Standard Schema for runtime checks. See [TypeScript](typescript.md).
 
 ## Utilities
 

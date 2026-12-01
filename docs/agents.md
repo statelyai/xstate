@@ -11,12 +11,15 @@ version. Install framework and integration packages from the same release family
 ## Author v6 machines
 
 - Declare contracts under `schemas`, using `types<T>()` for TypeScript-only
-  inference or Standard Schema for runtime schemas. Inference alone does not
-  validate input. See [runtime validation](typescript.md#runtime-validation).
+  inference. To check values at runtime, supply Standard Schemas and
+  enable `standardSchemaValidator()` from `xstate/validation`. See [runtime validation](typescript.md#runtime-validation).
 - Use `{ target: 'next' }` for a static transition. Use one synchronous function
   for a conditional transition; return `undefined` before any enqueue call to
   refuse the event. String transitions and transition arrays are not v6 authoring
   syntax. See [transitions](transitions.md).
+- List the supported event keys under `on`. When several events share an
+  update, call a shared helper inside each handler. Keep the event names
+  and target literals in the machine definition.
 - Return a shallow `{ context: { field: value } }` patch. Keep I/O, time reads,
   randomness and external mutation outside transition calculation. Queue effects
   with `enq`, or invoke actor logic for asynchronous work.
@@ -37,6 +40,15 @@ Use `machineToJSON`, `machineConfigToJSON` and `machineFromJSON` for definitions
 Use `getPersistedSnapshot` and the [persistence guide](persistence.md) for running
 state. A definition and a checkpoint are different artifacts. Do not restore old
 snapshots without checking their version and migration requirements.
+
+## Choose a verification method
+
+| Question | What to run | What to check |
+| --- | --- | --- |
+| Does a guard refuse this payload? | [Pure transition](testing.md#pure-transitions) | Compare the resulting state, context, and effects for allowed and refused events. |
+| Does leaving a state cancel its request? | [Actor test](cancellation.md) | Send the exit event while the child is active. Check its abort signal and the parent state. |
+| Can a user reach a state in a JSON definition? | `xstate test machine.json checks.json` | Supply the event payloads and the target state ID under `reachable`. |
+| Will a checkpoint resume correctly? | [Persistence round-trip](testing.md#persistence-round-trips) | Save, restore into a new actor, send the next event, and check the result. |
 
 ## Local JSON operations
 

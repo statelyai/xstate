@@ -4,7 +4,7 @@ description: Run XState logic in a Vue component with useActor and useActorRef.
 ---
 
 ```bash
-npm install xstate@alpha @xstate/vue@alpha
+npm install xstate@beta @xstate/vue@beta
 ```
 
 `@xstate/vue` provides four composables: `useActor(...)`, `useActorRef(...)`, `useSelector(...)` and `useMachine(...)`. They require Vue 3.
@@ -12,9 +12,12 @@ npm install xstate@alpha @xstate/vue@alpha
 ```vue
 <script setup lang="ts">
 import { useActor } from '@xstate/vue';
-import { createMachine } from 'xstate';
+import { createMachine, types } from 'xstate';
 
 const playerMachine = createMachine({
+  schemas: {
+    events: { play: types<void>(), pause: types<void>(), volume: types<{ level: number }>() }
+  },
   context: { volume: 5 },
   initial: 'paused',
   states: {
@@ -22,8 +25,8 @@ const playerMachine = createMachine({
     playing: {
       on: {
         pause: { target: 'paused' },
-        volume: ({ context, event }) => ({
-          context: { ...context, volume: event.level }
+        volume: ({ event }) => ({
+          context: { volume: event.level }
         })
       }
     }

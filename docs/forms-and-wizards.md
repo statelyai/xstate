@@ -3,7 +3,7 @@ title: Build forms and wizards
 description: Model form steps and store submitted values in context.
 ---
 
-Use states for steps and context for field values. Each step validates the value it receives before moving to the next step.
+Use states for steps and context for field values. Reject an empty name or an invalid email before advancing.
 
 ```ts
 import { z } from 'zod';
@@ -21,10 +21,11 @@ const formMachine = createMachine({
   states: {
     name: {
       on: {
-        next: ({ context, event }) => ({
-          target: 'email',
-          context: { ...context, name: event.value }
-        })
+        next: ({ event }) => {
+          const name = event.value.trim();
+          if (!name) return;
+          return { target: 'email', context: { name } };
+        }
       }
     },
     email: {
@@ -61,6 +62,8 @@ Validation that needs a server, such as checking whether an email is already reg
 Steps go forward with `next` and backward with `back`, collecting into one partial draft. A `review` step reads the whole draft, and only `review` can start the submission.
 
 ```ts
+import { createAsyncLogic, types } from 'xstate';
+
 type Draft = { name: string; email: string; plan: string };
 
 const createAccount = createAsyncLogic<{ id: string }, Draft>({
@@ -76,6 +79,15 @@ const createAccount = createAsyncLogic<{ id: string }, Draft>({
 });
 
 const signupMachine = createMachine({
+  schemas: {
+    events: {
+      next: types<{ value: string }>(),
+      edit: types<{ step: 'name' | 'email' }>(),
+      back: types<void>(),
+      submit: types<void>(),
+      retry: types<void>()
+    }
+  },
   context: {
     draft: { name: '', email: '', plan: 'free' } as Draft,
     error: null as string | null

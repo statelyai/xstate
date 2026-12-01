@@ -17,7 +17,7 @@ Ordinary JavaScript conditions narrow context and event data for the updates and
 
 ## Where are `and`, `or`, `not` and `stateIn`?
 
-Guards are plain JavaScript in v6, so the combinators are gone. Write conditions with `&&`, `||` and `!` inside the transition function, and return `undefined` to reject the event. `stateIn(...)` is replaced by `self.getSnapshot().matches('some.state')` or, for a state id, `self.getSnapshot().matches('#someId')`. See [guards](guards.md).
+Guards are plain JavaScript in v6, so the combinators are gone. Write conditions with `&&`, `||` and `!` inside the transition function, and return `undefined` to reject the event. For the current microstep, use `matchesState('some.state', value)` with the transition's `value`. To query the last committed snapshot by ID, use `self.getSnapshot().matches('#someId')`. See [guards](guards.md).
 
 ## Does typegen exist in v6?
 

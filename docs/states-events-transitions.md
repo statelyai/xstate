@@ -68,6 +68,36 @@ Returning `undefined` without enqueuing anything prevents the transition. Keep t
 
 Functions keep conditions, typed updates and effects together. See [transition functions and graph analysis](transition-functions.md) for the benefits and the distinction between valid targets, graph coverage and reachability.
 
+## Handle the same event in two states
+
+A draft accepts `save` while editing. While a save is in progress, the same event has no handler. When the save fails, the user can send `save` to retry.
+
+```ts
+import { createActor, createMachine } from 'xstate';
+
+const draft = createMachine({
+  initial: 'editing',
+  states: {
+    editing: { on: { save: { target: 'saving' } } },
+    saving: {
+      on: {
+        saved: { target: 'editing' },
+        failed: { target: 'needsRetry' }
+      }
+    },
+    needsRetry: { on: { save: { target: 'saving' } } }
+  }
+});
+
+const actor = createActor(draft).start();
+actor.send({ type: 'save' });
+console.log(actor.getSnapshot().can({ type: 'save' })); // false
+actor.send({ type: 'failed' });
+console.log(actor.getSnapshot().can({ type: 'save' })); // true
+```
+
+Here the caller reports the outcome. To start the write automatically on entry to `saving`, [invoke an actor](invoke.md).
+
 ## Real examples
 
 In a checkout, `submit` can move `reviewing` to `paying`. The same event is ignored while payment is already in progress. `paymentSucceeded` and `paymentFailed` only matter in `paying`.

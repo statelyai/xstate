@@ -7,7 +7,7 @@ This guide builds a complete search box. It debounces typing, cancels a request 
 
 ## 1. Write the async logic
 
-`createAsyncLogic(...)` describes one request. Its `input` schema types and validates what the request needs. Pass the `signal` to `fetch` so XState can abort the request when its state is exited.
+`createAsyncLogic(...)` describes one request. Its input schema gives `input.query` the type `string`. Pass the `signal` to `fetch` so XState can abort the request when its state is exited.
 
 ```ts
 import { createActor, createAsyncLogic, setup } from 'xstate';
@@ -25,17 +25,20 @@ const searchLogic = createAsyncLogic({
       throw new Error(`Search failed with status ${response.status}`);
     }
 
-    return response.json() as Promise<string[]>;
+    return z.array(z.string()).parse(await response.json());
   }
 });
 ```
 
 ## 2. Define the schemas
 
-Schemas give the machine its context and event types, and validate them at runtime.
+Schemas give the machine its context and event types. Add the [Standard Schema validator](typescript.md#runtime-validation) to check values at runtime.
 
 ```ts
+import { standardSchemaValidator } from 'xstate/validation';
+
 const searchSetup = setup({
+  validator: standardSchemaValidator(),
   schemas: {
     context: z.object({
       query: z.string(),
@@ -129,7 +132,7 @@ retryButton.addEventListener('click', () => {
 const results = actor.select((snapshot) => snapshot.context.results);
 const state = actor.select((snapshot) => snapshot.value);
 
-results.subscribe((values) => {
+function renderResults(values: string[]) {
   list.replaceChildren(
     ...values.map((value) => {
       const item = document.createElement('li');
@@ -137,15 +140,20 @@ results.subscribe((values) => {
       return item;
     })
   );
-});
+}
 
-state.subscribe((value) => {
+function renderStatus(value: ReturnType<typeof state.get>) {
   status.textContent = value === 'searching' ? 'Searching…' : '';
   retryButton.hidden = value !== 'failure';
-});
+}
+
+renderResults(results.get());
+renderStatus(state.get());
+results.subscribe(renderResults);
+state.subscribe(renderStatus);
 ```
 
-> **Warning:** `subscribe(...)` does not replay the current value. Call `results.get()` and `state.get()` once for the first render.
+Read each selector once for the first render. Its subscription reports subsequent changes.
 
 In a component, use your framework's binding instead of subscribing by hand. See [use with your framework](frameworks.md) for React, Vue, Svelte and Solid.
 

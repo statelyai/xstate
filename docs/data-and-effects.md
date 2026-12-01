@@ -7,11 +7,13 @@ States describe behavior. Context stores data used by that behavior.
 
 ## Update context
 
-Return a `context` value from a transition function.
+Return a shallow patch containing the top-level fields to change.
 
 ```ts
+import { createActor, createMachine } from 'xstate';
+
 const counterMachine = createMachine({
-  context: { count: 0 },
+  context: { count: 0, label: 'Downloads' },
   on: {
     increment: ({ context }) => ({
       context: { count: context.count + 1 }
@@ -20,7 +22,13 @@ const counterMachine = createMachine({
 });
 ```
 
-Return the complete next context. Do not mutate the current context.
+```ts
+const counter = createActor(counterMachine).start();
+counter.send({ type: 'increment' });
+console.log(counter.getSnapshot().context); // { count: 1, label: 'Downloads' }
+```
+
+XState preserves `label` because the patch omits it. A nested object is replaced as a whole. For example, to change a draft title while keeping its body, return `{ context: { draft: { ...context.draft, title: event.title } } }`. Treat previously returned snapshots as immutable. See [context](context.md).
 
 ## Run effects
 

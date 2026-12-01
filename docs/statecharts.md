@@ -7,18 +7,26 @@ Statecharts extend state machines with ways to organize complex states.
 
 ## Parent states
 
-```ts
-playing: {
-  initial: 'normal',
+```ts stately="Nested playback controls"
+import { createMachine } from 'xstate';
+
+const playerMachine = createMachine({
+  initial: 'stopped',
   states: {
-    normal: { on: { mute: { target: 'muted' } } },
-    muted: { on: { unmute: { target: 'normal' } } }
-  },
-  on: { stop: { target: 'stopped' } }
-}
+    stopped: { on: { play: { target: 'playing' } } },
+    playing: {
+      initial: 'normal',
+      states: {
+        normal: { on: { mute: { target: 'muted' } } },
+        muted: { on: { unmute: { target: 'normal' } } }
+      },
+      on: { stop: { target: 'stopped' } }
+    }
+  }
+});
 ```
 
-The `stop` transition applies to every child of `playing`.
+Send `play`, then `mute`. The state value is now `{ playing: 'muted' }`. The `muted` child has no `stop` handler, so the parent handles `stop` and exits both states. Playing again starts in `normal`.
 
 ## Parallel states
 

@@ -7,7 +7,7 @@ In this tutorial you build one machine, part by part. Each part adds a single co
 
 Start from [your first machine](your-first-machine.md), which introduced states, transitions and actors. Everything after Part 1 is new.
 
-You need a TypeScript project with `xstate` and `zod` installed. Run each part with `tsx`, `vite-node`, or another runner. Parts 3 to 6 show only what changes; Part 7 lists the complete machine.
+Use a browser-based TypeScript project such as Vite and install `xstate@beta` and `zod`. Parts 3 to 6 show the changes to make. Part 7 lists the complete machine.
 
 ## Part 1: States and transitions
 
@@ -39,7 +39,7 @@ player.send({ type: 'pause' });
 player.send({ type: 'stop' });
 ```
 
-**What you should see:** `stopped`, `playing`, `paused`, `stopped`.
+`stopped`, `playing`, `paused`, `stopped`.
 
 Sending `pause` while stopped does nothing. A state only responds to the events it declares, so the machine cannot take a transition you did not define.
 
@@ -106,7 +106,7 @@ A transition can be a function. It receives `{ context, event }` and returns a p
 
 `player.trigger.next()` is the typed shortcut for `player.send({ type: 'next' })`. It exists because you declared the event in `schemas.events`.
 
-**What you should see:** index `1`, value `playing`.
+The console logs index `1`, value `playing`.
 
 ## Part 3: Guarding behavior
 
@@ -149,42 +149,37 @@ player.trigger.previous();
 console.log(player.getSnapshot().context.index); // 1
 ```
 
-**What you should see:** `2`, then `1`. The third `next` is ignored.
+`2`, then `1`. The third `next` is ignored.
 
 ## Part 4: Async work
 
-A real player fetches track metadata before it can play. Async work belongs in an actor, not in a transition.
+The player fetches track metadata before it starts playback. For a local Vite project, create `public/tracks/t1.json`, `public/tracks/t2.json`, and `public/tracks/t3.json`. Put `{"duration": 180}` in each file. The development server serves them under `/tracks/` and the duration is in seconds.
 
 `createAsyncLogic(...)` wraps one async operation. It receives `input` and an `AbortSignal` that XState aborts when the actor stops, so a request for a track you skipped past is canceled.
 
 ```ts
 const loadTrack = createAsyncLogic({
-  run: async ({
-    input,
-    signal
-  }: {
-    input: { id: string };
-    signal: AbortSignal;
-  }) => {
-    const response = await fetch(`/tracks/${input.id}`, { signal });
+  schemas: { input: z.object({ id: z.string() }) },
+  run: async ({ input, signal }) => {
+    const response = await fetch(`/tracks/${input.id}.json`, { signal });
     if (!response.ok) throw new Error('Could not load track');
-    return (await response.json()) as { duration: number };
+    return z.object({ duration: z.number() }).parse(await response.json());
   }
 });
 ```
 
-`invoke` runs that logic for the lifetime of a state. Add a `loading` state between `stopped` and `playing`, and an `error` state that offers `retry`. Add `duration: 0` to `context` and `retry: z.object({})` to `schemas.events`.
+Import `createAsyncLogic` and `setup` from `xstate`. Replace `createMachine({...})` with `setup({ actors: { loadTrack } }).createMachine({...})`. Registering the actor gives its completion handler a typed `event.output`. An invocation runs for the lifetime of its state. Add a `loading` state between `stopped` and `playing`, and an `error` state that offers `retry`. Add `duration: 0` to `context` and `retry: z.object({})` to `schemas.events`.
 
 ```ts
 states: {
   stopped: { on: { play: { target: 'loading' } } },
   loading: {
     invoke: {
-      src: loadTrack,
+      src: 'loadTrack',
       input: ({ context }) => ({ id: context.tracks[context.index].id }),
-      onDone: ({ context, event }) => ({
+      onDone: ({ event }) => ({
         target: 'playing',
-        context: { ...context, duration: event.output.duration }
+        context: { duration: event.output.duration }
       }),
       onError: { target: 'error' }
     }
@@ -213,7 +208,7 @@ next: ({ context }) => {
 
 The leading dot in `'.loading'` means "a child of the state this transition is defined on", which is the root here.
 
-**What you should see:** subscribe to the actor and send `play`. The value logs `loading`, then `playing` with `context.duration` set. If the request fails, the value logs `error`, from which `player.trigger.retry()` tries again. Point the fetch at a URL that fails to see the error path.
+Subscribe to the actor and send `play`. The value logs `loading`, then `playing` with `context.duration` set. If the request fails, the value logs `error`, from which `player.trigger.retry()` tries again. Point the fetch at a URL that fails to see the error path.
 
 ## Part 5: Statecharts
 
@@ -262,7 +257,7 @@ console.log(player.getSnapshot().value);
 console.log(player.getSnapshot().matches({ active: { playback: 'paused' } }));
 ```
 
-**What you should see:** a state value object with both regions. `matches(...)` is a prefix match, so you can ask about one region and ignore the other. `stop` still works from anywhere inside `active`, because it is declared on the parent.
+The snapshot contains a state value object with both regions. `matches(...)` is a prefix match, so you can ask about one region and ignore the other. `stop` still works from anywhere inside `active`, because it is declared on the parent.
 
 ## Part 6: Timers
 
@@ -296,7 +291,7 @@ player.trigger.sleepAfter({ delay: 5_000 }); // stops 5 seconds later
 player.trigger.cancelSleep(); // cancels the pending stop
 ```
 
-**What you should see:** without the cancel, the state value drops to `'stopped'` after five seconds. With it, the player stays in `active`. `event.delay` is typed as a number because of the event schema.
+Without the cancel, the state value drops to `'stopped'` after five seconds. With it, the player stays in `active`. `event.delay` is typed as a number because of the event schema.
 
 For a timer tied to a state instead of an event, use `after: { 5_000: { target: 'stopped' } }`. It starts when the state is entered and is canceled when the state is exited. See [delays](delays.md).
 
@@ -306,11 +301,11 @@ The machine should tell the outside world when the track changes so the UI can s
 
 Declare it in `schemas.emitted`, emit it with `enq.emit(...)` inside `next` and `previous`, and handle it with `actor.on(...)`. Put the emit after the guard, so a `next` at the end of the playlist emits nothing.
 
-Here is the complete machine:
+Save the complete machine in `playerMachine.ts`.
 
 ```ts
 import { z } from 'zod';
-import { createActor, createAsyncLogic, createMachine } from 'xstate';
+import { createAsyncLogic, setup } from 'xstate';
 
 const tracks = [
   { id: 't1', title: 'Bloom' },
@@ -319,20 +314,15 @@ const tracks = [
 ];
 
 const loadTrack = createAsyncLogic({
-  run: async ({
-    input,
-    signal
-  }: {
-    input: { id: string };
-    signal: AbortSignal;
-  }) => {
-    const response = await fetch(`/tracks/${input.id}`, { signal });
+  schemas: { input: z.object({ id: z.string() }) },
+  run: async ({ input, signal }) => {
+    const response = await fetch(`/tracks/${input.id}.json`, { signal });
     if (!response.ok) throw new Error('Could not load track');
-    return (await response.json()) as { duration: number };
+    return z.object({ duration: z.number() }).parse(await response.json());
   }
 });
 
-export const playerMachine = createMachine({
+export const playerMachine = setup({ actors: { loadTrack } }).createMachine({
   schemas: {
     events: {
       play: z.object({}),
@@ -377,11 +367,11 @@ export const playerMachine = createMachine({
     stopped: { on: { play: { target: 'loading' } } },
     loading: {
       invoke: {
-        src: loadTrack,
+        src: 'loadTrack',
         input: ({ context }) => ({ id: context.tracks[context.index].id }),
-        onDone: ({ context, event }) => ({
+        onDone: ({ event }) => ({
           target: 'active',
-          context: { ...context, duration: event.output.duration }
+          context: { duration: event.output.duration }
         }),
         onError: { target: 'error' }
       }
@@ -409,9 +399,15 @@ export const playerMachine = createMachine({
     }
   }
 });
+```
+
+In a separate module, start the actor and listen for track changes.
+
+```ts
+import { createActor } from 'xstate';
+import { playerMachine } from './playerMachine';
 
 const player = createActor(playerMachine).start();
-
 player.on('trackChanged', (event) => {
   console.log(`Now playing: ${event.title}`);
 });
@@ -420,7 +416,7 @@ player.trigger.play();
 player.trigger.next();
 ```
 
-**What you should see:** `Now playing: Ember` logged once, and no log at all when `next` is sent at the end of the playlist.
+The listener logs `Now playing: Ember` once. Sending `next` at the end of the playlist produces no emission.
 
 Use an emitted event when the outside world should react to something that happened. Use a snapshot when it should render the current state. See [emitted events](emitted-events.md).
 
@@ -462,12 +458,12 @@ for (const type of buttons) {
   document.getElementById(type)!.onclick = () => player.trigger[type]();
 }
 
-player.on('trackChanged', (event) => showToast(`Now playing: ${event.title}`));
+player.on('trackChanged', (event) => console.log(`Now playing: ${event.title}`));
 ```
 
 `player.select(...)` returns a readable that notifies only when its value changes, so the title element is not touched when only playback state moves. Call `get()` for the initial render, since `subscribe(...)` does not replay the current value.
 
-**What you should see:** clicking `Play` shows `"loading"` then `{"active":{"playback":"playing","volume":"audible"}}`. Clicking `Pause` updates the status but leaves the title alone. Buttons that the current state does not handle do nothing.
+Clicking `Play` shows `"loading"` then `{"active":{"playback":"playing","volume":"audible"}}`. Clicking `Pause` updates the status but leaves the title alone. Buttons that the current state does not handle do nothing.
 
 Frameworks work the same way, with a hook or store binding instead of manual subscriptions. See [frameworks](frameworks.md) for React, Vue, Svelte and Solid.
 

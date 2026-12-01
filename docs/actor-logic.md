@@ -18,9 +18,10 @@ Actor logic defines how an actor processes events and produces snapshots.
 | `createEmptyActor(...)` | A placeholder actor. |
 
 ```ts
-import { createAsyncLogic } from 'xstate';
+import { createAsyncLogic, types } from 'xstate';
 
 const loadUser = createAsyncLogic({
+  schemas: { input: types<{ id: string }>() },
   run: async ({ input, signal }) => {
     const response = await fetch(`/users/${input.id}`, { signal });
     return response.json();
@@ -35,7 +36,11 @@ Async logic also accepts an `id` and a `timeout`. The `id` identifies the logic,
 ```ts
 import { createAsyncLogic } from 'xstate';
 
-const chargeCard = createAsyncLogic({
+const chargeCard = createAsyncLogic<
+  { id: string },
+  { amount: number },
+  { type: 'charged'; id: string }
+>({
   id: 'chargeCard',
   timeout: '10s',
   run: async ({ input, signal }, enq) => {

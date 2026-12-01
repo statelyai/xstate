@@ -3,14 +3,26 @@ title: Actors
 description: Learn how XState actors run logic and communicate with events.
 ---
 
-An actor is a running process with its own state. An actor receives events, changes its internal state, emits snapshots, communicates with other actors, and starts and stops.
+An actor is an instance of logic with its own state. An actor receives events, changes its internal state, emits snapshots, communicates with other actors, and starts and stops.
 
 Actor logic describes how an actor behaves. A state machine is one kind of actor logic.
 
 ```ts
-const actor = createActor(machine);
-actor.start();
+import { createActor, createMachine } from 'xstate';
+
+const machine = createMachine({
+  initial: 'idle',
+  states: {
+    idle: { on: { start: { target: 'busy' } } },
+    busy: {}
+  }
+});
+
+const actor = createActor(machine).start();
+const second = createActor(machine).start();
 actor.send({ type: 'start' });
+console.log(actor.getSnapshot().value); // 'busy'
+console.log(second.getSnapshot().value); // 'idle'
 ```
 
 ## Actor references
@@ -37,7 +49,7 @@ const parentMachine = createMachine({
 });
 ```
 
-Use actors when behavior needs its own lifecycle or communication boundary.
+The parent starts one worker on entry and sends it a message through its child reference. Stopping the parent also stops the worker. To tie the worker to one state, [invoke](invoke.md) it there. To start several independent workers in response to events, [spawn](spawn.md) them with distinct IDs.
 
 ## Real examples
 

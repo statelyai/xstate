@@ -5,23 +5,27 @@ description: Return a parent state to the child that was active when it was left
 
 A history state is a pseudostate that remembers which child of its parent was active when the parent was exited. Targeting it re-enters that child instead of the parent's `initial` child.
 
-```ts
-player: {
-  initial: 'stopped',
+```ts stately="Resume playback after reconnecting"
+import { createMachine } from 'xstate';
+
+const connectionMachine = createMachine({
+  initial: 'offline',
   states: {
-    stopped: {},
-    playing: {},
-    paused: {},
-    hist: { type: 'history', target: 'stopped' }
-  },
-  on: { disconnect: { target: 'offline' } }
-},
-offline: {
-  on: { reconnect: { target: 'player.hist' } }
-}
+    offline: { on: { reconnect: { target: 'player.hist' } } },
+    player: {
+      initial: 'stopped',
+      states: {
+        stopped: { on: { play: { target: 'playing' } } },
+        playing: { on: { stop: { target: 'stopped' } } },
+        hist: { type: 'history', target: 'stopped' }
+      },
+      on: { disconnect: { target: 'offline' } }
+    }
+  }
+});
 ```
 
-Disconnecting while `playing` and then reconnecting returns to `playing`. Reconnecting before the player was ever left uses the default `target`.
+Send `reconnect` first. With no recorded history, the player enters `stopped`. Now send `play`, `disconnect`, and `reconnect`. This time the player resumes in `playing`.
 
 ## The default target is required
 

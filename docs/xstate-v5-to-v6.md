@@ -727,7 +727,11 @@ const fetchUser = fromPromise(async ({ input }: { input: { id: string } }) => {
 // v6
 import { createAsyncLogic } from 'xstate';
 
-const fetchUser = createAsyncLogic({
+const fetchUser = createAsyncLogic<
+  unknown,
+  { id: string },
+  { type: 'userLoaded'; user: unknown }
+>({
   id: 'fetchUser',
   timeout: '10s', // ms or ISO8601 duration
   run: async ({ input, signal, self }, enq) => {
