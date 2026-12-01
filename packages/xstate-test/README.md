@@ -1177,7 +1177,9 @@ them.
 ### Replay a failure
 
 A `ModelTestFailureError` carries a `fixture`: a JSON-safe record of the sequence
-that failed. Save it, and replay it with `replayTest()`:
+that failed. A `testPaths()` path that diverges from its planned states has no
+`fixture`, because a replay does not compare the run with the planned path.
+Save the fixture, and replay it with `replayTest()`:
 
 ```ts
 import { ModelTestFailureError, replayTest, type TestFixture } from '@xstate/test';
@@ -1246,12 +1248,15 @@ Saved: .xstate-test/cart-store/<hash>.json
 The next campaign replays every saved fixture with `replayTest()` before it
 generates anything. A fixture that still fails throws that failure at once,
 with `(replayed from <file>)` added to its summary. A fixture that no longer
-fails is deleted, and the campaign runs.
+fails is deleted, and the campaign runs. `testPaths()` plans its paths
+first, so with `replay: 'first'` a path-planning error throws before any
+fixture replays. To replay saved fixtures for a model that path planning
+cannot finish, use `replay: 'only'` with an explicit `key`.
 
 | Option | Default | Description |
 | --- | --- | --- |
 | `dir` | `'.xstate-test'` | The directory failures are saved in. |
-| `replay` | `'first'` | `'first'` replays saved fixtures, then runs the campaign. `'only'` replays them and skips the campaign. `false` saves without replaying. |
+| `replay` | `'first'` | `'first'` replays saved fixtures, then runs the campaign. `'only'` replays them and skips the campaign; `testPaths()` replays them even when path planning fails, if `key` is set. `false` saves without replaying. |
 | `key` | machine id and a hash | The subdirectory of `dir`. Defaults to the machine's `id` plus a hash of the event cases, the oracles configured, and the mode. |
 
 `failures: true` uses the defaults. `testPaths()` accepts the same option.
@@ -1261,7 +1266,9 @@ Two tests that run the same machine with different oracles, such as a
 
 Add `.xstate-test/` to `.gitignore` to keep failures local, or commit it so
 CI replays the failures found on developer machines first. A run that
-starts from a `start` snapshot is not saved.
+starts from a `start` snapshot is not saved. A `testPaths()` path that
+diverges from its planned states is not saved either: replaying a fixture
+re-sends its events but does not compare the run with the planned path.
 
 `createTestFailureStore(options)` returns the store `failures` creates. Any
 object with `load(key)`, `onFailure(fixture, key, failure)`, and optionally
@@ -1667,7 +1674,8 @@ await replayTest(machine, fixture, {
 Planning uses user events, including no-ops, in pure mode. The `limit` budget
 applies to both finding and combining walks. If planning fails,
 `testPaths()` reports the reason and any missing requirements before creating
-SUT sessions.
+SUT sessions. With `failures: { replay: 'only', key }`, it replays the saved
+failures instead.
 
 `testPaths()` rejects `commands`. It resolves with `results`, one
 `{ path, passed, error }` per path, and sets `coverage.exploration.strategy`
@@ -1825,7 +1833,7 @@ transition that declares it is covered.
 | `message` | `summary` and the cause's message; a `Reproduce:` line with the fast-check `seed`, `path`, and `replayPath`; a `Fixture:` line when `fixture` is set; `Shrunk N time(s)` when fast-check shrank the counterexample; `Saved: <file>` when `failures` saved it; then the trace, one line per entry, and fast-check's report when `verbose` is set. |
 | `trace` | `TestTrace`: `start`, `initialSnapshot`, `timeline`, `events`, `commands`, `steps`, `finalSnapshot`, `finalObservation`, `swarm`, `mode`, `outcomes`. |
 | `cause` | The error thrown by the oracle or the SUT. |
-| `fixture` | A `TestFixture` for `replayTest()`. |
+| `fixture` | A `TestFixture` for `replayTest()`. Not set when a `testPaths()` path diverged from its planned states. |
 | `replay` | fast-check metadata: `engine`, `engineVersion`, `seed`, `path`, `replayPath`, `numShrinks`, `data`. |
 | `coverage` | Coverage up to the failure. |
 

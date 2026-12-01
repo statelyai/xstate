@@ -184,7 +184,8 @@ consecutive step sequences. For example, approval and cancellation might each
 end a request. The planner uses separate walks for those outcomes and opens a
 fresh SUT session for each. It prefers fewer sessions, then fewer total events.
 Set `cover.maxPaths` if your test environment has a fixed session budget. If
-planning fails, the SUT does not start. See the [coverage planning
+planning fails, the SUT does not start, unless `failures: { replay: 'only', key }`
+replays saved failures. See the [coverage planning
 options](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#testpaths-options).
 
 For deterministic tests without fast-check, import `testPaths()` and

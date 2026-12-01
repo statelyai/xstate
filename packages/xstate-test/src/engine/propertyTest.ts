@@ -2803,13 +2803,21 @@ export class PropertyScenarioRunner<
   }
 
   /**
-   * Fails the run with `summary`, recording a trace and a replay fixture the
-   * same way an oracle failure does. Used by drivers that detect the run
-   * departed from the sequence they planned.
+   * Fails the run with `summary`, recording a trace the same way an oracle
+   * failure does. Used by drivers that detect the run departed from the
+   * sequence they planned. The failure has no replay fixture: replaying a
+   * fixture re-sends its commands but cannot repeat the comparison with the
+   * planned path, so there is nothing to save or replay.
    */
   public diverge(summary: string, cause?: unknown): never {
     this.assertStarted();
-    this.fail(summary, cause, Math.max(0, this.stableStep - 1));
+    this.fail(
+      summary,
+      cause,
+      Math.max(0, this.stableStep - 1),
+      undefined,
+      false
+    );
   }
 
   /**
@@ -2873,11 +2881,14 @@ export class PropertyScenarioRunner<
     message: string,
     cause: unknown,
     failedAt: number,
-    temporalFailure?: PortableTemporalFailure
+    temporalFailure?: PortableTemporalFailure,
+    replayable = true
   ): never {
     let fixture: TestFixture | undefined;
     try {
-      fixture = this.getReplayFixture(failedAt, temporalFailure);
+      fixture = replayable
+        ? this.getReplayFixture(failedAt, temporalFailure)
+        : undefined;
     } catch {
       // Never mask the underlying failure with a fixture-construction error.
       fixture = undefined;

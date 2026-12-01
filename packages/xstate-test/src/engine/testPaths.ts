@@ -1026,119 +1026,141 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
   }
 
   let pathGeneratorKind: TestPathGeneratorKind = 'shortest';
-  let paths: readonly StatePath<TSnapshot, TEvent>[];
-  if (options.cover) {
-    pathGeneratorKind = 'cover';
-    const initial =
-      options.start?.snapshot ??
-      options.fromState ??
-      initialTransition(testLogic, options.input)[0];
-    const names = new Map(
-      cases.map(({ caseId, caseName }) => [caseId, caseName])
-    );
-    paths = planCoverPaths(initial, options.cover, {
-      limit,
-      events: (snapshot) =>
-        traversalEvents(snapshot).filter(
-          (event) => !isInternalEventType(event.type)
-        ),
-      transition: (snapshot, event) =>
-        transition(testLogic, snapshot, event)[0],
-      caseName: (event) => names.get(caseIds.get(event) ?? '') ?? 'default',
-      serializeState: (snapshot) => identity(snapshot, undefined, undefined),
-      stopWhen: options.stopWhen,
-      toState: options.toState
-    });
-  } else if (useEdges) {
-    pathGeneratorKind = 'edges';
-    const initial =
-      options.start?.snapshot ??
-      options.fromState ??
-      initialTransition(testLogic, options.input)[0];
-    paths = generatePaths(() =>
-      planEdgePaths(initial, {
+  let paths: readonly StatePath<TSnapshot, TEvent>[] = [];
+  const planPaths = () => {
+    if (options.cover) {
+      pathGeneratorKind = 'cover';
+      const initial =
+        options.start?.snapshot ??
+        options.fromState ??
+        initialTransition(testLogic, options.input)[0];
+      const names = new Map(
+        cases.map(({ caseId, caseName }) => [caseId, caseName])
+      );
+      paths = planCoverPaths(initial, options.cover, {
         limit,
-        events: traversalEvents,
-        resolveStep: (snapshot, event) => {
-          const result = transition(testLogic, snapshot, event);
-          if (
-            isInternalEventType(event.type) ||
-            !isMachineSnapshot(snapshot) ||
-            !isUnhandled(snapshot, result)
-          ) {
-            return { kind: 'edge', state: result[0] };
-          }
-          const probe =
-            probes && Object.hasOwn(probes, event.type)
-              ? probes[event.type]
-              : undefined;
-          if (probe === true || probe?.({ snapshot, event })) {
-            return { kind: 'probe', state: snapshot };
-          }
-        },
-        serializeState: serializeTraversalState,
+        events: (snapshot) =>
+          traversalEvents(snapshot).filter(
+            (event) => !isInternalEventType(event.type)
+          ),
+        transition: (snapshot, event) =>
+          transition(testLogic, snapshot, event)[0],
+        caseName: (event) => names.get(caseIds.get(event) ?? '') ?? 'default',
+        serializeState: (snapshot) => identity(snapshot, undefined, undefined),
         stopWhen: options.stopWhen,
         toState: options.toState
-      })
-    );
-  } else if (options.paths) {
-    pathGeneratorKind = 'custom';
-    paths = options.paths;
-  } else if (options.fromEvents) {
-    const { fromEvents, strictReplay } = options;
-    if (strictReplay && !isMachineLogic(testLogic)) {
-      throw new Error('strictReplay requires an XState machine.');
-    }
-    pathGeneratorKind = 'events';
-    // The literal sequence is the event list; the expander must not replace it.
-    const { events: _traversalEvents, ...fromEventsOptions } = traversalOptions;
-    paths = generatePaths(() =>
-      getPathsFromEvents(testLogic, [...fromEvents], fromEventsOptions as never)
-    );
-    if (strictReplay) {
-      const path = paths[0];
-      if (!path) {
-        throw new Error(
-          'Strict replay did not reach the state selected by toState.'
-        );
+      });
+    } else if (useEdges) {
+      pathGeneratorKind = 'edges';
+      const initial =
+        options.start?.snapshot ??
+        options.fromState ??
+        initialTransition(testLogic, options.input)[0];
+      paths = generatePaths(() =>
+        planEdgePaths(initial, {
+          limit,
+          events: traversalEvents,
+          resolveStep: (snapshot, event) => {
+            const result = transition(testLogic, snapshot, event);
+            if (
+              isInternalEventType(event.type) ||
+              !isMachineSnapshot(snapshot) ||
+              !isUnhandled(snapshot, result)
+            ) {
+              return { kind: 'edge', state: result[0] };
+            }
+            const probe =
+              probes && Object.hasOwn(probes, event.type)
+                ? probes[event.type]
+                : undefined;
+            if (probe === true || probe?.({ snapshot, event })) {
+              return { kind: 'probe', state: snapshot };
+            }
+          },
+          serializeState: serializeTraversalState,
+          stopWhen: options.stopWhen,
+          toState: options.toState
+        })
+      );
+    } else if (options.paths) {
+      pathGeneratorKind = 'custom';
+      paths = options.paths;
+    } else if (options.fromEvents) {
+      const { fromEvents, strictReplay } = options;
+      if (strictReplay && !isMachineLogic(testLogic)) {
+        throw new Error('strictReplay requires an XState machine.');
       }
-      for (const [index, step] of path.steps.entries()) {
-        const previous = path.steps[index - 1]?.state;
-        // A machine produces a new snapshot for every handled event,
-        // including a targetless transition.
-        if (
-          previous === step.state &&
-          (strictReplay === true ||
-            !strictReplay.allowUnhandled({
-              snapshot: previous,
-              event: step.event
-            }))
-        ) {
+      pathGeneratorKind = 'events';
+      // The literal sequence is the event list; the expander must not replace it.
+      const { events: _traversalEvents, ...fromEventsOptions } =
+        traversalOptions;
+      paths = generatePaths(() =>
+        getPathsFromEvents(
+          testLogic,
+          [...fromEvents],
+          fromEventsOptions as never
+        )
+      );
+      if (strictReplay) {
+        const path = paths[0];
+        if (!path) {
           throw new Error(
-            `Unhandled replay event "${step.event.type}" at step ${index}.`
+            'Strict replay did not reach the state selected by toState.'
           );
         }
+        for (const [index, step] of path.steps.entries()) {
+          const previous = path.steps[index - 1]?.state;
+          // A machine produces a new snapshot for every handled event,
+          // including a targetless transition.
+          if (
+            previous === step.state &&
+            (strictReplay === true ||
+              !strictReplay.allowUnhandled({
+                snapshot: previous,
+                event: step.event
+              }))
+          ) {
+            throw new Error(
+              `Unhandled replay event "${step.event.type}" at step ${index}.`
+            );
+          }
+        }
       }
-    }
-  } else {
-    let generated: readonly StatePath<TSnapshot, TEvent>[];
-    if (typeof options.pathGenerator === 'function') {
-      pathGeneratorKind = 'custom';
-      const pathGenerator = options.pathGenerator;
-      generated = generatePaths(() =>
-        pathGenerator(testLogic, traversalOptions as never)
-      );
     } else {
-      pathGeneratorKind = options.pathGenerator ?? 'shortest';
-      generated = generatePaths(() =>
-        pathGeneratorKind === 'simple'
-          ? getSimplePaths(testLogic, traversalOptions as never)
-          : getShortestPaths(testLogic, traversalOptions as never)
-      );
+      let generated: readonly StatePath<TSnapshot, TEvent>[];
+      if (typeof options.pathGenerator === 'function') {
+        pathGeneratorKind = 'custom';
+        const pathGenerator = options.pathGenerator;
+        generated = generatePaths(() =>
+          pathGenerator(testLogic, traversalOptions as never)
+        );
+      } else {
+        pathGeneratorKind = options.pathGenerator ?? 'shortest';
+        generated = generatePaths(() =>
+          pathGeneratorKind === 'simple'
+            ? getSimplePaths(testLogic, traversalOptions as never)
+            : getShortestPaths(testLogic, traversalOptions as never)
+        );
+      }
+      paths = options.allowDuplicatePaths
+        ? generated
+        : deduplicatePaths(generated as StatePath<TSnapshot, TEvent>[]);
     }
-    paths = options.allowDuplicatePaths
-      ? generated
-      : deduplicatePaths(generated as StatePath<TSnapshot, TEvent>[]);
+  };
+  try {
+    planPaths();
+  } catch (error) {
+    // `replay: 'only'` replays saved failures and runs no planned walk, so a
+    // model that path planning cannot finish still replays them. Only with an
+    // explicit key: the default key hashes the event cases the planned paths
+    // use, so without them the lookup could miss the saved failures and pass.
+    if (
+      options.failures?.replay !== 'only' ||
+      options.failures.key === undefined
+    ) {
+      throw error;
+    }
+    paths = [];
   }
 
   // Coverage declares its event-case universe from `events`; paths may also
