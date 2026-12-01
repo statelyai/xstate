@@ -24,7 +24,7 @@ async function freePort() {
 function openWorker(
   database: string,
   port: number,
-  mode: 'block' | 'finish' | 'legacy' | 'durable',
+  mode: 'block' | 'finish' | 'legacy' | 'durable' | 'rollback',
   delay: number
 ) {
   const child = fork(
@@ -62,7 +62,8 @@ function openWorker(
     async waitFor<T extends Observation['type']>(
       type: T,
       predicate: (message: Extract<Observation, { type: T }>) => boolean = () =>
-        true
+        true,
+      timeout = type === 'ready' ? 45_000 : 12_000
     ) {
       return vi
         .waitUntil(
@@ -81,7 +82,7 @@ function openWorker(
                 predicate(message as Extract<Observation, { type: T }>)
             );
           },
-          { timeout: type === 'ready' ? 45_000 : 12_000, interval: 20 }
+          { timeout, interval: 20 }
         )
         .catch((error) => {
           throw new Error(`Expected worker to report ${type}. ${output}`, {
@@ -242,7 +243,8 @@ it('parks long timers and ignores stale wake-ups on a replacement worker', async
       const reply = await second.waitFor(
         'wakeReply',
         (reply) =>
-          reply.jobId === jobId && reply.wake.occurrence === wake.occurrence
+          reply.jobId === jobId && reply.wake.occurrence === wake.occurrence,
+        Math.max(12_000, wake.dueAt - Date.now() + 2_000)
       );
       expect(reply.exit).toEqual({ _tag: 'Success', value: applied });
       if (!applied) continue;
@@ -260,6 +262,51 @@ it('parks long timers and ignores stale wake-ups on a replacement worker', async
     expect(
       second.messages.some(({ type }) => type === 'work' || type === 'timer')
     ).toBe(false);
+  } finally {
+    await Promise.all([first?.kill(), second?.kill()]);
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 120_000);
+
+it('rolls back a checkpoint and its wake-up in one transaction', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'xstate-cluster-rollback-'));
+  const database = join(directory, 'cluster.sqlite');
+  let first: ReturnType<typeof openWorker> | undefined;
+  let second: ReturnType<typeof openWorker> | undefined;
+  try {
+    first = openWorker(database, await freePort(), 'rollback', 14_000);
+    await first.waitFor('ready');
+    first.send({ type: 'start', jobId: 'rollback' });
+    const rollback = await vi.waitUntil(
+      () =>
+        first!.messages.find(
+          (message) =>
+            message.type === 'rollback' && message.jobId === 'rollback'
+        ),
+      { timeout: 12_000, interval: 20 }
+    );
+    if (rollback.type !== 'rollback') {
+      throw new Error('Expected the injected rollback observation.');
+    }
+    first.send({
+      type: 'inspectWake',
+      jobId: 'rollback',
+      wake: rollback.wake
+    });
+    const wakeInspection = await vi.waitUntil(
+      () => first!.messages.find((message) => message.type === 'wakePresent'),
+      { timeout: 12_000, interval: 20 }
+    );
+    expect(wakeInspection.present).toBe(false);
+
+    await first.kill();
+    second = openWorker(database, await freePort(), 'durable', 1000);
+    await second.waitFor('ready');
+    second.send({ type: 'start', jobId: 'rollback' });
+    expect(await second.waitFor('work')).toEqual({
+      type: 'work',
+      jobId: 'rollback'
+    });
   } finally {
     await Promise.all([first?.kill(), second?.kill()]);
     await rm(directory, { recursive: true, force: true });

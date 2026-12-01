@@ -23,6 +23,8 @@ export type Observation =
   | { type: 'request'; requestId: string }
   | { type: 'reply'; exit: unknown }
   | { type: 'wakeReply'; jobId: string; wake: Wake; exit: unknown }
+  | { type: 'wakePresent'; present: boolean }
+  | { type: 'rollback'; jobId: string; wake: Wake }
   | { type: 'evicted' }
   | { type: 'work'; jobId: string }
   | { type: 'timer'; at: number; delay: number }
@@ -43,6 +45,7 @@ export type Command =
   | { type: 'start'; jobId: string }
   | { type: 'change'; jobId: string; action: 'cancel' | 'replace' }
   | { type: 'observeWake'; jobId: string; wake: Wake }
+  | { type: 'inspectWake'; jobId: string; wake: Wake }
   | { type: 'observeEviction' };
 
 const [filename, port, workMode, delay] = process.argv.slice(2);
@@ -59,7 +62,7 @@ const workflow = Layer.unwrap(
       )
     `;
     const messages = yield* MessageStorage.MessageStorage;
-    const durableTimers = workMode === 'durable';
+    const durableTimers = workMode === 'durable' || workMode === 'rollback';
     const store: WorkflowStore = {
       async load(id) {
         const [row] = await Effect.runPromise(
@@ -110,7 +113,20 @@ const workflow = Layer.unwrap(
         if (rows.length !== 1) {
           return yield* Effect.fail(new Error('Checkpoint revision changed.'));
         }
-        if (wake) yield* wake;
+        if (wake) {
+          yield* wake;
+          if (workMode === 'rollback') {
+            if (!next.wake) {
+              return yield* Effect.die(
+                new Error('Expected the checkpoint to identify its wake-up.')
+              );
+            }
+            observe({ type: 'rollback', jobId: id, wake: next.wake });
+            return yield* Effect.fail(
+              new Error('Injected failure after the wake write.')
+            );
+          }
+        }
       });
       await Effect.runPromise(wake ? messages.withTransaction(save) : save);
       const view = snapshot as {
@@ -203,6 +219,27 @@ const findRequest = Effect.fn(function* (
   );
 });
 
+const hasRequest = Effect.fn(function* (
+  jobId: string,
+  tag: string,
+  id: string
+) {
+  const storage = yield* MessageStorage.MessageStorage;
+  const entityId = EntityId.make(jobId);
+  const shardId = yield* ClusterWorkflow.getShardId(entityId);
+  return Option.isSome(
+    yield* storage.requestIdForPrimaryKey({
+      address: EntityAddress.make({
+        entityType: ClusterWorkflow.type,
+        entityId,
+        shardId
+      }),
+      tag,
+      id
+    })
+  );
+});
+
 const awaitReply = Effect.fn(function* (id: Snowflake.Snowflake) {
   const storage = yield* MessageStorage.MessageStorage;
   for (;;) {
@@ -247,6 +284,16 @@ const handle = Effect.fn(function* (command: Command) {
       );
       const exit = yield* awaitReply(id);
       observe({ type: 'wakeReply', jobId, wake, exit });
+      return;
+    }
+    case 'inspectWake': {
+      const { jobId, wake } = command;
+      const present = yield* hasRequest(
+        jobId,
+        'Wake',
+        JSON.stringify([wake.occurrence, wake.dueAt])
+      );
+      observe({ type: 'wakePresent', present });
       return;
     }
     case 'observeEviction': {

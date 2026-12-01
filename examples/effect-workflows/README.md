@@ -91,6 +91,13 @@ by default) then use Cluster delivery and can wake an evicted entity on any
 runner that owns its shard. Delivery may lag the deadline by the storage poll
 interval while a runner is available.
 
+Deploy the entity schema with the `Wake` RPC to every runner before enabling
+`commitWithWake`. An older runner does not recognize that persisted message
+and can record a terminal failure instead of leaving it for an upgraded runner.
+The delayed message uses a wall-clock deadline. When the workflow uses a custom
+clock, the adapter converts the timer's remaining duration to that wall clock
+when it commits the wake-up.
+
 Submit with `Start` when the workflow should leave memory during the wait.
 `Run` keeps its request pending for the terminal reply. A crash before
 `Start` commits a durable timer still requires a request to resume. Short
