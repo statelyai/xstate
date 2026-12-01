@@ -37,7 +37,7 @@ A restored snapshot is opaque: restoring runs no transitions and re-executes no 
 
 A restored actor with status `'done'`, `'error'`, or `'stopped'` keeps that status after `start()` and processes no events. For `'error'`, subscribers with an `error` observer receive the persisted error whether they subscribe before or after startup.
 
-If a snapshot is malformed, inspect the restored actor's `error` snapshot. An invalid state value, unknown state, or malformed child or timer produces an `InvalidSnapshotError`. Neither `restoreActor(...)` nor `start()` throws for these structural errors.
+If a snapshot is malformed, inspect the snapshot of the actor that owns the invalid data. A child with an unknown state can have status `error` while its parent remains active. An invalid state value, unknown state, or malformed child or timer produces an `InvalidSnapshotError`. Neither `restoreActor(...)` nor `start()` throws for these structural errors.
 
 If the value names a compound state without its active descendants, such as `{ active: {} }`, restoration enters the initial descendants and includes them in the restored value.
 

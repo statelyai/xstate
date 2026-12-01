@@ -3,7 +3,7 @@ title: Build forms and wizards
 description: Model form steps and store submitted values in context.
 ---
 
-Use states for steps and context for field values. Reject an empty name or an invalid email before advancing.
+Use states for steps and context for field values. These examples require a nonblank name and an email field containing an `@` character before advancing.
 
 ```ts
 import { z } from 'zod';
@@ -62,7 +62,7 @@ Validation that needs a server, such as checking whether an email is already reg
 Steps go forward with `next` and backward with `back`, collecting into one partial draft. A `review` step reads the whole draft, and only `review` can start the submission.
 
 ```ts
-import { createAsyncLogic, types } from 'xstate';
+import { createAsyncLogic, createMachine, types } from 'xstate';
 
 type Draft = { name: string; email: string; plan: string };
 
@@ -144,7 +144,7 @@ const signupMachine = createMachine({
 });
 ```
 
-The draft is never partially submitted: `submitting` is the only state that invokes the request, and only `review` reaches it. A failure goes to `failed`, which keeps the draft intact and offers both a retry and a way back to the form.
+The first submission starts from `review`. A failure keeps the draft in `failed`, where the user can retry the same request or return to review.
 
 ## Returning to where you were
 

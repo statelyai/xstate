@@ -58,7 +58,7 @@ Both branches return literal target names. This lets a reader see the possible d
 
 | Check | What it establishes |
 | --- | --- |
-| Target validity | TypeScript checks that a literal target names an authored state. |
+| Target validity | TypeScript can check literal targets on transition objects. A target returned by a `to` callback can escape this check. Exercise that branch in a test. |
 | Graph coverage | An analyzer can list the destinations of static objects and branches it recognizes. Computed targets or unresolved helpers can prevent complete extraction. |
 | Reachability | An event sequence reaches a state only if its conditions pass for the supplied input and payloads. An extracted edge alone cannot establish reachability. |
 

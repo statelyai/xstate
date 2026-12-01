@@ -101,8 +101,7 @@ either race its durable wait against the pending `runLogic`/`runStep`
 promises it created (the natural shape when they map to the engine's own
 step primitives), or drain them to empty first. An in-flight step ends by
 completing its actor, and that completion event cannot satisfy a durable
-wait that was already registered with the engine, so the run deadlocks until
-its idle timeout. In the in-process example, any later event resolves the wait. Operations initiated by live child
+wait that was already registered with the engine, so the wait remains pending until the host resolves it or enforces a timeout. In the in-process example, any later event resolves the wait. Operations initiated by live child
 actors (parent sends, timers, terminations) route to your implementations
 with no per-actor wiring. `run()` is convenience over the explicit loop:
 

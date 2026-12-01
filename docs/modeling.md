@@ -37,7 +37,7 @@ const formMachine = createMachine({
 });
 ```
 
-Here the caller reports the request outcome with `resolved` or `rejected`. If the machine owns the request, [invoke it from the submitting state](invoke.md) and handle its completion and failure there.
+Here the caller reports the request outcome with `resolved` or `rejected`. The model accepts either event while a submission is pending. If requests can overlap, have the caller discard results from canceled requests or include a request ID and check it before handling the result. If the machine owns the request, [invoke it from the submitting state](invoke.md) and handle its completion and failure there.
 
 ## Check the model
 

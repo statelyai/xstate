@@ -12,7 +12,7 @@ description: Work with actors, snapshots and state values.
 | `initialSystemTransition(systemLogic, options?)` | Initialize a pure system snapshot; experimental. |
 | `systemTransition(systemLogic, snapshot, actorPath, event)` | Settle macrosteps and messages in a system snapshot; experimental. |
 | `advanceSystemTime(systemLogic, snapshot, { time })` | Process system timers through an absolute deadline; experimental. |
-| `mapState(...)` | Collect `{ stateNode, result }` for active nodes with a matching mapper, from leaf to root. |
+| `mapState(...)` | Collect `{ stateNode, result }` for each matching active node. Walk from each leaf to its ancestors, visiting shared parents once. |
 | `SimulatedClock` | Control time in tests. |
 
 ```ts

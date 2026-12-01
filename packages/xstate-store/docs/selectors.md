@@ -81,8 +81,10 @@ const contents = createAsyncAtom(async ({ signal }) => {
   return response.text();
 });
 
-const value = contents.get();
-if (value.status === 'done') console.log(value.data);
+contents.subscribe((value) => {
+  if (value.status === 'done') console.log(value.data);
+  if (value.status === 'error') console.error(value.error);
+});
 ```
 
 Render a loading state for `pending` and read `error` for `error`. A late result from a superseded request cannot replace the current result.

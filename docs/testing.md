@@ -127,7 +127,7 @@ test('retries after the backoff', () => {
 });
 ```
 
-Use `clock.increment(ms)` to advance by a duration or `clock.set(ms)` to move to an absolute time. Both fire timers that have come due. To test retry behavior independently of its duration, override the named delay with `provide({ delays: { backoff: 0 } })`.
+Use `clock.increment(ms)` to advance by a duration or `clock.set(ms)` to move to an absolute time. Both fire timers that have come due. To test retry behavior independently of its duration, override the named delay with `provide({ delays: { backoff: 0 } })`. After scheduling the retry, call `clock.increment(0)` to fire the timer before reading the snapshot.
 
 ## Emitted events
 

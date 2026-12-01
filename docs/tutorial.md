@@ -261,11 +261,12 @@ The snapshot contains a state value object with both regions. `matches(...)` is 
 
 ## Part 6: Timers
 
-Add a sleep timer: "stop the player in N milliseconds". Because a later event may cancel or replace it, this is a delayed event rather than an `after` transition.
+Add a sleep timer that the caller can cancel or replace. Move the `stop` handler from `active` to the root so the timer can stop a pending load. Add these handlers to the root `on` object.
 
 `enq` is the enqueuer, the second argument of every transition function. It collects the effects a transition should run.
 
 ```ts
+stop: { target: '.stopped' },
 sleepAfter: ({ event }, enq) => {
   enq.cancel('sleep');
   enq.raise({ type: 'stop' }, { delay: event.delay, id: 'sleep' });
@@ -355,6 +356,7 @@ export const playerMachine = setup({ actors: { loadTrack } }).createMachine({
       enq.emit({ type: 'trackChanged', title: context.tracks[index].title });
       return { target: '.loading', context: { ...context, index, duration: 0 } };
     },
+    stop: { target: '.stopped' },
     sleepAfter: ({ event }, enq) => {
       enq.cancel('sleep');
       enq.raise({ type: 'stop' }, { delay: event.delay, id: 'sleep' });
@@ -379,7 +381,6 @@ export const playerMachine = setup({ actors: { loadTrack } }).createMachine({
     error: { on: { retry: { target: 'loading' } } },
     active: {
       type: 'parallel',
-      on: { stop: { target: 'stopped' } },
       states: {
         playback: {
           initial: 'playing',
