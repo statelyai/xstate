@@ -74,12 +74,14 @@ uploading: {
 `createAsyncLogic(...)` accepts a `timeout`. When it elapses, the run's `AbortSignal` is aborted and the actor errors with a `TimeoutError`.
 
 ```ts
-import { createAsyncLogic, TimeoutError } from 'xstate';
+import { createAsyncLogic, types } from 'xstate';
 
 const uploadFile = createAsyncLogic({
+  schemas: { input: types<{ file: File }>() },
   timeout: '30s',
   run: async ({ input, signal }) => {
-    const response = await fetch('/upload', { body: input.file, signal });
+    const response = await fetch('/upload', { method: 'POST', body: input.file, signal });
+    if (!response.ok) throw new Error(`Upload failed: ${response.status}`);
     return response.json();
   }
 });

@@ -67,7 +67,7 @@ Wrapping `setContext`/`getContext` in typed helpers keeps the key private and gi
 
 Every consumer subscribes to the same actor and updates only when its own selection changes.
 
-The actor's lifetime is the provider's lifetime: destroying `CheckoutProvider` stops the actor and everything it invoked. Mount the provider at the level where the state should live: a cart above the checkout routes, or a session actor in the root layout.
+When `CheckoutProvider` is destroyed, its actor and invoked children stop. Mount the provider at the level where the state should live: a cart above the checkout routes, or a session actor in the root layout.
 
 ## Module-scope actors
 

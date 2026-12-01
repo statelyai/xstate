@@ -7,7 +7,7 @@ This guide builds a complete search box. It debounces typing, cancels a request 
 
 ## 1. Write the async logic
 
-`createAsyncLogic(...)` describes one request. Its `input` schema types and validates what the request needs. Pass the `signal` to `fetch` so XState can abort the request when its state is exited.
+`createAsyncLogic(...)` describes one request. Its input schema gives `input.query` the type `string`. Pass the `signal` to `fetch` so XState can abort the request when its state is exited.
 
 ```ts
 import { createActor, createAsyncLogic, setup } from 'xstate';
@@ -25,17 +25,20 @@ const searchLogic = createAsyncLogic({
       throw new Error(`Search failed with status ${response.status}`);
     }
 
-    return response.json() as Promise<string[]>;
+    return z.array(z.string()).parse(await response.json());
   }
 });
 ```
 
 ## 2. Define the schemas
 
-Schemas give the machine its context and event types, and validate them at runtime.
+Schemas give the machine its context and event types. Add the [Standard Schema validator](typescript.md#runtime-validation) to check values at runtime.
 
 ```ts
+import { standardSchemaValidator } from 'xstate/validation';
+
 const searchSetup = setup({
+  validator: standardSchemaValidator(),
   schemas: {
     context: z.object({
       query: z.string(),
@@ -100,11 +103,7 @@ const searchMachine = searchSetup.createMachine({
 });
 ```
 
-Three behaviors come out of this shape:
-
-- **Debounce.** Each keystroke cancels the delayed `search` event and schedules another one 300ms later. The event is only delivered after a 300ms pause in typing.
-- **Stale request cancellation.** A keystroke during `searching` leaves that state, which stops the invoked actor and aborts its `fetch`. A response that arrives after that is ignored.
-- **Retry.** `failure` keeps the query in context, so `retry` re-enters `searching` with the same input.
+Each keystroke cancels the previous timer and schedules `search` for 300 ms later. A keystroke during `searching` also exits that state and aborts its request. After a failure, `retry` uses the query still in context.
 
 ## 4. Wire it to the UI
 
@@ -129,7 +128,7 @@ retryButton.addEventListener('click', () => {
 const results = actor.select((snapshot) => snapshot.context.results);
 const state = actor.select((snapshot) => snapshot.value);
 
-results.subscribe((values) => {
+function renderResults(values: string[]) {
   list.replaceChildren(
     ...values.map((value) => {
       const item = document.createElement('li');
@@ -137,19 +136,24 @@ results.subscribe((values) => {
       return item;
     })
   );
-});
+}
 
-state.subscribe((value) => {
+function renderStatus(value: ReturnType<typeof state.get>) {
   status.textContent = value === 'searching' ? 'Searching…' : '';
   retryButton.hidden = value !== 'failure';
-});
+}
+
+renderResults(results.get());
+renderStatus(state.get());
+results.subscribe(renderResults);
+state.subscribe(renderStatus);
 ```
 
-> **Warning:** `subscribe(...)` does not replay the current value. Call `results.get()` and `state.get()` once for the first render.
+Read each selector once for the first render. Its subscription reports subsequent changes.
 
 In a component, use your framework's binding instead of subscribing by hand. See [use with your framework](frameworks.md) for React, Vue, Svelte and Solid.
 
-## What next?
+## Next steps
 
 - [Async logic](async-logic.md) for why requests are modeled as states.
 - [Invoke actors](invoke.md) for the full `invoke` configuration, including `onSnapshot`.

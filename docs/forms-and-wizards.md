@@ -3,7 +3,7 @@ title: Build forms and wizards
 description: Model form steps and store submitted values in context.
 ---
 
-Use states for steps and context for field values. Each step validates the value it receives before moving to the next step.
+Use states for steps and context for field values. These examples require a nonblank name and an email field containing an `@` character before advancing.
 
 ```ts
 import { z } from 'zod';
@@ -21,10 +21,11 @@ const formMachine = createMachine({
   states: {
     name: {
       on: {
-        next: ({ context, event }) => ({
-          target: 'email',
-          context: { ...context, name: event.value }
-        })
+        next: ({ event }) => {
+          const name = event.value.trim();
+          if (!name) return;
+          return { target: 'email', context: { name } };
+        }
       }
     },
     email: {
@@ -61,6 +62,8 @@ Validation that needs a server, such as checking whether an email is already reg
 Steps go forward with `next` and backward with `back`, collecting into one partial draft. A `review` step reads the whole draft, and only `review` can start the submission.
 
 ```ts
+import { createAsyncLogic, createMachine, types } from 'xstate';
+
 type Draft = { name: string; email: string; plan: string };
 
 const createAccount = createAsyncLogic<{ id: string }, Draft>({
@@ -76,6 +79,15 @@ const createAccount = createAsyncLogic<{ id: string }, Draft>({
 });
 
 const signupMachine = createMachine({
+  schemas: {
+    events: {
+      next: types<{ value: string }>(),
+      edit: types<{ step: 'name' | 'email' }>(),
+      back: types<void>(),
+      submit: types<void>(),
+      retry: types<void>()
+    }
+  },
   context: {
     draft: { name: '', email: '', plan: 'free' } as Draft,
     error: null as string | null
@@ -132,7 +144,7 @@ const signupMachine = createMachine({
 });
 ```
 
-The draft is never partially submitted: `submitting` is the only state that invokes the request, and only `review` reaches it. A failure goes to `failed`, which keeps the draft intact and offers both a retry and a way back to the form.
+The first submission starts from `review`. A failure keeps the draft in `failed`, where the user can retry the same request or return to review.
 
 ## Returning to where you were
 
@@ -154,11 +166,11 @@ review: {
 
 ## Values that belong to one step
 
-Data handed to a single step, rather than to the whole form, can travel with the transition as [state input](state-input.md) instead of being written to context. Keep the draft in context while it is still being edited; use state input for what a state is given as it is entered.
+Keep the editable draft in context so it survives navigation between steps. Pass a value that only the destination step needs as [state input](state-input.md).
 
 Use this shape for account onboarding and multi-step checkout. Put fields in context, steps in states and validation rules in transition functions or guards.
 
-## What next?
+## Next steps
 
 - [Return `undefined` to block a transition](guards.md).
 - [Run the submission as an invoked actor](invoke.md).

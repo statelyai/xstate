@@ -18,6 +18,8 @@ subscription.unsubscribe();
 
 Use a snapshot to render a checkout step or upload progress. Machine snapshots also carry `value`, `context`, `children` and helpers such as `matches(...)` and `can(...)`; see [states](states.md) for the full member list.
 
+When observing several kinds of actor, use `isMachineSnapshot(snapshot)` from `xstate` before accessing machine-specific properties such as `value`. To validate a stored checkpoint, use the [persistence APIs](persistence.md).
+
 ## Status
 
 Every snapshot has a `status`.

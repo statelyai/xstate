@@ -13,8 +13,8 @@ npm install xstate@beta
 
 ## Create a state machine
 
-```ts
-import { createActor, createMachine } from 'xstate';
+```ts stately="Media player"
+import { createMachine } from 'xstate';
 
 const playerMachine = createMachine({
   initial: 'stopped',
@@ -34,6 +34,12 @@ const playerMachine = createMachine({
     }
   }
 });
+```
+
+Start the actor and send it two events.
+
+```ts
+import { createActor } from 'xstate';
 
 const player = createActor(playerMachine).start();
 
@@ -46,9 +52,11 @@ console.log(player.getSnapshot().value); // 'playing'
 
 The first `pause` event does not change the state. The `stopped` state does not define what should happen for that event. The player can only follow the transitions you define.
 
-The machine describes the behavior. `createActor(...)` creates a running actor from that behavior. You can send events to the actor and read its current snapshot.
+Starting from `stopped`, send `play`, then `pause`. Sending another `pause` leaves the player in `paused`. Send `stop` to return to `stopped`.
 
-## What next?
+The machine describes the behavior. `createActor(...)` creates an instance and `start()` starts it. You can send events to the actor and read its current snapshot.
+
+## Next steps
 
 - [Learn why state machines are useful](why-state-machines.md).
 - [Build your first machine step by step](your-first-machine.md).

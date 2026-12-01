@@ -3,7 +3,7 @@ title: Why state machines?
 description: Learn how explicit states make application behavior easier to understand.
 ---
 
-Application logic is often described with values that can contradict each other.
+A request represented by three independent flags can have contradictory values.
 
 ```ts
 const request = {
@@ -13,7 +13,7 @@ const request = {
 };
 ```
 
-Is this request successful or failed? The object allows both at the same time. Every consumer has to decide what the combination means.
+With both `hasData` and `hasError` set, each consumer must decide whether to display the result or the error.
 
 A state machine makes the status explicit:
 
@@ -36,23 +36,15 @@ const requestMachine = createMachine({
 
 The request is in one state at a time. A `retry` event only has meaning in the `failure` state. The model documents the allowed behavior and rejects behavior you did not define.
 
-## Benefits of explicit states
+## Test the allowed events
 
-- **No contradictory states.** The request cannot be both successful and failed.
-- **Events have local meaning.** You can see which events each state accepts.
-- **Changes are easier to review.** New behavior appears as a new state or transition.
-- **Tests follow the model.** Test states and transitions instead of combinations of flags.
-- **Behavior can be visualized.** States and transitions form a statechart.
+For this request, a test can send `load`, `fail`, then `retry` and assert that the machine returns to `loading`. A second test can send `retry` while the request is `idle` and assert that it stays there. Both tests use the same events as the application.
 
-A state machine does not reduce the complexity of the behavior. It describes that complexity as states and transitions.
-
-## Real examples
+## Examples
 
 An online payment may be `idle`, `authorizing`, `confirmed` or `declined`. While it is `authorizing`, a second `submit` event can be ignored. A `retry` event only applies after the payment is declined.
 
 A video call may be `joining`, `connected`, `reconnecting` or `ended`. The UI, timers and network effects can follow the current state instead of checking several connection flags.
-
-Each model describes what can happen in the current state and which state comes next, in one place.
 
 ## When not to use a state machine
 

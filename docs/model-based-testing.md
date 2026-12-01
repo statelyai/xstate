@@ -253,6 +253,8 @@ XState v6 removes the v5 `createTestModel` and `TestModel` exports from `xstate/
 
 The experimental [`createTestModel()` in `@xstate/test/paths`](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#standalone-models) runs and replays standalone specifications written with TypeScript functions.
 
+To inspect the explored edges, pass the result of `getAdjacencyMap` to `adjacencyMapToArray` from `xstate/graph`. Each row contains `state`, `event`, and `nextState`. To concatenate two existing paths, `joinPaths(head, tail)` requires the first step of `tail` to start at the same snapshot object as `head.state`. It removes the duplicated step and adds the weights.
+
 ## Read a failure
 
 Change `remove` so that it sets the quantity of a SKU in the cart to zero instead of deleting it:
@@ -371,7 +373,7 @@ await propertyTest(orderMachine, {
 
 fast-check chooses whether each charge succeeds or fails, when the result arrives, and how far the clock moves, and shrinks all three. No real service is called.
 
-## What next?
+## Next steps
 
 - [Work through the full cart example](https://github.com/statelyai/xstate/tree/next/examples/property-testing-cart), including invoked actors and a replayed failure.
 - [Test a web page with Playwright](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#test-a-web-page-with-playwright).
