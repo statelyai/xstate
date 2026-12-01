@@ -25,7 +25,7 @@ Common examples include:
 
 ## Use XState Store
 
-Use [`@xstate/store`](store/quick-start.md) when events update shared data and those updates do not depend on a statechart.
+Use [`@xstate/store`](../packages/xstate-store/docs/quick-start.md) when events update shared data and those updates do not depend on a statechart.
 
 ```ts
 import { createStore } from '@xstate/store';

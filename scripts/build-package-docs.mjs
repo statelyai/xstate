@@ -16,7 +16,7 @@ const documents = new Map(
   pages.map((page) => [
     `${page}.md`,
     readFileSync(join(sourceDir, `${page}.md`), 'utf8').replace(
-      /\]\((react|vue|svelte|solid|store|effect)\/([^\s)]+)\.md([#?][^\s)]*)?\)/g,
+      /\]\(\.\.\/packages\/xstate-(react|vue|svelte|solid|store|effect)\/docs\/([^\s)]+)\.md([#?][^\s)]*)?\)/g,
       '](https://stately.ai/docs/xstate/v6/$1/$2$3)'
     )
   ])

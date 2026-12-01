@@ -29,7 +29,7 @@ In Vue, keep a machine passed to `restoreActor` out of deep reactive state.
 Store it in `shallowRef(machine)` or create it with `markRaw(machine)`. XState
 also accepts a reactive Proxy around a machine, but a raw machine avoids
 wrapping its state nodes and is the recommended way to hold actor logic in Vue.
-See [Vue input and restored snapshots](vue/input-and-snapshots.md).
+See [Vue input and restored snapshots](../packages/xstate-vue/docs/input-and-snapshots.md).
 
 Pass `system` (a `createSystem()` result) to restore the actor into that system.
 
