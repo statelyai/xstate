@@ -3264,6 +3264,8 @@ interface TestLabelExpectations {
  */
 interface TestStopConditionObject {
   readonly stateNodes?: number;
+  /** Require zero unknown entries in each dimension with a threshold. */
+  readonly unknown?: 'fail';
   readonly transitions?: number;
   readonly transitionPairs?: number;
   /** The share of event cases executed at least once. */
@@ -3348,11 +3350,13 @@ function getEventCaseRatio(coverage: TestCoverage): number {
 function evaluateTestStopCondition(
   condition: TestStopCondition,
   coverage: TestCoverage,
-  elapsedMs: number
+  elapsedMs: number,
+  inheritedUnknownPolicy?: 'fail'
 ): boolean {
   if (typeof condition === 'function') {
     return condition(coverage);
   }
+  const unknownPolicy = condition.unknown ?? inheritedUnknownPolicy;
   const clauses: boolean[] = [];
   for (const key of [
     'stateNodes',
@@ -3362,7 +3366,11 @@ function evaluateTestStopCondition(
   ] as const) {
     const threshold = condition[key];
     if (threshold !== undefined) {
-      clauses.push(getCoverageRatio(coverage[key]) >= threshold);
+      const dimension = coverage[key];
+      clauses.push(
+        (unknownPolicy !== 'fail' || dimension.unknown.length === 0) &&
+          getCoverageRatio(dimension) >= threshold
+      );
     }
   }
   if (condition.eventCases !== undefined) {
@@ -3377,7 +3385,7 @@ function evaluateTestStopCondition(
   if (condition.any?.length) {
     clauses.push(
       condition.any.some((nested) =>
-        evaluateTestStopCondition(nested, coverage, elapsedMs)
+        evaluateTestStopCondition(nested, coverage, elapsedMs, unknownPolicy)
       )
     );
   }
