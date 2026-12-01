@@ -56,7 +56,7 @@ Starting from `stopped`, send `play`, then `pause`. Sending another `pause` leav
 
 The machine describes the behavior. `createActor(...)` creates an instance and `start()` starts it. You can send events to the actor and read its current snapshot.
 
-## What next?
+## Next steps
 
 - [Learn why state machines are useful](why-state-machines.md).
 - [Build your first machine step by step](your-first-machine.md).

@@ -3,7 +3,7 @@ title: Use with your framework
 description: Connect XState actors to React, Vue, Svelte, and Solid components.
 ---
 
-XState is framework-agnostic. Machines and actors run the same way everywhere. The framework packages connect actors to your component model: they create or receive an actor, subscribe to its snapshots, and re-render when the values you read change.
+The React, Vue, Svelte, and Solid bindings connect an actor to a component. Each binding provides a way to start an actor and subscribe to its snapshots or a selected value.
 
 Install the package for your framework alongside `xstate`:
 

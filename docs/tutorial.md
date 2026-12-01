@@ -3,9 +3,9 @@ title: 'Tutorial: build a media player'
 description: Grow one machine from three states into a full media player with context, guards, async loading, statecharts, timers, emitted events and a UI.
 ---
 
-In this tutorial you build one machine, part by part. Each part adds a single concept, ends with code you can run, and lists the expected output.
+Build a media player that loads track metadata, pauses playback, and stops after a configurable delay.
 
-Start from [your first machine](your-first-machine.md), which introduced states, transitions and actors. Everything after Part 1 is new.
+For an introduction to states, transitions, and actors, read [Your first machine](your-first-machine.md).
 
 Use a browser-based TypeScript project such as Vite and install `xstate@beta` and `zod`. Parts 3 to 6 show the changes to make. Part 7 lists the complete machine.
 
@@ -39,7 +39,7 @@ player.send({ type: 'pause' });
 player.send({ type: 'stop' });
 ```
 
-`stopped`, `playing`, `paused`, `stopped`.
+The subscription logs `stopped`, `playing`, `paused`, then `stopped`.
 
 Sending `pause` while stopped does nothing. A state only responds to the events it declares, so the machine cannot take a transition you did not define.
 
@@ -127,7 +127,7 @@ on: {
 }
 ```
 
-The same technique branches to different targets. Return whichever transition you want:
+Return a different target from each branch when the destination depends on context.
 
 ```ts
 play: ({ context }) => {
@@ -149,7 +149,7 @@ player.trigger.previous();
 console.log(player.getSnapshot().context.index); // 1
 ```
 
-`2`, then `1`. The third `next` is ignored.
+The console logs `2`, then `1`. The third `next` leaves the index unchanged.
 
 ## Part 4: Async work
 
@@ -291,13 +291,13 @@ player.trigger.sleepAfter({ delay: 5_000 }); // stops 5 seconds later
 player.trigger.cancelSleep(); // cancels the pending stop
 ```
 
-Without the cancel, the state value drops to `'stopped'` after five seconds. With it, the player stays in `active`. `event.delay` is typed as a number because of the event schema.
+If you omit `cancelSleep`, the player enters `stopped` after five seconds. If you send it before the timer fires, the player stays in `active`.
 
 For a timer tied to a state instead of an event, use `after: { 5_000: { target: 'stopped' } }`. It starts when the state is entered and is canceled when the state is exited. See [delays](delays.md).
 
 ## Part 7: Actors and emitted events
 
-The machine should tell the outside world when the track changes so the UI can show a toast. That is not state; it is something that happened once. Emit an event.
+Emit `trackChanged` when the index changes so the UI can display a notification.
 
 Declare it in `schemas.emitted`, emit it with `enq.emit(...)` inside `next` and `previous`, and handle it with `actor.on(...)`. Put the emit after the guard, so a `next` at the end of the playlist emits nothing.
 
@@ -422,7 +422,7 @@ Use an emitted event when the outside world should react to something that happe
 
 ## Part 8: Wire it to a UI
 
-Nothing about the machine changes. A UI reads snapshots and sends events.
+Use the machine from `playerMachine.ts` in a browser entry point. Create the actor there and connect the following elements to it.
 
 ```html
 <p id="status">stopped</p>
@@ -467,7 +467,7 @@ Clicking `Play` shows `"loading"` then `{"active":{"playback":"playing","volume"
 
 Frameworks work the same way, with a hook or store binding instead of manual subscriptions. See [frameworks](frameworks.md) for React, Vue, Svelte and Solid.
 
-## What next?
+## Next steps
 
 You built one machine with context, guards, invoked async logic, hierarchy, parallel regions, delayed events, emitted events and a UI. From here:
 

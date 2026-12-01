@@ -103,11 +103,7 @@ const searchMachine = searchSetup.createMachine({
 });
 ```
 
-Three behaviors come out of this shape:
-
-- **Debounce.** Each keystroke cancels the delayed `search` event and schedules another one 300ms later. The event is only delivered after a 300ms pause in typing.
-- **Stale request cancellation.** A keystroke during `searching` leaves that state, which stops the invoked actor and aborts its `fetch`. A response that arrives after that is ignored.
-- **Retry.** `failure` keeps the query in context, so `retry` re-enters `searching` with the same input.
+Each keystroke cancels the previous timer and schedules `search` for 300 ms later. A keystroke during `searching` also exits that state and aborts its request. After a failure, `retry` uses the query still in context.
 
 ## 4. Wire it to the UI
 
@@ -157,7 +153,7 @@ Read each selector once for the first render. Its subscription reports subsequen
 
 In a component, use your framework's binding instead of subscribing by hand. See [use with your framework](frameworks.md) for React, Vue, Svelte and Solid.
 
-## What next?
+## Next steps
 
 - [Async logic](async-logic.md) for why requests are modeled as states.
 - [Invoke actors](invoke.md) for the full `invoke` configuration, including `onSnapshot`.

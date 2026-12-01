@@ -166,11 +166,11 @@ review: {
 
 ## Values that belong to one step
 
-Data handed to a single step, rather than to the whole form, can travel with the transition as [state input](state-input.md) instead of being written to context. Keep the draft in context while it is still being edited; use state input for what a state is given as it is entered.
+Keep the editable draft in context so it survives navigation between steps. Pass a value that only the destination step needs as [state input](state-input.md).
 
 Use this shape for account onboarding and multi-step checkout. Put fields in context, steps in states and validation rules in transition functions or guards.
 
-## What next?
+## Next steps
 
 - [Return `undefined` to block a transition](guards.md).
 - [Run the submission as an invoked actor](invoke.md).

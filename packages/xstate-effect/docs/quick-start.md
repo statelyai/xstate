@@ -3,12 +3,7 @@ title: "XState Effect: Quick start"
 description: Combine event-driven workflows with Effect services, cancellation and testing.
 ---
 
-XState models how a workflow responds to events. Effect runs the work inside it. Use them together when a process needs both:
-
-- **Explicit states:** show whether a release is waiting for approval, deploying, failed or complete.
-- **Events over time:** accept approval from a person, cancellation from a UI or retry from an operator.
-- **Effect services:** provide the same dependencies, clock and tracing to the machine's work.
-- **Scoped lifetime:** stop the actor and interrupt its hosted Effects when its scope closes.
+Use XState to model the approval and cancellation of a release. Run the deployment with Effect so the actor can use Effect services, its clock, and tracing. Closing the scope stops the actor and interrupts the Effects it hosts.
 
 ## Install
 
@@ -131,7 +126,7 @@ Interrupting the local deployment Effect does not undo a deployment already acce
 Start Effect-backed logic with `createEffectActor`, inside an Effect scope.
 
 <details>
-<summary>Why use createEffectActor?</summary>
+<summary>Effect runtime requirements</summary>
 
 `createEffectActor` supplies the Effect runtime that hosts the actor's Effects. Starting Effect-backed logic with XState's `createActor` puts it in the `error` status because that host is missing.
 

@@ -5,12 +5,11 @@ description: Keep typed decisions together while making possible destinations vi
 
 Transition functions keep a decision, its context updates and its effects together. States and their hierarchy remain declarative. You can still use a transition object such as `{ target: 'loading' }`, including `context`, `input` and `reenter`. Conditions and effects move from the v5 `guard` and `actions` properties into the function.
 
-## Why use functions?
+## Narrow an event payload
 
-- **Type narrowing carries through.** An `if` can narrow context or event data for the updates and effects in that branch. A separately declared action does not automatically inherit a guard callback's narrowing.
-- **Conditional effects use ordinary JavaScript.** Use conditions, early returns and shared calculations without additional action combinators.
-- **Common effects are written once.** Enqueue an effect before branching when it should run for every selected destination. Check any condition that rejects the event before enqueuing.
-- **Effects stay separate from calculation.** `enq(...)` records work for the actor to execute after the next snapshot is resolved.
+Use an `if` statement to narrow an event before reading a field specific to one branch. In the payment example, only card payments have a token. Both payment methods increment the submission count and enqueue the same log message.
+
+Check any condition that can refuse the event before calling `enq`. Once selected, the actor runs the queued effects after resolving the next snapshot.
 
 ```ts
 import { createActor, createMachine, types } from 'xstate';
@@ -53,17 +52,15 @@ actor.send({ type: 'submit', method: 'card', token: 'payment-token' });
 actor.getSnapshot().value; // 'charging'
 ```
 
-The common effect and next context are computed once. The card branch can safely read `event.token`, and both destination names are explicit.
+Both branches return literal target names. This lets a reader see the possible destinations without running the machine. Transition calculations must still be deterministic. Put I/O inside the function passed to `enq`.
 
-Purity and graph structure are separate concerns. V5 already supported calculating a next snapshot and effects without running those effects. A function must still be deterministic and keep side effects inside `enq`; being a function does not make it pure.
+## Graph checks
 
-## What can graph analysis establish?
-
-Three checks answer different questions:
-
-- **Target validity:** does a target refer to an authored state? XState's TypeScript checks cover literal targets. This does not guarantee that a tool has extracted every possible edge.
-- **Graph coverage:** does the extracted graph include every possible destination? Explicit objects and supported branches with literal targets make destinations available to source analysis. Computed expressions and unresolved helpers can hide them.
-- **Reachability:** can an edge actually be taken for some context and event? Listing an edge does not prove its condition can pass. Arbitrary guard functions limited this analysis in v5 too.
+| Check | What it establishes |
+| --- | --- |
+| Target validity | TypeScript checks that a literal target names an authored state. |
+| Graph coverage | An analyzer can list the destinations of static objects and branches it recognizes. Computed targets or unresolved helpers can prevent complete extraction. |
+| Reachability | An event sequence reaches a state only if its conditions pass for the supplied input and payloads. An extracted edge alone cannot establish reachability. |
 
 In the example, source analysis can identify `editing → charging` and `editing → paid` without proving which event values will occur. A conservative graph may include edges that are never taken; it must not silently omit possible edges if it claims complete coverage.
 
@@ -73,7 +70,7 @@ Literal targets inside a function are available only to source-analysis tooling 
 
 ## Proposed strict graph extraction
 
-**This is a proposed tooling contract, not a shipped XState option or lint command.** TypeScript's `strict` setting does not enable strict graph extraction. Visual tooling support for v6 is still in progress; see the [FAQ](faq.md#does-stately-studio-or-the-vs-code-extension-support-v6).
+XState does not currently provide a strict graph extraction option or lint command. TypeScript's `strict` setting controls type checking. See the [FAQ](faq.md#does-stately-studio-or-the-vs-code-extension-support-v6) for visual tooling support.
 
 A strict analyzer would accept supported forms only when it can establish all possible destinations. Otherwise it would fail linting or CI. For example, replacing the explicit returns above with `return { target: chooseDestination(event), context: nextContext }` would fail if the analyzer could not establish the helper's complete destination set:
 
@@ -82,8 +79,8 @@ Cannot establish all possible destinations for "submit".
 Target comes from an unresolved function: chooseDestination(event).
 ```
 
-This diagnostic is illustrative. A helper is not automatically forbidden: an analyzer that can resolve its implementation or establish a sound finite return set could accept it. Keeping the condition in a helper and the destination literals in the transition is another way to keep the edges visible.
+An analyzer could accept a helper if it can resolve the implementation or establish a finite set of targets. To make the targets visible in source, put the condition in the helper and return the target literals in the transition.
 
-An explicit escape hatch would mark coverage as incomplete. Whether strict checking should be the default is part of the proposal; there is no default strict guarantee today. A complete contract also needs documented supported forms and coverage checks, rather than merely rejecting the unresolved cases a best-effort extractor happens to notice.
+The proposal would require tools to document which forms they support and flag any explicit opt-out as incomplete. The default policy is undecided.
 
-For now, keep destination literals visible when graph inspection matters, and check the capabilities of the tooling you use. A visualization or a passing TypeScript check alone is not proof of complete graph coverage.
+For current tools, check the graph diagnostics before treating the extracted edges as complete.

@@ -48,7 +48,7 @@ history: { type: 'history', target: 'normal' }
 
 Target the history state when returning to its parent. The default `target` is used when there is no recorded history.
 
-## Real examples
+## Examples
 
 A media player can use parallel regions for playback and volume. Pausing playback does not mute audio, and muting audio does not change the playback state.
 
@@ -56,7 +56,7 @@ A checkout can use a parent `payment` state with `editingCard`, `authorizing` an
 
 History is useful when a user temporarily leaves a multi-step form or a media player reconnects and should return to its previous mode.
 
-## What next?
+## Next steps
 
 - [Final states](final-states.md), [history states](history-states.md), and [parallel states](parallel-states.md) for the full reference on each.
 - [How XState runs your machine](how-xstate-runs-machines.md) for how nested and parallel states process events.

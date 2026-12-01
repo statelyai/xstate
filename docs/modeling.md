@@ -13,7 +13,7 @@ Write down the things that can happen: submit, succeed, fail, retry and cancel.
 
 Ask what changes how the system responds to an event. A form may be `editing`, `submitting`, `succeeded` or `failed`.
 
-Avoid using context values as hidden states. If `isLoading` changes which events are allowed, `loading` is probably a state.
+If a flag such as `isLoading` determines which events are allowed, model `loading` as a state.
 
 ## Connect states with events
 
@@ -53,7 +53,7 @@ Include an event that should be ignored and a way out of every state that waits 
 
 Implement the smallest useful model first. Add hierarchy and actors when the model needs those boundaries.
 
-## Real examples
+## Examples
 
 For a support ticket, start with `open`, `waitingForCustomer`, `resolved` and `closed`. Events such as `requestInfo`, `reply`, `resolve` and `reopen` show which status changes are allowed.
 

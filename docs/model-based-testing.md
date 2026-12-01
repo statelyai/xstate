@@ -352,7 +352,7 @@ await propertyTest(orderMachine, {
 
 fast-check chooses whether each charge succeeds or fails, when the result arrives, and how far the clock moves, and shrinks all three. No real service is called.
 
-## What next?
+## Next steps
 
 - [Work through the full cart example](https://github.com/statelyai/xstate/tree/next/examples/property-testing-cart), including invoked actors and a replayed failure.
 - [Test a web page with Playwright](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#test-a-web-page-with-playwright).

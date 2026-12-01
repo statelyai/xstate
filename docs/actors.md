@@ -51,7 +51,7 @@ const parentMachine = createMachine({
 
 The parent starts one worker on entry and sends it a message through its child reference. Stopping the parent also stops the worker. To tie the worker to one state, [invoke](invoke.md) it there. To start several independent workers in response to events, [spawn](spawn.md) them with distinct IDs.
 
-## Real examples
+## Examples
 
 - Give each upload its own actor so uploads can progress, fail and cancel independently.
 - Give a WebSocket connection its own actor so opening, receiving messages and cleanup share one lifecycle.

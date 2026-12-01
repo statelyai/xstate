@@ -98,7 +98,7 @@ console.log(actor.getSnapshot().can({ type: 'save' })); // true
 
 Here the caller reports the outcome. To start the write automatically on entry to `saving`, [invoke an actor](invoke.md).
 
-## Real examples
+## Examples
 
 In a checkout, `submit` can move `reviewing` to `paying`. The same event is ignored while payment is already in progress. `paymentSucceeded` and `paymentFailed` only matter in `paying`.
 

@@ -55,7 +55,7 @@ form: {
 }
 ```
 
-Leaving from `details.address` and returning through `form.hist` lands on `details.name`, because the recorded child is `details`, whose `initial` is `name`. Returning through `form.deepHist` lands on `details.address`, because deep history records the active atomic descendants.
+After leaving `details.address`, targeting `form.hist` restores the direct child, `details`, and enters its initial child, `name`. Targeting `form.deepHist` restores the recorded leaf, `details.address`.
 
 `history: 'deep'`, `history: 'shallow'` and `history: true` (equivalent to shallow) are all accepted. A node with a `history` property is a history state whether or not `type: 'history'` is also written.
 

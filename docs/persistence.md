@@ -35,7 +35,11 @@ Pass `system` (a `createSystem()` result) to restore the actor into that system.
 
 A restored snapshot is opaque: restoring runs no transitions and re-executes no actions. `always` transitions and choice states in the restored configuration are not re-evaluated until the next event, even if their guards would now pass. Development builds warn when the restored state has eventless transitions.
 
-Restoring a terminal snapshot keeps it terminal. A snapshot with `status: 'done'`, `'error'` or `'stopped'` restores to an actor with that status after `start()`; it runs no transitions and processes no events. For `'error'`, subscribers with an `error` observer receive the persisted error, whether they subscribe before or after `start()`. A snapshot that cannot be restored, such as one that is not an object, has no valid `value`, whose `value` names a state the machine does not have, or whose children or timers are malformed, produces an actor with an `'error'` snapshot whose `error` describes the failure (an `InvalidSnapshotError` for these structural cases); `restoreActor(...)` and `start()` do not throw. A `value` that stops at a compound state, such as `{ active: {} }`, is completed with that state's initial descendants, and the restored snapshot's `value` reflects the completed configuration.
+A restored actor with status `'done'`, `'error'`, or `'stopped'` keeps that status after `start()` and processes no events. For `'error'`, subscribers with an `error` observer receive the persisted error whether they subscribe before or after startup.
+
+If a snapshot is malformed, inspect the restored actor's `error` snapshot. An invalid state value, unknown state, or malformed child or timer produces an `InvalidSnapshotError`. Neither `restoreActor(...)` nor `start()` throws for these structural errors.
+
+If the value names a compound state without its active descendants, such as `{ active: {} }`, restoration enters the initial descendants and includes them in the restored value.
 
 Persisted snapshots may include child actor state. Keep the actor logic compatible with snapshots already stored by your application.
 

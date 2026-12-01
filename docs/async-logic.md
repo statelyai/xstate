@@ -62,13 +62,13 @@ Sending `cancel` returns the parent to `idle`. XState ignores a later resolution
 
 Related situations can be states as well, such as `timedOut`, `declined` and `waitingToRetry`. Each one can be rendered in the UI and asserted in a test.
 
-## Real examples
+## Examples
 
 - Authorize a payment while an order is `authorizing`. Move to `confirmed`, `declined` or `timedOut` from the result.
 - Upload a file while it is `uploading`. A `cancel` event leaves that state and aborts the request.
 - Search as the user types. Each new query leaves the searching state, which aborts the request already in flight.
 
-## What next?
+## Next steps
 
 - [Invoke actors](invoke.md) for the full `invoke` configuration.
 - [Handle async requests](async-requests.md) to build a complete search feature with debounce, cancellation and retry.

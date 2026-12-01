@@ -3,7 +3,7 @@ title: Test XState logic
 description: Test state transitions, actor behavior and async outcomes.
 ---
 
-Test observable behavior: the event sent, the resulting snapshot and effects at system boundaries. Every test has the same three parts: create the actor, send events, and assert on the snapshot.
+Test observable behavior by sending an event and checking the resulting snapshot. When the behavior includes I/O, also check the effect at the application boundary.
 
 ```ts
 test('pauses while playing', () => {
@@ -127,7 +127,7 @@ test('retries after the backoff', () => {
 });
 ```
 
-`clock.increment(ms)` advances by a duration and `clock.set(ms)` moves to an absolute time; both fire every timer that has come due. `provide({ delays: { backoff: 0 } })` is the blunter alternative when the test cares that a retry happens, not when.
+Use `clock.increment(ms)` to advance by a duration or `clock.set(ms)` to move to an absolute time. Both fire timers that have come due. To test retry behavior independently of its duration, override the named delay with `provide({ delays: { backoff: 0 } })`.
 
 ## Emitted events
 
@@ -169,7 +169,7 @@ Serializing through JSON matters: it catches context that cannot survive a datab
 
 For an order workflow, test the successful payment path and a declined payment retry. For an upload, test completion and cancellation while the request is active. For a form, test one valid submission and each rule that blocks one.
 
-## What next?
+## Next steps
 
 - [Look up `waitFor`, `transition` and `SimulatedClock`](utilities.md).
 - [Swap implementations with `provide(...)`](setup-and-provide.md).

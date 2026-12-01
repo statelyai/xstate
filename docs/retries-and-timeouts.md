@@ -85,11 +85,11 @@ const requestMachine = createMachine({
 });
 ```
 
-The delay function runs when `waitingToRetry` is entered, so it reads the attempt count that the failing transition just wrote: 2s, 4s, 8s, 16s, capped at 30s.
+On entry to `waitingToRetry`, the delay reads the updated attempt count. The four retries wait 2, 4, 8, and 16 seconds. The formula caps a delay at 30 seconds.
 
 ## Jitter
 
-When many clients fail at the same moment (a service restart, a network blip), an identical backoff schedule makes them all retry at the same moment too. Give each workflow a jitter factor sampled by the caller when it starts. Store it in context so recalculating the same delay gives the same result. Replace the context and delay definitions in the backoff example with these fields:
+Clients that lose a connection together can overload the service if they all retry together. Sample a jitter factor when each workflow starts and keep it in context so replay gives the same delay. Replace the context and delay definitions in the backoff example with these fields.
 
 ```ts
 schemas: { input: types<{ jitter: number }>() },
@@ -106,7 +106,7 @@ Import `types` from `xstate`. Pass `{ input: { jitter: Math.random() } }` to `cr
 
 ## Limit attempts
 
-Every retry loop needs a state it stops in. `deadLetter` above is a state rather than a thrown error, so it can hold the last error and offer a manual `retry` event. A backend workflow sitting in that state can also be found by a query.
+After the last permitted attempt, the machine enters `deadLetter`. Store the last error in context if an operator needs to inspect it. To allow a manual retry, handle `retry` in that state.
 
 ```ts
 deadLetter: {
@@ -118,7 +118,7 @@ Reset the attempt counter when the retry is a new decision, such as a person cli
 
 > **Warning:** Retries fit transient reads and idempotent jobs. Be careful with payments and other writes: a request that timed out may well have succeeded. Reuse the same idempotency key for every attempt at one logical write so the server can recognize a repeat, and use [durable steps](actor-logic.md) when a resumed workflow must not repeat work it already did.
 
-## What next?
+## Next steps
 
 - [Choose where to put a timeout](timeouts.md).
 - [Configure delays and duration strings](delays.md).

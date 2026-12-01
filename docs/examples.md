@@ -65,7 +65,7 @@ Ports of the [7GUIs](https://eugenkiss.github.io/7guis/) benchmark tasks, in Rea
 | [Handle a partial failure](https://github.com/statelyai/xstate/tree/next/examples/pattern-per-item-error-handling) | Spawn one actor per item so siblings can finish when one item fails. |
 | [Scan media files](https://github.com/statelyai/xstate/tree/next/examples/workflow-media-scanner) | Pass the output of one invoked task to the next. |
 
-## What next?
+## Next steps
 
 - [Get running with the quick start](quick-start.md).
 - [Build your first machine step by step](your-first-machine.md).

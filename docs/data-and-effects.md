@@ -48,7 +48,7 @@ The transition decides what should happen. The actor executes the queued effect 
 
 Use `enq.raise(...)` to send an event back to the same actor and `enq.sendTo(...)` to send an event to another actor.
 
-## Real examples
+## Examples
 
 - A shopping cart uses states for `editing` and `checkingOut`, context for items and totals, and an effect to persist the cart.
 - A file upload uses states for `idle`, `uploading` and `failed`, context for progress and the filename, and an effect to report analytics.

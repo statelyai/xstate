@@ -102,8 +102,7 @@ promises it created (the natural shape when they map to the engine's own
 step primitives), or drain them to empty first. An in-flight step ends by
 completing its actor, and that completion event cannot satisfy a durable
 wait that was already registered with the engine, so the run deadlocks until
-its idle timeout. The in-process loop above needs none of this, because any
-later event resolves its wait. Operations initiated by live child
+its idle timeout. In the in-process example, any later event resolves the wait. Operations initiated by live child
 actors (parent sends, timers, terminations) route to your implementations
 with no per-actor wiring. `run()` is convenience over the explicit loop:
 
@@ -194,9 +193,6 @@ Persist `durable.machineId` and
 `durable.machineVersion` with the execution and reject a worker whose values
 differ: a changed machine reorders effect ids, and memoized results silently
 misalign.
-
-That is the whole integration. The rest of this page specifies the contract
-precisely.
 
 ## Identity
 
@@ -399,14 +395,14 @@ A journaled step's closure must contain only the external side effect:
 nothing that re-enters the engine's journal, and nothing that mutates local
 actors.
 
-- **Journaled operations must not nest.** On engines whose journaled step
+- Run one journaled operation at a time on a given call stack. On engines whose journaled step
   cannot start another journaled operation (Restate's `ctx.run`, a Temporal
   activity), an action body that uses its `runtime` argument from inside a
   journaled closure fails or retries the invocation indefinitely. Journal
   `action.exec(runtime)` only when the body is a plain external side effect;
   otherwise run `exec` outside the journal and journal the host-native calls
   the runtime operations make.
-- **Local actor mutations stay outside the journal.** A journaled closure is
+- Apply local actor mutations outside journaled operations. A journaled closure is
   skipped on replay: calling `deliverEvent`, `stopActor`, or starting an
   actor inside one rebuilds a different actor tree than the recorded run,
   silently and with no error. Re-run local mutations unjournaled on every
@@ -556,7 +552,7 @@ with the checkpoint. A persisted Cluster request lets a replacement worker
 recover automatically. It restarts an interrupted invocation or waits until
 the original timer deadline.
 
-## What next?
+## Next steps
 
 - [Run backend workflows](backend-workflows.md) when your application owns
   snapshot storage and restores an actor per request.
