@@ -3253,6 +3253,8 @@ interface TestLabelExpectations {
  */
 interface TestStopConditionObject {
   readonly stateNodes?: number;
+  /** Require zero unknown entries in each dimension with a threshold. */
+  readonly unknown?: 'fail';
   readonly transitions?: number;
   readonly transitionPairs?: number;
   /** The share of event cases executed at least once. */
@@ -3351,7 +3353,11 @@ function evaluateTestStopCondition(
   ] as const) {
     const threshold = condition[key];
     if (threshold !== undefined) {
-      clauses.push(getCoverageRatio(coverage[key]) >= threshold);
+      const dimension = coverage[key];
+      clauses.push(
+        (condition.unknown !== 'fail' || dimension.unknown.length === 0) &&
+          getCoverageRatio(dimension) >= threshold
+      );
     }
   }
   if (condition.eventCases !== undefined) {

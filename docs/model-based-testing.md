@@ -328,7 +328,7 @@ const { coverage } = await propertyTest(cartMachine, { events, sut: cartSut });
 assertTestCoverage(coverage, { transitions: 1, stateNodes: 1 });
 ```
 
-To stop generating as soon as coverage is reached, pass `until: { transitions: 1 }` and a `maxRuns` budget. `formatTestCoverageJUnit()`, `formatTestCoverageHTML()`, and `testCoverageToJSON()` write the same coverage as CI artifacts.
+To stop generating as soon as coverage is reached, pass `until: { transitions: 1, unknown: 'fail' }` and a `maxRuns` budget. Assert coverage after the run because the campaign may stop when it reaches its budget. `formatTestCoverageJUnit()`, `formatTestCoverageHTML()`, and `testCoverageToJSON()` write the same coverage as CI artifacts.
 
 ## Invoked actors and delays
 

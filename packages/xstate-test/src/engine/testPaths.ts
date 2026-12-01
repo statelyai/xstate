@@ -123,6 +123,15 @@ interface PathOptions<
   };
   /** Executes a single path built from this literal event sequence. */
   readonly fromEvents?: readonly TEvent[];
+  /** Rejects events the machine cannot handle in a fromEvents replay. */
+  readonly strictReplay?:
+    | true
+    | {
+        readonly allowUnhandled: (context: {
+          snapshot: TSnapshot;
+          event: TEvent;
+        }) => boolean;
+      };
   /** Plans walks that cover every named step pattern before executing them. */
   readonly cover?: TestCoverOptions<TSnapshot, TEvent>;
   /**
@@ -672,6 +681,9 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       '`commands` is not supported by path generation; use `propertyTest()`. Paths decide their own `advance` and `outcome` commands from the internal events the traversal took.'
     );
   }
+  if (options.strictReplay && !options.fromEvents) {
+    throw new Error('strictReplay requires fromEvents.');
+  }
   const exactCases = options.cases as
     | Readonly<
         Record<
@@ -1070,16 +1082,41 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     pathGeneratorKind = 'custom';
     paths = options.paths;
   } else if (options.fromEvents) {
+    const { fromEvents, strictReplay } = options;
+    if (strictReplay && !isMachineLogic(testLogic)) {
+      throw new Error('strictReplay requires an XState machine.');
+    }
     pathGeneratorKind = 'events';
     // The literal sequence is the event list; the expander must not replace it.
     const { events: _traversalEvents, ...fromEventsOptions } = traversalOptions;
     paths = generatePaths(() =>
-      getPathsFromEvents(
-        testLogic,
-        options.fromEvents as TEvent[],
-        fromEventsOptions as never
-      )
+      getPathsFromEvents(testLogic, [...fromEvents], fromEventsOptions as never)
     );
+    if (strictReplay) {
+      const path = paths[0];
+      if (!path) {
+        throw new Error(
+          'Strict replay did not reach the state selected by toState.'
+        );
+      }
+      for (const [index, step] of path.steps.entries()) {
+        const previous = path.steps[index - 1]?.state;
+        // A machine produces a new snapshot for every handled event,
+        // including a targetless transition.
+        if (
+          previous === step.state &&
+          (strictReplay === true ||
+            !strictReplay.allowUnhandled({
+              snapshot: previous,
+              event: step.event
+            }))
+        ) {
+          throw new Error(
+            `Unhandled replay event "${step.event.type}" at step ${index}.`
+          );
+        }
+      }
+    }
   } else {
     let generated: readonly StatePath<TSnapshot, TEvent>[];
     if (typeof options.pathGenerator === 'function') {
@@ -1153,6 +1190,7 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     cases: _cases,
     checkUnhandled: _checkUnhandled,
     fromEvents: _fromEvents,
+    strictReplay: _strictReplay,
     cover: _cover,
     limit: _limit,
     toState: _toState,

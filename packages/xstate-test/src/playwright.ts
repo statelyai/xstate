@@ -482,7 +482,33 @@ export function createPlaywrightSut<
           // `trace` setting; that trace records the run instead.
         }
       }
-      await config.reset?.(page);
+      try {
+        await config.reset?.(page);
+      } catch (error) {
+        const cleanups = [
+          ...listeners.map(([event, listener]) => () => {
+            page.off?.(event, listener);
+          }),
+          () => (tracingStarted ? tracing?.stop?.() : undefined),
+          () => config.dispose?.(page)
+        ];
+        const failures: unknown[] = [];
+        for (const cleanup of cleanups) {
+          try {
+            await Promise.resolve(cleanup());
+          } catch (failure) {
+            failures.push(failure);
+          }
+        }
+        if (failures.length) {
+          throw new AggregateError(
+            [error, ...failures],
+            'Playwright reset and cleanup failed',
+            { cause: error }
+          );
+        }
+        throw error;
+      }
       let appliedCase: string | undefined;
       let checkpoints = 0;
       const stepScreenshots: Uint8Array[] = [];
