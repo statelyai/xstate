@@ -330,7 +330,23 @@ assertTestCoverage(coverage, { transitions: 1, stateNodes: 1 });
 
 For a projection-based test, add `sutComparisons: 1` to the coverage assertion to require at least one app comparison.
 
-To stop generating as soon as coverage is reached, pass `until: { transitions: 1, unknown: 'fail' }` and a `maxRuns` budget. Assert coverage after the run because the campaign may stop when it reaches its budget. `formatTestCoverageJUnit()`, `formatTestCoverageHTML()`, and `testCoverageToJSON()` write the same coverage as CI artifacts.
+To stop when the required coverage is reached, use the same policy for
+`until` and the post-run assertion. The assertion also checks runs that
+stop after reaching their budget.
+
+```ts
+const requiredCoverage = { transitions: 1, unknown: 'fail' } as const;
+const { coverage } = await propertyTest(cartMachine, {
+  events,
+  sut: cartSut,
+  maxRuns: 100,
+  until: requiredCoverage
+});
+assertTestCoverage(coverage, requiredCoverage);
+```
+
+`formatTestCoverageJUnit()`, `formatTestCoverageHTML()`, and
+`testCoverageToJSON()` write the coverage as CI artifacts.
 
 ## Invoked actors and delays
 
