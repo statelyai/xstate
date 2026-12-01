@@ -454,8 +454,12 @@ sut: {
 or per path. The session it returns is disposed at the end of the run, whether
 the run passed or failed. After every stable step, the runner compares
 `projectSut(read())` with `projectModel(snapshot)` using `equivalent`, which
-defaults to structural, key-order-insensitive deep equality. Omit `read` and `projectModel` to check the SUT only
-through `states` assertions.
+defaults to structural, key-order-insensitive deep equality. Provide both
+`read()` and `projectModel()` for observation comparison. Use
+`assertTestCoverage(coverage, { sutComparisons: 1 })` to require at least one
+comparison. For a projection-only replay, require one comparison for the
+initial state and one for each event. Assertion-only tests can omit the
+projection.
 
 The [session members](#sut) are listed in the reference.
 
@@ -1045,8 +1049,13 @@ contains the formatted report:
 ```ts
 const { coverage } = await propertyTest(cartMachine, { events, sut: cartSut });
 
-assertTestCoverage(coverage, { transitions: 1, stateNodes: 1 });
+assertTestCoverage(coverage, { transitions: 1, stateNodes: 1, unknown: 'fail' });
 ```
+
+`unknown: 'fail'` rejects unknown entries in every dimension with a threshold.
+By default, ratios use covered and uncovered entries. Unknown entries and
+entries classified as unreachable are excluded from that ratio. Add
+`sutComparisons: 1` to require at least one model-to-SUT comparison.
 
 To stop a campaign as soon as coverage is reached, use `until`. Runs are
 executed in batches of `batchRuns` (default `25`), up to `maxRuns` (default
@@ -1563,6 +1572,7 @@ In addition to the shared options:
 | `checkUnhandled` | none | A map of event types to `true` or predicates receiving `{ snapshot, event }`. Adds no-op checks only where the machine cannot handle the event. Implies `'edges'`. |
 | `paths` | none | Runs these paths instead of generating any. |
 | `fromEvents` | none | Runs the single path built from this event sequence. |
+| `strictReplay` | none | With `fromEvents` on an XState machine, rejects unhandled events before SUT setup. Use `start.snapshot` or `fromState` to replay from a snapshot. Pass `true` or `{ allowUnhandled: ({ snapshot, event }) => boolean }` for intentional no-ops. |
 | `cover` | none | Plans walks that collectively cover the named steps or consecutive step sequences before executing them. |
 | `samples` | `3` | Payloads sampled from each event case and outcome generator. An integer of at least `1`. |
 | `seed` | `0` | Sampling seed. Each case samples from its own stream, so adding a case leaves the other cases' payloads unchanged. |
@@ -1662,6 +1672,7 @@ key must hold:
 | Key | Holds when |
 | --- | --- |
 | `stateNodes`, `transitions`, `transitionPairs`, `requirements` | `covered / (covered + uncovered)` is at least the value. |
+| `unknown: 'fail'` | Every coverage dimension with a threshold has zero unknown entries, including conditions nested under `any`. |
 | `eventCases` | The share of event cases executed at least once is at least the value. |
 | `runs` | At least this many runs completed. |
 | `timeMs` | At least this many milliseconds elapsed. |
