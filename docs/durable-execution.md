@@ -552,8 +552,9 @@ also receiving intervening events.
 
 The [Effect Cluster workflow example](https://github.com/statelyai/xstate/tree/next/examples/effect-workflows#effect-cluster-workflow)
 hosts one machine in a Cluster entity. It commits the request ID together
-with the checkpoint, restarts an interrupted invocation on reactivation, and
-restores the remaining time on a pending timer.
+with the checkpoint. A persisted Cluster request lets a replacement worker
+recover automatically. It restarts an interrupted invocation or waits until
+the original timer deadline.
 
 ## What next?
 

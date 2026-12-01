@@ -55,40 +55,46 @@ Run individual `.ts` examples with `pnpm --filter @xstate/example-effect-workflo
 
 ## Effect Cluster workflow
 
-`ClusterWorkflow` exposes `Start(requestId)` and `Get()`. Each entity runs
-one job, invokes an Effect, and waits one second before completing. The
-entity uses `xstate/durable` for transitions, checkpoints, and restored timer
-delays.
+Each `ClusterWorkflow` entity runs one job, invokes an Effect, and waits one
+second before completing. It uses `xstate/durable` for transitions, checkpoints,
+and restored timers.
 
-Supply a `WorkflowStore` that commits the checkpoint and accepted request ID
-in one compare-and-swap write. The entity saves the active invocation before
-starting its Effect. The same start request returns the current state
-without applying another transition. A replay of the original persisted
-`Start` envelope can return its saved response. Call `Get` when the caller
-requires the latest state. A different request ID is rejected.
+Submit `Run` to enable automatic recovery with persistent Cluster message
+storage. Pass `{ discard: true }` to submit without waiting for the result.
 
-After a runner restart, the first request to the entity restores the job.
-An interrupted Effect can run again. The Effect receives the same job ID
-on every attempt, so an external service can use it as an idempotency key.
-If a checkpoint read or write fails, the entity discards its local execution.
-The next request reloads the authoritative checkpoint before work resumes.
-Restoring a waiting job uses the original timer deadline. An overdue timer
-fires after the entity is reactivated. This example uses runner-local
-timers and requires a request to reactivate a job after a restart.
+```ts
+const client = yield* ClusterWorkflow.client;
+yield* client(jobId).Run({ requestId }, { discard: true });
+```
 
-The entity enables Effect Cluster keep-alive while an invocation or timer is
-active. Terminal jobs use finite idle eviction, so completed jobs release
-runner capacity. Pass the `inspect` option to `workflowLayer` to forward the
-durable actor tree to a Stately inspector.
+Cluster keeps the request pending until the terminal checkpoint commits. If the
+worker dies, the runner that takes over the shard receives the pending request
+and restores the job. An interrupted Effect can run again with the same job ID.
+Use that ID as the idempotency key for external writes. A restored timer uses its
+original deadline and fires on reactivation if that deadline has passed.
+The `completion` delay name stays the same across workers. Old checkpoints
+with a numeric timer key are migrated when loaded, preserving the deadline.
 
-The integration test uses Effect Cluster's in-process `TestRunner` and a
-temporary file for workflow checkpoints. It replaces the runner during an
-invocation and again while a timer is pending. It also covers the
-commit-before-work gate and recovery from a transient checkpoint failure. Run
-it from the repository root.
+Supply a `WorkflowStore` that commits the checkpoint and accepted request ID in
+one compare-and-swap write. The entity commits the active invocation before
+running the Effect. A different request ID is rejected once a job starts.
+`Start(requestId)` returns the state without waiting for completion and
+requires another request to restore a job after a crash. A replay can return the
+saved response. Use `Get()` to read the current state.
+
+The entity stays resident while an invocation or timer is active. Terminal jobs
+are evicted after an idle period. Pass `inspect` to `workflowLayer` to forward
+the durable actor tree to a Stately inspector.
+
+The integration tests use an in-process runner for duplicate delivery and
+checkpoint failures. The process tests share one SQLite database for Cluster
+messages and workflow checkpoints. They kill the first worker during an Effect
+or while the timer is pending. Timer recovery uses a different delay on the
+replacement worker and covers both named and legacy numeric keys. The tests read
+the terminal reply for the original `Run` request from Cluster storage.
 
 ```bash
-pnpm exec vitest run examples/effect-workflows/test/cluster.test.ts
+pnpm --filter @xstate/example-effect-workflows test cluster
 ```
 
 ## Update an example
