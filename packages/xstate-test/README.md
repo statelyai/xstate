@@ -1217,7 +1217,10 @@ Saved: .xstate-test/cart-store/<hash>.json
 The next campaign replays every saved fixture with `replayTest()` before it
 generates anything. A fixture that still fails throws that failure at once,
 with `(replayed from <file>)` added to its summary. A fixture that no longer
-fails is deleted, and the campaign runs.
+fails is deleted, and the campaign runs. `testPaths()` plans its paths
+first, so with `replay: 'first'` a path-planning error throws before any
+fixture replays. To replay saved fixtures for a model that path planning
+cannot finish, use `replay: 'only'` with an explicit `key`.
 
 | Option | Default | Description |
 | --- | --- | --- |
