@@ -3339,11 +3339,13 @@ function getEventCaseRatio(coverage: TestCoverage): number {
 function evaluateTestStopCondition(
   condition: TestStopCondition,
   coverage: TestCoverage,
-  elapsedMs: number
+  elapsedMs: number,
+  inheritedUnknownPolicy?: 'fail'
 ): boolean {
   if (typeof condition === 'function') {
     return condition(coverage);
   }
+  const unknownPolicy = condition.unknown ?? inheritedUnknownPolicy;
   const clauses: boolean[] = [];
   for (const key of [
     'stateNodes',
@@ -3355,7 +3357,7 @@ function evaluateTestStopCondition(
     if (threshold !== undefined) {
       const dimension = coverage[key];
       clauses.push(
-        (condition.unknown !== 'fail' || dimension.unknown.length === 0) &&
+        (unknownPolicy !== 'fail' || dimension.unknown.length === 0) &&
           getCoverageRatio(dimension) >= threshold
       );
     }
@@ -3372,7 +3374,7 @@ function evaluateTestStopCondition(
   if (condition.any?.length) {
     clauses.push(
       condition.any.some((nested) =>
-        evaluateTestStopCondition(nested, coverage, elapsedMs)
+        evaluateTestStopCondition(nested, coverage, elapsedMs, unknownPolicy)
       )
     );
   }

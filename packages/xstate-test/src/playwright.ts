@@ -489,7 +489,18 @@ export function createPlaywrightSut<
           ...listeners.map(([event, listener]) => () => {
             page.off?.(event, listener);
           }),
-          () => (tracingStarted ? tracing?.stop?.() : undefined),
+          async () => {
+            if (tracingStarted && tracing?.stop && testInfo) {
+              const path = testInfo.outputPath(
+                'xstate-test-reset-failure-trace.zip'
+              );
+              await tracing.stop({ path });
+              await testInfo.attach('trace', {
+                path,
+                contentType: 'application/zip'
+              });
+            }
+          },
           () => config.dispose?.(page)
         ];
         const failures: unknown[] = [];

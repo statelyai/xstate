@@ -681,8 +681,10 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       '`commands` is not supported by path generation; use `propertyTest()`. Paths decide their own `advance` and `outcome` commands from the internal events the traversal took.'
     );
   }
-  if (options.strictReplay && !options.fromEvents) {
-    throw new Error('strictReplay requires fromEvents.');
+  if (options.strictReplay && (!options.fromEvents || options.paths)) {
+    throw new Error(
+      'strictReplay requires fromEvents and cannot be combined with paths.'
+    );
   }
   const exactCases = options.cases as
     | Readonly<
@@ -989,14 +991,15 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     }
     return identity(snapshot, event, previousSnapshot);
   };
+  const traversalStart = options.strictReplay
+    ? (options.start?.snapshot ?? options.fromState)
+    : options.fromState;
   const traversalOptions: TraversalOptions<TSnapshot, TEvent, unknown> = {
     events: traversalEvents,
     input: options.input,
     limit,
     ...(options.toState === undefined ? {} : { toState: options.toState }),
-    ...(options.fromState === undefined
-      ? {}
-      : { fromState: options.fromState }),
+    ...(traversalStart === undefined ? {} : { fromState: traversalStart }),
     ...(options.stopWhen === undefined ? {} : { stopWhen: options.stopWhen }),
     serializeState: serializeTraversalState,
     ...(options.serializeEvent === undefined
@@ -1235,7 +1238,9 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
         ...shared,
         failures,
         adapter,
-        ...((options.cover || useEdges) && options.fromState && !shared.start
+        ...((options.cover || useEdges || _strictReplay) &&
+        options.fromState &&
+        !shared.start
           ? {
               start: {
                 snapshot: options.fromState,

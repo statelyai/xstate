@@ -874,9 +874,10 @@ export function assertTestCoverage(
       continue;
     }
     const dimension = getDimension(coverage, key);
-    if (thresholds.unknown === 'fail' && dimension.unknown.length) {
+    const unknown = coverage[key].unknown;
+    if (thresholds.unknown === 'fail' && unknown.length) {
       failures.push(
-        `${key}: unknown coverage for ${dimension.unknown.map(formatTestCoverageId).join(', ')}`
+        `${key}: unknown coverage for ${unknown.map(formatTestCoverageId).join(', ')}`
       );
     }
     const considered = dimension.covered.length + dimension.uncovered.length;

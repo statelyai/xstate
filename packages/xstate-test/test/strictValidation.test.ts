@@ -93,6 +93,61 @@ it('accepts an explicitly allowed replay no-op and sends it to the SUT', async (
   ]);
 });
 
+it('rejects custom paths combined with strict fromEvents replay', async () => {
+  await expect(
+    testPaths(archive, { paths: [], fromEvents: [], strictReplay: true })
+  ).rejects.toThrow(/cannot be combined with paths/);
+});
+
+it('uses the same starting snapshot for strict planning and execution', async () => {
+  const written = archive.resolveState({
+    value: 'written',
+    context: { value: 'zip' }
+  });
+  const fromEvents = [{ type: 'READ' }] as const;
+  const send = vi.fn();
+  const sut = { create: () => ({ send }) };
+  await expect(
+    testPaths(archive, {
+      start: {
+        snapshot: written,
+        serializeSnapshot: (snapshot) => archive.getPersistedSnapshot(snapshot)
+      },
+      fromEvents: [{ type: 'WRITE', value: 'ignored' }],
+      strictReplay: true,
+      sut
+    })
+  ).rejects.toThrow(/Unhandled replay event.*WRITE/);
+  expect(send).not.toHaveBeenCalled();
+  await testPaths(archive, {
+    fromState: written,
+    fromEvents,
+    strictReplay: true,
+    sut
+  });
+  expect(send).toHaveBeenCalledWith({ type: 'READ' }, expect.anything());
+});
+
+it('rejects open coverage dimensions in strict assertions', async () => {
+  const { coverage } = await testPaths(archive, { fromEvents: [] });
+  expect(coverage.states.unknown).toHaveLength(1);
+  expect(() =>
+    assertTestCoverage(coverage, { states: 1, unknown: 'fail' })
+  ).toThrow(/states: unknown coverage/);
+});
+
+it('inherits the unknown coverage policy in nested stop conditions', async () => {
+  const { coverage } = await propertyTest(archive, {
+    seed: 42,
+    maxRuns: 20,
+    batchRuns: 5,
+    events: { WRITE: fc.record({ value: fc.string() }) },
+    until: { unknown: 'fail', any: [{ transitions: 1 }, { runs: 10 }] }
+  });
+  expect(coverage.transitions.unknown).toHaveLength(1);
+  expect(coverage.exploration.completedRuns).toBe(10);
+});
+
 it('rejects a strict replay filtered out by toState', async () => {
   await expect(
     testPaths(archive, {
@@ -139,9 +194,11 @@ it('accepts a targetless handler without extra model evaluations', async () => {
 it('cleans up Playwright listeners and tracing when reset fails', async () => {
   const page = new FakePage();
   const resetError = new Error('reset failed');
+  const attach = vi.fn(async () => {});
+  const trace = 'xstate-test-reset-failure-trace.zip';
   const dispose = vi.fn(() => {
     expect(page.listenerCount('pageerror')).toBe(0);
-    expect(page.tracingLog.at(-1)).toBe('stop (discarded)');
+    expect(page.tracingLog.at(-1)).toBe('stop ' + trace);
   });
   const sut = createPlaywrightSut<
     FakePage,
@@ -150,7 +207,7 @@ it('cleans up Playwright listeners and tracing when reset fails', async () => {
   >(page, {
     events: {},
     dispose,
-    testInfo: { outputPath: (file) => file, attach: async () => {} },
+    testInfo: { outputPath: (file) => file, attach },
     reset: () => {
       throw resetError;
     }
@@ -162,5 +219,9 @@ it('cleans up Playwright listeners and tracing when reset fails', async () => {
   expect(page.listenerCount('console')).toBe(0);
   expect(page.listenerCount('response')).toBe(0);
   expect(dispose).toHaveBeenCalledOnce();
-  expect(page.tracingLog.at(-1)).toBe('stop (discarded)');
+  expect(attach).toHaveBeenCalledWith('trace', {
+    path: trace,
+    contentType: 'application/zip'
+  });
+  expect(page.tracingLog.at(-1)).toBe('stop ' + trace);
 });
