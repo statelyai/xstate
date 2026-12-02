@@ -1,15 +1,14 @@
-import * as NodeClusterSocket from '@effect/platform-node/NodeClusterSocket';
 import * as SqliteClient from '@effect/sql-sqlite-node/SqliteClient';
 import { Effect, Layer, ManagedRuntime, Option } from 'effect';
 import {
   EntityAddress,
   EntityId,
   MessageStorage,
-  RunnerAddress,
   Sharding,
   Snowflake
 } from 'effect/cluster';
 import { SqlClient } from 'effect/sql';
+import { clusterRunner } from './cluster-runner.ts';
 import {
   ClusterWorkflow,
   workflowLayer,
@@ -170,22 +169,7 @@ const workflow = Layer.unwrap(
 
 const runtime = ManagedRuntime.make(
   workflow.pipe(
-    Layer.provideMerge(
-      NodeClusterSocket.layer({
-        storage: 'sql',
-        shardingConfig: {
-          runnerAddress: Option.some(
-            RunnerAddress.make('127.0.0.1', Number(port))
-          ),
-          shardsPerGroup: 1,
-          shardLockRefreshInterval: '200 millis',
-          shardLockExpiration: '800 millis',
-          entityMessagePollInterval: '100 millis',
-          refreshAssignmentsInterval: '100 millis',
-          runnerHealthCheckInterval: '100 millis'
-        }
-      })
-    ),
+    Layer.provideMerge(clusterRunner(Number(port))),
     Layer.provide(SqliteClient.layer({ filename, busyTimeout: '5 seconds' }))
   )
 );

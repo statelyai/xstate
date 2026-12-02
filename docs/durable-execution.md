@@ -553,6 +553,11 @@ the original timer deadline. A store that commits the checkpoint and a delayed
 Cluster message in one transaction can also let a long timer wake an evicted
 workflow on the current shard owner.
 
+The [approval host example](https://github.com/statelyai/xstate/tree/next/examples/effect-workflows#host-an-approval-machine-on-effect-cluster)
+adapts a root machine with typed events and timers. A client can read its
+checkpoint or wait for its result directly from storage while the entity is
+evicted.
+
 ## Next steps
 
 - [Run backend workflows](backend-workflows.md) when your application owns

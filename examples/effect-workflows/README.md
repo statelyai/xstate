@@ -123,6 +123,39 @@ timers.
 pnpm --filter @xstate/example-effect-workflows test cluster
 ```
 
+## Host an approval machine on Effect Cluster
+
+`cluster-host.ts` adapts an XState machine to a Cluster entity. Supply Effect
+Schema codecs for startup input and events, and a schema for the workflow
+output. `cluster-approval.ts` defines a machine with typed approval and a
+delayed completion. Register its `toLayer()` on each runner. Provide
+`clusterCheckpointSqlLayer` with the same SQL client as Cluster message
+storage so a checkpoint, request receipt, and timer wake-ups commit together.
+
+```ts
+const host = approvalHost();
+const workflow = yield* host.client;
+const approval = workflow('approval-1');
+yield* approval.start({ reviewId: 'review-7' });
+yield* approval.send('approve-1', { type: 'APPROVE', reviewer: 'Ada' });
+```
+
+`start` and `send` return the committed revision. Reuse the same request ID
+when retrying a send. Each entity retains the receipts for its accepted sends.
+Set a machine version and migrate stored checkpoints before changing that
+version on a running workflow.
+
+`host.read('approval-1')` needs only checkpoint storage. Use `snapshot` for the
+latest checkpoint, `changes` to poll for new revisions, or `join` to wait for
+the workflow output. Polling may skip intermediate revisions. These reads
+leave the entity idle. A persisted timer message wakes the current shard owner
+when the timer is due.
+
+This host supports root transitions and root timers. Store JSON-serializable
+context and output. Invoked and spawned actors, external sends, emits, and
+custom actions fall outside this host. The preceding example covers an
+interrupted invoked Effect.
+
 ## Update an example
 
 <!-- sync-docs.mjs copies annotated snippets into the package guides and README -->
