@@ -123,6 +123,10 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
         | undefined;
       const getDelivered = () => delivered;
       const timers = new Map<string, Fiber.Fiber<void>>();
+      // Spawned actors whose stop or termination has not reached the
+      // adapter yet. A parent can drop a child from its snapshot while that
+      // stop waits in the durable operation queue.
+      const localActors = new Set<AnyActor>();
       // `root` and `actor` are declared after the adapter below; its
       // callbacks only run once they are initialized.
       let stopped = false;
@@ -173,16 +177,19 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
           spawnActor: (_source, child) => {
             // Every actor of this execution hosts its Effects here.
             bindEffectHost(child, host);
+            localActors.add(child);
           },
           startActor: (child) => {
             child.start();
           },
           stopActor: (child) => {
+            localActors.delete(child);
             if (!isRoot(child)) {
               stopActor(child);
             }
           },
           terminateActor: (child, termination) => {
+            localActors.delete(child);
             if (!isRoot(child)) {
               terminateActor(child, termination);
             }
@@ -268,9 +275,9 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
           error
         }) as SnapshotFrom<TLogic>;
 
-      // Stops the whole local child tree directly. A child stops its own
-      // children through the durable operation queue, which can be held by a
-      // pending operation.
+      // Stops the whole local child tree directly. Descendants stop their own
+      // children through the durable operation queue, which a pending
+      // operation can hold.
       const stopChildren = (snapshot: Snapshot<unknown>) => {
         const children = (
           snapshot as { children?: Record<string, AnyActor | undefined> }
@@ -282,6 +289,15 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
             stopChildren(childSnapshot);
           }
         }
+      };
+      const stopLocalActors = (snapshot: Snapshot<unknown>) => {
+        stopChildren(snapshot);
+        for (const local of localActors) {
+          if (!isRoot(local)) {
+            stopActor(local);
+          }
+        }
+        localActors.clear();
       };
 
       const stop = () => {
@@ -295,7 +311,7 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
         timers.clear();
         const current = actor.getSnapshot();
         if (current) {
-          stopChildren(current);
+          stopLocalActors(current);
         }
         runFork(Queue.shutdown(mailbox));
         if (!actor._isSettled) {
@@ -467,7 +483,7 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
         }
         if (!stopped) {
           if ((snapshot as Snapshot<unknown>).status !== 'active') {
-            stopChildren(snapshot);
+            stopLocalActors(snapshot);
             closeEffectHost(host);
           }
         }

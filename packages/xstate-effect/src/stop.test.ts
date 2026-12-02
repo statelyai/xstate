@@ -280,3 +280,42 @@ it('stops grandchildren at once when an external caller stops it during a pendin
   await close(scope);
   gate.state.release();
 });
+
+it('stops a grandchild whose stop is still queued when an external caller stops it during a pending runtime operation', async () => {
+  const leaf = createCallbackLogic(() => () => {
+    trace.push('leaf stopped');
+  });
+  const middle = setup({ actors: { leaf } }).createMachine({
+    initial: 'running',
+    states: {
+      running: {
+        invoke: { src: 'leaf', id: 'leaf' },
+        after: { 20: { target: 'idle' } }
+      },
+      idle: {}
+    }
+  });
+  const machine = setup({
+    schemas: { events: { GO: types<{}>() } },
+    actors: { middle, slow: createCallbackLogic(() => {}) }
+  }).createMachine({
+    invoke: { src: 'middle', id: 'middle' },
+    initial: 'idle',
+    states: {
+      idle: { on: { GO: { target: 'working' } } },
+      working: { invoke: { src: 'slow', id: 'slow' } }
+    }
+  });
+  const { actor, scope } = await open(createEffectActor(machine));
+  const middleRef = actor.getSnapshot().children.middle!;
+  actor.send({ type: 'GO' });
+  await gate.state.reached;
+  await vi.waitFor(() => expect(middleRef.getSnapshot().value).toBe('idle'));
+  expect(trace).toEqual([]);
+
+  actor.stop();
+
+  expect(trace).toEqual(['leaf stopped']);
+  await close(scope);
+  gate.state.release();
+});
