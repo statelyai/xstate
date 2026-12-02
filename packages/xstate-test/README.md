@@ -1259,7 +1259,8 @@ cannot finish, use `replay: 'only'` with an explicit `key`.
 | `replay` | `'first'` | `'first'` replays saved fixtures, then runs the campaign. `'only'` replays them and skips the campaign; `testPaths()` replays them even when path planning fails, if `key` is set. `false` saves without replaying. |
 | `key` | machine id and a hash | The subdirectory of `dir`. Defaults to the machine's `id` plus a hash of the event cases, the oracles configured, and the mode. |
 
-`failures: true` uses the defaults. `testPaths()` accepts the same option.
+`failures: true` uses the defaults. `testPaths()` accepts the same option,
+from both `@xstate/test` and `@xstate/test/paths`.
 Two tests that run the same machine with different oracles, such as a
 `sut` that differs only in its implementation, share the default key; set
 `key` so each replays only its own failures.
@@ -1274,6 +1275,12 @@ re-sends its events but does not compare the run with the planned path.
 object with `load(key)`, `onFailure(fixture, key, failure)`, and optionally
 `remove(stored, key)` works as a store, such as one backed by a database;
 this is the `TestFailureStore` interface.
+
+`failures: true` and `failures: { dir, replay, key }` use the file-system
+store, which requires Node.js: it loads `node:fs/promises`, `node:path`, and
+`node:crypto` when a run reads or writes failures. Importing `@xstate/test`
+or `@xstate/test/paths` does not load them. In other runtimes, pass a custom
+`TestFailureStore`.
 
 ### Record an offline regression suite
 
