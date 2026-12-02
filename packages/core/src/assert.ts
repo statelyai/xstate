@@ -26,8 +26,9 @@ import { xstateError } from './xstateError.ts';
 // its constituents, and the descriptor is also tested against `TType`, so a
 // member like `{ type: 'greet.${string}' }` is kept for `'greet.hello'`.
 //
-// Catch-all unions keep the existing ExtractEvent behavior. The supplemental
-// narrowing for generic events applies to a single exact descriptor.
+// Catch-all unions keep the existing ExtractEvent behavior. Open descriptors
+// keep every event type that can overlap, including a wildcard's bare prefix.
+// Exact descriptors use the supplemental narrowing when specified alone.
 type IsUnion<TType, TComparison = TType> = TType extends TComparison
   ? [TComparison] extends [TType]
     ? false
@@ -41,11 +42,11 @@ type OpenString<TType extends string> = TType extends unknown
     : never
   : never;
 
-type PossiblyMatchingTemplateEvent<
+type PossiblyMatchingEvent<
   TEvent extends EventObject,
   TNormalizedDescriptor extends string
 > = TEvent extends { type: infer TType extends string }
-  ? [OpenString<TType> & TNormalizedDescriptor] extends [never]
+  ? [TType & TNormalizedDescriptor] extends [never]
     ? never
     : TEvent
   : never;
@@ -68,7 +69,7 @@ type AssertedEvent<
               ? TEvent
               : never
             : never
-        : PossiblyMatchingTemplateEvent<TEvent, TNormalizedDescriptor>);
+        : PossiblyMatchingEvent<TEvent, TNormalizedDescriptor>);
 
 /**
  * Asserts that the given event object is of the specified type or types. Throws

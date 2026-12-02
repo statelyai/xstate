@@ -3,7 +3,7 @@ title: How XState runs your machine
 description: What happens between sending an event and observing the next snapshot.
 ---
 
-Understanding the order of operations makes machines predictable to write, test, and persist. This page explains what happens when an actor receives an event.
+When an actor receives an event, XState selects transitions, resolves the next snapshot, executes queued effects, and notifies subscribers.
 
 ## Transitions are pure
 
@@ -18,7 +18,7 @@ on: {
 }
 ```
 
-The `enq` calls do not run effects. They record them. The analytics call above has not happened when the function returns. It has been added to a queue. This is why a transition function must not rely on an effect's result: the result does not exist yet.
+The function passed to `enq` runs after XState resolves the snapshot. If a transition needs a result from an external service, invoke the service and handle its completion in a later transition.
 
 Selection records ordinary enqueue calls, including calls inside `try` blocks, without executing their effects. An effect-only transition is enabled even when it returns `undefined`. XState reuses that result when it applies the selected transition.
 
@@ -52,7 +52,7 @@ const machine = createMachine({
 });
 ```
 
-An actor's subscribers receive one snapshot per processed event, not one per microstep. If a `submit` event lands on a state whose `always` immediately forwards to another state, subscribers see only the final state.
+An actor's subscribers receive one snapshot after the machine settles. If a `submit` transition enters a state with an enabled `always` transition, subscribers see the state reached after both transitions.
 
 ## When effects run
 
@@ -74,12 +74,12 @@ An event with no matching transition anywhere is ignored: no state change and no
 
 ## Why this design
 
-- **Determinism.** Given a snapshot and an event, the next snapshot is always the same. Tests can assert on it directly.
-- **Cancellation and cleanup.** Because invoked actors belong to states and effects are explicit, leaving a state reliably stops its work.
-- **Persistence.** A snapshot is data. Restoring it does not re-run entry effects from history, and [durable steps](actor-logic.md) let async work resume without repeating what already happened.
-- **Inspection.** Every processed event produces one [inspection event](inspection.md) carrying the event, the snapshot, and the microsteps.
+- A pure transition test can calculate the next snapshot from a snapshot and an event.
+- Leaving a state stops its invoked actors. Callback actors can release resources in their cleanup functions.
+- Restoring a persisted snapshot skips historical entry effects. [Durable steps](actor-logic.md) can reuse recorded results.
+- [Inspection](inspection.md) exposes the event, resulting snapshot, and microsteps for each transition.
 
-## What next?
+## Next steps
 
 - [Transitions](transitions.md) for the full transition reference.
 - [Actions](actions.md) for everything `enq` can queue.

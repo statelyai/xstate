@@ -77,6 +77,7 @@ on: {
 Use `assertEvent(...)` only when shared code must narrow a union to one or more known event types.
 It also narrows a generic event parameter when you assert a single exact name.
 If template-literal event types can match the same name, check the payload before reading a property that only one member declares.
+A wildcard includes its bare prefix, so `greet.*` can match both `greet` and `greet.hello`.
 
 ## Typestates
 
@@ -202,6 +203,8 @@ Derived setups inherit the validator. Replace it or use `validator: undefined`
 to disable it. Persistence, restoration, immediate raised events, action and
 guard parameters, static meta and tags, and `snapshot.can()` are not validation
 boundaries.
+
+Use `isTypeSchema(schema)` to identify a schema created by `types<T>()` when writing tooling. Its type parameter is erased at runtime. It cannot check an unknown payload or generate representative values.
 
 ## Type helpers
 

@@ -13,25 +13,47 @@ Write down the things that can happen: submit, succeed, fail, retry and cancel.
 
 Ask what changes how the system responds to an event. A form may be `editing`, `submitting`, `succeeded` or `failed`.
 
-Avoid using context values as hidden states. If `isLoading` changes which events are allowed, `loading` is probably a state.
+If a flag such as `isLoading` determines which events are allowed, model `loading` as a state.
 
 ## Connect states with events
 
-```text
-editing --submit--> submitting
-submitting --resolved--> succeeded
-submitting --rejected--> failed
-failed --retry--> submitting
-submitting --cancel--> editing
+```ts stately="Form submission"
+import { createMachine } from 'xstate';
+
+const formMachine = createMachine({
+  initial: 'editing',
+  states: {
+    editing: { on: { submit: { target: 'submitting' } } },
+    submitting: {
+      on: {
+        resolved: { target: 'succeeded' },
+        rejected: { target: 'failed' },
+        cancel: { target: 'editing' }
+      }
+    },
+    failed: { on: { retry: { target: 'submitting' } } },
+    succeeded: { type: 'final' }
+  }
+});
 ```
+
+Here the caller reports the request outcome with `resolved` or `rejected`. The model accepts either event while a submission is pending. If requests can overlap, have the caller discard results from canceled requests or include a request ID and check it before handling the result. If the machine owns the request, [invoke it from the submitting state](invoke.md) and handle its completion and failure there.
 
 ## Check the model
 
-Look for states with no way in or out, forbidden events, async work without failure behavior, boolean combinations, and behavior that needs another actor.
+Walk through the same model with different event sequences.
+
+| Start | Events in order | Expected result |
+| --- | --- | --- |
+| `editing` | `submit`, `rejected`, `retry`, `resolved` | The actor completes in `succeeded`. |
+| `editing` | `submit`, `cancel`, `resolved` | The form stays in `editing`. It ignores the late result. |
+| `editing` | `retry` | The form stays in `editing`. Only a failed submission accepts `retry`. |
+
+Include an event that should be ignored and a way out of every state that waits for a result. Use these sequences as [test cases](testing.md).
 
 Implement the smallest useful model first. Add hierarchy and actors when the model needs those boundaries.
 
-## Real examples
+## Examples
 
 For a support ticket, start with `open`, `waitingForCustomer`, `resolved` and `closed`. Events such as `requestInfo`, `reply`, `resolve` and `reopen` show which status changes are allowed.
 

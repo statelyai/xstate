@@ -1,5 +1,11 @@
 # @xstate/vue
 
+## 6.0.0-beta.2
+
+### Patch Changes
+
+- 1a5d653: Document form input bindings that use Vue writable computed properties and update machine context through events.
+
 ## 6.0.0-beta.1
 
 ### Minor Changes

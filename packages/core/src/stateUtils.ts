@@ -803,7 +803,13 @@ function isHistoryNode(
   return stateNode.type === 'history';
 }
 
-function getInitialStateNodes(stateNode: AnyStateNode) {
+/**
+ * Returns the state nodes active when `stateNode` is entered by default: the
+ * node, its initial descendants, and their ancestors below it.
+ *
+ * @experimental
+ */
+export function getInitialStateNodes(stateNode: AnyStateNode) {
   const set = new Set<AnyStateNode>();
 
   function iter(descStateNode: AnyStateNode): void {
@@ -1202,12 +1208,12 @@ function narrowParallelDomain(
 
 function getTransitionDomain(
   transition: AnyTransitionDefinition,
-  snapshot: AnyMachineSnapshot,
+  historyValue: HistoryValue,
   resolveTransition: TransitionResultResolver
 ): AnyStateNode | undefined {
   const targetStates = getEffectiveTargetStates(
     transition,
-    snapshot.historyValue,
+    historyValue,
     resolveTransition
   );
 
@@ -1299,7 +1305,7 @@ function computeExitSet(
     if (targets?.length) {
       const domain = getTransitionDomain(
         transition,
-        snapshot,
+        snapshot.historyValue,
         resolveTransition
       );
 
@@ -1370,6 +1376,214 @@ export function initialMicrostep(
     true,
     internalQueue
   );
+}
+
+/**
+ * Computes the states that `transitions` enter (SCXML `computeEntrySet`).
+ * `domainHistoryValue` resolves transition domains; `historyValue` resolves
+ * the history targets that are entered.
+ */
+function computeEntrySet(
+  transitions: Array<AnyTransitionDefinition>,
+  domainHistoryValue: HistoryValue,
+  historyValue: HistoryValue,
+  resolveTransition: TransitionResultResolver,
+  isActive: (stateNode: AnyStateNode) => boolean
+) {
+  const statesToEnter = new Set<AnyStateNode>();
+  // those are states that were directly targeted or indirectly targeted by the explicit target
+  // in other words, those are states for which initial actions should be executed
+  // when we target `#deep_child` initial actions of its ancestors shouldn't be executed
+  const statesForDefaultEntry = new Set<AnyStateNode>();
+  const historyDefaultsByParent = new Map<
+    AnyStateNode,
+    AnyTransitionDefinition[]
+  >();
+  const addAncestorStatesToEnter = (
+    ancestors: AnyStateNode[],
+    reentrancyDomain: AnyStateNode | undefined
+  ) => {
+    for (const anc of ancestors) {
+      if (!reentrancyDomain || isDescendant(anc, reentrancyDomain)) {
+        statesToEnter.add(anc);
+      }
+      if (anc.type === 'parallel') {
+        for (const child of getChildren(anc)) {
+          if (!hasDescendantState(statesToEnter, child)) {
+            statesToEnter.add(child);
+            addDescendantStatesToEnter(child);
+          }
+        }
+      }
+    }
+  };
+
+  const addDescendantStatesToEnter = (stateNode: AnyStateNode) => {
+    if (isHistoryNode(stateNode)) {
+      if (historyValue[stateNode.id]) {
+        const historyStateNodes = historyValue[stateNode.id];
+        for (const s of historyStateNodes) {
+          statesToEnter.add(s);
+          addDescendantStatesToEnter(s);
+        }
+        for (const s of historyStateNodes) {
+          addAncestorStatesToEnter(
+            getProperAncestors(s, stateNode.parent),
+            undefined
+          );
+        }
+      } else {
+        const historyDefaultTransition =
+          resolveHistoryDefaultTransition(stateNode);
+        const historyParent = stateNode.parent!;
+        if (historyDefaultTransition === historyParent.initial) {
+          statesForDefaultEntry.add(historyParent);
+        } else {
+          const defaults = historyDefaultsByParent.get(historyParent) ?? [];
+          defaults.push(historyDefaultTransition);
+          historyDefaultsByParent.set(historyParent, defaults);
+        }
+        const { targets } = resolveTransition(historyDefaultTransition);
+        for (const s of targets ?? []) {
+          statesToEnter.add(s);
+          addDescendantStatesToEnter(s);
+        }
+
+        for (const s of targets ?? []) {
+          addAncestorStatesToEnter(
+            getProperAncestors(s, stateNode.parent),
+            undefined
+          );
+        }
+      }
+      return;
+    }
+
+    if (stateNode.type === 'compound') {
+      const initialStates = resolveTransition(stateNode.initial).targets ?? [];
+
+      for (const initialState of initialStates) {
+        if (!isHistoryNode(initialState)) {
+          statesToEnter.add(initialState);
+        }
+      }
+      statesForDefaultEntry.add(stateNode);
+      for (const initialState of initialStates) {
+        addDescendantStatesToEnter(initialState);
+      }
+      for (const initialState of initialStates) {
+        addAncestorStatesToEnter(
+          getProperAncestors(initialState, stateNode),
+          undefined
+        );
+      }
+      return;
+    }
+
+    if (stateNode.type === 'parallel') {
+      for (const child of getChildren(stateNode)) {
+        if (!hasDescendantState(statesToEnter, child)) {
+          statesToEnter.add(child);
+          statesForDefaultEntry.add(child);
+          addDescendantStatesToEnter(child);
+        }
+      }
+    }
+  };
+
+  const enteredTargetsByTransition = new Map<
+    AnyTransitionDefinition,
+    Set<AnyStateNode>
+  >();
+  for (const transition of transitions) {
+    const domain = getTransitionDomain(
+      transition,
+      domainHistoryValue,
+      resolveTransition
+    );
+
+    const { targets, reenter } = resolveTransition(transition);
+    const enteredTargets = new Set<AnyStateNode>();
+    enteredTargetsByTransition.set(transition, enteredTargets);
+
+    for (const targetNode of targets ?? []) {
+      if (
+        !isHistoryNode(targetNode) &&
+        (transition.source !== targetNode ||
+          transition.source !== domain ||
+          reenter) &&
+        !(targetNode === domain && !targetNode.parent && isActive(targetNode))
+      ) {
+        enteredTargets.add(targetNode);
+        statesToEnter.add(targetNode);
+        statesForDefaultEntry.add(targetNode);
+      }
+      addDescendantStatesToEnter(targetNode);
+    }
+    const targetStates = getEffectiveTargetStates(
+      transition,
+      historyValue,
+      resolveTransition
+    );
+    for (const s of targetStates) {
+      const ancestors = getProperAncestors(s, domain);
+      if (domain?.type === 'parallel') {
+        ancestors.push(domain);
+      }
+      addAncestorStatesToEnter(
+        ancestors,
+        !transition.source.parent && reenter ? undefined : domain
+      );
+    }
+    if (targets?.length && reenter && domain === transition.source) {
+      // A reentering transition whose domain is its own source exits and
+      // reenters the source, so the source must be entered explicitly —
+      // it has no ancestor inside the domain to add it.
+      statesToEnter.add(transition.source);
+    }
+  }
+
+  return {
+    statesToEnter,
+    statesForDefaultEntry,
+    historyDefaultsByParent,
+    enteredTargetsByTransition
+  };
+}
+
+const resolveStaticTransition: TransitionResultResolver = (transition) => ({
+  targets: transition.target as AnyStateNode[] | undefined,
+  context: undefined,
+  reenter: transition.reenter,
+  actions: undefined,
+  internalEvents: undefined,
+  input: undefined
+});
+
+/**
+ * Returns the state nodes that `transition` enters, including the default
+ * descendants and the ancestors it enters, without running it. The
+ * transition's `target` and `reenter` are used as given, so pass a resolved
+ * transition, such as one returned by `getMicrosteps()`, for a function
+ * transition. History targets resolve from `historyValue`, which defaults to
+ * no recorded history.
+ *
+ * @experimental
+ */
+export function getTransitionEntrySet(
+  transition: AnyTransitionDefinition,
+  historyValue: HistoryValue = {}
+): AnyStateNode[] {
+  return [
+    ...computeEntrySet(
+      [transition],
+      historyValue,
+      historyValue,
+      resolveStaticTransition,
+      // A transition runs while the machine, and so its root, is active.
+      () => true
+    ).statesToEnter
+  ];
 }
 
 /** https://www.w3.org/TR/scxml/#microstepProcedure */
@@ -1615,6 +1829,7 @@ function microstep(
         const resolvedTransition = {
           ...t,
           target: res.targets,
+          reenter: res.reenter ?? t.reenter,
           definition: t
         } as AnyTransitionDefinition & {
           toJSON: () => Record<string, unknown>;
@@ -1687,162 +1902,18 @@ function microstep(
         );
       };
 
-      const statesToEnter = new Set<AnyStateNode>();
-      // those are states that were directly targeted or indirectly targeted by the explicit target
-      // in other words, those are states for which initial actions should be executed
-      // when we target `#deep_child` initial actions of its ancestors shouldn't be executed
-      const statesForDefaultEntry = new Set<AnyStateNode>();
-      const historyDefaultsByParent = new Map<
-        AnyStateNode,
-        AnyTransitionDefinition[]
-      >();
-      const addAncestorStatesToEnter = (
-        ancestors: AnyStateNode[],
-        reentrancyDomain: AnyStateNode | undefined
-      ) => {
-        for (const anc of ancestors) {
-          if (!reentrancyDomain || isDescendant(anc, reentrancyDomain)) {
-            statesToEnter.add(anc);
-          }
-          if (anc.type === 'parallel') {
-            for (const child of getChildren(anc)) {
-              if (!hasDescendantState(statesToEnter, child)) {
-                statesToEnter.add(child);
-                addDescendantStatesToEnter(child);
-              }
-            }
-          }
-        }
-      };
-
-      const addDescendantStatesToEnter = (stateNode: AnyStateNode) => {
-        if (isHistoryNode(stateNode)) {
-          if (historyValue[stateNode.id]) {
-            const historyStateNodes = historyValue[stateNode.id];
-            for (const s of historyStateNodes) {
-              statesToEnter.add(s);
-              addDescendantStatesToEnter(s);
-            }
-            for (const s of historyStateNodes) {
-              addAncestorStatesToEnter(
-                getProperAncestors(s, stateNode.parent),
-                undefined
-              );
-            }
-          } else {
-            const historyDefaultTransition =
-              resolveHistoryDefaultTransition(stateNode);
-            const historyParent = stateNode.parent!;
-            statesForDefaultEntry.add(historyParent);
-            const defaults = historyDefaultsByParent.get(historyParent) ?? [];
-            defaults.push(historyDefaultTransition);
-            historyDefaultsByParent.set(historyParent, defaults);
-            const { targets } = getCurrentTransitionResult(
-              historyDefaultTransition
-            );
-            for (const s of targets ?? []) {
-              statesToEnter.add(s);
-
-              if (historyDefaultTransition === stateNode.parent?.initial) {
-                statesForDefaultEntry.add(stateNode.parent);
-              }
-
-              addDescendantStatesToEnter(s);
-            }
-
-            for (const s of targets ?? []) {
-              addAncestorStatesToEnter(
-                getProperAncestors(s, stateNode.parent),
-                undefined
-              );
-            }
-          }
-          return;
-        }
-
-        if (stateNode.type === 'compound') {
-          const initialStates =
-            getCurrentTransitionResult(stateNode.initial).targets ?? [];
-
-          for (const initialState of initialStates) {
-            if (!isHistoryNode(initialState)) {
-              statesToEnter.add(initialState);
-            }
-          }
-          statesForDefaultEntry.add(stateNode);
-          for (const initialState of initialStates) {
-            addDescendantStatesToEnter(initialState);
-          }
-          for (const initialState of initialStates) {
-            addAncestorStatesToEnter(
-              getProperAncestors(initialState, stateNode),
-              undefined
-            );
-          }
-          return;
-        }
-
-        if (stateNode.type === 'parallel') {
-          for (const child of getChildren(stateNode)) {
-            if (!hasDescendantState(statesToEnter, child)) {
-              statesToEnter.add(child);
-              statesForDefaultEntry.add(child);
-              addDescendantStatesToEnter(child);
-            }
-          }
-        }
-      };
-
-      const enteredTargetsByTransition = new Map<
-        AnyTransitionDefinition,
-        Set<AnyStateNode>
-      >();
-      for (const transition of filteredTransitions) {
-        const domain = getTransitionDomain(
-          transition,
-          currentSnapshot,
-          getCurrentTransitionResult
-        );
-
-        const { targets, reenter } = getCurrentTransitionResult(transition);
-        const enteredTargets = new Set<AnyStateNode>();
-        enteredTargetsByTransition.set(transition, enteredTargets);
-
-        for (const targetNode of targets ?? []) {
-          if (
-            !isHistoryNode(targetNode) &&
-            (transition.source !== targetNode ||
-              transition.source !== domain ||
-              reenter)
-          ) {
-            enteredTargets.add(targetNode);
-            statesToEnter.add(targetNode);
-            statesForDefaultEntry.add(targetNode);
-          }
-          addDescendantStatesToEnter(targetNode);
-        }
-        const targetStates = getEffectiveTargetStates(
-          transition,
-          historyValue,
-          getCurrentTransitionResult
-        );
-        for (const s of targetStates) {
-          const ancestors = getProperAncestors(s, domain);
-          if (domain?.type === 'parallel') {
-            ancestors.push(domain);
-          }
-          addAncestorStatesToEnter(
-            ancestors,
-            !transition.source.parent && reenter ? undefined : domain
-          );
-        }
-        if (targets?.length && reenter && domain === transition.source) {
-          // A reentering transition whose domain is its own source exits and
-          // reenters the source, so the source must be entered explicitly —
-          // it has no ancestor inside the domain to add it.
-          statesToEnter.add(transition.source);
-        }
-      }
+      const {
+        statesToEnter,
+        statesForDefaultEntry,
+        historyDefaultsByParent,
+        enteredTargetsByTransition
+      } = computeEntrySet(
+        filteredTransitions,
+        currentSnapshot.historyValue,
+        historyValue,
+        getCurrentTransitionResult,
+        (stateNode) => mutStateNodeSet.has(stateNode)
+      );
 
       if (isInitial) {
         for (const stateNode of (filteredTransitions[0] as any)
@@ -1878,9 +1949,16 @@ function microstep(
       }
 
       const completedNodes = new Set<AnyStateNode>();
-      for (const stateNodeToEnter of [...statesToEnter].sort(
-        (a, b) => a.order - b.order
-      )) {
+      const root = currentSnapshot.machine.root;
+      const defaultOnlyRoot =
+        (statesForDefaultEntry.has(root) ||
+          historyDefaultsByParent.has(root)) &&
+        !statesToEnter.has(root);
+      for (const stateNodeToEnter of [
+        ...statesToEnter,
+        ...(defaultOnlyRoot ? [root] : [])
+      ].sort((a, b) => a.order - b.order)) {
+        const entering = statesToEnter.has(stateNodeToEnter);
         mutStateNodeSet.add(stateNodeToEnter);
         const actions: AnyAction[] = [];
         // Read the children for each state: the entry actions of the states
@@ -1895,7 +1973,7 @@ function microstep(
         }> = [];
         const stateInput = stateInputMap[stateNodeToEnter.id];
         try {
-          for (const invokeDef of stateNodeToEnter.type === 'final'
+          for (const invokeDef of !entering || stateNodeToEnter.type === 'final'
             ? []
             : stateNodeToEnter.invoke) {
             let src = invokeDef.logic;
@@ -1953,7 +2031,7 @@ function microstep(
           let context = nextState.context;
           let contextChangedByEntry = false;
 
-          if (stateNodeToEnter.entry) {
+          if (entering && stateNodeToEnter.entry) {
             const [
               resultActions,
               nextContext,
@@ -2007,11 +2085,11 @@ function microstep(
           throw error;
         }
 
-        if (statesForDefaultEntry.has(stateNodeToEnter)) {
-          const defaultTransitions = [
-            stateNodeToEnter.initial,
-            ...(historyDefaultsByParent.get(stateNodeToEnter) ?? [])
-          ].filter(Boolean);
+        const historyDefaults = historyDefaultsByParent.get(stateNodeToEnter);
+        const defaultTransitions = statesForDefaultEntry.has(stateNodeToEnter)
+          ? [stateNodeToEnter.initial, ...(historyDefaults ?? [])]
+          : historyDefaults;
+        if (defaultTransitions) {
           for (const defaultTransition of defaultTransitions) {
             const {
               actions: initialActions,

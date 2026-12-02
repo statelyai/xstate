@@ -74,12 +74,14 @@ uploading: {
 `createAsyncLogic(...)` accepts a `timeout`. When it elapses, the run's `AbortSignal` is aborted and the actor errors with a `TimeoutError`.
 
 ```ts
-import { createAsyncLogic, TimeoutError } from 'xstate';
+import { createAsyncLogic, types } from 'xstate';
 
 const uploadFile = createAsyncLogic({
+  schemas: { input: types<{ file: File }>() },
   timeout: '30s',
   run: async ({ input, signal }) => {
-    const response = await fetch('/upload', { body: input.file, signal });
+    const response = await fetch('/upload', { method: 'POST', body: input.file, signal });
+    if (!response.ok) throw new Error(`Upload failed: ${response.status}`);
     return response.json();
   }
 });
@@ -89,15 +91,9 @@ The error reaches the machine through `onError`, where `error instanceof Timeout
 
 ## Duration formats
 
-Every timeout accepts a number of milliseconds or one of these duration strings:
+State and async logic timeouts accept a number of milliseconds or the same [duration strings as delays](delays.md#duration-formats), including `'250ms'`, `'0.5h'`, `'1h10m10s'`, and ISO 8601 forms such as `'PT1M30S'` or `'P1D'`.
 
-| Form | Examples |
-| --- | --- |
-| Milliseconds | `'250ms'` |
-| Seconds | `'5s'`, `'1.5s'` |
-| ISO 8601 duration | `'PT5S'`, `'PT1M30S'`, `'PT2H'`, `'P1D'`, `'P1W'`, `'P1DT12H'` |
-
-Plain `'5m'`, `'1h'`, `'1d'` and `'1w'` are not accepted. Use the ISO 8601 form for anything longer than seconds. A seconds duration requires a number: `'s'` and `'.s'` are invalid. An async actor with an unparseable timeout errors without starting its work; only omitting `timeout` leaves it unbounded.
+An async actor with an unparseable timeout errors without starting its work. Omit `timeout` to run without a deadline.
 
 > **Warning:** A state `timeout` that names a delay is looked up in `delays` first. A string such as `'5s'` is parsed as a duration only when no delay of that name exists.
 

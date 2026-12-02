@@ -3,11 +3,11 @@ title: Choose XState
 description: Decide whether to use XState, XState Store, or ordinary application code.
 ---
 
-XState, XState Store and ordinary application code each suit a different kind of logic. Use the one that matches the behavior you are describing.
+Choose based on which events an application must accept and which data it must retain.
 
 ## Use XState
 
-Use XState when behavior depends on both the current state and an event. XState is a good fit when your logic includes:
+Use XState when behavior depends on both the current state and an event. Use a machine for:
 
 - steps that must happen in a specific order
 - async work with loading, success, failure, cancellation or retry states
@@ -25,7 +25,7 @@ Common examples include:
 
 ## Use XState Store
 
-Use [`@xstate/store`](../../xstate-store/v4/quick-start.md) when you need simple event-based state management. A store is a good fit when events update data without a statechart.
+Use [`@xstate/store`](../packages/xstate-store/docs/quick-start.md) when events update shared data and those updates do not depend on a statechart.
 
 ```ts
 import { createStore } from '@xstate/store';

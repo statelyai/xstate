@@ -143,15 +143,52 @@ export enum ProcessingStatus {
   Stopped = 2
 }
 
-const defaultOptions = Object.freeze({
-  clock: {
-    setTimeout: (fn, ms) => {
-      return setTimeout(fn, ms);
-    },
-    clearTimeout: (id) => {
-      return clearTimeout(id);
+const maxNativeTimeout = 2_147_483_647;
+
+class LongTimeout {
+  private timer: ReturnType<typeof setTimeout>;
+
+  constructor(callback: () => void, delay: number) {
+    const deadline = performance.now() + delay;
+
+    const tick = () => {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) {
+        callback();
+        return;
+      }
+
+      this.timer = setTimeout(
+        tick,
+        Math.min(maxNativeTimeout, Math.ceil(remaining))
+      );
+    };
+
+    this.timer = setTimeout(tick, maxNativeTimeout);
+  }
+
+  cancel() {
+    clearTimeout(this.timer);
+  }
+}
+
+const defaultClock: Clock = {
+  setTimeout(callback, delay) {
+    return Number.isFinite(delay) && delay > maxNativeTimeout
+      ? new LongTimeout(callback, delay)
+      : setTimeout(callback, delay);
+  },
+  clearTimeout(timer: ReturnType<typeof setTimeout> | LongTimeout) {
+    if (timer instanceof LongTimeout) {
+      timer.cancel();
+    } else {
+      clearTimeout(timer);
     }
-  } as Clock,
+  }
+};
+
+const defaultOptions = Object.freeze({
+  clock: defaultClock,
   logger: console.log.bind(console)
 });
 
@@ -239,6 +276,9 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     item: ActorMailboxEvent<EventFromLogic<TLogic>>
   ) => void;
   private mailbox?: Mailbox<ActorMailboxEvent<EventFromLogic<TLogic>>>;
+  private _processingMailbox?: Mailbox<
+    ActorMailboxEvent<EventFromLogic<TLogic>>
+  >;
   private _mailboxStarted = false;
 
   private observers?: Set<Observer<SnapshotFrom<TLogic>>>;
@@ -851,9 +891,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
           break;
         case 'error': {
           const err = (this._snapshot as Snapshot<unknown>).error;
-          if (!observer.error) {
-            reportUnhandledError(err);
-          } else {
+          if (observer.error) {
             if (!observer.passive) {
               this._errorObserved = true;
             }
@@ -1104,11 +1142,14 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
 
   private _process(item: ActorMailboxEvent<EventFromLogic<TLogic>>) {
     const inTransition = this._inTransition;
+    const processingMailbox = this._processingMailbox;
+    this._processingMailbox = this.mailbox;
     this._inTransition = true;
     try {
       this._processEvent(item);
     } finally {
       this._inTransition = inTransition;
+      this._processingMailbox = processingMailbox;
     }
   }
 
@@ -1282,8 +1323,9 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   private _warnedUnhandledTypes?: Set<string>;
 
   private _reportUnhandledEvent(event: EventFromLogic<TLogic>): void {
-    safeCall(() => this.options.onUnhandledEvent?.(event, this._snapshot));
-    if (isDevelopment) {
+    if (this.options.onUnhandledEvent) {
+      safeCall(() => this.options.onUnhandledEvent?.(event, this._snapshot));
+    } else if (isDevelopment) {
       const to =
         event.type === 'xstate.route'
           ? ` to ${JSON.stringify((event as { to?: unknown }).to)}`
@@ -1507,6 +1549,16 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   }
 
   /** @internal */
+  public _deferDelivery(fn: () => void): void {
+    const mailbox = this._processingMailbox ?? this.mailbox;
+    if (mailbox) {
+      mailbox.defer(fn);
+    } else {
+      fn();
+    }
+  }
+
+  /** @internal */
   public _send(event: EventFromLogic<TLogic>, sourceRef?: AnyActor) {
     if (this._processingStatus === ProcessingStatus.Stopped) {
       this.system.deadLetter(sourceRef, this as AnyActor, event, 'stopped');
@@ -1631,7 +1683,7 @@ export type RequiredActorOptionsFor<TLogic extends AnyActorLogic> = [
   RequiredActorOptionsKeys<TLogic>
 ] extends [never]
   ? {}
-  : { [K in RequiredActorOptionsKeys<TLogic>]: unknown };
+  : { [K in RequiredActorOptionsKeys<TLogic>]: InputFrom<TLogic> };
 
 /** Options accepted by {@link createActor}. */
 type CreateActorOptionsArgs<TLogic extends AnyActorLogic> = [

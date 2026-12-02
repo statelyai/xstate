@@ -18,4 +18,27 @@ Check these areas:
 - Tests send public events instead of changing context directly.
 - `fromStore()` requires XState v6; with XState v5, use `@xstate/store@4`.
 
+## Preserve fields when migrating a transition
+
+A Store handler returns the next context directly. Include the fields that must survive the event.
+
+```ts
+import { createStore } from '@xstate/store';
+
+const cart = createStore({
+  context: { currency: 'USD', quantity: 1 },
+  on: {
+    add: (context, event: { quantity: number }) => ({
+      ...context,
+      quantity: context.quantity + event.quantity
+    })
+  }
+});
+
+cart.trigger.add({ quantity: 2 });
+console.log(cart.getSnapshot().context); // { currency: 'USD', quantity: 3 }
+```
+
+If the store is consumed by a framework, exercise the same event through its [binding](frameworks.md) and check the selected value.
+
 Run type checking after each store. Type errors often identify renamed events and incomplete context returns.

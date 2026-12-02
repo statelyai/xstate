@@ -85,7 +85,19 @@ const machine = machineFromJSON(definition, {
 
 The second argument supplies the runtime sources the definition refers to: `actions`, `guards`, `actors`, `delays`, and `evaluators` for code expressions. Invokes keep their string `src` names, so a machine built this way can be cloned with different actors through [`provide()`](setup-and-provide.md), including when restoring its children. Deserialization still requires an implementation for every referenced actor; provide the initial implementations in the second argument, then override them by name.
 
-Actions in JSON are objects. The built-in vocabulary is `{ type: '@xstate.raise', event, id?, delay? }`, `{ type: '@xstate.emit', event }`, `{ type: '@xstate.assign', context }`, `{ type: '@xstate.cancel', id }` and `{ type: '@xstate.log', args }`. Any other `{ type, params }` object is a custom action resolved against the `actions` sources. Guards are `{ type, params? }` references resolved against `guards`. Two guard types are built in: `{ type: '@xstate.not', params: { guard } }` negates another guard reference or expression, and `{ type: '@xstate.stateIn', params: { stateId: '#id' } }` is true while the state node with that `id` is active (the same check as `snapshot.matches('#id')`). Source names, and the names of `actions`, `guards` and `delays` defined in the JSON, may not start with `xstate.` or `@xstate.`; those prefixes are reserved for built-in names. Because the runtime invokes these references itself, a JSON-referenced guard receives the transition arguments object first and the declared `params` second. This differs from code-authored machines, where guards are plain functions called by your own transition code.
+Use these object forms for built-in actions in JSON:
+
+| Action type | Fields |
+| --- | --- |
+| `@xstate.raise` | `event`, optional `id` and `delay` |
+| `@xstate.emit` | `event` |
+| `@xstate.assign` | `context` |
+| `@xstate.cancel` | `id` |
+| `@xstate.log` | `args` |
+
+Custom actions use `{ type, params }` and resolve against the `actions` sources. Guards use `{ type, params? }` and resolve against `guards`. The runtime passes the transition arguments first and the declared parameters second. In a code-authored transition, the caller supplies the guard arguments.
+
+The built-in guard `{ type: '@xstate.not', params: { guard } }` negates a guard reference or expression. The built-in guard `{ type: '@xstate.stateIn', params: { stateId: '#id' } }` checks whether that node is active, like `snapshot.matches('#id')`. The prefixes `xstate.` and `@xstate.` are reserved in source names and in JSON action, guard, and delay names.
 
 Machines built from JSON round-trip losslessly. The loader copies the definition, and each serialization returns a fresh copy. Mutating either copy does not change the machine.
 
@@ -123,6 +135,8 @@ const machine = machineFromJSON(JSON.parse(stored), {
 The loader rejects unknown structural keys, string transition shorthand, missing initial states, unresolved nested guard references, and cyclic `@xstate.not` definitions. Use transition objects such as `{ target: 'done' }`. Evaluator errors include the path of the failing expression. Expressions inside nested final output are evaluated recursively.
 
 JSON action lists execute in order. Later expressions observe context assigned by earlier actions. Assignments merge context shallowly; explicitly spread nested objects to preserve their other properties. Custom action implementations receive only their declared `params`, run as effects, and their return values are ignored. Use `@xstate.assign` to update context.
+
+When a JSON transition declares both `context` and `actions`, the actions read the explicit context values before applying their own updates. If an action writes the same key, its value takes precedence.
 
 JSON `schemas` describe data; they do not automatically validate it. Supply runtime Standard Schemas through `sources.schemas` and an actor logic validator through `sources.validator`, as with `setup({ schemas, validator })`. Restored code evaluators receive those runtime sources, including actions, guards, actors, and delays.
 

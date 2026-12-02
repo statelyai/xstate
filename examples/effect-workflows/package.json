@@ -20,6 +20,8 @@
     "xstate": "workspace:*"
   },
   "devDependencies": {
+    "@effect/platform-node": "4.0.6",
+    "@effect/sql-sqlite-node": "4.0.6",
     "@testing-library/react": "^16.2.0",
     "@types/node": "^20.19.35",
     "@types/react": "^19.0.10",

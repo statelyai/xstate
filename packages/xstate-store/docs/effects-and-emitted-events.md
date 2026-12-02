@@ -9,16 +9,18 @@ Declare emitted event schemas, then use the enqueue argument to schedule effects
 import { createStore } from '@xstate/store';
 import { z } from 'zod';
 
+type Draft = { id: string; text: string };
+
 const store = createStore({
   schemas: {
     emitted: {
       'document.saved': z.object({ id: z.string() })
     }
   },
-  context: { document: null as Document | null },
+  context: { document: null as Draft | null },
   on: {
-    save: (context, event: { document: Document }, enq) => {
-      enq.effect(() => saveDocument(event.document));
+    save: (_, event: { document: Draft }, enq) => {
+      enq.effect(() => localStorage.setItem(event.document.id, event.document.text));
       enq.emit['document.saved']({ id: event.document.id });
       return { document: event.document };
     }
@@ -29,7 +31,10 @@ const store = createStore({
 Subscribe to emitted events without observing every context change.
 
 ```ts
-store.on('document.saved', (event) => console.log(event.id));
+const saved = store.on('document.saved', (event) => console.log(event.id));
+store.trigger.save({ document: { id: 'draft-1', text: 'Release notes' } });
+// Logs 'draft-1'.
+saved.unsubscribe();
 ```
 
 Effects run after the next context is calculated. Emitted events notify external consumers without becoming store transitions.

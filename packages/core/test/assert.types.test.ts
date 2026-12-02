@@ -219,6 +219,24 @@ describe('assertEvent with overlapping template-literal event members', () => {
   });
 });
 
+it('keeps the bare prefix when asserting a generic wildcard event', () => {
+  type Events =
+    | { type: 'greet'; prefix: true }
+    | { type: `greet.${string}`; raw: string };
+
+  function handle<TEvent extends Events>(event: TEvent) {
+    assertEvent(event, 'greet.*');
+    // @ts-expect-error A bare `greet` event has no raw payload.
+    event.raw;
+    return 'raw' in event && typeof event.raw === 'string'
+      ? event.raw.length
+      : undefined;
+  }
+
+  expect(handle({ type: 'greet', prefix: true })).toBeUndefined();
+  expect(handle({ type: 'greet.hello', raw: 'hello' })).toBe(5);
+});
+
 describe('assertEvent with an array of descriptors', () => {
   type Events =
     | { type: `greet.${string}`; raw: unknown }

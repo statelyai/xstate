@@ -1,11 +1,50 @@
+const shorthandUnits = new Map([
+  ['h', 3600000],
+  ['m', 60000],
+  ['s', 1000],
+  ['ms', 1]
+]);
+
+function parseShorthandDuration(duration: string): number | undefined {
+  const segment = /([0-9]+(?:\.[0-9]+)?|\.[0-9]+)(ms|h|m|s)/y;
+  let previousUnit = Infinity;
+  let milliseconds = 0;
+
+  while (segment.lastIndex < duration.length) {
+    const match = segment.exec(duration);
+    if (!match) {
+      return undefined;
+    }
+
+    const [, amount, unit] = match;
+    const multiplier = shorthandUnits.get(unit);
+    if (
+      multiplier === undefined ||
+      multiplier >= previousUnit ||
+      (amount.includes('.') && segment.lastIndex < duration.length)
+    ) {
+      return undefined;
+    }
+
+    milliseconds += Number(amount) * multiplier;
+    previousUnit = multiplier;
+  }
+
+  return previousUnit !== Infinity && Number.isFinite(milliseconds)
+    ? milliseconds
+    : undefined;
+}
+
 export function parseDurationToMilliseconds(
-  duration: string
+  duration: string,
+  allowShorthand = true
 ): number | undefined {
   const normalizedDuration = duration.trim();
 
   const millisecondsMatch = normalizedDuration.match(/^(\d+)ms$/i);
   if (millisecondsMatch) {
-    return parseInt(millisecondsMatch[1], 10);
+    const milliseconds = parseInt(millisecondsMatch[1], 10);
+    return Number.isFinite(milliseconds) ? milliseconds : undefined;
   }
 
   const secondsMatch = normalizedDuration.match(/^(\d*)(\.?)(\d*)s$/i);
@@ -16,7 +55,8 @@ export function parseDurationToMilliseconds(
       ? parseInt(secondsMatch[3].padEnd(3, '0').slice(0, 3), 10)
       : 0;
 
-    return wholePart * 1000 + (hasDecimal ? fracPart : 0);
+    const milliseconds = wholePart * 1000 + (hasDecimal ? fracPart : 0);
+    return Number.isFinite(milliseconds) ? milliseconds : undefined;
   }
 
   const iso8601DurationMatch = normalizedDuration.match(
@@ -24,7 +64,7 @@ export function parseDurationToMilliseconds(
   );
 
   if (!iso8601DurationMatch?.groups) {
-    return undefined;
+    return allowShorthand ? parseShorthandDuration(duration) : undefined;
   }
 
   const { weeks, days, hours, minutes, seconds } = iso8601DurationMatch.groups;
@@ -45,13 +85,14 @@ export function parseDurationToMilliseconds(
 }
 
 /**
- * Converts a delay (milliseconds or an ISO 8601 duration string) to
+ * Converts a delay (milliseconds, shorthand or an ISO 8601 duration) to
  * milliseconds. Exported for `@xstate/scxml`; not part of the stable API.
  *
  * @experimental
  */
 export function parseDelayToMilliseconds(
-  delay: string | number | undefined
+  delay: string | number | undefined,
+  allowShorthand = true
 ): number | undefined {
   if (delay === undefined) {
     return undefined;
@@ -61,5 +102,5 @@ export function parseDelayToMilliseconds(
     return delay;
   }
 
-  return parseDurationToMilliseconds(delay);
+  return parseDurationToMilliseconds(delay, allowShorthand);
 }

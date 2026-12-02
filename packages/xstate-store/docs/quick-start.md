@@ -47,6 +47,37 @@ const secondCounter = counterLogic.createStore(10);
 
 This fits one cart per shop widget or one editable draft per open tab.
 
+## Reset a store
+
+Use the reset extension when clearing a form or restarting a counter should restore the initial context.
+
+```ts
+import { reset } from '@xstate/store/reset';
+
+const counter = counterLogic.createStore(10).with(reset());
+counter.trigger.increment();
+counter.trigger.reset();
+console.log(counter.getSnapshot().context.count); // 10
+```
+
+## Run store logic as an XState actor
+
+Use `fromStore` when a machine needs to own a child that updates data through store transitions. The returned logic also works with `createActor`.
+
+```ts
+import { createActor } from 'xstate';
+import { fromStore } from '@xstate/store';
+
+const cartLogic = fromStore({
+  context: { items: 0 },
+  on: { add: (context) => ({ items: context.items + 1 }) }
+});
+const cart = createActor(cartLogic).start();
+cart.send({ type: 'add' });
+console.log(cart.getSnapshot().context.items); // 1
+cart.stop();
+```
+
 ## TypeScript
 
 Context and event types are inferred from the store configuration.

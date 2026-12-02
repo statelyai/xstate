@@ -3,9 +3,14 @@ title: Examples
 description: Runnable XState projects, grouped by what they demonstrate.
 ---
 
-The [`examples` directory](https://github.com/statelyai/xstate/tree/next/examples) of the XState repository contains runnable projects. Each one is a small application you can clone and run with `pnpm install && pnpm dev` (or `pnpm start`, depending on the example).
+Run an example from a checkout of the XState repository. For example, start the browser-based fetch demo from the repository root:
 
-These examples use XState v6 syntax: transition functions that return `{ target, context }`, `createAsyncLogic(...)` and `createCallbackLogic(...)` instead of promise and callback actors, and guards written as `return undefined`. Some were migrated from v5 mechanically and still read more verbosely than code you would write by hand, and a few keep a v5 helper here and there. When something in an example does not match the reference pages, the reference pages are correct. See the [migration guide](xstate-v5-to-v6.md) for how the older shapes map onto the new ones.
+```bash
+pnpm install
+pnpm --filter @xstate/example-fetch dev
+```
+
+Open the local URL printed by Vite. For other examples, check the project's README for the start command and any service dependencies.
 
 ## Start here
 
@@ -28,16 +33,16 @@ These examples use XState v6 syntax: transition functions that return `{ target,
 
 Ports of the [7GUIs](https://eugenkiss.github.io/7guis/) benchmark tasks, in React and Vue:
 
-- [7guis-counter-react](https://github.com/statelyai/xstate/tree/next/examples/7guis-counter-react) and [7guis-1-counter-vue](https://github.com/statelyai/xstate/tree/next/examples/7guis-1-counter-vue): the counter task.
-- [7guis-temperature-react](https://github.com/statelyai/xstate/tree/next/examples/7guis-temperature-react) and [7guis-2-temperature-vue](https://github.com/statelyai/xstate/tree/next/examples/7guis-2-temperature-vue): two fields that convert into each other without looping.
+- [7guis-counter-react](https://github.com/statelyai/xstate/tree/next/examples/7guis-counter-react) and [7guis-counter-vue](https://github.com/statelyai/xstate/tree/next/examples/7guis-counter-vue): the counter task.
+- [7guis-temperature-react](https://github.com/statelyai/xstate/tree/next/examples/7guis-temperature-react) and [7guis-temperature-vue](https://github.com/statelyai/xstate/tree/next/examples/7guis-temperature-vue): two fields that convert into each other without looping.
 - [7guis-flight-booker-react](https://github.com/statelyai/xstate/tree/next/examples/7guis-flight-booker-react): trip type, date validation and a booking request as invoked async logic.
 
 ## XState Store
 
 [XState Store](choose-xstate.md) examples, for state that needs events but not states:
 
-- [store-counter-react](https://github.com/statelyai/xstate/tree/next/examples/store-counter-react): a module-level store read with `useSelector`.
-- [local-store-counter-react](https://github.com/statelyai/xstate/tree/next/examples/local-store-counter-react): the same store created per component with `useStore`.
+- [store-counter-react](https://github.com/statelyai/xstate/tree/next/examples/store-counter-react): compare a shared module-level store with a per-component store created by `useStore`.
+- [store-undo-redo](https://github.com/statelyai/xstate/tree/next/examples/store-undo-redo): undo an edit and redo it with snapshot history.
 - [store-tic-tac-toe](https://github.com/statelyai/xstate/tree/next/examples/store-tic-tac-toe): a full game in one store, including derived win and draw outcomes.
 
 ## Backends and persistence
@@ -47,27 +52,20 @@ Ports of the [7GUIs](https://eugenkiss.github.io/7guis/) benchmark tasks, in Rea
 - [mongodb-persisted-state](https://github.com/statelyai/xstate/tree/next/examples/mongodb-persisted-state): the same machine with MongoDB as the snapshot store, plus a queue that serializes writes.
 - [mongodb-credit-check-api](https://github.com/statelyai/xstate/tree/next/examples/mongodb-credit-check-api): a credit check API where each external service is `createAsyncLogic(...)` with a Zod input schema.
 
-## Serverless Workflow ports
+## Workflow patterns
 
-Ports of the [Serverless Workflow specification](https://github.com/serverlessworkflow/specification/tree/main/examples) examples, each a single runnable `main.ts`. They are the densest collection of workflow shapes in the repository. Use them to see how a particular orchestration pattern looks as a statechart.
+| Task | Behavior to inspect |
+| --- | --- |
+| [Run tasks concurrently](https://github.com/statelyai/xstate/tree/next/examples/pattern-parallel-branches) | Wait for every parallel region to finish before continuing. |
+| [Expire an order](https://github.com/statelyai/xstate/tree/next/examples/pattern-deadline-timeout) | Cancel an order when its deadline passes, regardless of the active child state. |
+| [Wait for approval](https://github.com/statelyai/xstate/tree/next/examples/pattern-long-running-approval) | Send reminders and handle an approval that never arrives. |
+| [Collect bids](https://github.com/statelyai/xstate/tree/next/examples/pattern-event-accumulation) | Accumulate bids in context until the bidding window closes. |
+| [Retry a task](https://github.com/statelyai/xstate/tree/next/examples/pattern-retry-policy) | Increase the delay between attempts and stop after the retry limit. |
+| [Poll a job](https://github.com/statelyai/xstate/tree/next/examples/pattern-polling) | Check the job status and wait between requests. |
+| [Handle a partial failure](https://github.com/statelyai/xstate/tree/next/examples/pattern-per-item-error-handling) | Spawn one actor per item so siblings can finish when one item fails. |
+| [Scan media files](https://github.com/statelyai/xstate/tree/next/examples/workflow-media-scanner) | Pass the output of one invoked task to the next. |
 
-- [workflow-hello](https://github.com/statelyai/xstate/tree/next/examples/workflow-hello): the minimum: one final state with `output`.
-- [workflow-async-function](https://github.com/statelyai/xstate/tree/next/examples/workflow-async-function): one invoked async function with typed input taken from the workflow's own input.
-- [workflow-parallel](https://github.com/statelyai/xstate/tree/next/examples/workflow-parallel): two branches running at once, joining when both are done.
-- [workflow-event-based](https://github.com/statelyai/xstate/tree/next/examples/workflow-event-based): waiting for one of several events, with a named delay as the deadline.
-- [workflow-check-inbox](https://github.com/statelyai/xstate/tree/next/examples/workflow-check-inbox): a root-level callback actor that sends a `reminder` event on an interval, driving a check-then-notify cycle back to `Idle`.
-- [workflow-credit-check](https://github.com/statelyai/xstate/tree/next/examples/workflow-credit-check) and [workflow-applicant-request](https://github.com/statelyai/xstate/tree/next/examples/workflow-applicant-request): decision workflows that branch on the result of an invoked service.
-- [workflow-book-lending](https://github.com/statelyai/xstate/tree/next/examples/workflow-book-lending): a long-running flow that waits on human events between service calls, with a delayed transition for the wait and a nested checkout region.
-- [workflow-provision-orders](https://github.com/statelyai/xstate/tree/next/examples/workflow-provision-orders): order provisioning with a nested `Exception` state whose children handle each kind of missing field.
-- [workflow-purchase-order-deadline](https://github.com/statelyai/xstate/tree/next/examples/workflow-purchase-order-deadline): a deadline on the whole order, with retries handled by an external retry policy library.
-- [workflow-car-vitals](https://github.com/statelyai/xstate/tree/next/examples/workflow-car-vitals): several checks invoked together while the car is on, re-run on a delayed transition.
-- [workflow-accumulate-room-readings](https://github.com/statelyai/xstate/tree/next/examples/workflow-accumulate-room-readings): readings collected into context until a delayed transition ends the window and reports them.
-- [workflow-monitor-patient](https://github.com/statelyai/xstate/tree/next/examples/workflow-monitor-patient): a single monitoring state whose event handlers react to each kind of vital sign alert.
-- [workflow-media-scanner](https://github.com/statelyai/xstate/tree/next/examples/workflow-media-scanner): a file scanning pipeline split across modules.
-
-The remaining `workflow-*` directories cover the rest of the specification's examples: [workflow-async-subflow](https://github.com/statelyai/xstate/tree/next/examples/workflow-async-subflow), [workflow-car-auction-bids](https://github.com/statelyai/xstate/tree/next/examples/workflow-car-auction-bids), [workflow-event-based-service](https://github.com/statelyai/xstate/tree/next/examples/workflow-event-based-service), [workflow-event-greeting](https://github.com/statelyai/xstate/tree/next/examples/workflow-event-greeting), [workflow-filling-water](https://github.com/statelyai/xstate/tree/next/examples/workflow-filling-water), [workflow-finalize-college-app](https://github.com/statelyai/xstate/tree/next/examples/workflow-finalize-college-app), [workflow-greeting](https://github.com/statelyai/xstate/tree/next/examples/workflow-greeting), [workflow-math-problem](https://github.com/statelyai/xstate/tree/next/examples/workflow-math-problem), [workflow-monitor-job](https://github.com/statelyai/xstate/tree/next/examples/workflow-monitor-job), [workflow-new-patient-onboarding](https://github.com/statelyai/xstate/tree/next/examples/workflow-new-patient-onboarding), [workflow-reusing-functions](https://github.com/statelyai/xstate/tree/next/examples/workflow-reusing-functions) and [workflow-send-cloudevent](https://github.com/statelyai/xstate/tree/next/examples/workflow-send-cloudevent).
-
-## What next?
+## Next steps
 
 - [Get running with the quick start](quick-start.md).
 - [Build your first machine step by step](your-first-machine.md).
