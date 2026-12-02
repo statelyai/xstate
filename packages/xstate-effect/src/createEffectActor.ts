@@ -268,13 +268,18 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
           error
         }) as SnapshotFrom<TLogic>;
 
-      const stopChildren = (snapshot: SnapshotFrom<TLogic>) => {
+      // Stops the whole local child tree directly. A child stops its own
+      // children through the durable operation queue, which can be held by a
+      // pending operation.
+      const stopChildren = (snapshot: Snapshot<unknown>) => {
         const children = (
           snapshot as { children?: Record<string, AnyActor | undefined> }
         ).children;
         for (const child of Object.values(children ?? {})) {
           if (child && !isRoot(child)) {
+            const childSnapshot = child.getSnapshot();
             stopActor(child);
+            stopChildren(childSnapshot);
           }
         }
       };
