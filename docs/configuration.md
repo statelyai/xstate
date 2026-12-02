@@ -77,6 +77,8 @@ const machine = createMachine({
 The experimental `invariants` property at the machine root maps names to
 synchronous predicates. Each predicate receives `{ snapshot }` with the
 machine's `context`, `value`, and `status`. Keep predicates free of side effects.
+Snapshots can share nested values, including mutable objects such as maps.
+Treat the snapshot and all values reachable from it as read-only.
 
 ```ts
 const machine = createMachine({
@@ -92,7 +94,9 @@ snapshot, and after the microsteps for an event settle. An eventless transition
 can repair an intermediate snapshot before the invariant runs. A failed
 invariant raises `ContractViolationError` before the candidate snapshot is
 committed or its queued effects run. A pure transition throws the error. A live
-actor reports it through its error channel. Invariants are omitted from JSON
+actor reports it through its error channel. Candidate actor registry changes
+are published after the checks pass. The actor can still stop its existing
+children when it handles a violation. Invariants are omitted from JSON
 definition exports.
 
 ## State node properties

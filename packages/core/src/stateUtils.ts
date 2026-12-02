@@ -2079,7 +2079,8 @@ function microstep(
             currentSnapshot,
             nextState,
             event,
-            sourceId
+            sourceId,
+            actorScope
           );
         }
       } catch (error) {
@@ -2354,7 +2355,7 @@ export function macrostep(
       }
     }
     try {
-      assertMachineInvariants(nextSnapshot, event);
+      assertMachineInvariants(nextSnapshot, actorScope, event);
     } catch (error) {
       discardSpawnedActors(actorScope);
       throw error;

@@ -124,7 +124,8 @@ on: {
 
 Return an experimental `ensures` map alongside the context patch or target.
 Each named synchronous predicate receives `{ before, after, event }`. The
-snapshots expose `context`, `value`, and `status`.
+snapshots expose `context`, `value`, and `status`. Use immutable context updates
+to preserve the values available through `before`.
 
 ```ts
 withdraw: ({ context, event }) => ({

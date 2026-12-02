@@ -2,11 +2,14 @@ import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
   ContractViolationError,
   createActor,
+  createCallbackLogic,
   createMachine,
+  createSystem,
   getMachineSerializationDiagnostics,
   initialTransition,
   machineToJSON,
   setup,
+  SimulatedClock,
   transition,
   types
 } from '../src/index.ts';
@@ -74,6 +77,414 @@ function createAccount(debit: (amount: number) => number) {
 }
 
 describe('machine contracts', () => {
+  it.each(['stop', 'spawn', 'replace'] as const)(
+    'keeps a candidate child %s private until contracts pass',
+    (operation) => {
+      const start = vi.fn();
+      const worker = createCallbackLogic(start);
+      const duringCheck = vi.fn();
+      const checkRegistry = vi.fn();
+      const inspected = vi.fn();
+      const invoke = { id: 'worker', src: worker, registryKey: 'worker' };
+      const machine = createMachine({
+        schemas: {
+          events: {
+            update: types<{ failure: 'ensures' | 'invariant' | undefined }>()
+          }
+        },
+        context: { valid: true },
+        ...(operation === 'stop' && { invoke }),
+        invariants: {
+          valid: ({ snapshot }) => {
+            if (!snapshot.context.valid) {
+              checkRegistry();
+            }
+            return snapshot.context.valid;
+          }
+        },
+        initial: 'active',
+        states: {
+          active: {
+            ...(operation === 'replace' && { invoke }),
+            on: {
+              update: ({ children, event }, enq) => {
+                if (operation === 'stop') {
+                  enq.stop(children.worker);
+                }
+                if (operation === 'spawn') {
+                  enq.spawn(worker, { id: 'worker', registryKey: 'worker' });
+                }
+                return {
+                  ...(operation === 'replace' && {
+                    target: 'active',
+                    reenter: true
+                  }),
+                  context: { valid: event.failure !== 'invariant' },
+                  ensures: {
+                    checked: () => {
+                      checkRegistry();
+                      return event.failure !== 'ensures';
+                    }
+                  }
+                };
+              }
+            }
+          }
+        }
+      });
+
+      for (const failure of ['ensures', 'invariant', undefined] as const) {
+        const error = vi.fn();
+        const system = createSystem({ registry: { worker } });
+        const actor = system.createActor(machine, {
+          inspect: (event) => {
+            if (event.type === '@xstate.actor' && event.id === 'worker') {
+              inspected(system.get('worker'));
+            }
+          }
+        });
+        actor.subscribe({ error });
+        actor.start();
+        const original = actor.system.get('worker');
+        inspected.mockClear();
+        checkRegistry.mockImplementation(() =>
+          duringCheck(actor.system.get('worker'))
+        );
+        actor.send({ type: 'update', failure });
+        expect(duringCheck.mock.calls).toEqual(
+          failure === 'invariant' ? [[original], [original]] : [[original]]
+        );
+        duringCheck.mockClear();
+
+        expect(inspected.mock.calls).toEqual(
+          operation === 'stop' ? [] : [[original]]
+        );
+
+        if (!failure) {
+          expect(error).not.toHaveBeenCalled();
+          const current = actor.system.get('worker');
+          if (operation === 'stop') {
+            expect(current).toBeUndefined();
+          } else {
+            expect(current).toBe(actor.getSnapshot().children.worker);
+            expect(current).toBeDefined();
+            expect(current).not.toBe(original);
+          }
+          actor.stop();
+        } else {
+          expect(error).toHaveBeenCalledWith(
+            expect.objectContaining({
+              kind: failure,
+              assertion: failure === 'invariant' ? 'valid' : 'checked'
+            })
+          );
+          expect(actor.getSnapshot().context.valid).toBe(true);
+          expect(start).toHaveBeenCalledTimes(operation === 'spawn' ? 0 : 1);
+          expect(actor.system.get('worker')).toBeUndefined();
+        }
+        start.mockClear();
+      }
+    }
+  );
+
+  it('keeps failed initialization private and lets another actor take its registry key', () => {
+    const start = vi.fn();
+    const registryAtCheck = vi.fn();
+    const worker = createCallbackLogic(start);
+    const machine = createMachine({
+      schemas: { input: types<{ valid: boolean }>() },
+      invoke: { id: 'worker', src: worker, registryKey: 'worker' },
+      context: ({ input }) => ({ valid: input.valid }),
+      invariants: {
+        valid: ({ snapshot }) => {
+          registryAtCheck(system.getAll());
+          return snapshot.context.valid;
+        }
+      }
+    });
+    const system = createSystem({ registry: { owner: machine, worker } });
+
+    const failed = system.createActor(machine, {
+      registryKey: 'owner',
+      input: { valid: false }
+    });
+    expect(registryAtCheck).toHaveBeenCalledExactlyOnceWith({});
+    expect(system.getAll()).toEqual({});
+    const replacement = system.createActor(machine, {
+      registryKey: 'owner',
+      input: { valid: true }
+    });
+    const error = vi.fn();
+    failed.subscribe({ error });
+    failed.start();
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      expect.any(ContractViolationError)
+    );
+    expect(system.get('owner')).toBe(replacement);
+    expect(start).not.toHaveBeenCalled();
+    replacement.start().stop();
+  });
+
+  it.each(['conflict', 'parallel'] as const)(
+    'checks only transitions taken in a %s microstep',
+    (selection) => {
+      const first = vi.fn(() => true);
+      const second = vi.fn(() => true);
+      const machine = createMachine({
+        context: { a: 0, b: 0 },
+        initial: 'working',
+        states: {
+          outside: { id: 'outside' },
+          working: {
+            type: 'parallel',
+            states: {
+              a: {
+                initial: 'idle',
+                states: {
+                  idle: {
+                    on: {
+                      go: () => ({
+                        target: selection === 'conflict' ? '#outside' : 'done',
+                        context: { a: 1 },
+                        ensures: { first }
+                      })
+                    }
+                  },
+                  done: {}
+                }
+              },
+              b: {
+                initial: 'idle',
+                states: {
+                  idle: {
+                    on: {
+                      go: () => ({
+                        target: 'done',
+                        context: { b: 1 },
+                        ensures: { second }
+                      })
+                    }
+                  },
+                  done: {}
+                }
+              }
+            }
+          }
+        }
+      });
+
+      const event = { type: 'go' } as const;
+      const [before] = initialTransition(machine);
+      const [after] = transition(machine, before, event);
+      expect(first).toHaveBeenCalledExactlyOnceWith({ before, after, event });
+
+      if (selection === 'conflict') {
+        expect(after.value).toBe('outside');
+        expect(after.context).toEqual({ a: 1, b: 0 });
+        expect(second).not.toHaveBeenCalled();
+      } else {
+        expect(after.context).toEqual({ a: 1, b: 1 });
+        expect(second).toHaveBeenCalledExactlyOnceWith({
+          before,
+          after,
+          event
+        });
+      }
+    }
+  );
+
+  it('detects an unrelated change alongside a correct immutable debit', () => {
+    const machine = createMachine({
+      context: { ledger: { balance: 100 }, audit: { count: 1 } },
+      on: {
+        withdraw: () => ({
+          context: { ledger: { balance: 80 }, audit: { count: 0 } },
+          ensures: {
+            debitIsCorrect: ({ before, after }) =>
+              after.context.ledger.balance ===
+              before.context.ledger.balance - 20,
+            preservesAudit: ({ before, after }) =>
+              after.context.audit.count === before.context.audit.count
+          }
+        })
+      }
+    });
+    const [before] = initialTransition(machine);
+    expect(() => transition(machine, before, { type: 'withdraw' })).toThrow(
+      expect.objectContaining({ assertion: 'preservesAudit' })
+    );
+    expect(before.context).toEqual({
+      ledger: { balance: 100 },
+      audit: { count: 1 }
+    });
+  });
+
+  it.each(['handler', 'predicate', 'effect'] as const)(
+    'preserves the error and commit boundary when the %s throws',
+    (phase) => {
+      const cause = new Error(phase);
+      const check = vi.fn(() => {
+        if (phase === 'predicate') {
+          throw cause;
+        }
+        return true;
+      });
+      const effect = vi.fn(() => {
+        if (phase === 'effect') {
+          throw cause;
+        }
+      });
+      const machine = createMachine({
+        context: { count: 0 },
+        on: {
+          increment: (_, enq) => {
+            enq(effect);
+            if (phase === 'handler') {
+              throw cause;
+            }
+            return { context: { count: 1 }, ensures: { check } };
+          }
+        }
+      });
+      const actor = createActor(machine);
+      const error = vi.fn();
+      actor.subscribe({ error });
+      actor.start();
+      actor.send({ type: 'increment' });
+
+      if (phase === 'predicate') {
+        expect(error).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            kind: 'ensures',
+            assertion: 'check',
+            cause
+          })
+        );
+      } else {
+        expect(error).toHaveBeenCalledExactlyOnceWith(cause);
+      }
+      expect(check).toHaveBeenCalledTimes(phase === 'handler' ? 0 : 1);
+      expect(effect).toHaveBeenCalledTimes(phase === 'effect' ? 1 : 0);
+      expect(actor.getSnapshot().context.count).toBe(
+        phase === 'effect' ? 1 : 0
+      );
+    }
+  );
+
+  it('validates migrated context before restored children or timers start', () => {
+    const start = vi.fn();
+    const clock = new SimulatedClock();
+    const schedule = vi.spyOn(clock, 'setTimeout');
+    const worker = createCallbackLogic(start);
+    const previous = createMachine({
+      id: 'migrating',
+      version: '1',
+      actors: { worker },
+      context: { balance: -1 },
+      invoke: { id: 'worker', src: 'worker', registryKey: 'worker' },
+      after: { 100: () => ({}) }
+    });
+    const actor = createActor(previous).start();
+    const persisted = actor.getPersistedSnapshot();
+    actor.stop();
+    start.mockClear();
+
+    for (const balance of [-2, 1]) {
+      const system = createSystem({ registry: { worker } });
+      const registryAtCheck = vi.fn();
+      const current = createMachine({
+        id: 'migrating',
+        version: '2',
+        actors: { worker },
+        context: { balance: 0 },
+        invoke: { id: 'worker', src: 'worker', registryKey: 'worker' },
+        after: { 100: () => ({}) },
+        migrate: () => ({ ...persisted, context: { balance } }),
+        invariants: {
+          nonNegativeBalance: ({ snapshot }) => {
+            registryAtCheck(system.get('worker'));
+            return snapshot.context.balance >= 0;
+          }
+        }
+      });
+      const restored = restoreActor(current, persisted, { clock, system });
+      expect(registryAtCheck).toHaveBeenCalledExactlyOnceWith(undefined);
+      const error = vi.fn();
+      restored.subscribe({ error });
+      restored.start();
+
+      if (balance < 0) {
+        expect(error).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            kind: 'invariant',
+            assertion: 'nonNegativeBalance'
+          })
+        );
+        expect(restored.system.get('worker')).toBeUndefined();
+        expect(start).not.toHaveBeenCalled();
+        expect(schedule).not.toHaveBeenCalled();
+      } else {
+        expect(error).not.toHaveBeenCalled();
+        expect(restored.getSnapshot().context.balance).toBe(balance);
+        expect(restored.system.get('worker')).toBeDefined();
+        expect(start).toHaveBeenCalledOnce();
+        expect(schedule).toHaveBeenCalledOnce();
+        restored.stop();
+      }
+    }
+  });
+
+  it('validates the final snapshot before completion effects', () => {
+    const effect = vi.fn();
+    const checkedDone = vi.fn();
+    const machine = createMachine({
+      context: { valid: true },
+      invariants: {
+        valid: ({ snapshot }) => {
+          if (snapshot.status === 'done') {
+            checkedDone();
+          }
+          return snapshot.context.valid;
+        }
+      },
+      initial: 'active',
+      states: {
+        active: {
+          on: { finish: () => ({ target: 'done', context: { valid: false } }) }
+        },
+        done: {
+          type: 'final',
+          entry: (_, enq) => enq(effect)
+        }
+      }
+    });
+    const [before] = initialTransition(machine);
+    const failure = expect.objectContaining({
+      kind: 'invariant',
+      assertion: 'valid',
+      eventType: 'finish'
+    });
+    expect(() => transition(machine, before, { type: 'finish' })).toThrow(
+      failure
+    );
+
+    const actor = createActor(machine);
+    const error = vi.fn();
+    const complete = vi.fn();
+    actor.subscribe({ error, complete });
+    actor.start();
+    actor.send({ type: 'finish' });
+    expect(checkedDone).toHaveBeenCalledTimes(2);
+    expect(error).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(actor.getSnapshot()).toMatchObject({
+      status: 'error',
+      value: 'active',
+      context: { valid: true }
+    });
+    expect(effect).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+  });
+
   it('only checks the ledger postcondition when its transition is taken', () => {
     const { machine, debitAssertion, debitEffect, auditEffect } = createAccount(
       (amount) => amount

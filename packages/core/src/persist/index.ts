@@ -522,7 +522,7 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
   ) as AnyMachineSnapshot;
 
   try {
-    assertMachineInvariants(restoredSnapshot);
+    assertMachineInvariants(restoredSnapshot, resolvedActorScope);
   } catch (error) {
     for (const child of Object.values(children)) {
       if (child instanceof Actor) {

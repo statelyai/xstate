@@ -712,7 +712,7 @@ export class StateMachine<
       resolvedActorScope
     );
     if (fastSnapshot) {
-      assertMachineInvariants(fastSnapshot, event);
+      assertMachineInvariants(fastSnapshot, resolvedActorScope, event);
       return finalizeMachineResult(
         this,
         fastSnapshot,

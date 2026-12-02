@@ -1,4 +1,6 @@
+import { isLazyActorScope } from './actorScope.ts';
 import type {
+  AnyActorScope,
   AnyMachineSnapshot,
   EventObject,
   MachineContext,
@@ -88,19 +90,35 @@ function assertContracts<T>(
   }
 }
 
+function readCommittedRegistry(
+  actorScope: AnyActorScope,
+  read: () => void
+): void {
+  if (!isLazyActorScope(actorScope)) {
+    const system = actorScope.system;
+    if (system._withCommittedRegistry) {
+      return system._withCommittedRegistry(read);
+    }
+  }
+  read();
+}
+
 export function assertMachineInvariants(
   snapshot: AnyMachineSnapshot,
+  actorScope: AnyActorScope,
   event?: EventObject
 ): void {
   const invariants = snapshot.machine.config.invariants;
   if (invariants) {
-    assertContracts(
-      invariants,
-      { snapshot },
-      'invariant',
-      snapshot.machine.id,
-      event?.type
-    );
+    readCommittedRegistry(actorScope, () => {
+      assertContracts(
+        invariants,
+        { snapshot },
+        'invariant',
+        snapshot.machine.id,
+        event?.type
+      );
+    });
   }
 }
 
@@ -109,14 +127,17 @@ export function assertTransitionEnsures(
   before: AnyMachineSnapshot,
   after: AnyMachineSnapshot,
   event: EventObject,
-  sourceId: string
+  sourceId: string,
+  actorScope: AnyActorScope
 ): void {
-  assertContracts(
-    ensures,
-    { before, after, event },
-    'ensures',
-    before.machine.id,
-    event.type,
-    sourceId
-  );
+  readCommittedRegistry(actorScope, () => {
+    assertContracts(
+      ensures,
+      { before, after, event },
+      'ensures',
+      before.machine.id,
+      event.type,
+      sourceId
+    );
+  });
 }
