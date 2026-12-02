@@ -2,6 +2,7 @@
 export declare const createdInvokeConfig: unique symbol;
 
 import { SetupStateSchemas, StandardSchemaV1 } from './schema.types.ts';
+import type { MachineInvariants } from './contracts.ts';
 import type { RejectionsFromConfig } from './rejections.ts';
 import type {
   ActionSchemas,
@@ -443,6 +444,8 @@ export type Next_MachineConfig<
    * being accepted and silently ignored: nothing reads it in v6.
    */
   types?: RemovedTypesKey;
+  /** Named assertions checked on settled machine snapshots. */
+  invariants?: MachineInvariants<DoNotInfer<TContext>>;
   /** Declared only so that the removed top-level key is rejected. */
   internalEvents?: '`internalEvents` moved to `schemas.internalEvents` in v6.';
   schemas?: MachineSchemas<

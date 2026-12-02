@@ -1,3 +1,4 @@
+import type { TransitionEnsures } from './contracts.ts';
 import type { Reject, RejectionResult, TransitionCheck } from './rejections.ts';
 import type { SendableEventFromMachine } from './eventTypes.ts';
 import type {
@@ -674,6 +675,7 @@ export type TransitionConfigFunction<
 ) =>
   | {
       reject?: never;
+      ensures?: TransitionEnsures<_TCtx, TCurrentEvent>;
       target?: TransitionTargetString | TransitionTargetString[];
       context?: TransitionContextPatch<_TCtx>;
       reenter?: boolean;

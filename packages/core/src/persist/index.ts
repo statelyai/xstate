@@ -1,3 +1,4 @@
+import { assertMachineInvariants } from '../contracts.ts';
 import { upgradeLegacyPersistedSnapshot } from '../legacySnapshot.ts';
 import isDevelopment from '#is-development';
 import { Actor } from '../createActor.ts';
@@ -519,6 +520,19 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     machine,
     resolvedActorScope.self
   ) as AnyMachineSnapshot;
+
+  try {
+    assertMachineInvariants(restoredSnapshot);
+  } catch (error) {
+    for (const child of Object.values(children)) {
+      if (child instanceof Actor) {
+        resolvedActorScope.system.discardActorRef(child);
+      } else {
+        resolvedActorScope.system._unregister(child);
+      }
+    }
+    throw error;
+  }
 
   if (usesInertScope) {
     setInertActorScopeSnapshot(resolvedActorScope, restoredSnapshot, false);

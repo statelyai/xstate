@@ -1,3 +1,8 @@
+import {
+  assertMachineInvariants,
+  assertTransitionEnsures,
+  type TransitionEnsures
+} from './contracts.ts';
 import { reject, isRejection, assertRejectionResult } from './rejections.ts';
 import isDevelopment from '#is-development';
 import { xstateError } from './xstateError.ts';
@@ -1651,8 +1656,20 @@ function microstep(
     const internalEvents: EventObject[] = [];
 
     const resolvedTransitions: AnyTransitionDefinition[] = [];
+    let postconditions:
+      | Array<{
+          sourceId: string;
+          ensures: TransitionEnsures<MachineContext, EventObject>;
+        }>
+      | undefined;
     for (const t of filteredTransitions) {
       const res = getCurrentTransitionResult(t, true);
+      if (res.ensures) {
+        (postconditions ??= []).push({
+          sourceId: t.source.id,
+          ensures: res.ensures
+        });
+      }
       if (t.to) {
         const resolvedTransition = {
           ...t,
@@ -2036,34 +2053,42 @@ function microstep(
     }
 
     if (
-      historyValue === currentSnapshot.historyValue &&
-      currentSnapshot.nodes.length === mutStateNodeSet.size &&
-      currentSnapshot.nodes.every((node) =>
+      historyValue !== currentSnapshot.historyValue ||
+      currentSnapshot.nodes.length !== mutStateNodeSet.size ||
+      !currentSnapshot.nodes.every((node) =>
         mutStateNodeSet.has(node as StateNode)
       )
     ) {
-      // If context was changed (e.g. by entry actions during self-transition),
-      // clone to ensure reference inequality for eventless transition re-evaluation
-      if (nextState.context !== originalContext) {
-        return [
-          nextState === currentSnapshot
-            ? cloneMachineSnapshot(nextState)
-            : nextState,
-          executableActions,
-          resolvedTransitions
-        ];
-      }
-      return [nextState, executableActions, resolvedTransitions];
-    }
-
-    return [
-      cloneMachineSnapshot(nextState, {
+      nextState = cloneMachineSnapshot(nextState, {
         _nodes: nextStateNodes,
         historyValue
-      }),
-      executableActions,
-      resolvedTransitions
-    ];
+      });
+    } else if (
+      nextState.context !== originalContext &&
+      nextState === currentSnapshot
+    ) {
+      // Preserve reference inequality for eventless transition re-evaluation.
+      nextState = cloneMachineSnapshot(nextState);
+    }
+
+    if (postconditions) {
+      try {
+        for (const { ensures, sourceId } of postconditions) {
+          assertTransitionEnsures(
+            ensures,
+            currentSnapshot,
+            nextState,
+            event,
+            sourceId
+          );
+        }
+      } catch (error) {
+        discardSpawnedActors(actorScope);
+        throw error;
+      }
+    }
+
+    return [nextState, executableActions, resolvedTransitions];
   }
 }
 
@@ -2089,6 +2114,7 @@ export function getTransitionResult(
   context: MachineContext | undefined;
   actions: AnyAction[] | undefined;
   reenter?: boolean;
+  ensures?: TransitionEnsures<MachineContext, EventObject>;
   internalEvents: EventObject[] | undefined;
   input: Record<string, unknown> | undefined;
 } {
@@ -2184,6 +2210,7 @@ export function getTransitionResult(
         : undefined,
       context: res?.context,
       reenter: res?.reenter,
+      ensures: res?.ensures,
       actions,
       internalEvents,
       input: res?.input ?? resolveTransitionInput()
@@ -2325,6 +2352,12 @@ export function macrostep(
       if (microsteps.at(-1)?.[0] === snapshot) {
         patchLastMicrostep(nextSnapshot);
       }
+    }
+    try {
+      assertMachineInvariants(nextSnapshot, event);
+    } catch (error) {
+      discardSpawnedActors(actorScope);
+      throw error;
     }
     const starts = deriveDeferredStarts(microsteps.flatMap(([, fx]) => fx));
     const shouldTerminate =

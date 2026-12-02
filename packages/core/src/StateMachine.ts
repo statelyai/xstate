@@ -1,3 +1,7 @@
+import {
+  assertMachineInvariants,
+  ContractViolationError
+} from './contracts.ts';
 import { selectNonConflictingTransitions } from './stateUtils.ts';
 import {
   isRejection,
@@ -708,6 +712,7 @@ export class StateMachine<
       resolvedActorScope
     );
     if (fastSnapshot) {
+      assertMachineInvariants(fastSnapshot, event);
       return finalizeMachineResult(
         this,
         fastSnapshot,
@@ -977,6 +982,7 @@ export class StateMachine<
     error: unknown
   ): TEvent | undefined {
     if (
+      error instanceof ContractViolationError ||
       (snapshot as any)?.status !== 'active' ||
       !snapshot.nodes?.some((stateNode) => stateNode.config.onError)
     ) {
@@ -1186,7 +1192,7 @@ export class StateMachine<
       );
       return finalizeInitial(macroState, microsteps);
     } catch (err) {
-      if (!this.root.config.onError) {
+      if (err instanceof ContractViolationError || !this.root.config.onError) {
         throw err;
       }
       const { snapshot: errSnap, microsteps } = macrostep(

@@ -1,3 +1,4 @@
+import type { TransitionEnsures } from './contracts.ts';
 import type {
   Reject,
   RejectionResult,
@@ -4879,7 +4880,13 @@ type StateTransitionFunction<
       false,
       TTarget,
       TKnownTarget
-    > & { reject?: never })
+    > & {
+      reject?: never;
+      ensures?: TransitionEnsures<
+        Cast<NonNullable<RootContext<TContext>>, MachineContext>,
+        TExpressionEvent
+      >;
+    })
   | void
   | RejectionResult<TRejection>;
 
