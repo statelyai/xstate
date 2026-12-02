@@ -82,8 +82,7 @@ export function createClusterHost<M extends AnyStateMachine>({
     }).annotate(ClusterSchema.Persisted, true),
     Rpc.make('Send', {
       ...commitRpc,
-      payload: { requestId: Schema.NonEmptyString, event: Schema.Json },
-      primaryKey: ({ requestId }) => requestId
+      payload: { requestId: Schema.NonEmptyString, event: Schema.Json }
     }).annotate(ClusterSchema.Persisted, true),
     wakeRpc
   ]);

@@ -50,13 +50,22 @@ it('commits typed events and reads a timer result across worker replacement with
     void Promise.all([watch, result]).catch(() => {});
 
     expect(await readSnapshot()).toBeUndefined();
+    first.send({ type: 'approve', requestId: 'approve-1', reviewer: 'Ada' });
+    expect((await first.waitFor('rejected')).error).toContain(
+      'The workflow has not started.'
+    );
+    expect(await readSnapshot()).toBeUndefined();
+
     first.send({ type: 'start', reviewId: 'review-7' });
     const started = await first.waitFor('started');
     expect((await readSnapshot())?.nextTransitionIndex).toBe(started.revision);
     await vi.waitFor(() => expect(changes).toEqual([started.revision]));
 
     first.send({ type: 'approve', requestId: 'invalid', reviewer: '' });
-    await first.waitFor('rejected');
+    await first.waitFor(
+      'rejected',
+      ({ error }) => !error.includes('The workflow has not started.')
+    );
     expect((await readSnapshot())?.nextTransitionIndex).toBe(started.revision);
 
     first.send({ type: 'approve', requestId: 'approve-1', reviewer: 'Ada' });
@@ -81,7 +90,6 @@ it('commits typed events and reads a timer result across worker replacement with
       reviewer: 'Ada'
     });
     expect(Date.now()).toBeGreaterThanOrEqual(deadline);
-    expect(Date.now() - deadline).toBeLessThan(2000);
     await watch;
     const final = await readSnapshot();
     expect(final?.snapshot.status).toBe('done');

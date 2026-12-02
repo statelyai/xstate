@@ -141,9 +141,10 @@ yield* approval.send('approve-1', { type: 'APPROVE', reviewer: 'Ada' });
 ```
 
 `start` and `send` return the committed revision. Reuse the same request ID
-when retrying a send. Each entity retains the receipts for its accepted sends.
-Set a machine version and migrate stored checkpoints before changing that
-version on a running workflow.
+when retrying a send. An accepted send returns its original revision on
+retry. A rejected send can be retried after its cause is resolved, for
+example after the workflow starts. Set a machine version and migrate stored
+checkpoints before changing that version on a running workflow.
 
 `host.read('approval-1')` needs only checkpoint storage. Use `snapshot` for the
 latest checkpoint, `changes` to poll for new revisions, or `join` to wait for
