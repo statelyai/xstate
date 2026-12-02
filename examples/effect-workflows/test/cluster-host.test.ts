@@ -61,11 +61,8 @@ it('commits typed events and reads a timer result across worker replacement with
     expect((await readSnapshot())?.nextTransitionIndex).toBe(started.revision);
     await vi.waitFor(() => expect(changes).toEqual([started.revision]));
 
-    first.send({ type: 'approve', requestId: 'invalid', reviewer: '' });
-    await first.waitFor(
-      'rejected',
-      ({ error }) => !error.includes('The workflow has not started.')
-    );
+    first.send({ type: 'approve', requestId: 'approve-1', reviewer: '' });
+    await first.waitFor('rejected', ({ error }) => error.includes('reviewer'));
     expect((await readSnapshot())?.nextTransitionIndex).toBe(started.revision);
 
     first.send({ type: 'approve', requestId: 'approve-1', reviewer: 'Ada' });
