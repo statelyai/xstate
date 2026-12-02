@@ -16,7 +16,8 @@ import { parseDelayToMilliseconds } from './delay';
 import { assertUnreservedSourceName } from './utils';
 
 function delayToMs(delay: string | number): number {
-  const parsedDelay = parseDelayToMilliseconds(delay);
+  // Preserve the numeric fallback for saved delay values.
+  const parsedDelay = parseDelayToMilliseconds(delay, false);
   if (parsedDelay !== undefined) return parsedDelay;
   return typeof delay === 'string' ? parseFloat(delay) || 0 : delay;
 }
