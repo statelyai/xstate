@@ -152,10 +152,38 @@ the workflow output. Polling may skip intermediate revisions. These reads
 leave the entity idle. A persisted timer message wakes the current shard owner
 when the timer is due.
 
-This host supports root transitions and root timers. Store JSON-serializable
-context and output. Invoked and spawned actors, external sends, emits, and
-custom actions fall outside this host. The preceding example covers an
-interrupted invoked Effect.
+### Send between Cluster machines
+
+<!-- Host and dispatch examples from src/cluster-host.ts, src/cluster-host-sql.ts and src/cluster-dispatch.ts -->
+
+Register `sendClusterMessage` in the sender's setup. In a transition,
+enqueue it with the destination host's `target`. This example sends a typed
+`RECORD` event from the dispatch machine to a ledger on a separate shard group.
+
+```ts
+enqueue(
+  actions.sendClusterMessage,
+  ledgerHost.target(context.recipientId, { type: 'RECORD' })
+);
+```
+
+Register both hosts on runners that serve their configured shard groups.
+Start the recipient before sending to it. The sender's revision acknowledges
+the committed checkpoint and queued message. The recipient validates the
+event and commits its new checkpoint and delivery receipt before acknowledging.
+If a worker dies before acknowledgment, redelivery returns the saved revision
+without applying the transition again.
+
+For SQLite or PostgreSQL, provide `clusterCheckpointSqlLayer` with the same
+`SqlClient` instance as Cluster message storage. To run schema setup during
+deployment, use `clusterCheckpointMigrations` there and provide
+`clusterCheckpointStorage` to workers. The store requires an active
+transaction on that SQL client and rejects stale checkpoint revisions.
+
+This host supports root transitions, root timers, and `sendClusterMessage`.
+Store JSON-serializable context and output. Invoked and spawned actors,
+live actor sends, emits, and other custom actions fall outside this host.
+The preceding example covers an interrupted invoked Effect.
 
 ## Update an example
 
