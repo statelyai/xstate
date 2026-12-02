@@ -78,13 +78,36 @@ with a numeric timer key are migrated when loaded, preserving the deadline.
 Supply a `WorkflowStore` that commits the checkpoint and accepted request ID in
 one compare-and-swap write. The entity commits the active invocation before
 running the Effect. A different request ID is rejected once a job starts.
-`Start(requestId)` returns the state without waiting for completion and
-requires another request to restore a job after a crash. A replay can return the
-saved response. Use `Get()` to read the current state.
+`Start(requestId)` returns the state without waiting for completion. A replay
+can return the saved response. Use `Get()` to read the current state.
 
-The entity stays resident while an invocation or timer is active. Terminal jobs
-are evicted after an idle period. Pass `inspect` to `workflowLayer` to forward
+### Let a long timer wake an idle workflow
+
+Implement `WorkflowStore.commitWithWake` to write the checkpoint and the
+delayed Cluster message in the same SQL transaction. Run the supplied
+`saveWake` Effect inside the transaction using the same SQL client as
+Cluster message storage. Timers longer than `durableTimerThreshold` (60,000 ms
+by default) then use Cluster delivery and can wake an evicted entity on any
+runner that owns its shard. Delivery may lag the deadline by the storage poll
+interval while a runner is available.
+
+Deploy the entity schema with the `Wake` RPC to every runner before enabling
+`commitWithWake`. An older runner does not recognize that persisted message
+and can record a terminal failure instead of leaving it for an upgraded runner.
+The delayed message uses a wall-clock deadline. When the workflow uses a custom
+clock, the adapter converts the timer's remaining duration to that wall clock
+when it commits the wake-up.
+
+Submit with `Start` when the workflow should leave memory during the wait.
+`Run` keeps its request pending for the terminal reply. A crash before
+`Start` commits a durable timer still requires a request to resume. Short
+timers use the runner's clock. Pass `inspect` to `workflowLayer` to forward
 the durable actor tree to a Stately inspector.
+
+`ChangeTimer({ action: 'cancel' })` ends the workflow in `cancelled`.
+`ChangeTimer({ action: 'replace' })` starts a fresh wait. Both commands apply
+only while waiting. Delayed messages for superseded timers are acknowledged
+without changing the checkpoint.
 
 The integration tests use an in-process runner for duplicate delivery and
 checkpoint failures. The process tests share one SQLite database for Cluster
@@ -92,6 +115,9 @@ messages and workflow checkpoints. They kill the first worker during an Effect
 or while the timer is pending. Timer recovery uses a different delay on the
 replacement worker and covers both named and legacy numeric keys. The tests read
 the terminal reply for the original `Run` request from Cluster storage.
+A separate case verifies eviction before the first worker stops, automatic
+delivery on its replacement, and ignored wake-ups for canceled and replaced
+timers.
 
 ```bash
 pnpm --filter @xstate/example-effect-workflows test cluster
