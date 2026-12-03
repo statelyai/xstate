@@ -9,7 +9,7 @@ type InternalActorScope = AnyActorScope & {
 };
 
 /** Whether actor capabilities are represented by a lazy pure-transition scope. @internal */
-function isLazyActorScope(actorScope: AnyActorScope): boolean {
+export function isLazyActorScope(actorScope: AnyActorScope): boolean {
   return !!(actorScope as InternalActorScope)[lazyActorScope];
 }
 

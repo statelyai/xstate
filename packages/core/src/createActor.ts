@@ -718,7 +718,7 @@ function startActorImpl(a: any): any {
 }
 
 function calculateWithRegistry<TResult>(
-  actor: AnyActor,
+  actor: Pick<Actor<AnyActorLogic>, 'logic' | 'system'>,
   calculate: () => TResult
 ): TResult {
   const { logic, system } = actor;
