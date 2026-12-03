@@ -143,6 +143,10 @@ export function createSnapshotSystem(
     baseState?.keyedActors ?? getKeyedActors(baseSystem)
   );
   const reverseKeyedActors = new WeakMap<AnyActor, PropertyKey>();
+  let committedKeys: typeof keyedActors | undefined;
+  let readingCommitted = false;
+  const keysForRead = () =>
+    readingCommitted ? (committedKeys ?? keyedActors) : keyedActors;
   // The view's execution system; adoption can make the view its own.
   const execution = () => snapshotSystemViews.get(system)!.executionSystem;
   const forwards = () => {
@@ -174,6 +178,7 @@ export function createSnapshotSystem(
           registryKey !== undefined &&
           keyedActors.get(registryKey) === actor
         ) {
+          committedKeys ??= new Map(keyedActors);
           keyedActors.delete(registryKey);
         }
         reverseKeyedActors.delete(actor);
@@ -188,12 +193,25 @@ export function createSnapshotSystem(
               : xstateError(45, String(registryKey))
           );
         }
+        if (existing !== actor) {
+          committedKeys ??= new Map(keyedActors);
+        }
         keyedActors.set(registryKey, actor);
         reverseKeyedActors.set(actor, registryKey);
         markSystemSnapshotDirty(system);
       },
-      get: (registryKey: PropertyKey) => keyedActors.get(registryKey),
-      getAll: () => Object.fromEntries(keyedActors),
+      _withRegistryTransaction: <T>(calculate: () => T) => calculate(),
+      _withCommittedRegistry: <T>(read: () => T) => {
+        const previous = readingCommitted;
+        readingCommitted = true;
+        try {
+          return read();
+        } finally {
+          readingCommitted = previous;
+        }
+      },
+      get: (registryKey: PropertyKey) => keysForRead().get(registryKey),
+      getAll: () => Object.fromEntries(keysForRead()),
       onEmitted: (listener: Parameters<AnyActor['system']['onEmitted']>[0]) =>
         rootSystem.onEmitted.call(execution(), listener),
       _notifyEmitted: (

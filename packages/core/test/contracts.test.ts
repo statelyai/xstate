@@ -6,10 +6,13 @@ import {
   createMachine,
   createSystem,
   getMachineSerializationDiagnostics,
+  initialSystemTransition,
   initialTransition,
+  machineFromJSON,
   machineToJSON,
   setup,
   SimulatedClock,
+  systemTransition,
   transition,
   types
 } from '../src/index.ts';
@@ -485,6 +488,204 @@ describe('machine contracts', () => {
     expect(complete).not.toHaveBeenCalled();
   });
 
+  it('shows the committed key to predicates across live and pure replacement', () => {
+    const worker = createMachine({});
+    const machine = createMachine({
+      id: 'root',
+      initial: 'active',
+      states: {
+        active: {
+          invoke: { id: 'worker', src: worker, registryKey: 'worker' },
+          on: {
+            replace: ({ system }) => {
+              const previous = system.get('worker');
+              return {
+                target: 'active',
+                reenter: true,
+                ensures: {
+                  keepsCommittedWorker: () =>
+                    !!previous &&
+                    system.get('worker') === previous &&
+                    system.getAll().worker === previous
+                }
+              };
+            }
+          }
+        }
+      }
+    });
+    const event = { type: 'replace' };
+    const [before] = initialTransition(machine);
+    const [after] = transition(machine, before, event);
+    expect(after.children.worker).not.toBe(before.children.worker);
+
+    const actor = createActor(machine).start();
+    const original = actor.system.get('worker');
+    actor.send(event);
+    expect(actor.getSnapshot().status).toBe('active');
+    expect(actor.system.get('worker')).not.toBe(original);
+    actor.stop();
+
+    const logic = { root: machine };
+    const [initial] = initialSystemTransition(logic);
+    const [next] = systemTransition(logic, initial, 'root', event);
+    expect(next.registry.worker).toBeDefined();
+    expect(next.registry.worker).not.toEqual(initial.registry.worker);
+  });
+
+  it('discards every candidate when an inspector claims a staged key', () => {
+    const start = vi.fn();
+    const worker = createCallbackLogic(start);
+    const system = createSystem({
+      registry: { first: worker, second: worker }
+    });
+    const candidates = vi.fn();
+    let fallback: ReturnType<typeof system.createActor> | undefined;
+    const machine = createMachine({
+      initial: 'idle',
+      states: {
+        idle: { on: { enter: { target: 'working' } } },
+        working: {
+          invoke: [
+            { id: 'first', src: worker, registryKey: 'first' },
+            { id: 'second', src: worker, registryKey: 'second' }
+          ]
+        }
+      }
+    });
+    const actor = system.createActor(machine, {
+      inspect: (event) => {
+        if (
+          event.type !== '@xstate.actor' ||
+          (event.id !== 'first' && event.id !== 'second')
+        ) {
+          return;
+        }
+        candidates(event.actorRef);
+        if (event.id === 'second') {
+          fallback = system.createActor(worker, {
+            id: 'fallback',
+            registryKey: 'second'
+          });
+        }
+      }
+    });
+    const error = vi.fn();
+    actor.subscribe({ error });
+    actor.start();
+    actor.send({ type: 'enter' });
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('second') })
+    );
+    expect(system.get('first')).toBeUndefined();
+    expect(fallback).toBeDefined();
+    expect(system.get('second')).toBe(fallback);
+    expect(candidates).toHaveBeenCalledTimes(2);
+    for (const [candidate] of candidates.mock.calls) {
+      expect(() => candidate.start()).toThrow(/was stopped/);
+    }
+    expect(start).not.toHaveBeenCalled();
+    fallback?.stop();
+  });
+
+  it('reports the contract failure raised by an error recovery transition', () => {
+    const machine = createMachine({
+      context: { balance: 1 },
+      invariants: {
+        nonNegative: ({ snapshot }) => snapshot.context.balance >= 0
+      },
+      on: {
+        crash: () => {
+          throw new Error('offline');
+        }
+      },
+      onError: () => ({ context: { balance: -1 } })
+    });
+    const actor = createActor(machine);
+    const error = vi.fn();
+    actor.subscribe({ error });
+    actor.start();
+    actor.send({ type: 'crash' });
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ kind: 'invariant', assertion: 'nonNegative' })
+    );
+    expect(actor.getSnapshot().context.balance).toBe(1);
+  });
+
+  it('stops an actor whose invariant requires an active machine', () => {
+    const cleanup = vi.fn();
+    const machine = createMachine({
+      invariants: { active: ({ snapshot }) => snapshot.status === 'active' },
+      invoke: { src: createCallbackLogic(() => cleanup) }
+    });
+    const actor = createActor(machine).start();
+    actor.stop();
+    expect(actor.getSnapshot().status).toBe('stopped');
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
+  it('discards children allocated by a context factory that fails its invariant', () => {
+    const start = vi.fn();
+    const worker = createCallbackLogic(start);
+    const capture = vi.fn();
+    const actor = createActor(
+      createMachine({
+        context: ({ spawn }) => {
+          capture(spawn(worker, { registryKey: 'worker' }));
+          return {};
+        },
+        invariants: { invalid: () => false }
+      })
+    );
+    expect(actor.getSnapshot()).toMatchObject({ status: 'error' });
+    expect(actor.system.get('worker')).toBeUndefined();
+    const [[child]] = capture.mock.calls;
+    expect(() => child.start()).toThrow(/was stopped/);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('rejects restoration when a persisted child newly violates its invariant', () => {
+    const worker = (checked: boolean) =>
+      createMachine({
+        id: 'worker',
+        schemas: { context: types<{ balance: number }>() },
+        context: { balance: -1 },
+        invariants: {
+          nonNegative: ({ snapshot }) =>
+            !checked || snapshot.context.balance >= 0
+        }
+      });
+    const parent = (checked: boolean) =>
+      createMachine({
+        id: 'parent',
+        actors: { worker: worker(checked) },
+        invoke: { id: 'worker', src: 'worker', registryKey: 'worker' }
+      });
+    const previous = createActor(parent(false)).start();
+    const saved = previous.getPersistedSnapshot();
+    previous.stop();
+
+    const restored = restoreActor(parent(true), saved);
+    const error = vi.fn();
+    restored.subscribe({ error });
+    restored.start();
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ machineId: 'worker', assertion: 'nonNegative' })
+    );
+    expect(restored.system.get('worker')).toBeUndefined();
+  });
+
+  it('rejects invariant declarations in imported JSON definitions', () => {
+    const definition = {
+      initial: 'ready',
+      states: { ready: {} },
+      invariants: { valid: false }
+    };
+    expect(() => machineFromJSON(definition)).toThrow(
+      /Unknown key "invariants"/
+    );
+  });
+
   it('only checks the ledger postcondition when its transition is taken', () => {
     const { machine, debitAssertion, debitEffect, auditEffect } = createAccount(
       (amount) => amount
@@ -601,6 +802,7 @@ describe('machine contracts', () => {
 
   it('uses the raised event and discards effects queued by earlier microsteps', () => {
     const effect = vi.fn();
+    const predicateEvent = vi.fn();
     const machine = createMachine({
       schemas: {
         events: { start: types<void>() },
@@ -616,8 +818,12 @@ describe('machine contracts', () => {
         debit: ({ context }) => ({
           context: { balance: context.balance - 1 },
           ensures: {
-            debitsExactAmount: ({ before, after, event }) =>
-              after.context.balance === before.context.balance - event.amount
+            debitsExactAmount: ({ before, after, event }) => {
+              predicateEvent(event);
+              return (
+                after.context.balance === before.context.balance - event.amount
+              );
+            }
           }
         })
       }
@@ -639,6 +845,10 @@ describe('machine contracts', () => {
     expect(onError).toHaveBeenCalledWith(failure);
     expect(actor.getSnapshot().context.balance).toBe(100);
     expect(effect).not.toHaveBeenCalled();
+    expect(predicateEvent.mock.calls).toEqual([
+      [{ type: 'debit', amount: 20 }],
+      [{ type: 'debit', amount: 20 }]
+    ]);
   });
 
   it('checks initialization, a fast transition, and restored snapshots', () => {

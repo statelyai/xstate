@@ -2084,7 +2084,7 @@ function microstep(
           );
         }
       } catch (error) {
-        discardSpawnedActors(actorScope);
+        discardSpawnedActors(actorScope, true);
         throw error;
       }
     }
@@ -2347,18 +2347,20 @@ export function macrostep(
     patchLastMicrostep(nextSnapshot);
   }
 
-  function completeMacrostep() {
+  function completeMacrostep(checkInvariants = true) {
     if (handled && nextSnapshot === snapshot) {
       nextSnapshot = cloneMachineSnapshot(snapshot, {});
       if (microsteps.at(-1)?.[0] === snapshot) {
         patchLastMicrostep(nextSnapshot);
       }
     }
-    try {
-      assertMachineInvariants(nextSnapshot, actorScope, event);
-    } catch (error) {
-      discardSpawnedActors(actorScope);
-      throw error;
+    if (checkInvariants) {
+      try {
+        assertMachineInvariants(nextSnapshot, actorScope, event);
+      } catch (error) {
+        discardSpawnedActors(actorScope, true);
+        throw error;
+      }
     }
     const starts = deriveDeferredStarts(microsteps.flatMap(([, fx]) => fx));
     const shouldTerminate =
@@ -2404,7 +2406,7 @@ export function macrostep(
     );
     nextSnapshot = cloneMachineSnapshot(cleaned, { status: 'stopped' });
     addMicrostep([nextSnapshot, cleanupEffects], []);
-    return completeMacrostep();
+    return completeMacrostep(false);
   }
 
   let nextEvent = event;

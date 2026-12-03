@@ -95,7 +95,9 @@ can repair an intermediate snapshot before the invariant runs. A failed
 invariant raises `ContractViolationError` before the candidate snapshot is
 committed or its queued effects run. A pure transition throws the error. A live
 actor reports it through its error channel. Candidate actor registry changes
-are published after the checks pass. The actor can still stop its existing
+are published after the checks pass. Explicitly stopping an actor skips the
+invariant check. A new invariant violation in an embedded child fails
+restoration of the enclosing actor. The actor can still stop its existing
 children when it handles a violation. Invariants are omitted from JSON
 definition exports.
 

@@ -654,6 +654,20 @@ type RegistryUpdate<TKey> =
   | { type: 'set'; key: TKey; actor: AnyActor }
   | { type: 'unregister'; key: TKey | undefined; actor: AnyActor };
 
+function assertRegistryKeyAvailable(
+  key: PropertyKey,
+  existing: AnyActor | undefined,
+  actor: AnyActor
+): void {
+  if (existing && existing !== actor) {
+    fail(
+      isDevelopment
+        ? `Actor with registry key '${String(key)}' already exists.`
+        : xstateError(45, String(key))
+    );
+  }
+}
+
 class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   public _identity = ambientExecutionIdentity ?? {
     executionId: createExecutionId(),
@@ -669,14 +683,22 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   public discardActorRef: ActorSystem<T>['discardActorRef'];
 
   private registryUpdates?: RegistryUpdate<keyof T['actors']>[];
+  private registryAllocations?: AnyActor[];
 
   public _withRegistryTransaction<TResult>(calculate: () => TResult): TResult {
     const parentUpdates = this.registryUpdates;
+    const parentAllocations = this.registryAllocations;
     const updates = (this.registryUpdates ??= []);
+    const allocations = (this.registryAllocations ??= []);
     const savepoint = updates.length;
+    const allocationSavepoint = allocations.length;
+    const version = this._snapshotVersion;
     try {
       const result = calculate();
       if (!parentUpdates) {
+        if (updates.length && version !== this._snapshotVersion) {
+          this.projectRegistry(updates, true);
+        }
         this.registryUpdates = undefined;
         for (const update of updates) {
           if (update.type === 'set') {
@@ -689,9 +711,13 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
       return result;
     } catch (error) {
       updates.length = savepoint;
+      for (const actor of allocations.splice(allocationSavepoint)) {
+        this.discardActorRef(actor);
+      }
       throw error;
     } finally {
       this.registryUpdates = parentUpdates;
+      this.registryAllocations = parentAllocations;
     }
   }
 
@@ -700,11 +726,14 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     if (!updates) {
       return read();
     }
+    const allocations = this.registryAllocations;
     this.registryUpdates = undefined;
+    this.registryAllocations = undefined;
     try {
       return read();
     } finally {
       this.registryUpdates = updates;
+      this.registryAllocations = allocations;
     }
   }
 
@@ -762,9 +791,23 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     if (!updates?.length) {
       return this._keyedActors;
     }
+    return this.projectRegistry(updates);
+  }
+
+  private projectRegistry(
+    updates: RegistryUpdate<keyof T['actors']>[],
+    checkConflicts = false
+  ) {
     const actors = new Map(this._keyedActors);
     for (const update of updates) {
       if (update.type === 'set') {
+        if (checkConflicts) {
+          assertRegistryKeyAvailable(
+            update.key,
+            actors.get(update.key),
+            update.actor
+          );
+        }
         actors.set(update.key, update.actor);
       } else if (
         update.key !== undefined &&
@@ -788,7 +831,13 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   ) {
     this._clock = options.clock;
     this._logger = options.logger;
-    this.createActorRef = options.createActorRef;
+    this.createActorRef = (logic, actorOptions) => {
+      const actor = options.createActorRef(logic, actorOptions);
+      if (actor.system === this) {
+        this.registryAllocations?.push(actor);
+      }
+      return actor;
+    };
     this.initializeActorRef = options.initializeActorRef;
     this.discardActorRef = options.discardActorRef;
     attachAmbientInspector(this);
@@ -942,13 +991,7 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     actor: AnyActor
   ): void {
     const existing = this.getRegistryActor(registryKey);
-    if (existing && existing !== actor) {
-      fail(
-        isDevelopment
-          ? `Actor with registry key '${registryKey as string}' already exists.`
-          : xstateError(45, String(registryKey))
-      );
-    }
+    assertRegistryKeyAvailable(registryKey, existing, actor);
 
     if (this.registryUpdates) {
       if (existing !== actor) {

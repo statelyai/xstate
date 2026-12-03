@@ -1,3 +1,4 @@
+import { ContractViolationError } from './contracts.ts';
 import isDevelopment from '#is-development';
 import { xstateError } from './xstateError.ts';
 import { diagnoseActorOptions } from './devDiagnostics.ts';
@@ -281,7 +282,11 @@ function commitTransition(
   updateActor(a, snapshot, event);
 }
 
-function tryRecover(a: any, err: unknown, snapshot = a._snapshot): boolean {
+function tryRecover(
+  a: any,
+  err: unknown,
+  snapshot = a._snapshot
+): boolean | ContractViolationError {
   const errorEvent = a.logic.getExecutionErrorEvent?.(snapshot, err);
   if (!errorEvent) {
     return false;
@@ -298,8 +303,8 @@ function tryRecover(a: any, err: unknown, snapshot = a._snapshot): boolean {
     );
     commitTransition(a, nextSnapshot, effects, errorEvent);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return error instanceof ContractViolationError ? error : false;
   } finally {
     a._inTransition = prevInTransition;
   }
@@ -311,10 +316,11 @@ function recoverOrError(
   snapshot = a._snapshot,
   previousSnapshot?: any
 ): boolean {
-  if (tryRecover(a, err, snapshot)) {
+  const recovery = tryRecover(a, err, snapshot);
+  if (recovery === true) {
     return true;
   }
-  failActor(a, err, snapshot, previousSnapshot);
+  failActor(a, recovery || err, snapshot, previousSnapshot);
   return false;
 }
 

@@ -1,4 +1,4 @@
-import { isLazyActorScope } from './actorScope.ts';
+import { peekActorScopeSystem } from './inertActorScope.ts';
 import type {
   AnyActorScope,
   AnyMachineSnapshot,
@@ -94,11 +94,9 @@ function readCommittedRegistry(
   actorScope: AnyActorScope,
   read: () => void
 ): void {
-  if (!isLazyActorScope(actorScope)) {
-    const system = actorScope.system;
-    if (system._withCommittedRegistry) {
-      return system._withCommittedRegistry(read);
-    }
+  const system = peekActorScopeSystem(actorScope);
+  if (system?._withCommittedRegistry) {
+    return system._withCommittedRegistry(read);
   }
   read();
 }
