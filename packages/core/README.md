@@ -156,6 +156,14 @@ toggleActor.send({ type: 'TOGGLE' });
 // => logs 'inactive', { count: 1 }
 ```
 
+## Persisting spawned actors
+
+<!-- JSON persistence requirements for spawned actors in src/State.ts -->
+
+To save a machine snapshot as JSON, register spawned actor logic by name in `setup({ actors: { player: playerMachine } })`. Spawn each instance with `spawn('player', { id, input })`. You can choose the number of instances, IDs, and inputs at runtime. XState uses the registered name to restore the actor logic.
+
+See [Persistence](https://stately.ai/docs/persistence) for how to save and restore snapshots.
+
 ## [Stately Studio](https://stately.ai)
 
 - Visually create, edit, and collaborate on state machines
