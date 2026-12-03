@@ -178,7 +178,10 @@ function finalizeMachineResult<T extends AnyMachineSnapshot>(
         ? snapshot
         : (setSnapshotActorRef(snapshot, scope.self, scope.system), snapshot)
   ) as T;
-  if (machine.validator && snapshot.status !== 'error') {
+  if (
+    machine.validator &&
+    (!skipInitializingActor || snapshot.status !== 'error')
+  ) {
     assertValid(machine.validator, {
       kind: 'result',
       logic: machine,

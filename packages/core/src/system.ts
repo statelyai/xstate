@@ -62,18 +62,22 @@ let executionIdPrefix: string | undefined;
 let nextExecutionId = 0;
 
 function createExecutionIdPrefix(): string {
-  try {
-    const c = globalThis.crypto;
-    if (c?.getRandomValues) {
+  const c = globalThis.crypto;
+  if (c?.getRandomValues) {
+    try {
       return Array.from(c.getRandomValues(new Uint32Array(4)), (v) =>
         v.toString(36).padStart(7, '0')
       ).join('');
+    } catch {
+      // Fall through to randomUUID.
     }
-    if (c?.randomUUID) {
+  }
+  if (c?.randomUUID) {
+    try {
       return c.randomUUID().replaceAll('-', '');
+    } catch {
+      // Fall back below.
     }
-  } catch {
-    // Fall back below.
   }
   return `xstate-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
@@ -196,9 +200,8 @@ export function resolveActorId(
   const parent = options?.parent;
   const keyFor = (prefix: string) =>
     `${parent ? parent.address : ''}|${prefix}`;
-  const bump = (prefix: string, next: number) => {
+  const bump = (key: string, next: number) => {
     const counters = system._snapshot._nextActorIds;
-    const key = keyFor(prefix);
     if ((counters[key] ?? 0) < next) {
       system._snapshot._nextActorIds = { ...counters, [key]: next };
       markSystemSnapshotDirty(system);
@@ -207,15 +210,16 @@ export function resolveActorId(
   if (requestedId !== undefined) {
     const generated = parseGeneratedActorId(requestedId);
     if (generated) {
-      bump(generated.prefix, generated.index + 1);
+      bump(keyFor(generated.prefix), generated.index + 1);
     } else if (!parent) {
-      bump(requestedId, 1);
+      bump(keyFor(requestedId), 1);
     }
     return requestedId;
   }
   const prefix = getActorIdPrefix(options?.src);
-  const counter = system._snapshot._nextActorIds[keyFor(prefix)] ?? 0;
-  bump(prefix, counter + 1);
+  const key = keyFor(prefix);
+  const counter = system._snapshot._nextActorIds[key] ?? 0;
+  bump(key, counter + 1);
   return !parent && prefix !== 'x' && counter === 0
     ? prefix
     : `${prefix}:${counter}`;
@@ -801,10 +805,12 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   }
 
   public _unregister(actor: AnyActor): void {
+    const removed =
+      actor.sessionId !== undefined &&
+      (this._children?.delete(actor.sessionId) ?? false);
     let changed =
-      (actor === this._rootActor && this._getRootActor() !== undefined) ||
-      (actor.sessionId !== undefined &&
-        (this._children?.delete(actor.sessionId) ?? false));
+      removed ||
+      (actor === this._rootActor && this._getRootActor() !== undefined);
     const registryKey = this._reverseKeyedActors?.get(actor);
     if (registryKey !== undefined) {
       if (this._keyedActors?.get(registryKey) === actor) {
@@ -927,8 +933,9 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     }
     recordSent(this, source, target, event);
     const runtime = this.runtime;
-    if (runtime?.sendEvent) {
-      return runtime.sendEvent(source, target, event);
+    const send = runtime?.sendEvent;
+    if (send) {
+      return send.call(runtime, source, target, event);
     }
     if (
       source &&
@@ -950,18 +957,22 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     reason: EventRejectionReason,
     detail?: DeadLetterDetail
   ): void | PromiseLike<void> {
-    notifySet(this._rejectionListeners, {
-      event,
-      targetRef: target,
-      targetId: target?.id ?? detail?.targetId,
-      sourceRef: source,
-      eventOrigin: source ? 'actor' : 'external',
-      reason,
-      issues: detail?.issues,
-      error: detail?.error
-    });
-    if (this.runtime?.deadLetter) {
-      return this.runtime.deadLetter(source, target, event, reason, detail);
+    if (this._rejectionListeners?.size) {
+      notifySet(this._rejectionListeners, {
+        event,
+        targetRef: target,
+        targetId: target?.id ?? detail?.targetId,
+        sourceRef: source,
+        eventOrigin: source ? 'actor' : 'external',
+        reason,
+        issues: detail?.issues,
+        error: detail?.error
+      });
+    }
+    const runtime = this.runtime;
+    const deadLetter = runtime?.deadLetter;
+    if (deadLetter) {
+      return deadLetter.call(runtime, source, target, event, reason, detail);
     }
     if (isDevelopment) {
       console.warn(
@@ -982,9 +993,10 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     delay: number
   ): void | PromiseLike<void> {
     const runtime = this.runtime;
-    if (runtime?.scheduleTimer) {
+    const schedule = runtime?.scheduleTimer;
+    if (schedule) {
       recordTimerSend(this, source, key, delay);
-      return runtime.scheduleTimer(source, key, delay);
+      return schedule.call(runtime, source, key, delay);
     }
     this.schedule(source, key, delay);
   }

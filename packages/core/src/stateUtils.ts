@@ -472,6 +472,7 @@ export function getDelayedTransitions(
       result.push({
         ...formatTransition(stateNode, eventType, {
           ...transition,
+          event: eventType,
           matches: { ...transition.matches, ...definedPattern },
           _eventMatcher: eventMatcher
         } as AnyTransitionConfig),

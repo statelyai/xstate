@@ -633,8 +633,7 @@ export function createTransitionEnqueue(
     },
     emit: (emittedEvent) => {
       if (!checkClosed()) {
-        const { type: _, ...params } = emittedEvent as any;
-        actions.push({ ...createEmitEffect(actorScope, emittedEvent), params });
+        actions.push(emittedEvent);
       }
     },
     log: (...args) => {
@@ -988,6 +987,17 @@ export function resolveActionsWithContext(
           ...createEmitEffect(actorScope, raw as EventObject),
           params
         };
+      }
+    }
+
+    if (
+      effect.kind === 'builtin' &&
+      (effect.type === '@xstate.raise' || effect.type === '@xstate.sendTo')
+    ) {
+      const opts = effect.args[effect.args.length - 1];
+      if (opts) {
+        effect.id = opts.id;
+        effect.delay = opts.delay;
       }
     }
 

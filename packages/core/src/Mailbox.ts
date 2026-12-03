@@ -21,8 +21,9 @@ export class Mailbox<T> {
   }
 
   public enqueue(event: T): void {
+    const hadPending = this._i < this._q.length;
     this._q.push(event);
-    if (this._a && !this._p) {
+    if (this._a && !this._p && !hadPending) {
       this.flush();
     }
   }
@@ -37,13 +38,19 @@ export class Mailbox<T> {
 
   private flush(): void {
     while (this._i < this._q.length) {
+      const event = this._q[this._i];
+      this._q[this._i] = undefined as any;
       this._p = true;
       try {
-        this._process(this._q[this._i]);
+        this._process(event);
       } finally {
         this._p = false;
       }
       this._i++;
+      if (this._i > 64 && this._i * 2 >= this._q.length) {
+        this._q = this._q.slice(this._i);
+        this._i = 0;
+      }
       if (!this._f && this._d) {
         this._f = true;
         try {

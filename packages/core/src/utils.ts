@@ -43,7 +43,9 @@ export function isObj(value: unknown): value is Record<string, any> {
 }
 
 export function isPromise(value: unknown): value is PromiseLike<unknown> {
-  return isObj(value) && isFn(value.then);
+  return (
+    (isObj(value) || isFn(value)) && isFn((value as { then?: unknown }).then)
+  );
 }
 
 export function addSub<T>(set: Set<T>, item: T): { unsubscribe: () => void } {
