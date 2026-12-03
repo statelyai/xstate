@@ -24,34 +24,49 @@ import type {
 } from './types.ts';
 import type { NonReducibleUnknown, SingleOrArray } from './typeUtils.ts';
 
+export function noop(): void {}
+
+export function fail(message: string): never {
+  throw new Error(message);
+}
+
+export function isFn(value: unknown): value is (...args: any[]) => any {
+  return typeof value === 'function';
+}
+
+export function isStr(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+export function isObj(value: unknown): value is Record<string, any> {
+  return typeof value === 'object' && value !== null;
+}
+
+export function isPromise(value: unknown): value is PromiseLike<unknown> {
+  return isObj(value) && isFn(value.then);
+}
+
+export function addSub<T>(set: Set<T>, item: T): { unsubscribe: () => void } {
+  set.add(item);
+  return { unsubscribe: () => void set.delete(item) };
+}
+
 /** @public */
 export function matchesState(
   parentStateId: StateValue,
   childStateId: StateValue
 ): boolean {
-  const parentStateValue = toStateValue(parentStateId);
-  const childStateValue = toStateValue(childStateId);
-
-  if (typeof childStateValue === 'string') {
-    if (typeof parentStateValue === 'string') {
-      return childStateValue === parentStateValue;
-    }
-
-    // Parent more specific than child
-    return false;
+  const parent = toStateValue(parentStateId);
+  const child = toStateValue(childStateId);
+  if (isStr(child)) {
+    return isStr(parent) && child === parent;
   }
-
-  if (typeof parentStateValue === 'string') {
-    return parentStateValue in childStateValue;
+  if (isStr(parent)) {
+    return parent in child;
   }
-
-  return Object.keys(parentStateValue).every((key) => {
-    if (!(key in childStateValue)) {
-      return false;
-    }
-
-    return matchesState(parentStateValue[key]!, childStateValue[key]!);
-  });
+  return Object.keys(parent).every(
+    (k) => k in child && matchesState(parent[k]!, child[k]!)
+  );
 }
 
 /**
@@ -85,33 +100,20 @@ export function toStatePath(stateId: string | string[]): string[] {
   if (isArray(stateId)) {
     return stateId;
   }
-
   const result: string[] = [];
   let segment = '';
-
   for (let i = 0; i < stateId.length; i++) {
-    const char = stateId.charCodeAt(i);
-    switch (char) {
-      // \
-      case 92:
-        // An escaped `.` stays escaped: `foo\\.bar` is one path segment, the
-        // literal state key `'foo\\.bar'`. Other escapes consume the next
-        // character.
-        segment += stateId[i + 1] === '.' ? '\\.' : stateId[i + 1];
-        // and skip over it
-        i++;
-        continue;
-      // .
-      case 46:
-        result.push(segment);
-        segment = '';
-        continue;
+    const ch = stateId[i];
+    if (ch === '\\') {
+      segment += stateId[++i] === '.' ? '\\.' : stateId[i];
+    } else if (ch === '.') {
+      result.push(segment);
+      segment = '';
+    } else {
+      segment += ch;
     }
-    segment += stateId[i];
   }
-
   result.push(segment);
-
   return result;
 }
 
@@ -119,35 +121,19 @@ function toStateValue(stateValue: StateLike<any> | StateValue): StateValue {
   if (isMachineSnapshot(stateValue)) {
     return stateValue.value;
   }
-
-  if (typeof stateValue !== 'string') {
+  if (!isStr(stateValue)) {
     return stateValue as StateValue;
   }
-
-  const statePath = toStatePath(stateValue);
-
-  return pathToStateValue(statePath);
-}
-
-/** @internal */
-function pathToStateValue(statePath: string[]): StateValue {
-  if (statePath.length === 1) {
-    return statePath[0];
+  const path = toStatePath(stateValue);
+  if (path.length === 1) {
+    return path[0];
   }
-
   const value: StateValue = {};
   let marker = value;
-
-  for (let i = 0; i < statePath.length - 1; i++) {
-    if (i === statePath.length - 2) {
-      marker[statePath[i]] = statePath[i + 1];
-    } else {
-      const previous = marker;
-      marker = {};
-      previous[statePath[i]] = marker;
-    }
+  for (let i = 0; i < path.length - 1; i++) {
+    marker = marker[path[i]] =
+      i === path.length - 2 ? path[i + 1] : ({} as any);
   }
-
   return value;
 }
 
@@ -185,18 +171,8 @@ export function mapValues(
   return result;
 }
 
-function toArrayStrict<T>(value: readonly T[] | T): readonly T[] {
-  if (isArray(value)) {
-    return value;
-  }
-  return [value];
-}
-
 export function toArray<T>(value: readonly T[] | T | undefined): readonly T[] {
-  if (value === undefined) {
-    return [];
-  }
-  return toArrayStrict(value);
+  return value === undefined ? [] : isArray(value) ? value : [value];
 }
 
 export function resolveOutput<
@@ -256,18 +232,11 @@ export function resolveOutput<
 export function getEventOutput<TEvent extends EventObject>(
   event: TEvent
 ): OutputArg<TEvent>['output'] {
-  if (isDoneEvent(event)) {
-    const doneEvent = event as unknown as EventObject & { output: unknown };
-    return doneEvent.output as OutputArg<TEvent>['output'];
-  }
-
-  return undefined as OutputArg<TEvent>['output'];
-}
-
-function isDoneEvent(event: EventObject): boolean {
   return (
     event.type === 'xstate.done.actor' || event.type === 'xstate.done.state'
-  );
+      ? (event as unknown as EventObject & { output: unknown }).output
+      : undefined
+  ) as OutputArg<TEvent>['output'];
 }
 
 function isArray(value: any): value is readonly any[] {
@@ -288,26 +257,22 @@ export function toTransitionConfigArray(
   name: string,
   stateId: string
 ): Array<AnyTransitionConfig> {
-  return toArrayStrict(configLike).map((transitionLike) => {
-    // Untyped (JS or JSON-parsed) configs can still contain a string.
-    const value: unknown = transitionLike;
-    if (typeof value === 'string') {
-      throw new Error(
-        isDevelopment
-          ? `Transition for "${name}" in ${stateId ? `state "${stateId}"` : 'the root state'} is the string "${value}". Use { target: '${value}' }. The @xstate/codemod string-targets transform rewrites these.`
-          : xstateError(38, name, stateId, value)
-      );
+  return (isArray(configLike) ? configLike : [configLike]).map(
+    (transitionLike) => {
+      if (isStr(transitionLike)) {
+        fail(
+          isDevelopment
+            ? `Transition for "${name}" in ${stateId ? `state "${stateId}"` : 'the root state'} is the string "${transitionLike}". Use { target: '${transitionLike}' }. The @xstate/codemod string-targets transform rewrites these.`
+            : xstateError(38, name, stateId, transitionLike)
+        );
+      }
+      return transitionLike === undefined
+        ? { target: undefined }
+        : isFn(transitionLike)
+          ? { to: transitionLike }
+          : transitionLike;
     }
-    if (typeof transitionLike === 'undefined') {
-      return { target: undefined };
-    }
-
-    if (typeof transitionLike === 'function') {
-      return { to: transitionLike };
-    }
-
-    return transitionLike;
-  });
+  );
 }
 
 export function normalizeTarget<
@@ -472,51 +437,32 @@ export function matchesEventDescriptor(
   eventType: string,
   descriptor: string
 ): boolean {
-  if (descriptor === eventType) {
+  if (descriptor === eventType || descriptor === WILDCARD) {
     return true;
   }
-
-  if (descriptor === WILDCARD) {
-    return true;
-  }
-
   if (!descriptor.endsWith('.*')) {
     return false;
   }
-
   if (isDevelopment && /.*\*.+/.test(descriptor)) {
     console.warn(
       `Wildcards can only be the last token of an event descriptor (e.g., "event.*") or the entire event descriptor ("*"). Check the "${descriptor}" event.`
     );
   }
-
-  const partialEventTokens = descriptor.split('.');
-  const eventTokens = eventType.split('.');
-
-  for (
-    let tokenIndex = 0;
-    tokenIndex < partialEventTokens.length;
-    tokenIndex++
-  ) {
-    const partialEventToken = partialEventTokens[tokenIndex];
-    const eventToken = eventTokens[tokenIndex];
-
-    if (partialEventToken === '*') {
-      const isLastToken = tokenIndex === partialEventTokens.length - 1;
-
-      if (isDevelopment && !isLastToken) {
+  const pattern = descriptor.split('.');
+  const tokens = eventType.split('.');
+  for (let i = 0; i < pattern.length; i++) {
+    if (pattern[i] === '*') {
+      const isLast = i === pattern.length - 1;
+      if (isDevelopment && !isLast) {
         console.warn(
           `Infix wildcards in transition events are not allowed. Check the "${descriptor}" transition.`
         );
       }
-
-      return isLastToken;
+      return isLast;
     }
-
-    if (partialEventToken !== eventToken) {
+    if (pattern[i] !== tokens[i]) {
       return false;
     }
   }
-
   return true;
 }

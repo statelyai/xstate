@@ -22,19 +22,28 @@ export function getActorScopeParent(
     : actorScope.self._parent;
 }
 
+function attachScope(args: any, actorScope: AnyActorScope, mode: 1 | 2 | 3) {
+  const lazy = isLazyActorScope(actorScope);
+  const set = (key: string, get: () => unknown) =>
+    lazy
+      ? Object.defineProperty(args, key, { enumerable: true, get })
+      : (args[key] = get());
+  set('self', () => actorScope.self);
+  if (mode > 1) {
+    set('parent', () => getActorScopeParent(actorScope));
+  }
+  if (mode > 2) {
+    set('system', () => actorScope.system);
+  }
+  return args;
+}
+
 /** Adds only `self`, preserving callback surfaces that expose no other capabilities. @internal */
 export function withActorSelf<T extends object>(
   args: T,
   actorScope: AnyActorScope
 ): T & Pick<AnyActorScope, 'self'> {
-  if (!isLazyActorScope(actorScope)) {
-    return Object.assign(args, { self: actorScope.self });
-  }
-  Object.defineProperty(args, 'self', {
-    enumerable: true,
-    get: () => actorScope.self
-  });
-  return args as T & Pick<AnyActorScope, 'self'>;
+  return attachScope(args, actorScope, 1);
 }
 
 /** Adds the actor reference and parent without exposing the system. @internal */
@@ -42,16 +51,7 @@ export function withActorSelfAndParent<T extends object>(
   args: T,
   actorScope: AnyActorScope
 ): T & Pick<AnyActorScope, 'self'> & { parent: AnyActor | undefined } {
-  if (!isLazyActorScope(actorScope)) {
-    const self = actorScope.self;
-    return Object.assign(args, { self, parent: self._parent });
-  }
-  Object.defineProperties(args, {
-    self: { enumerable: true, get: () => actorScope.self },
-    parent: { enumerable: true, get: () => getActorScopeParent(actorScope) }
-  });
-  return args as T &
-    Pick<AnyActorScope, 'self'> & { parent: AnyActor | undefined };
+  return attachScope(args, actorScope, 2);
 }
 
 /** Adds actor capabilities without reading them until the callback does. @internal */
@@ -62,24 +62,5 @@ export function withActorScope<T extends object>(
   Pick<AnyActorScope, 'self' | 'system'> & {
     parent: AnyActor | undefined;
   } {
-  if (!isLazyActorScope(actorScope)) {
-    const actorArgs = args as T &
-      Pick<AnyActorScope, 'self' | 'system'> & {
-        parent: AnyActor | undefined;
-      };
-    const self = actorScope.self;
-    actorArgs.self = self;
-    actorArgs.system = actorScope.system;
-    actorArgs.parent = self._parent;
-    return actorArgs;
-  }
-  Object.defineProperties(args, {
-    self: { enumerable: true, get: () => actorScope.self },
-    system: { enumerable: true, get: () => actorScope.system },
-    parent: { enumerable: true, get: () => getActorScopeParent(actorScope) }
-  });
-  return args as T &
-    Pick<AnyActorScope, 'self' | 'system'> & {
-      parent: AnyActor | undefined;
-    };
+  return attachScope(args, actorScope, 3);
 }

@@ -93,55 +93,100 @@ import {
 import {
   describeMachine,
   assertUnreservedSourceName,
+  fail,
+  isFn,
+  isStr,
   matchesEventDescriptor,
+  noop,
   toStatePath
 } from './utils.ts';
 import { assertValid } from './validation.ts';
 import type { ActorLogicValidator } from './validation.types.ts';
 
 const STATE_IDENTIFIER = '#';
+const BOUND_METHODS =
+  'transition initialTransition getInitialSnapshot getPersistedSnapshot start'.split(
+    ' '
+  );
+const SOURCE_KEYS = 'actions guards actors delays'.split(' ') as [
+  'actions',
+  'guards',
+  'actors',
+  'delays'
+];
 
-let emptyCanActor: AnyActor | undefined;
 let emptyCanActorScope: AnyActorScope | undefined;
 
-function getEmptyCanActor(): AnyActor {
-  // A minimal inert actor used purely as the `self`/`parent` argument when
-  // dry-running transitions for `snapshot.can(...)`. Intentionally not built
-  // on `createStepLogic` so `can()` does not pull that machinery into bundles.
-  return (emptyCanActor ??= createActor({
-    transition: (snapshot: any) => [snapshot, []],
-    initialTransition: () => [
-      { status: 'active', output: undefined, error: undefined },
-      []
-    ],
-    getInitialSnapshot: () => ({
-      status: 'active',
-      output: undefined,
-      error: undefined
-    }),
-    getPersistedSnapshot: (snapshot: any) => snapshot
-  } as any) as AnyActor);
+function getEmptyCanActorScope(): AnyActorScope {
+  if (!emptyCanActorScope) {
+    const snap = { status: 'active', output: undefined, error: undefined };
+    const actor = createActor({
+      transition: (s: any) => [s, []],
+      initialTransition: () => [snap, []],
+      getInitialSnapshot: () => snap,
+      getPersistedSnapshot: (s: any) => s
+    } as any) as AnyActor;
+    emptyCanActorScope = {
+      self: actor,
+      logger: noop,
+      id: '',
+      sessionId: '',
+      defer: noop,
+      system: actor.system,
+      stopChild: noop,
+      emit: noop,
+      actionExecutor: noop
+    };
+    detachedScopes.add(emptyCanActorScope);
+  }
+  return emptyCanActorScope;
 }
 
-function getEmptyCanActorScope(): AnyActorScope {
-  if (emptyCanActorScope) {
-    return emptyCanActorScope;
-  }
+const defaultContext = (machine: AnyStateMachine) =>
+  !isFn(machine.config.context) && machine.config.context
+    ? machine.config.context
+    : {};
 
-  const actor = getEmptyCanActor();
-  emptyCanActorScope = {
-    self: actor,
-    logger: () => {},
-    id: '',
-    sessionId: '',
-    defer: () => {},
-    system: actor.system,
-    stopChild: () => {},
-    emit: () => {},
-    actionExecutor: () => {}
-  };
-  detachedScopes.add(emptyCanActorScope);
-  return emptyCanActorScope;
+const isPlainAtomic = (node: AnyStateNode | undefined): node is AnyStateNode =>
+  !!node &&
+  node.type === 'atomic' &&
+  !node.invoke.length &&
+  !node.always?.length &&
+  !node.after?.length;
+
+function finalizeMachineResult<T extends AnyMachineSnapshot>(
+  machine: AnyStateMachine,
+  snapshot: T,
+  effects: ExecutableEffect[],
+  scope: AnyActorScope,
+  usesInert: boolean,
+  prevSnapshot?: AnyMachineSnapshot,
+  skipInitializingActor = false
+): [T, ExecutableEffect[]] {
+  if (usesInert) {
+    setInertActorScopeSnapshot(scope, snapshot, false);
+  }
+  const returned = (
+    usesInert
+      ? snapshot === prevSnapshot
+        ? snapshot
+        : attachSnapshotActorRef(scope, snapshot)
+      : isInertActorScope(scope) ||
+          (skipInitializingActor &&
+            (scope.self as any)._actorScope === scope &&
+            (scope.self as any)._snapshot === undefined)
+        ? snapshot
+        : (setSnapshotActorRef(snapshot, scope.self, scope.system), snapshot)
+  ) as T;
+  if (machine.validator && snapshot.status !== 'error') {
+    assertValid(machine.validator, {
+      kind: 'result',
+      logic: machine,
+      snapshot: returned,
+      effects
+    });
+  }
+  return [returned, effects];
 }
 
 export type CompatibleProvidedActorSource<
@@ -411,7 +456,7 @@ export class StateMachine<
       ...sources
     };
     if (isDevelopment) {
-      for (const kind of ['actions', 'guards', 'actors', 'delays'] as const) {
+      for (const kind of SOURCE_KEYS) {
         for (const key of Object.keys(this.sources[kind])) {
           assertUnreservedSourceName(kind, key);
         }
@@ -424,28 +469,23 @@ export class StateMachine<
     );
     this.options = { ...this.config.options };
 
-    this.transition = this.transition.bind(this);
-    this.initialTransition = this.initialTransition.bind(this);
-    this.getInitialSnapshot = this.getInitialSnapshot.bind(this);
-    this.getPersistedSnapshot = this.getPersistedSnapshot.bind(this);
-    this.start = this.start.bind(this);
+    for (const m of BOUND_METHODS) {
+      (this as any)[m] = (this as any)[m].bind(this);
+    }
 
     this.root = new StateNode<TContext, TEvent, TMeta, TTransitionMeta>(
       config as any,
-      {
-        _key: this.id,
-        _machine: this as any
-      }
+      { _key: this.id, _machine: this as any }
     );
 
     this.root._initialize();
     formatRouteTransitions(this.root);
     this.root._refreshEventMetadata();
-    this._hasEventlessTransitions = Array.from(this.idMap.values()).some(
-      (stateNode) => !!stateNode.always?.length
+    this._hasEventlessTransitions = [...this.idMap.values()].some(
+      (n) => !!n.always?.length
     );
 
-    this.states = this.root.states; // TODO: remove!
+    this.states = this.root.states;
     this.events = this.root.events;
   }
 
@@ -496,28 +536,13 @@ export class StateMachine<
     TInternalEvent,
     TTransitionMeta
   > {
-    const { actions, guards, actors, delays } = this.sources;
-
+    const merged = {} as Sources;
+    for (const k of SOURCE_KEYS) {
+      merged[k] = { ...this.sources[k], ...sources[k] } as any;
+    }
     const provided = new StateMachine(
       this.config,
-      {
-        actions: {
-          ...actions,
-          ...sources.actions
-        } as Sources['actions'],
-        guards: {
-          ...guards,
-          ...sources.guards
-        } as Sources['guards'],
-        actors: {
-          ...actors,
-          ...sources.actors
-        } as Sources['actors'],
-        delays: {
-          ...delays,
-          ...sources.delays
-        } as Sources['delays']
-      },
+      merged,
       this.validator
     ) as unknown as StateMachine<
       TContext,
@@ -680,22 +705,14 @@ export class StateMachine<
       resolvedActorScope
     );
     if (fastSnapshot) {
-      if (usesInertScope) {
-        setInertActorScopeSnapshot(resolvedActorScope, fastSnapshot, false);
-      }
-      const returnedSnapshot =
-        usesInertScope && fastSnapshot !== snapshot
-          ? attachSnapshotActorRef(resolvedActorScope, fastSnapshot)
-          : this._attachPureActorRef(fastSnapshot, resolvedActorScope);
-      if (this.validator) {
-        assertValid(this.validator, {
-          kind: 'result',
-          logic: this,
-          snapshot: returnedSnapshot,
-          effects: []
-        });
-      }
-      return [returnedSnapshot, []];
+      return finalizeMachineResult(
+        this,
+        fastSnapshot,
+        [],
+        resolvedActorScope,
+        usesInertScope,
+        snapshot
+      ) as any;
     }
 
     const { snapshot: nextSnapshot, microsteps } = macrostep(
@@ -704,72 +721,14 @@ export class StateMachine<
       resolvedActorScope,
       []
     );
-
-    if (usesInertScope) {
-      setInertActorScopeSnapshot(resolvedActorScope, nextSnapshot, false);
-    }
-    const returnedSnapshot = usesInertScope
-      ? nextSnapshot === snapshot
-        ? nextSnapshot
-        : attachSnapshotActorRef(resolvedActorScope, nextSnapshot)
-      : this._attachPureActorRef(nextSnapshot, resolvedActorScope);
-    const effects = this._collectEffects(microsteps);
-    if (this.validator) {
-      assertValid(this.validator, {
-        kind: 'result',
-        logic: this,
-        snapshot: returnedSnapshot,
-        effects
-      });
-    }
-    return [
-      returnedSnapshot as MachineSnapshot<
-        TContext,
-        TEvent,
-        TChildren,
-        TStateValue,
-        TTag,
-        TOutput,
-        TMeta,
-        TConfig
-      >,
-      effects
-    ];
-  }
-
-  private _collectEffects(
-    microsteps: ReadonlyArray<
-      readonly [unknown, ReadonlyArray<ExecutableEffect>, ...unknown[]]
-    >
-  ): ExecutableEffectFrom<this>[] {
-    return microsteps.flatMap(
-      ([, actions]) => actions
-    ) as ExecutableEffectFrom<this>[];
-  }
-
-  private _attachPureActorRef<TSnapshot extends AnyMachineSnapshot>(
-    snapshot: TSnapshot,
-    actorScope: AnyActorScope,
-    skipInitializingActor = false
-  ): TSnapshot {
-    if (isInertActorScope(actorScope)) {
-      return snapshot;
-    }
-    if (
-      skipInitializingActor &&
-      (
-        actorScope.self as AnyActor & {
-          _actorScope?: AnyActorScope;
-          _snapshot?: unknown;
-        }
-      )._actorScope === actorScope &&
-      (actorScope.self as AnyActor & { _snapshot?: unknown })._snapshot ===
-        undefined
-    ) {
-      return snapshot;
-    }
-    setSnapshotActorRef(snapshot, actorScope.self, actorScope.system);
-    return snapshot;
+    return finalizeMachineResult(
+      this,
+      nextSnapshot,
+      microsteps.flatMap(([, actions]) => actions),
+      resolvedActorScope,
+      usesInertScope,
+      snapshot
+    ) as any;
   }
 
   private _transitionFast(
@@ -799,81 +758,56 @@ export class StateMachine<
     | undefined {
     if (
       snapshot.status !== 'active' ||
-      typeof snapshot.value !== 'string' ||
+      !isStr(snapshot.value) ||
       this.root.always?.length
     ) {
-      return undefined;
+      return;
     }
-
     const sourceNode = this.root.states[snapshot.value];
+    const transitions =
+      isPlainAtomic(sourceNode) && !sourceNode.exit
+        ? sourceNode.transitions.get(event.type)
+        : undefined;
+    const selected = transitions?.length === 1 ? transitions[0] : undefined;
     if (
-      !sourceNode ||
-      sourceNode.type !== 'atomic' ||
-      sourceNode.exit ||
-      sourceNode.invoke.length ||
-      sourceNode.always?.length ||
-      sourceNode.after?.length
-    ) {
-      return undefined;
-    }
-
-    const transitions = sourceNode.transitions.get(event.type);
-    if (transitions?.length !== 1) {
-      return undefined;
-    }
-
-    const selected = transitions[0];
-    if (
+      !selected ||
       selected.guard ||
+      selected.matches ||
+      selected._eventMatcher ||
       selected.actions ||
       selected.to ||
       selected.reenter ||
       selected.input ||
-      typeof selected.context === 'function' ||
+      isFn(selected.context) ||
       (selected.target && selected.target.length !== 1)
     ) {
-      return undefined;
+      return;
     }
-
     const targetNode = selected.target?.[0] ?? sourceNode;
     const stateChanged = targetNode !== sourceNode;
     if (
       targetNode.parent !== this.root ||
-      targetNode.type !== 'atomic' ||
-      (stateChanged &&
-        (targetNode.entry ||
-          targetNode.invoke.length ||
-          targetNode.always?.length ||
-          targetNode.after?.length))
+      (stateChanged
+        ? !isPlainAtomic(targetNode) || targetNode.entry
+        : targetNode.type !== 'atomic')
     ) {
-      return undefined;
+      return;
     }
-
-    const context =
-      selected.context !== undefined
-        ? ({ ...snapshot.context, ...selected.context } as TContext)
-        : snapshot.context;
-
     if (
       !isInertActorScope(actorScope) &&
       (actorScope.system._hasInspectionObservers?.() ?? true)
     ) {
-      const collectedMicrosteps =
-        ((actorScope.self as any)._collectedMicrosteps as any[]) || [];
-      collectedMicrosteps.push(selected);
-      (actorScope.self as any)._collectedMicrosteps = collectedMicrosteps;
+      ((actorScope.self as any)._collectedMicrosteps ??= []).push(selected);
     }
-
     const rootInput = snapshot._stateInputs[this.root.id];
     return cloneMachineSnapshot(snapshot, {
-      ...(context !== snapshot.context ? { context } : {}),
-      ...(stateChanged
-        ? {
-            _nodes: [this.root, targetNode],
-            // The source state exited, so only the root input remains.
-            _stateInputs: rootInput ? { [this.root.id]: rootInput } : {}
-          }
-        : {})
+      ...(selected.context !== undefined && {
+        context: { ...snapshot.context, ...selected.context }
+      }),
+      ...(stateChanged && {
+        _nodes: [this.root, targetNode],
+        _stateInputs: rootInput ? { [this.root.id]: rootInput } : {}
+      })
     });
   }
 
@@ -909,14 +843,9 @@ export class StateMachine<
       TConfig
     >
   > {
-    const { microsteps } = macrostep(snapshot, event, actorScope, []);
-    const snapshots = new Array(microsteps.length);
-
-    for (let i = 0; i < microsteps.length; i++) {
-      snapshots[i] = microsteps[i][0];
-    }
-
-    return snapshots;
+    return macrostep(snapshot, event, actorScope, []).microsteps.map(
+      ([s]) => s
+    ) as any;
   }
 
   public getTransitionData(
@@ -951,16 +880,12 @@ export class StateMachine<
   }
 
   public isInternalEventType(eventType: string): boolean {
-    if (eventType === XSTATE_TIMER) {
-      return true;
-    }
-    for (const descriptor of this.internalEventDescriptors) {
-      if (matchesEventDescriptor(eventType, descriptor)) {
-        return true;
-      }
-    }
-
-    return false;
+    return (
+      eventType === XSTATE_TIMER ||
+      this.internalEventDescriptors.some((d) =>
+        matchesEventDescriptor(eventType, d)
+      )
+    );
   }
 
   /**
@@ -1076,12 +1001,9 @@ export class StateMachine<
     TMeta,
     TConfig
   > {
-    const { context } = this.config;
-
     const preInitial = createMachineSnapshot(
       {
-        context:
-          typeof context !== 'function' && context ? context : ({} as TContext),
+        context: defaultContext(this) as TContext,
         _nodes: [this.root],
         children: {},
         status: 'active'
@@ -1089,16 +1011,12 @@ export class StateMachine<
       this
     );
 
-    if (typeof context === 'function') {
+    if (isFn(this.config.context)) {
       const children = {};
       const spawn = createSpawner(actorScope, this.sources.actors, children);
-      const resolvedContext = context(
+      const resolvedContext = this.config.context(
         withActorSelf(
-          {
-            spawn,
-            input: initEvent.input,
-            actors: this.sources.actors
-          },
+          { spawn, input: initEvent.input, actors: this.sources.actors },
           actorScope
         )
       );
@@ -1114,15 +1032,8 @@ export class StateMachine<
           freezeContext(resolvedContext);
         }
       }
-      if (Object.keys(children).length > 0) {
-        nextState.children = {
-          ...nextState.children,
-          ...children
-        };
-        // Commit the transaction counters so context-factory allocations
-        // persist with the snapshot: a freed id is never handed out again
-        // after a restore or in a fresh replay process. (The spawner already
-        // registered each child for string-id resolution.)
+      if (Object.keys(children).length) {
+        nextState.children = { ...nextState.children, ...children };
         const counters = takeSpawnAllocationCounters(actorScope);
         if (counters) {
           nextState._nextActorIds = mergeActorIdCounters(
@@ -1214,57 +1125,42 @@ export class StateMachine<
     beginSpawnAllocation(resolvedActorScope);
     const initEvent = createInitEvent(input) as unknown as TEvent; // TODO: fix;
     const internalQueue: AnyEventObject[] = [];
-    const finalizeInitialResult = (
+    const finalizeInitial = (
       macroState: AnyMachineSnapshot,
       microsteps: ReadonlyArray<
         readonly [unknown, ReadonlyArray<ExecutableEffect>, ...unknown[]]
       >
-    ): ActorLogicTransitionResult<
-      SnapshotFrom<this>,
-      ExecutableEffectFrom<this>
-    > => {
-      if (usesInertScope) {
-        setInertActorScopeSnapshot(resolvedActorScope, macroState, false);
-      }
-      const returnedSnapshot = usesInertScope
-        ? attachSnapshotActorRef(resolvedActorScope, macroState)
-        : this._attachPureActorRef(macroState, resolvedActorScope, true);
-      const effects = this._collectEffects(microsteps);
-      // Error snapshots may carry synthetic context (e.g. when the context
-      // factory throws); validating them would mask the original error.
-      if (this.validator && macroState.status !== 'error') {
-        assertValid(this.validator, {
-          kind: 'result',
-          logic: this,
-          snapshot: returnedSnapshot,
-          effects
-        });
-      }
-      return [returnedSnapshot as SnapshotFrom<this>, effects];
-    };
+    ) =>
+      finalizeMachineResult(
+        this,
+        macroState,
+        microsteps.flatMap(([, actions]) => actions),
+        resolvedActorScope,
+        usesInertScope,
+        undefined,
+        true
+      ) as ActorLogicTransitionResult<
+        SnapshotFrom<this>,
+        ExecutableEffectFrom<this>
+      >;
 
     let preInitialState: AnyMachineSnapshot;
     try {
       preInitialState = this._getPreInitialState(resolvedActorScope, initEvent);
     } catch (error) {
-      // Keep the machine snapshot shape (e.g. `matches`) on error snapshots
-      // when initialization (e.g. the context factory) throws.
-      const errorSnapshot = cloneMachineSnapshot(
+      return finalizeInitial(
         createMachineSnapshot(
           {
-            context:
-              typeof this.config.context !== 'function' && this.config.context
-                ? this.config.context
-                : ({} as TContext),
+            context: defaultContext(this) as TContext,
             _nodes: [this.root],
             children: {},
-            status: 'active'
+            status: 'error',
+            error
           },
           this
         ),
-        { status: 'error', error }
+        []
       );
-      return finalizeInitialResult(errorSnapshot, []);
     }
     const contextSpawnEffects = Object.values(preInitialState.children)
       .filter(Boolean)
@@ -1278,41 +1174,26 @@ export class StateMachine<
         initEvent,
         internalQueue
       );
-
       const { snapshot: macroState, microsteps } = macrostep(
         nextState,
         initEvent as AnyEventObject,
         resolvedActorScope,
         internalQueue,
-        [
-          [nextState, [...contextSpawnEffects, ...initialActions]] as [
-            AnyMachineSnapshot,
-            ExecutableEffect[]
-          ]
-        ]
+        [[nextState, [...contextSpawnEffects, ...initialActions]]]
       );
-      return finalizeInitialResult(macroState, microsteps);
+      return finalizeInitial(macroState, microsteps);
     } catch (err) {
       if (!this.root.config.onError) {
         throw err;
       }
-      const errorEvent = createErrorPlatformEvent('execution', err);
-      const errorMacrostep = macrostep(
+      const { snapshot: errSnap, microsteps } = macrostep(
         preInitialState,
-        errorEvent,
+        createErrorPlatformEvent('execution', err),
         resolvedActorScope,
         [],
-        [
-          [preInitialState, contextSpawnEffects] as [
-            AnyMachineSnapshot,
-            ExecutableEffect[]
-          ]
-        ]
+        [[preInitialState, contextSpawnEffects]]
       );
-      return finalizeInitialResult(
-        errorMacrostep.snapshot,
-        errorMacrostep.microsteps
-      );
+      return finalizeInitial(errSnap, microsteps);
     }
   }
 
@@ -1377,7 +1258,7 @@ export class StateMachine<
     const id = hasPrefix ? stateId.slice(STATE_IDENTIFIER.length) : stateId;
 
     if (id === '' && hasPrefix) {
-      throw new Error(
+      fail(
         !isDevelopment
           ? xstateError(19, this.id)
           : this.id
@@ -1389,7 +1270,7 @@ export class StateMachine<
     if (stateNode) {
       return stateNode as StateNode<TContext, TEvent, TMeta, TTransitionMeta>;
     }
-    throw new Error(
+    fail(
       isDevelopment
         ? describeUnknownStateId(this.idMap, id)
         : xstateError(20, id)

@@ -8,8 +8,11 @@ import type {
   Snapshot,
   Subscription
 } from './types.ts';
+import { fail, isObj, isStr, noop } from './utils.ts';
 
-const emptySubscription: Subscription = { unsubscribe() {} };
+const emptySubscription: Subscription = { unsubscribe: noop };
+const subscribeInert = (): Subscription => emptySubscription;
+const getRemoteSnapshot = (): Snapshot<undefined> => remoteSnapshot;
 
 const restoreHint =
   'or restore this snapshot with embedded children on the runtime that owns them.';
@@ -27,10 +30,9 @@ export function isSerializedActorRef(
   target: unknown
 ): target is SerializedActorRef {
   if (
-    typeof target !== 'object' ||
-    target === null ||
+    !isObj(target) ||
     Array.isArray(target) ||
-    typeof (target as SerializedActorRef)['@actor'] !== 'string'
+    !isStr((target as SerializedActorRef)['@actor'])
   ) {
     return false;
   }
@@ -39,8 +41,8 @@ export function isSerializedActorRef(
       return false;
     }
   }
-  const incarnation = (target as SerializedActorRef).incarnation;
-  return incarnation === undefined || typeof incarnation === 'string';
+  const inc = (target as SerializedActorRef).incarnation;
+  return inc === undefined || isStr(inc);
 }
 
 /** @internal The actor id that the last segment of an address encodes. */
@@ -118,19 +120,13 @@ export function createInertActorRef(options: {
     address,
     src: options.src,
     sessionId: undefined,
-    send() {},
-    getSnapshot(): Snapshot<undefined> {
-      return remoteSnapshot;
-    },
-    subscribe(): Subscription {
-      return emptySubscription;
-    },
-    on(): Subscription {
-      return emptySubscription;
-    },
+    send: noop,
+    getSnapshot: getRemoteSnapshot,
+    subscribe: subscribeInert,
+    on: subscribeInert,
     toJSON(): SerializedActorRef {
       if (address === undefined) {
-        throw new Error(
+        fail(
           isDevelopment
             ? `Cannot serialize actor ref '${id}': it was returned by a spawn during speculative transition evaluation, which creates no actor and has no parent address.`
             : xstateError(51, id)
@@ -139,9 +135,7 @@ export function createInertActorRef(options: {
       return { '@actor': address };
     }
   };
-  const ref = handle as unknown as AnyActor;
-  handle.ref = ref;
-  return ref;
+  return (handle.ref = handle as unknown as AnyActor);
 }
 
 /**
@@ -172,87 +166,59 @@ export function createRemoteActorRef(
     incarnation?: string;
   }
 ): AnyActor {
+  const { address } = options;
   const handle = {
     _remote: true as const,
-    // Self-reference so context persistence recognizes the handle as an
-    // actor reference instead of recursing into it.
     ref: undefined as unknown as AnyActor,
     id: options.id,
-    address: options.address,
+    address,
     src: options.src,
     registryKey: options.registryKey,
-    // The host-supplied incarnation token, when present: the owner's
-    // sessionId for this child, letting this side drop stale completions and
-    // journaled sends name the intended incarnation. Without one the handle
-    // does not know the child's incarnation and the owning runtime is the
-    // authority on staleness.
     sessionId: options.incarnation as string,
     system,
     _parent: options.parent,
-    // Round-trips through persistence verbatim (undefined stays undefined,
-    // so re-persisting is byte-stable); a remote handle cannot act on it
-    // locally.
     _syncSnapshot: options.syncSnapshot,
     send(event: AnyEventObject) {
       void system.sendEvent(undefined, ref, event);
     },
-    _send(event: AnyEventObject) {
-      throw new Error(
+    _send: (event: AnyEventObject) =>
+      fail(
         isDevelopment
-          ? `Remote actor '${options.address}' has no local mailbox to receive "${event.type}". Its state lives with another runtime; install a runtime that can reach it (via \`createDurable\`'s adapter runtime operations, or \`system.runtime\`) before sending, ${restoreHint}`
-          : xstateError(52, options.address, event.type)
-      );
-    },
-    getSnapshot(): Snapshot<undefined> {
-      return remoteSnapshot;
-    },
-    getPersistedSnapshot(): never {
-      throw new Error(
+          ? `Remote actor '${address}' has no local mailbox to receive "${event.type}". Its state lives with another runtime; install a runtime that can reach it (via \`createDurable\`'s adapter runtime operations, or \`system.runtime\`) before sending, ${restoreHint}`
+          : xstateError(52, address, event.type)
+      ),
+    getSnapshot: getRemoteSnapshot,
+    getPersistedSnapshot: (): never =>
+      fail(
         isDevelopment
-          ? `Cannot persist remote actor '${options.address}' from here: its state lives with the runtime that owns it. Persist it there, ${restoreHint}`
-          : xstateError(53, options.address)
-      );
-    },
-    start() {},
-    _stop() {},
-    stop() {
-      throw new Error(
+          ? `Cannot persist remote actor '${address}' from here: its state lives with the runtime that owns it. Persist it there, ${restoreHint}`
+          : xstateError(53, address)
+      ),
+    start: noop,
+    _stop: noop,
+    stop: () =>
+      fail(
         isDevelopment
-          ? `Cannot stop remote actor '${options.address}' directly: stopping is a co-located operation. Stop it through the system runtime that owns it (\`system.stopActor(ref)\`), ${restoreHint}`
-          : xstateError(54, options.address)
-      );
-    },
-    select() {
-      throw new Error(
+          ? `Cannot stop remote actor '${address}' directly: stopping is a co-located operation. Stop it through the system runtime that owns it (\`system.stopActor(ref)\`), ${restoreHint}`
+          : xstateError(54, address)
+      ),
+    select: () =>
+      fail(
         isDevelopment
-          ? `Cannot select from remote actor '${options.address}': its snapshot is not synchronously readable because its state lives with another runtime. Read it on the runtime that owns it, ${restoreHint}`
-          : xstateError(55, options.address)
-      );
-    },
+          ? `Cannot select from remote actor '${address}': its snapshot is not synchronously readable because its state lives with another runtime. Read it on the runtime that owns it, ${restoreHint}`
+          : xstateError(55, address)
+      ),
     get trigger(): never {
-      throw new Error(
+      return fail(
         isDevelopment
-          ? `Remote actor '${options.address}' has no \`trigger\` shorthand: it requires a co-located actor. Use \`send(...)\`, which routes through the system runtime.`
-          : xstateError(56, options.address)
+          ? `Remote actor '${address}' has no \`trigger\` shorthand: it requires a co-located actor. Use \`send(...)\`, which routes through the system runtime.`
+          : xstateError(56, address)
       );
     },
-    // Observation is a co-location capability: a remote handle never emits,
-    // so subscriptions are inert rather than errors — generic observers may
-    // attach to any ref.
-    subscribe(): Subscription {
-      return emptySubscription;
-    },
-    on(): Subscription {
-      return emptySubscription;
-    },
-    _isRunning() {
-      return false;
-    },
-    // The same shape Actor.toJSON produces, so serialized snapshots carry
-    // one actor-reference shape whether a child is co-located or remote.
-    toJSON(): SerializedActorRef {
-      return { '@actor': options.address };
-    }
+    subscribe: subscribeInert,
+    on: subscribeInert,
+    _isRunning: () => false,
+    toJSON: (): SerializedActorRef => ({ '@actor': address })
   };
   const ref = handle as unknown as AnyActor;
   handle.ref = ref;
