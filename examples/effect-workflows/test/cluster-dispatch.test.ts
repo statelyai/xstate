@@ -104,6 +104,60 @@ it('rolls back the checkpoint and outgoing message together, then deduplicates r
   }
 }, 120_000);
 
+it('returns a terminal failed delivery without changing an unstarted recipient', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'xstate-cluster-dispatch-'));
+  const filename = join(directory, 'cluster.sqlite');
+  const reader = ManagedRuntime.make(
+    clusterCheckpointSqlLayer.pipe(
+      Layer.provideMerge(
+        SqliteClient.layer({ filename, busyTimeout: '5 seconds' })
+      )
+    )
+  );
+  const ledger = ledgerHost.read('ledger');
+  const deliveries = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<{ id: string; processed: number }>`
+      SELECT CAST(id AS TEXT) AS id, processed
+      FROM cluster_messages WHERE tag = 'Deliver'
+    `;
+  });
+  const worker = openClusterWorker<Command, Observation>(
+    './cluster-dispatch-worker.ts',
+    [filename, String(await freePort()), 'normal']
+  );
+
+  try {
+    await worker.waitFor('ready');
+    expect(await reader.runPromise(ledger.snapshot)).toBeUndefined();
+
+    worker.send({ type: 'startDispatch' });
+    await worker.waitFor('started');
+    worker.send({ type: 'dispatch' });
+    await worker.waitFor('dispatched');
+
+    await vi.waitFor(async () => {
+      expect(await reader.runPromise(deliveries)).toHaveLength(1);
+    });
+    const [delivery] = await reader.runPromise(deliveries);
+    worker.send({ type: 'observeReply', id: delivery.id });
+    const reply = await worker.waitFor('reply');
+    expect(reply.value).toMatchObject({ _tag: 'Failure' });
+    expect(JSON.stringify(reply.value)).toContain(
+      'The workflow has not started.'
+    );
+
+    expect(await reader.runPromise(ledger.snapshot)).toBeUndefined();
+    expect(await reader.runPromise(deliveries)).toEqual([
+      { ...delivery, processed: 1 }
+    ]);
+  } finally {
+    await worker.kill();
+    await reader.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 120_000);
+
 it('requires the checkpoint transaction and rejects stale revisions', async () => {
   const runtime = ManagedRuntime.make(
     clusterCheckpointSqlLayer.pipe(

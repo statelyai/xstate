@@ -9,6 +9,7 @@ import { clusterRunner } from './cluster-runner.ts';
 
 export type Command =
   | { type: 'start' }
+  | { type: 'startDispatch' }
   | { type: 'dispatch' }
   | { type: 'observeReply'; id: string };
 
@@ -87,6 +88,13 @@ const handle = Effect.fn(function* (command: Command) {
   switch (command.type) {
     case 'start': {
       yield* (yield* ledgerHost.client)('ledger').start(null);
+      yield* (yield* dispatchHost.client)('dispatch').start({
+        recipientId: 'ledger'
+      });
+      observe({ type: 'started' });
+      return;
+    }
+    case 'startDispatch': {
       yield* (yield* dispatchHost.client)('dispatch').start({
         recipientId: 'ledger'
       });

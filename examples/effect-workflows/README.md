@@ -174,6 +174,11 @@ event and commits its new checkpoint and delivery receipt before acknowledging.
 If a worker dies before acknowledgment, redelivery returns the saved revision
 without applying the transition again.
 
+A rejected delivery returns a terminal failed reply to Cluster. It is not
+retried, and the sender does not receive that failure. The recipient checkpoint
+and receipt remain unchanged. This example requires applications to start the
+recipient and validate accepted events before the sender enqueues them.
+
 For SQLite or PostgreSQL, provide `clusterCheckpointSqlLayer` with the same
 `SqlClient` instance as Cluster message storage. To run schema setup during
 deployment, use `clusterCheckpointMigrations` there and provide
