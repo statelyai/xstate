@@ -200,8 +200,10 @@ export function createSnapshotSystem(
         reverseKeyedActors.set(actor, registryKey);
         markSystemSnapshotDirty(system);
       },
-      _withRegistryTransaction: <T>(calculate: () => T) => calculate(),
-      _withCommittedRegistry: <T>(read: () => T) => {
+      _withRegistryTransaction<T>(calculate: () => T): T {
+        return calculate();
+      },
+      _withCommittedRegistry<T>(read: () => T): T {
         const previous = readingCommitted;
         readingCommitted = true;
         try {

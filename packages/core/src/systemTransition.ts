@@ -677,7 +677,7 @@ class SystemReduction {
           ? this.handle({ '@actor': address, incarnation: actor.incarnation })
           : undefined;
       },
-      _withCommittedRegistry: <T>(read: () => T) => {
+      _withCommittedRegistry: (read: () => unknown) => {
         const previous = this.readingCommittedRegistry;
         this.readingCommittedRegistry = true;
         try {
