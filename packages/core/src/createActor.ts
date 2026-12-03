@@ -884,7 +884,11 @@ function initializeActorRef(actor: AnyActor, input: unknown): void {
 }
 
 function discardActorRef(actor: AnyActor): void {
-  (actor as Actor<AnyActorLogic>)._discard();
+  if (actor instanceof Actor) {
+    actor._discard();
+  } else {
+    actor.system._unregister(actor);
+  }
 }
 
 /**

@@ -675,6 +675,49 @@ describe('machine contracts', () => {
     expect(restored.system.get('worker')).toBeUndefined();
   });
 
+  it('preserves a restore contract failure while discarding remote descendants', () => {
+    const remote = createMachine({});
+    const local = createMachine({
+      actors: { remote },
+      invoke: { id: 'remote', src: 'remote', registryKey: 'remote' }
+    });
+    const parent = (checked: boolean) => {
+      const child = createMachine({
+        id: 'worker',
+        invoke: { id: 'local', src: local, registryKey: 'local' },
+        invariants: { valid: () => !checked }
+      });
+      return createMachine({
+        id: 'parent',
+        invoke: { id: 'worker', src: child, registryKey: 'worker' }
+      });
+    };
+    const previous = createActor(parent(false)).start();
+    const saved = JSON.parse(JSON.stringify(previous.getPersistedSnapshot()));
+    const localSnapshot =
+      saved.children.worker.snapshot.children.local.snapshot;
+    localSnapshot.children.remote = {
+      remote: true,
+      address: 'parent/worker/local/remote',
+      src: 'remote',
+      registryKey: 'remote'
+    };
+    previous.stop();
+
+    const actor = restoreActor(parent(true), saved);
+    const error = vi.fn();
+    actor.subscribe({ error });
+    actor.start();
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        name: 'ContractViolationError',
+        machineId: 'worker',
+        assertion: 'valid'
+      })
+    );
+    expect(actor.system.getAll()).toEqual({});
+  });
+
   it('rejects invariant declarations in imported JSON definitions', () => {
     const definition = {
       initial: 'ready',
