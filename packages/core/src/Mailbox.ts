@@ -1,90 +1,68 @@
-interface MailboxItem<T> {
-  value: T;
-  next: MailboxItem<T> | null;
-}
-
 export class Mailbox<T> {
-  private _active: boolean = false;
-  private _current: MailboxItem<T> | null = null;
-  private _last: MailboxItem<T> | null = null;
-  private _deferred: Array<() => void> | undefined;
-  private _processing = false;
-  private _flushingDeferred = false;
+  private _a = false;
+  private _q: T[] = [];
+  private _i = 0;
+  private _d: Array<() => void> | undefined;
+  private _p = false;
+  private _f = false;
 
   constructor(private _process: (ev: T) => void) {}
 
-  public start() {
-    this._active = true;
+  public start(): void {
+    this._a = true;
     this.flush();
   }
 
   public clear(): void {
-    // we can't set _current to null because we might be currently processing
-    // and enqueue following clear shouldn't start processing the enqueued item immediately
-    if (this._current && this._processing) {
-      this._current.next = null;
-      this._last = this._current;
-    } else {
-      this._current = null;
-      this._last = null;
+    this._q.length = this._p ? this._i + 1 : 0;
+    if (!this._p) {
+      this._i = 0;
     }
   }
 
   public enqueue(event: T): void {
-    const enqueued = {
-      value: event,
-      next: null
-    };
-
-    if (this._current) {
-      this._last!.next = enqueued;
-      this._last = enqueued;
-      return;
-    }
-
-    this._current = enqueued;
-    this._last = enqueued;
-
-    if (this._active) {
+    const hadPending = this._i < this._q.length;
+    this._q.push(event);
+    if (this._a && !this._p && !hadPending) {
       this.flush();
     }
   }
 
   public defer(fn: () => void): void {
-    if (this._processing || this._flushingDeferred) {
-      (this._deferred ??= []).push(fn);
+    if (this._p || this._f) {
+      (this._d ??= []).push(fn);
     } else {
       fn();
     }
   }
 
-  private flush() {
-    while (this._current) {
-      // atm the given _process is responsible for implementing proper try/catch handling
-      // we assume here that this won't throw in a way that can affect this mailbox
-      const consumed = this._current;
-      this._processing = true;
+  private flush(): void {
+    while (this._i < this._q.length) {
+      const event = this._q[this._i];
+      this._q[this._i] = undefined as any;
+      this._p = true;
       try {
-        this._process(consumed.value);
+        this._process(event);
       } finally {
-        this._processing = false;
+        this._p = false;
       }
-      this._current = consumed.next;
-      if (!this._current) {
-        this._last = null;
+      this._i++;
+      if (this._i > 64 && this._i * 2 >= this._q.length) {
+        this._q = this._q.slice(this._i);
+        this._i = 0;
       }
-      if (!this._flushingDeferred && this._deferred) {
-        this._flushingDeferred = true;
+      if (!this._f && this._d) {
+        this._f = true;
         try {
-          for (let i = 0; i < this._deferred.length; i++) {
-            this._deferred[i]();
+          for (let j = 0; j < this._d.length; j++) {
+            this._d[j]();
           }
         } finally {
-          this._deferred = undefined;
-          this._flushingDeferred = false;
+          this._d = undefined;
+          this._f = false;
         }
       }
     }
-    this._last = null;
+    this._q.length = this._i = 0;
   }
 }

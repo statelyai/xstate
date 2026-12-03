@@ -7,7 +7,7 @@ import {
   EventObject,
   Snapshot
 } from '../types';
-import { createAttachedLogic, relayMappedToParent } from './attached.ts';
+import { createAttachedLogic } from './attached.ts';
 
 /** @public */
 export type ListenerSnapshot = Snapshot<undefined> & {
@@ -55,23 +55,13 @@ export function createListenerLogic<
   return createAttachedLogic(
     (
       { actor, eventType, mapper }: ListenerInput<TEmitted, TMappedEvent>,
-      { self, system }
+      relay
     ) => {
-      // Determine the subscription type:
-      // - For exact matches or '*', subscribe directly
-      // - For partial wildcards ('data.*'), subscribe to '*' and filter
-      const isPartialWildcard = eventType !== '*' && eventType.endsWith('.*');
-
-      return actor.on(isPartialWildcard ? '*' : eventType, (emittedEvent) => {
-        if (
-          isPartialWildcard &&
-          !matchesEventDescriptor(emittedEvent.type, eventType)
-        ) {
-          return;
+      const partial = eventType !== '*' && eventType.endsWith('.*');
+      return actor.on(partial ? '*' : eventType, (ev) => {
+        if (!partial || matchesEventDescriptor(ev.type, eventType)) {
+          relay(() => mapper(ev as TEmitted));
         }
-        relayMappedToParent(self, system, () =>
-          mapper(emittedEvent as TEmitted)
-        );
       });
     },
     '@xstate.listener'

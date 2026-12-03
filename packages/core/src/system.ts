@@ -1,7 +1,7 @@
 import isDevelopment from '#is-development';
 import { xstateError } from './xstateError.ts';
 import { protectSelectionRelay } from './transitionSelection.ts';
-import type { InspectionEvent, SentRecord } from './inspection.ts';
+import type { InspectionEvent } from './inspection.ts';
 import type { StandardSchemaV1 } from './schema.types.ts';
 import type { InternalActorOptions } from './createActor.ts';
 import {
@@ -19,7 +19,7 @@ import {
 import type { HomomorphicOmit } from './typeUtils.ts';
 import { XSTATE_TIMER } from './constants.ts';
 import { getScheduledTimerKey, matchesTimerKey } from './timerKey.ts';
-import { toObserver } from './utils.ts';
+import { addSub, fail, isFn, isStr, noop, toObserver } from './utils.ts';
 import { reportUnhandledError } from './reportUnhandledError.ts';
 import { attachAmbientInspector } from './inspectionAmbient.ts';
 import { markSystemSnapshotDirty } from './snapshotActorRef.ts';
@@ -62,36 +62,24 @@ let executionIdPrefix: string | undefined;
 let nextExecutionId = 0;
 
 function createExecutionIdPrefix(): string {
-  let crypto: Crypto | undefined;
-  try {
-    crypto = globalThis.crypto;
-  } catch {
-    // Use the process-local fallback below.
-  }
-
-  if (crypto?.getRandomValues) {
+  const c = globalThis.crypto;
+  if (c?.getRandomValues) {
     try {
-      const values = new Uint32Array(4);
-      crypto.getRandomValues(values);
-      return Array.from(values, (value) =>
-        value.toString(36).padStart(7, '0')
+      return Array.from(c.getRandomValues(new Uint32Array(4)), (v) =>
+        v.toString(36).padStart(7, '0')
       ).join('');
     } catch {
-      // Try randomUUID next.
+      // Fall through to randomUUID.
     }
   }
-
-  if (crypto?.randomUUID) {
+  if (c?.randomUUID) {
     try {
-      return crypto.randomUUID().replaceAll('-', '');
+      return c.randomUUID().replaceAll('-', '');
     } catch {
-      // Use the process-local fallback below.
+      // Fall back below.
     }
   }
-
-  return `xstate-${Date.now().toString(36)}-${Math.random()
-    .toString(36)
-    .slice(2)}`;
+  return `xstate-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
 function createExecutionId(): string {
@@ -145,13 +133,11 @@ export { withSystemInspector } from './inspectionAmbient.ts';
 export function getActorIdPrefix(
   src: string | AnyActorLogic | undefined
 ): string {
-  if (typeof src === 'string') {
+  if (isStr(src)) {
     return src;
   }
   const logicId = (src as { id?: unknown } | undefined)?.id;
-  // Only named logic earns a named id prefix; machines without an id have
-  // the empty id.
-  return typeof logicId === 'string' && logicId.length ? logicId : 'x';
+  return isStr(logicId) && logicId.length ? logicId : 'x';
 }
 
 /**
@@ -203,29 +189,6 @@ export function getRootActorId(
   return prefix === 'x' ? 'x:0' : prefix;
 }
 
-function getActorIdCounterKey(
-  parent: AnyActor | undefined,
-  prefix: string
-): string {
-  return `${parent ? parent.address : ''}|${prefix}`;
-}
-
-function bumpActorIdCounter(
-  system: AnyActorSystem,
-  counterKey: string,
-  next: number
-): void {
-  const counters = system._snapshot._nextActorIds;
-  if ((counters[counterKey] ?? 0) >= next) {
-    return;
-  }
-  // Copy-on-write: snapshot systems share this record by shallow `_snapshot`
-  // copies, so branches must not observe each other's allocations.
-  system._snapshot._nextActorIds = { ...counters, [counterKey]: next };
-  markSystemSnapshotDirty(system);
-}
-
-/** @internal */
 export function resolveActorId(
   system: AnyActorSystem,
   requestedId: string | undefined,
@@ -234,34 +197,30 @@ export function resolveActorId(
     src?: string | AnyActorLogic;
   }
 ): string {
+  const parent = options?.parent;
+  const keyFor = (prefix: string) =>
+    `${parent ? parent.address : ''}|${prefix}`;
+  const bump = (key: string, next: number) => {
+    const counters = system._snapshot._nextActorIds;
+    if ((counters[key] ?? 0) < next) {
+      system._snapshot._nextActorIds = { ...counters, [key]: next };
+      markSystemSnapshotDirty(system);
+    }
+  };
   if (requestedId !== undefined) {
     const generated = parseGeneratedActorId(requestedId);
     if (generated) {
-      bumpActorIdCounter(
-        system,
-        getActorIdCounterKey(options?.parent, generated.prefix),
-        generated.index + 1
-      );
-    } else if (!options?.parent) {
-      // Reserve a restored root's bare name so a later parentless actor of
-      // the same logic in this system numbers past it.
-      bumpActorIdCounter(
-        system,
-        getActorIdCounterKey(undefined, requestedId),
-        1
-      );
+      bump(keyFor(generated.prefix), generated.index + 1);
+    } else if (!parent) {
+      bump(keyFor(requestedId), 1);
     }
     return requestedId;
   }
-
   const prefix = getActorIdPrefix(options?.src);
-  const counterKey = getActorIdCounterKey(options?.parent, prefix);
-  const counter = system._snapshot._nextActorIds[counterKey] ?? 0;
-  bumpActorIdCounter(system, counterKey, counter + 1);
-  // The first parentless actor of a logic gets the logic's own name; later
-  // parentless actors of the same logic in a shared system get numbered so
-  // addresses stay unique.
-  return !options?.parent && prefix !== 'x' && counter === 0
+  const key = keyFor(prefix);
+  const counter = system._snapshot._nextActorIds[key] ?? 0;
+  bump(key, counter + 1);
+  return !parent && prefix !== 'x' && counter === 0
     ? prefix
     : `${prefix}:${counter}`;
 }
@@ -600,6 +559,91 @@ interface RuntimeSystem<T extends ActorSystemInfo> {
   _timerMap?: { [id: ScheduledTimerId]: number };
   _rejectionListeners?: Set<(rejection: EventRejection) => void>;
   _emissionListeners?: Set<(emission: ActorEmission) => void>;
+  spawnActor(
+    source: AnyActor | undefined,
+    actor: AnyActor
+  ): void | PromiseLike<void>;
+  startActor(actor: AnyActor): void | PromiseLike<void>;
+  stopActor(actor: AnyActor): void | PromiseLike<void>;
+  terminateActor(
+    actor: AnyActor,
+    termination: ActorTermination
+  ): void | PromiseLike<void>;
+  emitEvent(source: AnyActor, event: EventObject): void | PromiseLike<void>;
+  runStep(
+    actor: AnyActor,
+    key: string,
+    exec: () => unknown | PromiseLike<unknown>
+  ): unknown | PromiseLike<unknown>;
+  runLogic(
+    actor: AnyActor,
+    exec: () => PromiseLike<unknown>
+  ): PromiseLike<unknown>;
+  cancelTimer(source: AnyActor, key: TimerKey): void | PromiseLike<void>;
+  cancelAllTimers(source: AnyActor): void | PromiseLike<void>;
+}
+
+function clockNow(sys: any): number {
+  return sys._clock.now?.() ?? Date.now();
+}
+
+function recordSent(
+  sys: any,
+  source: AnyActor | undefined,
+  target: AnyActor,
+  event: AnyEventObject,
+  delay?: number,
+  id?: string
+): void {
+  if (
+    !sys._inspectionObservers?.size ||
+    !source ||
+    !(source as any)._inTransition
+  ) {
+    return;
+  }
+  ((source as any)._collectedSent ??= []).push({
+    targetRef: target,
+    targetId: target.id,
+    event,
+    delay,
+    id
+  });
+}
+
+function recordTimerSend(
+  sys: any,
+  source: AnyActor,
+  key: TimerKey,
+  delay: number
+): void {
+  const timer = findLogicalTimer(source, key);
+  if (timer) {
+    recordSent(
+      sys,
+      source,
+      timer.target === 'self' ? source : timer.target,
+      timer.event,
+      delay,
+      timer.id
+    );
+  }
+}
+
+function notifySet<T>(
+  set: Set<(arg: T) => void> | undefined,
+  payload: T
+): void {
+  if (!set?.size) {
+    return;
+  }
+  for (const fn of [...set]) {
+    try {
+      fn(payload);
+    } catch (err) {
+      reportUnhandledError(err);
+    }
+  }
 }
 
 class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
@@ -684,83 +728,39 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     };
   }
 
-  // Records a send on the *sender's* transition for the `sent[]` inspection
-  // facet. Captures the send when it is initiated (including delayed sends that
-  // may never deliver), keyed to the source actor's in-flight transition.
-  // A send made with no transition in flight (a callback's `sendBack`, a value
-  // an observable relays to its parent) is not recorded: no transition reports
-  // it, so it would be held until the source's next transition, or for as long
-  // as the source lives if it never makes one.
-  private _recordSent(
-    source: AnyActor | undefined,
-    target: AnyActor,
-    event: AnyEventObject,
-    delay?: number,
-    id?: string
-  ): void {
-    if (!this._inspectionObservers?.size || !source) {
-      return;
-    }
-    const inspectionSource = source as AnyActor & {
-      _collectedSent?: SentRecord[];
-      _inTransition?: boolean;
-    };
-    if (!inspectionSource._inTransition) {
-      return;
-    }
-    const collected = (inspectionSource._collectedSent ??= []);
-    collected.push({
-      targetRef: target,
-      targetId: target.id,
-      event,
-      delay,
-      id
-    });
-  }
-
   public schedule(source: AnyActor, key: TimerKey, delay: number): void {
     const scheduledTimerId = createScheduledTimerId(source, key);
     if (this._timerMap?.[scheduledTimerId] !== undefined) {
       this.cancel(source, key);
     }
+    recordTimerSend(this, source, key, delay);
 
-    const timer = findLogicalTimer(source, key);
-    if (timer) {
-      const target = timer.target === 'self' ? source : timer.target;
-      this._recordSent(source, target, timer.event, delay, timer.id);
+    const scheduledAt = clockNow(this);
+    if (this._snapshot._scheduledTimers === emptyScheduledTimers) {
+      this._snapshot._scheduledTimers = {};
     }
-
-    const scheduledAt = this._clock.now?.() ?? Date.now();
-    const scheduledTimer: ScheduledTimer = {
+    this._snapshot._scheduledTimers[scheduledTimerId] = {
       source,
       delay,
       key,
       scheduledAt,
       dueAt: scheduledAt + delay
     };
-    if (this._snapshot._scheduledTimers === emptyScheduledTimers) {
-      this._snapshot._scheduledTimers = {};
-    }
-    this._snapshot._scheduledTimers[scheduledTimerId] = scheduledTimer;
     markSystemSnapshotDirty(this);
 
-    const timeout = this._clock.setTimeout(() => {
+    (this._timerMap ??= {})[scheduledTimerId] = this._clock.setTimeout(() => {
       if (this._timerMap) {
         delete this._timerMap[scheduledTimerId];
       }
       delete this._snapshot._scheduledTimers[scheduledTimerId];
       markSystemSnapshotDirty(this);
-
       this._deliver(source, source, { type: XSTATE_TIMER, ...key });
     }, delay);
-
-    (this._timerMap ??= {})[scheduledTimerId] = timeout;
   }
 
   public cancel(source: AnyActor, key: TimerKey): void {
     const scheduledTimerId = createScheduledTimerId(source, key);
     const timeout = this._timerMap?.[scheduledTimerId];
-
     if (this._timerMap) {
       delete this._timerMap[scheduledTimerId];
     }
@@ -768,30 +768,18 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
       delete this._snapshot._scheduledTimers[scheduledTimerId];
     }
     markSystemSnapshotDirty(this);
-
     if (timeout !== undefined) {
       this._clock.clearTimeout(timeout);
     }
   }
 
   public cancelAll(actor: AnyActor): void {
-    for (const scheduledTimerId in this._snapshot._scheduledTimers) {
-      const scheduledTimer =
-        this._snapshot._scheduledTimers[scheduledTimerId as ScheduledTimerId];
-      if (scheduledTimer.source === actor) {
-        this.cancel(actor, scheduledTimer.key);
+    for (const id in this._snapshot._scheduledTimers) {
+      const t = this._snapshot._scheduledTimers[id as ScheduledTimerId];
+      if (t.source === actor) {
+        this.cancel(actor, t.key);
       }
     }
-  }
-
-  // Delivers an event to the target actor. Used by both `_relay` (which also
-  // records the send) and the scheduler's timer (which already recorded it).
-  private _deliver(
-    source: AnyActor | undefined,
-    target: AnyActor,
-    event: AnyEventObject
-  ): void {
-    deliverEvent(source, target, event);
   }
 
   public _register(sessionId: string, actor: AnyActor): string {
@@ -814,26 +802,16 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
         return actor;
       }
     }
-    return undefined;
   }
 
   public _unregister(actor: AnyActor): void {
-    let changed: boolean;
-    // Remote handles have no sessionId and are never in the session map;
-    // their registry cleanup happens through the keyed-actor path below.
-    if (actor === this._rootActor) {
-      changed = this._getRootActor() !== undefined;
-      changed =
-        (actor.sessionId !== undefined &&
-          (this._children?.delete(actor.sessionId) ?? false)) ||
-        changed;
-    } else {
-      changed =
-        actor.sessionId !== undefined &&
-        (this._children?.delete(actor.sessionId) ?? false);
-    }
+    const removed =
+      actor.sessionId !== undefined &&
+      (this._children?.delete(actor.sessionId) ?? false);
+    let changed =
+      removed ||
+      (actor === this._rootActor && this._getRootActor() !== undefined);
     const registryKey = this._reverseKeyedActors?.get(actor);
-
     if (registryKey !== undefined) {
       if (this._keyedActors?.get(registryKey) === actor) {
         this._keyedActors.delete(registryKey);
@@ -853,9 +831,7 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   }
 
   public getAll(): Partial<T['actors']> {
-    return Object.fromEntries(this._keyedActors?.entries() ?? []) as Partial<
-      T['actors']
-    >;
+    return Object.fromEntries(this._keyedActors ?? []) as Partial<T['actors']>;
   }
 
   public _set<K extends keyof T['actors']>(
@@ -864,13 +840,12 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   ): void {
     const existing = this._keyedActors?.get(registryKey);
     if (existing && existing !== actor) {
-      throw new Error(
+      fail(
         isDevelopment
           ? `Actor with registry key '${registryKey as string}' already exists.`
           : xstateError(45, String(registryKey))
       );
     }
-
     (this._keyedActors ??= new Map()).set(registryKey, actor);
     (this._reverseKeyedActors ??= new WeakMap()).set(actor, registryKey);
     if (existing !== actor) {
@@ -883,52 +858,24 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
       | Observer<InspectionEvent>
       | ((inspectionEvent: InspectionEvent) => void)
   ): Subscription {
-    const observer = toObserver(observerOrFn);
-    (this._inspectionObservers ??= new Set()).add(observer);
-
-    return {
-      unsubscribe: () => {
-        this._inspectionObservers?.delete(observer);
-      }
-    };
+    return addSub(
+      (this._inspectionObservers ??= new Set()),
+      toObserver(observerOrFn)
+    );
   }
 
   public onRejectedEvent(
     listener: (rejection: EventRejection) => void
   ): Subscription {
-    // Wrap so the same function registered twice gets two subscriptions.
-    const entry = (rejection: EventRejection) => listener(rejection);
-    (this._rejectionListeners ??= new Set()).add(entry);
-    return {
-      unsubscribe: () => {
-        this._rejectionListeners?.delete(entry);
-      }
-    };
+    return addSub((this._rejectionListeners ??= new Set()), (r) => listener(r));
   }
 
   public onEmitted(listener: (emission: ActorEmission) => void): Subscription {
-    const entry = (emission: ActorEmission) => listener(emission);
-    (this._emissionListeners ??= new Set()).add(entry);
-    return {
-      unsubscribe: () => {
-        this._emissionListeners?.delete(entry);
-      }
-    };
+    return addSub((this._emissionListeners ??= new Set()), (e) => listener(e));
   }
 
   public _notifyEmitted(actorRef: AnyActor, event: AnyEventObject): void {
-    const listeners = this._emissionListeners;
-    if (!listeners?.size) {
-      return;
-    }
-    const emission: ActorEmission = { actorRef, event };
-    for (const listener of Array.from(listeners)) {
-      try {
-        listener(emission);
-      } catch (err) {
-        reportUnhandledError(err);
-      }
-    }
+    notifySet(this._emissionListeners, { actorRef, event });
   }
 
   public _hasInspectionObservers(): boolean {
@@ -941,54 +888,25 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     if (!this._inspectionObservers?.size) {
       return;
     }
-    const resolvedInspectionEvent: InspectionEvent = {
+    const resolved: InspectionEvent = {
       ...event,
       rootId: this._rootActor.sessionId!
     };
     this._inspectionObservers.forEach((observer) => {
       try {
-        observer.next?.(resolvedInspectionEvent);
+        observer.next?.(resolved);
       } catch (err) {
         reportUnhandledError(err);
       }
     });
   }
 
-  // Unlike the other operations, spawn has no local work: local actors
-  // register with the system when they are constructed, so this only
-  // notifies a host runtime.
-  public spawnActor(
+  private _deliver(
     source: AnyActor | undefined,
-    actor: AnyActor
-  ): void | PromiseLike<void> {
-    return this.runtime?.spawnActor?.(source, actor);
-  }
-
-  public startActor(actor: AnyActor): void | PromiseLike<void> {
-    const override = this.runtime?.startActor;
-    if (override) {
-      return override(actor);
-    }
-    actor.start();
-  }
-
-  public stopActor(actor: AnyActor): void | PromiseLike<void> {
-    const override = this.runtime?.stopActor;
-    if (override) {
-      return override(actor);
-    }
-    stopActorLocally(actor);
-  }
-
-  public terminateActor(
-    actor: AnyActor,
-    termination: ActorTermination
-  ): void | PromiseLike<void> {
-    const override = this.runtime?.terminateActor;
-    if (override) {
-      return override(actor, termination);
-    }
-    terminateActorLocally(actor, termination);
+    target: AnyActor,
+    event: AnyEventObject
+  ): void {
+    deliverEvent(source, target, event);
   }
 
   public sendEvent(
@@ -997,15 +915,10 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     event: AnyEventObject
   ): void | PromiseLike<void> {
     if (isSerializedActorRef(target)) {
-      // A ref that went through JSON resolves by address to the live actor.
-      // A host runtime may own actors this system cannot see, so an
-      // unresolved address is its to route; locally it is a dead letter.
       const live = resolveSerializedActorRef(this, target);
       if (live) {
         target = live;
       } else if (
-        // A live actor of another incarnation is stale locally; an
-        // address this system cannot see may belong to a host runtime.
         this._getByAddress(target['@actor']) ||
         !this.runtime?.sendEvent
       ) {
@@ -1018,35 +931,23 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     if (rejectUndeliverableEvent(source, target, event)) {
       return;
     }
-    // Record for the inspection `sent[]` facet regardless of which runtime
-    // delivers, so host runtimes keep inspection parity.
-    this._recordSent(source, target, event);
-    const override = this.runtime?.sendEvent;
-    if (override) {
-      return override(source, target, event);
+    recordSent(this, source, target, event);
+    const runtime = this.runtime;
+    const send = runtime?.sendEvent;
+    if (send) {
+      return send.call(runtime, source, target, event);
     }
-    // Let the sender finish before its parent can stop and replace it.
     if (
       source &&
       target === source._parent &&
-      '_deferDelivery' in source &&
-      typeof source._deferDelivery === 'function'
+      isFn((source as any)._deferDelivery)
     ) {
-      source._deferDelivery(() => this._deliver(source, target, event));
+      (source as any)._deferDelivery(() =>
+        this._deliver(source, target, event)
+      );
       return;
     }
     this._deliver(source, target, event);
-  }
-
-  public emitEvent(
-    source: AnyActor,
-    event: EventObject
-  ): void | PromiseLike<void> {
-    const override = this.runtime?.emitEvent;
-    if (override) {
-      return override(source, event);
-    }
-    (source as AnyActor & { _emit(value: EventObject): void })._emit(event);
   }
 
   public deadLetter(
@@ -1056,9 +957,8 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     reason: EventRejectionReason,
     detail?: DeadLetterDetail
   ): void | PromiseLike<void> {
-    const listeners = this._rejectionListeners;
-    if (listeners?.size) {
-      const rejection: EventRejection = {
+    if (this._rejectionListeners?.size) {
+      notifySet(this._rejectionListeners, {
         event,
         targetRef: target,
         targetId: target?.id ?? detail?.targetId,
@@ -1067,20 +967,12 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
         reason,
         issues: detail?.issues,
         error: detail?.error
-      };
-      // Snapshot so listeners added or removed during delivery do not affect
-      // this rejection.
-      for (const listener of [...listeners]) {
-        try {
-          listener(rejection);
-        } catch (err) {
-          reportUnhandledError(err);
-        }
-      }
+      });
     }
-    const override = this.runtime?.deadLetter;
-    if (override) {
-      return override(source, target, event, reason, detail);
+    const runtime = this.runtime;
+    const deadLetter = runtime?.deadLetter;
+    if (deadLetter) {
+      return deadLetter.call(runtime, source, target, event, reason, detail);
     }
     if (isDevelopment) {
       console.warn(
@@ -1095,65 +987,18 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     }
   }
 
-  public runStep(
-    actor: AnyActor,
-    key: string,
-    exec: () => unknown | PromiseLike<unknown>
-  ): unknown | PromiseLike<unknown> {
-    const override = this.runtime?.runStep;
-    if (override) {
-      return override(actor, key, exec);
-    }
-    return runStep(actor, key, exec);
-  }
-
-  public runLogic(
-    actor: AnyActor,
-    exec: () => PromiseLike<unknown>
-  ): PromiseLike<unknown> {
-    const override = this.runtime?.runLogic;
-    if (override) {
-      return override(actor, exec);
-    }
-    return exec();
-  }
-
   public scheduleTimer(
     source: AnyActor,
     key: TimerKey,
     delay: number
   ): void | PromiseLike<void> {
-    const override = this.runtime?.scheduleTimer;
-    if (override) {
-      // The local scheduler records delayed sends for inspection inside
-      // `schedule`; keep that parity for host runtimes.
-      const timer = findLogicalTimer(source, key);
-      if (timer) {
-        const target = timer.target === 'self' ? source : timer.target;
-        this._recordSent(source, target, timer.event, delay, timer.id);
-      }
-      return override(source, key, delay);
+    const runtime = this.runtime;
+    const schedule = runtime?.scheduleTimer;
+    if (schedule) {
+      recordTimerSend(this, source, key, delay);
+      return schedule.call(runtime, source, key, delay);
     }
     this.schedule(source, key, delay);
-  }
-
-  public cancelTimer(
-    source: AnyActor,
-    key: TimerKey
-  ): void | PromiseLike<void> {
-    const override = this.runtime?.cancelTimer;
-    if (override) {
-      return override(source, key);
-    }
-    this.cancel(source, key);
-  }
-
-  public cancelAllTimers(source: AnyActor): void | PromiseLike<void> {
-    const override = this.runtime?.cancelAllTimers;
-    if (override) {
-      return override(source);
-    }
-    this.cancelAll(source);
   }
 
   public _relay(
@@ -1164,8 +1009,6 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     if (protectSelectionRelay(target)) {
       return;
     }
-    // Returned so callers that can observe a host runtime's asynchronous
-    // delivery do; the built-in runtime delivers synchronously.
     return this.sendEvent(source, target, event);
   }
 
@@ -1178,22 +1021,43 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   }
 
   public start(): void {
-    const scheduledTimers = this._snapshot._scheduledTimers;
-    let resetScheduledTimers = true;
-    for (const scheduledId in scheduledTimers) {
-      if (resetScheduledTimers) {
-        this._snapshot._scheduledTimers = {};
-        resetScheduledTimers = false;
-      }
-      const { source, dueAt, key } =
-        scheduledTimers[scheduledId as ScheduledTimerId];
-      this.scheduleTimer(
-        source,
-        key,
-        Math.max(0, dueAt - (this._clock.now?.() ?? Date.now()))
-      );
+    const timers = this._snapshot._scheduledTimers;
+    if (timers === emptyScheduledTimers) {
+      return;
+    }
+    this._snapshot._scheduledTimers = {};
+    for (const { source, dueAt, key } of Object.values(timers)) {
+      this.scheduleTimer(source, key, Math.max(0, dueAt - clockNow(this)));
     }
   }
+}
+
+for (const [op, fallback] of [
+  ['spawnActor', noop],
+  ['startActor', (a: any) => void a.start()],
+  ['stopActor', stopActorLocally],
+  ['terminateActor', terminateActorLocally],
+  ['emitEvent', (s: any, e: any) => s._emit(e)],
+  ['runStep', (a: any, k: any, exec: any) => runStep(a, k, exec)],
+  ['runLogic', (_: any, exec: any) => exec()],
+  [
+    'cancelTimer',
+    function (this: any, s: any, k: any) {
+      this.cancel(s, k);
+    }
+  ],
+  [
+    'cancelAllTimers',
+    function (this: any, s: any) {
+      this.cancelAll(s);
+    }
+  ]
+] as const) {
+  (RuntimeSystem.prototype as any)[op] = function (...args: any[]) {
+    const runtime = this.runtime;
+    const fn = runtime?.[op];
+    return fn ? fn.apply(runtime, args) : (fallback as any).apply(this, args);
+  };
 }
 
 /** @internal */
