@@ -94,7 +94,7 @@ function execDeadLetter(
   this: any,
   runtime?: EffectRuntime
 ): void | PromiseLike<void> {
-  runtime ??= (this.source ?? this.target).system;
+  runtime ??= (this.target ?? this.source).system;
   return runtime!.deadLetter!(
     this.source,
     this.target,
@@ -433,7 +433,11 @@ export function discardSpawnedActors(actorScope: AnyActorScope): void {
 /** @internal Releases tracking refs after successful macrostep calculation. */
 export function completeSpawnAllocation(actorScope: AnyActorScope): void {
   const allocation = spawnAllocations.get(actorScope);
-  if (allocation) allocation[0].length = 0;
+  if (allocation) {
+    allocation[0].length = 0;
+    allocation[2].clear();
+    allocation[3].clear();
+  }
 }
 
 /** @internal */
@@ -992,14 +996,24 @@ export function resolveActionsWithContext(
       effect.params = params;
     }
 
-    if (
-      effect.kind === 'builtin' &&
-      (effect.type === '@xstate.raise' || effect.type === '@xstate.sendTo')
-    ) {
-      const opts = effect.args[effect.args.length - 1];
-      if (opts) {
-        effect.id = opts.id;
-        effect.delay = opts.delay;
+    if (effect.kind === 'builtin') {
+      if (effect.type === '@xstate.cancel') {
+        const key = effect.args[1];
+        if (key) {
+          delete effect.id;
+          delete effect.seq;
+          delete effect.event;
+          Object.assign(effect, readTimerKey(key));
+        }
+      } else if (
+        effect.type === '@xstate.raise' ||
+        effect.type === '@xstate.sendTo'
+      ) {
+        const opts = effect.args[effect.args.length - 1];
+        if (opts) {
+          effect.id = opts.id;
+          effect.delay = opts.delay;
+        }
       }
     }
 
