@@ -657,4 +657,33 @@ describe('core runtime edge cases', () => {
     expect(foundId).toBe('w');
     expect(allKeys).toEqual(['worker']);
   });
+
+  it('emits domain events with a kind property and reflects mutations made before transition return', () => {
+    const received: AnyEventObject[] = [];
+    const machine = createMachine({
+      initial: 'a',
+      states: {
+        a: {
+          on: {
+            FIRE: (_, enq) => {
+              const ev = { type: 'NOTICE', kind: 'domain', count: 1 };
+              enq.emit(ev);
+              ev.count = 2;
+            }
+          }
+        }
+      }
+    });
+
+    const [initialSnap] = machine.initialTransition(undefined);
+    const [, effects] = transition(machine, initialSnap, { type: 'FIRE' });
+    expect(effects).toHaveLength(1);
+    expect(effects[0].kind).toBe('emit');
+    expect(effects[0].params).toEqual({ kind: 'domain', count: 2 });
+
+    const actor = createActor(machine).start();
+    actor.on('NOTICE', (ev) => received.push(ev));
+    actor.send({ type: 'FIRE' });
+    expect(received).toEqual([{ type: 'NOTICE', kind: 'domain', count: 2 }]);
+  });
 });

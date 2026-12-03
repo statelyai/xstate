@@ -633,7 +633,7 @@ export function createTransitionEnqueue(
     },
     emit: (emittedEvent) => {
       if (!checkClosed()) {
-        actions.push(emittedEvent);
+        actions.push(createEmitEffect(actorScope, emittedEvent));
       }
     },
     log: (...args) => {
@@ -982,12 +982,14 @@ export function resolveActionsWithContext(
           args: rec.args
         };
       } else {
-        const { type: _, ...params } = raw as any;
-        effect = {
-          ...createEmitEffect(actorScope, raw as EventObject),
-          params
-        };
+        effect = createEmitEffect(actorScope, raw as EventObject);
       }
+    }
+
+    if (effect.kind === 'emit') {
+      const { type, ...params } = effect.event as any;
+      effect.type = type;
+      effect.params = params;
     }
 
     if (
