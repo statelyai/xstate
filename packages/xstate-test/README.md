@@ -1615,7 +1615,6 @@ In addition to the shared options:
 | `pathGenerator` | `'shortest'` | `'shortest'`, `'simple'`, `'edges'`, or a custom `PathGenerator`. |
 | `cases` | none | Exact payload arrays or snapshot functions, keyed by event type. An entry overrides any generator for that type. Implies `'edges'`. |
 | `checkUnhandled` | none | A map of event types to `true` or predicates receiving `{ snapshot, event }`. Adds no-op checks only where the machine cannot handle the event. Implies `'edges'`. |
-| `checkContracts` | `false` | Collects machine invariant and transition `ensures` violations during planning. Throws `TestContractViolationError` with the original errors and their event traces after exploring the remaining branches. Implies `'edges'`. |
 | `paths` | none | Runs these paths instead of generating any. |
 | `fromEvents` | none | Runs the single path built from this event sequence. |
 | `strictReplay` | none | With `fromEvents` on an XState machine, rejects unhandled events before SUT setup. Use `start.snapshot` or `fromState` to replay from a snapshot. Pass `true` or `{ allowUnhandled: ({ snapshot, event }) => boolean }` for intentional no-ops. |
@@ -1638,6 +1637,10 @@ concrete event names for wildcard handlers. Timers and invoke outcomes follow
 the same rules as other path strategies. Edge mode keeps each planned path
 and concrete event case, so `allowDuplicatePaths` and `serializeEvent` do not
 apply.
+
+Edge traversal collects machine invariant and transition `ensures` violations
+during planning. After exploring the remaining branches, it throws
+`TestContractViolationError` with the original errors and their event traces.
 
 `checkUnhandled` adds one path ending in a selected unhandled event. The
 event must leave the model snapshot unchanged, and when `sut.read()` and

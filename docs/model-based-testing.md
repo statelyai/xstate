@@ -179,10 +179,10 @@ Use `testPaths()` when the reachable graph is finite and you want every path thr
 
 ### Find machine contract violations
 
-Use `checkContracts: true` to collect violations of the machine's
+Edge traversal automatically collects violations of the machine's
 [`invariants`](./configuration.md#machine-invariants) and transition
-`ensures` while generating edge paths. Use `cases` to exercise specific
-payloads.
+`ensures`. Select it with `pathGenerator: 'edges'`, `cases`, or
+`checkUnhandled`. The default path generator is `'shortest'`.
 
 The planner ends each failing branch and keeps exploring from valid snapshots.
 If it finds violations, `testPaths()` throws `TestContractViolationError` before

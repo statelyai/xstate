@@ -1,4 +1,4 @@
-import { createMachine, types } from 'xstate';
+import { ContractViolationError, createMachine, types } from 'xstate';
 import { TestContractViolationError, testPaths } from '../src/index.ts';
 import { testPaths as testPathsWithoutGenerators } from '../src/paths.ts';
 
@@ -59,7 +59,6 @@ it('reports the wrong debit and keeps exploring the audit-only withdrawal', asyn
 
   await expect(
     testPaths(account, {
-      checkContracts: true,
       cases: {
         withdraw: ({ context }) =>
           context.attempts === 0 ? [{ amount: 30 }, { amount: 110 }] : [],
@@ -93,7 +92,9 @@ it('reports an initialization invariant with an empty trace', async () => {
   const machine = createMachine({
     invariants: { ready: () => false }
   });
-  const result = testPathsWithoutGenerators(machine, { checkContracts: true });
+  const result = testPathsWithoutGenerators(machine, {
+    pathGenerator: 'edges'
+  });
 
   await expect(result).rejects.toBeInstanceOf(TestContractViolationError);
   await expect(result).rejects.toMatchObject({
@@ -101,6 +102,9 @@ it('reports an initialization invariant with an empty trace', async () => {
       { error: { kind: 'invariant', assertion: 'ready' }, events: [] }
     ]
   });
+  await expect(testPathsWithoutGenerators(machine)).rejects.toBeInstanceOf(
+    ContractViolationError
+  );
 });
 
 it('records the external trace and identifies the failing raised event', async () => {
@@ -118,7 +122,7 @@ it('records the external trace and identifies the failing raised event', async (
   });
 
   await expect(
-    testPaths(machine, { checkContracts: true })
+    testPaths(machine, { pathGenerator: 'edges' })
   ).rejects.toMatchObject({
     violations: [
       {
@@ -139,7 +143,7 @@ it('propagates unrelated traversal errors', async () => {
     }
   });
 
-  await expect(testPaths(machine, { checkContracts: true })).rejects.toBe(
+  await expect(testPaths(machine, { pathGenerator: 'edges' })).rejects.toBe(
     error
   );
 });
