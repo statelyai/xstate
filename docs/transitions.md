@@ -50,6 +50,10 @@ on: {
 
 A `#` target names one state by its id. The text after `#` is matched exactly against the state ids and is never split into a path. A state's id is its explicit `id`, or else its implicit id: the path from the root joined by `.`, prefixed by the machine `id` when there is one.
 
+When a descendant targets the machine root by id without `reenter: true`, the root remains active and its invocations keep running. The root's initial transition resets its descendants and supplies `initial.input` to the new states. Use `reenter: true` to run the root's exit and entry effects and restart its invocations.
+
+Targeting the machine root by id is specific to XState. The top-level [`<scxml>` element](https://www.w3.org/TR/scxml/#scxml) is a document wrapper. In SCXML, a transition from a descendant to its named compound ancestor exits and re-enters that ancestor.
+
 ```ts
 const machine = createMachine({
   id: 'shop',
@@ -170,7 +174,7 @@ if (isUnhandled(snapshot, result)) {
 }
 ```
 
-A running actor reports an unhandled event through the `onUnhandledEvent` option of `createActor(...)`. In the [inspection](inspection.md) stream, the `@xstate.transition` event for an unhandled event carries the unchanged snapshot reference. Development builds also log a warning once per event type per actor. Reserved lifecycle and timer events delivered by actors, and actor stop events, are not reported. Ordinary sends of reserved lifecycle events are rejected as [dead letters](systems.md#dead-letters). Other unhandled events are reported even when their names start with `xstate.`, including obsolete names such as `xstate.done.actor.save`.
+A running actor reports an unhandled event through the `onUnhandledEvent` option of `createActor(...)`. In the [inspection](inspection.md) stream, the `@xstate.transition` event for an unhandled event carries the unchanged snapshot reference. In development, an actor without an `onUnhandledEvent` callback logs one warning per event type for that actor. For `xstate.route`, it logs one warning per destination for that actor. Reserved lifecycle and timer events delivered by actors, and actor stop events, are not reported. Ordinary sends of reserved lifecycle events are rejected as [dead letters](systems.md#dead-letters). Other unhandled events are reported even when their names start with `xstate.`, including obsolete names such as `xstate.done.actor.save`.
 
 ## TypeScript
 

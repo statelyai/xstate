@@ -10,4 +10,5 @@ export { getPathsFromEvents } from './pathFromEvents.ts';
 export { getShortestPaths } from './shortestPaths.ts';
 export { getSimplePaths } from './simplePaths.ts';
 export { getAllOwnEvents } from '../utils.ts';
+export { getInitialStateNodes, getTransitionEntrySet } from '../stateUtils.ts';
 export * from './types.ts';

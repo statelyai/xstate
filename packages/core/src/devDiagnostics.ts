@@ -1,4 +1,5 @@
 import isDevelopment from '#is-development';
+import { fail, isFn, isObj, toArray } from './utils.ts';
 import { xstateError } from './xstateError.ts';
 
 /**
@@ -15,15 +16,8 @@ const INLINE_TRANSITION =
 const INLINE_ACTION =
   'Use a single inline function `(args, enq) => { ... }`; call named actions with `enq(actions.name, params)`.';
 
-// Keys that v6 would ignore or misread; each throws E1 in production.
-const REMOVED_ROOT_KEY_NAMES = [
-  'types',
-  'tsTypes',
-  'schema',
-  'internalEvents',
-  'services',
-  'devTools'
-];
+const REMOVED_ROOT_KEY_NAMES =
+  'types tsTypes schema internalEvents services devTools'.split(' ');
 
 const REMOVED_ROOT_KEYS: Record<string, string> = {
   types:
@@ -55,13 +49,9 @@ const HARMLESS_ROOT_KEYS: Record<string, string> = {
   strict: 'was removed with no replacement.'
 };
 
-const TRANSITION_KEYS = ['onDone', 'onError', 'onTimeout', 'always'] as const;
-const INVOKE_TRANSITION_KEYS = [
-  'onDone',
-  'onError',
-  'onSnapshot',
-  'onTimeout'
-] as const;
+const TRANSITION_KEYS = 'onDone onError onTimeout always'.split(' ');
+const INVOKE_TRANSITION_KEYS = 'onDone onError onSnapshot onTimeout'.split(' ');
+const REMOVED_TRANSITION_KEYS = ['cond', 'guard', 'actions'] as const;
 
 const SUFFIXED_LIFECYCLE =
   /^xstate\.(done\.actor|error\.actor|snapshot|done\.state|after)\.(.+)$/;
@@ -94,35 +84,39 @@ function checkLifecycleEventKey(eventType: string, stateId: string): void {
   );
 }
 
+function checkRemovedTransitionKeys(
+  obj: any,
+  stateId: string,
+  name?: string
+): void {
+  if (!isObj(obj)) return;
+  for (const key of REMOVED_TRANSITION_KEYS) {
+    if (obj[key] !== undefined) {
+      fail(
+        isDevelopment
+          ? name !== undefined
+            ? key === 'actions'
+              ? `Transition "${name}" in ${describeState(stateId)} uses "actions", which was removed. Use an inline transition function \`(args, enq) => { ... }\` and queue effects on "enq"; call named actions with \`enq(actions.name, params)\`.`
+              : `Transition "${name}" in ${describeState(stateId)} uses ${key === 'guard' ? 'an object-form "guard"' : '"cond"'}, which was removed. ${INLINE_TRANSITION}`
+            : key === 'actions'
+              ? `Initial transition of ${describeState(stateId)} uses "actions", which was removed. Use a \`to: (args, enq) => { ... }\` function on the initial transition and queue effects on "enq", or an "entry" function on the target state.`
+              : `Initial transition of ${describeState(stateId)} uses ${key === 'guard' ? 'an object-form "guard"' : '"cond"'}, which was removed. ${UNGUARDED_INITIAL}`
+          : name !== undefined
+            ? xstateError(4, name, stateId, key)
+            : xstateError(5, stateId, key)
+      );
+    }
+  }
+}
+
 function checkTransitions(
   transitions: unknown,
   name: string,
   stateId: string
 ): void {
   if (!transitions) return;
-  for (const t of Array.isArray(transitions) ? transitions : [transitions]) {
-    if (!t || typeof t !== 'object') continue;
-    if ((t as any).cond !== undefined) {
-      throw new Error(
-        isDevelopment
-          ? `Transition "${name}" in ${describeState(stateId)} uses "cond", which was removed. ${INLINE_TRANSITION}`
-          : xstateError(4, name, stateId, 'cond')
-      );
-    }
-    if ((t as any).guard !== undefined) {
-      throw new Error(
-        isDevelopment
-          ? `Transition "${name}" in ${describeState(stateId)} uses an object-form "guard", which was removed. ${INLINE_TRANSITION}`
-          : xstateError(4, name, stateId, 'guard')
-      );
-    }
-    if ((t as any).actions !== undefined) {
-      throw new Error(
-        isDevelopment
-          ? `Transition "${name}" in ${describeState(stateId)} uses "actions", which was removed. Use an inline transition function \`(args, enq) => { ... }\` and queue effects on "enq"; call named actions with \`enq(actions.name, params)\`.`
-          : xstateError(4, name, stateId, 'actions')
-      );
-    }
+  for (const t of toArray(transitions as any)) {
+    checkRemovedTransitionKeys(t, stateId, name);
   }
 }
 
@@ -146,35 +140,10 @@ function capitalize(text: string): string {
 const UNGUARDED_INITIAL =
   'Initial transitions cannot be guarded; use an "always" transition on the target state to redirect conditionally.';
 
-function checkInitialTransition(initial: any, stateId: string): void {
-  if (!initial || typeof initial !== 'object') return;
-  if (initial.cond !== undefined) {
-    throw new Error(
-      isDevelopment
-        ? `Initial transition of ${describeState(stateId)} uses "cond", which was removed. ${UNGUARDED_INITIAL}`
-        : xstateError(5, stateId, 'cond')
-    );
-  }
-  if (initial.guard !== undefined) {
-    throw new Error(
-      isDevelopment
-        ? `Initial transition of ${describeState(stateId)} uses an object-form "guard", which was removed. ${UNGUARDED_INITIAL}`
-        : xstateError(5, stateId, 'guard')
-    );
-  }
-  if (initial.actions !== undefined) {
-    throw new Error(
-      isDevelopment
-        ? `Initial transition of ${describeState(stateId)} uses "actions", which was removed. Use a \`to: (args, enq) => { ... }\` function on the initial transition and queue effects on "enq", or an "entry" function on the target state.`
-        : xstateError(5, stateId, 'actions')
-    );
-  }
-}
-
 function checkStateNode(node: any, stateId: string): void {
-  checkInitialTransition(node.initial, stateId);
+  checkRemovedTransitionKeys(node.initial, stateId);
   if (node.activities !== undefined) {
-    throw new Error(
+    fail(
       isDevelopment
         ? `${capitalize(describeState(stateId))} ${ACTIVITIES}`
         : xstateError(6, stateId)
@@ -182,8 +151,8 @@ function checkStateNode(node: any, stateId: string): void {
   }
   for (const key of ['entry', 'exit'] as const) {
     const action = node[key];
-    if (action !== undefined && typeof action !== 'function') {
-      throw new Error(
+    if (action !== undefined && !isFn(action)) {
+      fail(
         isDevelopment
           ? `${capitalize(describeState(stateId))} has ${describeShape(action)} as "${key}", which is not supported. ${INLINE_ACTION}`
           : xstateError(7, stateId, key)
@@ -205,10 +174,8 @@ function checkStateNode(node: any, stateId: string): void {
     checkTransitions(node[key], key, stateId);
   }
   if (node.invoke) {
-    for (const invoke of Array.isArray(node.invoke)
-      ? node.invoke
-      : [node.invoke]) {
-      if (!invoke || typeof invoke !== 'object') continue;
+    for (const invoke of toArray(node.invoke)) {
+      if (!isObj(invoke)) continue;
       for (const key of INVOKE_TRANSITION_KEYS) {
         checkTransitions(invoke[key], `invoke.${key}`, stateId);
       }
@@ -217,7 +184,7 @@ function checkStateNode(node: any, stateId: string): void {
   if (node.states) {
     for (const key of Object.keys(node.states)) {
       const child = node.states[key];
-      if (child && typeof child === 'object') {
+      if (isObj(child)) {
         checkStateNode(
           child,
           child.id ?? (stateId ? `${stateId}.${key}` : key)
@@ -232,12 +199,10 @@ function checkStateNode(node: any, stateId: string): void {
  * contains v5 keys that v6 would otherwise ignore or misread.
  */
 export function diagnoseAuthorConfig(config: any): void {
-  if (!config || typeof config !== 'object') return;
+  if (!isObj(config)) return;
   for (const key of REMOVED_ROOT_KEY_NAMES) {
     if (config[key] !== undefined) {
-      throw new Error(
-        isDevelopment ? REMOVED_ROOT_KEYS[key] : xstateError(1, key)
-      );
+      fail(isDevelopment ? REMOVED_ROOT_KEYS[key] : xstateError(1, key));
     }
   }
   if (isDevelopment) {
@@ -255,9 +220,8 @@ export function diagnoseAuthorConfig(config: any): void {
  * would otherwise be ignored.
  */
 export function diagnoseSetupConfig(config: any): void {
-  if (!config || typeof config !== 'object') return;
-  if (config.internalEvents !== undefined) {
-    throw new Error(isDevelopment ? SETUP_INTERNAL_EVENTS : xstateError(2));
+  if (isObj(config) && config.internalEvents !== undefined) {
+    fail(isDevelopment ? SETUP_INTERNAL_EVENTS : xstateError(2));
   }
 }
 
@@ -278,41 +242,30 @@ const REMOVED_ACTOR_OPTIONS: Record<string, string> = {
     'The "execute" actor option was removed. Effects always run when the actor processes an event; use transition() for pure, effect-free steps.'
 };
 
-const ACTOR_OPTIONS = new Set([
-  'clock',
-  'logger',
-  'syncSnapshot',
-  'id',
-  'registryKey',
-  'input',
-  'simulate',
-  'src',
-  'inspect',
-  'onRejectedEvent',
-  'onUnhandledEvent',
-  '_systemRef',
-  '_sessionId',
-  '_inert',
-  '_restore'
-]);
+const ACTOR_OPTIONS = new Set(
+  'clock logger syncSnapshot id registryKey input simulate src inspect onRejectedEvent onUnhandledEvent _systemRef _sessionId _inert _restore'.split(
+    ' '
+  )
+);
 
 /**
  * Throws when `createActor(...)` options contain a key that v6 does not read,
  * so a misspelled or v5-era option fails instead of being ignored.
  */
 export function diagnoseActorOptions(options: any): void {
-  if (!options || typeof options !== 'object') return;
+  if (!isObj(options)) return;
   for (const key of Object.keys(options)) {
-    if (ACTOR_OPTIONS.has(key)) continue;
-    throw new Error(
-      isDevelopment
-        ? (REMOVED_ACTOR_OPTIONS[key] ??
-            `Unknown actor option "${key}". Supported options: ${[
-              ...ACTOR_OPTIONS
-            ]
-              .filter((name) => !name.startsWith('_'))
-              .join(', ')}.`)
-        : xstateError(8, key)
-    );
+    if (!ACTOR_OPTIONS.has(key)) {
+      fail(
+        isDevelopment
+          ? (REMOVED_ACTOR_OPTIONS[key] ??
+              `Unknown actor option "${key}". Supported options: ${[
+                ...ACTOR_OPTIONS
+              ]
+                .filter((name) => !name.startsWith('_'))
+                .join(', ')}.`)
+          : xstateError(8, key)
+      );
+    }
   }
 }

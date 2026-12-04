@@ -1,5 +1,21 @@
 # @xstate/webmcp
 
+## 0.1.0-beta.1
+
+### Minor Changes
+
+- 374005a: The `toolName` option now receives the event schema as its second argument, so a tool name can depend on the schema.
+  
+  ```ts
+  createWebMCP(todoStore, {
+    events: ['todo.*'],
+    toolName: (eventType, schema) =>
+      schema === todoStore.schemas?.events?.['todo.add']
+        ? 'add_todo'
+        : toToolName(eventType)
+  });
+  ```
+
 ## 0.1.0-beta.0
 
 ### Minor Changes

@@ -55,41 +55,107 @@ Run individual `.ts` examples with `pnpm --filter @xstate/example-effect-workflo
 
 ## Effect Cluster workflow
 
-`ClusterWorkflow` exposes `Start(requestId)` and `Get()`. Each entity runs
-one job, invokes an Effect, and waits one second before completing. The
-entity uses `xstate/durable` for transitions, checkpoints, and restored timer
-delays.
+Each `ClusterWorkflow` entity runs one job, invokes an Effect, and waits one
+second before completing. It uses `xstate/durable` for transitions, checkpoints,
+and restored timers.
 
-Supply a `WorkflowStore` that commits the checkpoint and accepted request ID
-in one compare-and-swap write. The entity saves the active invocation before
-starting its Effect. The same start request returns the current state
-without applying another transition. A replay of the original persisted
-`Start` envelope can return its saved response. Call `Get` when the caller
-requires the latest state. A different request ID is rejected.
+Submit `Run` to enable automatic recovery with persistent Cluster message
+storage. Pass `{ discard: true }` to submit without waiting for the result.
 
-After a runner restart, the first request to the entity restores the job.
-An interrupted Effect can run again. The Effect receives the same job ID
-on every attempt, so an external service can use it as an idempotency key.
-If a checkpoint read or write fails, the entity discards its local execution.
-The next request reloads the authoritative checkpoint before work resumes.
-Restoring a waiting job uses the original timer deadline. An overdue timer
-fires after the entity is reactivated. This example uses runner-local
-timers and requires a request to reactivate a job after a restart.
+```ts
+const client = yield* ClusterWorkflow.client;
+yield* client(jobId).Run({ requestId }, { discard: true });
+```
 
-The entity enables Effect Cluster keep-alive while an invocation or timer is
-active. Terminal jobs use finite idle eviction, so completed jobs release
-runner capacity. Pass the `inspect` option to `workflowLayer` to forward the
-durable actor tree to a Stately inspector.
+Cluster keeps the request pending until the terminal checkpoint commits. If the
+worker dies, the runner that takes over the shard receives the pending request
+and restores the job. An interrupted Effect can run again with the same job ID.
+Use that ID as the idempotency key for external writes. A restored timer uses its
+original deadline and fires on reactivation if that deadline has passed.
+The `completion` delay name stays the same across workers. Old checkpoints
+with a numeric timer key are migrated when loaded, preserving the deadline.
 
-The integration test uses Effect Cluster's in-process `TestRunner` and a
-temporary file for workflow checkpoints. It replaces the runner during an
-invocation and again while a timer is pending. It also covers the
-commit-before-work gate and recovery from a transient checkpoint failure. Run
-it from the repository root.
+Supply a `WorkflowStore` that commits the checkpoint and accepted request ID in
+one compare-and-swap write. The entity commits the active invocation before
+running the Effect. A different request ID is rejected once a job starts.
+`Start(requestId)` returns the state without waiting for completion. A replay
+can return the saved response. Use `Get()` to read the current state.
+
+### Let a long timer wake an idle workflow
+
+Implement `WorkflowStore.commitWithWake` to write the checkpoint and the
+delayed Cluster message in the same SQL transaction. Run the supplied
+`saveWake` Effect inside the transaction using the same SQL client as
+Cluster message storage. Timers longer than `durableTimerThreshold` (60,000 ms
+by default) then use Cluster delivery and can wake an evicted entity on any
+runner that owns its shard. Delivery may lag the deadline by the storage poll
+interval while a runner is available.
+
+Deploy the entity schema with the `Wake` RPC to every runner before enabling
+`commitWithWake`. An older runner does not recognize that persisted message
+and can record a terminal failure instead of leaving it for an upgraded runner.
+The delayed message uses a wall-clock deadline. When the workflow uses a custom
+clock, the adapter converts the timer's remaining duration to that wall clock
+when it commits the wake-up.
+
+Submit with `Start` when the workflow should leave memory during the wait.
+`Run` keeps its request pending for the terminal reply. A crash before
+`Start` commits a durable timer still requires a request to resume. Short
+timers use the runner's clock. Pass `inspect` to `workflowLayer` to forward
+the durable actor tree to a Stately inspector.
+
+`ChangeTimer({ action: 'cancel' })` ends the workflow in `cancelled`.
+`ChangeTimer({ action: 'replace' })` starts a fresh wait. Both commands apply
+only while waiting. Delayed messages for superseded timers are acknowledged
+without changing the checkpoint.
+
+The integration tests use an in-process runner for duplicate delivery and
+checkpoint failures. The process tests share one SQLite database for Cluster
+messages and workflow checkpoints. They kill the first worker during an Effect
+or while the timer is pending. Timer recovery uses a different delay on the
+replacement worker and covers both named and legacy numeric keys. The tests read
+the terminal reply for the original `Run` request from Cluster storage.
+A separate case verifies eviction before the first worker stops, automatic
+delivery on its replacement, and ignored wake-ups for canceled and replaced
+timers.
 
 ```bash
-pnpm exec vitest run examples/effect-workflows/test/cluster.test.ts
+pnpm --filter @xstate/example-effect-workflows test cluster
 ```
+
+## Host an approval machine on Effect Cluster
+
+`cluster-host.ts` adapts an XState machine to a Cluster entity. Supply Effect
+Schema codecs for startup input and events, and a schema for the workflow
+output. `cluster-approval.ts` defines a machine with typed approval and a
+delayed completion. Register its `toLayer()` on each runner. Provide
+`clusterCheckpointSqlLayer` with the same SQL client as Cluster message
+storage so a checkpoint, request receipt, and timer wake-ups commit together.
+
+```ts
+const host = approvalHost();
+const workflow = yield* host.client;
+const approval = workflow('approval-1');
+yield* approval.start({ reviewId: 'review-7' });
+yield* approval.send('approve-1', { type: 'APPROVE', reviewer: 'Ada' });
+```
+
+`start` and `send` return the committed revision. Reuse the same request ID
+when retrying a send. An accepted send returns its original revision on
+retry. A rejected send can be retried after its cause is resolved, for
+example after the workflow starts. Set a machine version and migrate stored
+checkpoints before changing that version on a running workflow.
+
+`host.read('approval-1')` needs only checkpoint storage. Use `snapshot` for the
+latest checkpoint, `changes` to poll for new revisions, or `join` to wait for
+the workflow output. Polling may skip intermediate revisions. These reads
+leave the entity idle. A persisted timer message wakes the current shard owner
+when the timer is due.
+
+This host supports root transitions and root timers. Store JSON-serializable
+context and output. Invoked and spawned actors, external sends, emits, and
+custom actions fall outside this host. The preceding example covers an
+interrupted invoked Effect.
 
 ## Update an example
 
