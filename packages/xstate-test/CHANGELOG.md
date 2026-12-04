@@ -1,5 +1,11 @@
 # @xstate/test
 
+## 2.0.0-beta.6
+
+### Minor Changes
+
+- 2d824e4: When `testPaths()` uses edge traversal, it collects named machine invariant and transition postcondition violations with their event traces while continuing to explore sibling branches.
+
 ## 2.0.0-beta.5
 
 ### Minor Changes
