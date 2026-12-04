@@ -39,10 +39,10 @@ const machine = createMachine({
 // lazy context from input
 context: ({ input }) => ({ total: input.total })
 
-// context in a transition: return the complete next context
+// Return a shallow context patch.
 on: {
   add: ({ context, event }) => ({
-    context: { ...context, total: context.total + event.amount }
+    context: { total: context.total + event.amount }
   })
 }
 ```
@@ -194,7 +194,7 @@ enq.raise({ type: 'search' }, { delay: 300, id: 'debounce' });
 enq.cancel('debounce');
 ```
 
-Durations: `250`, `'250ms'`, `'5s'`, `'1.5s'`, and ISO 8601 such as `'PT1M30S'`, `'PT2H'`, `'P1D'`. Plain `'5m'` and `'1h'` are not accepted. See [delays](delays.md) and [timeouts](timeouts.md).
+Durations include `250` milliseconds, shorthand such as `'250ms'`, `'0.5h'`, and `'1h10m10s'`, and ISO 8601 such as `'PT1M30S'` or `'P1D'`. See [delays](delays.md) and [timeouts](timeouts.md).
 
 ## Invoke
 
@@ -205,7 +205,7 @@ loading: {
     src: loadUser,
     input: ({ context }) => ({ id: context.userId }),
     registryKey: 'request',
-    timeout: 5_000, // milliseconds or a duration string
+    timeout: 5_000, // milliseconds or a function returning milliseconds
     onTimeout: { target: 'timedOut' },
     onDone: ({ context, event }) => ({
       target: 'ready',
@@ -530,7 +530,7 @@ type Input = InputFrom<typeof machine>;
 type Output = OutputFrom<typeof machine>;
 ```
 
-`types<T>()` provides inference only; use Zod or another Standard Schema to validate at runtime. See [TypeScript](typescript.md).
+`types<T>()` provides inference only; enable `standardSchemaValidator()` with Zod or another Standard Schema for runtime checks. See [TypeScript](typescript.md).
 
 ## Utilities
 

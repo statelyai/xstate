@@ -1,3 +1,4 @@
+import { ContractViolationError } from './contracts.ts';
 import isDevelopment from '#is-development';
 import { xstateError } from './xstateError.ts';
 import { diagnoseActorOptions } from './devDiagnostics.ts';
@@ -59,7 +60,6 @@ import type {
   Readable,
   ActorLogicTransitionResult,
   LogicalTimer,
-  ReservedMachineEvent,
   SerializedActorRef
 } from './types.ts';
 import { getTimerKey } from './timerKey.ts';
@@ -72,7 +72,15 @@ import {
   Observer,
   Subscription
 } from './types.ts';
-import { toObserver } from './utils.ts';
+import {
+  addSub,
+  fail,
+  isFn,
+  isPromise,
+  isStr,
+  noop,
+  toObserver
+} from './utils.ts';
 import { assertValid } from './validation.ts';
 import { protectSelectionRelay } from './transitionSelection.ts';
 import {
@@ -124,17 +132,12 @@ export interface ActorSimulation<TLogic extends AnyActorLogic> {
 
 const emptyInspectionRecords = Object.freeze([]) as unknown as never[];
 
-const reservedMachineEventTypes = {
-  'xstate.done.actor': true,
-  'xstate.error.actor': true,
-  'xstate.error.execution': true,
-  'xstate.snapshot.actor': true,
-  'xstate.done.state': true,
-  'xstate.after': true,
-  'xstate.timeout.state': true,
-  'xstate.timeout.actor': true,
-  [XSTATE_TIMER]: true
-} satisfies Record<ReservedMachineEvent['type'] | typeof XSTATE_TIMER, true>;
+const reservedMachineEventTypes = new Set(
+  'xstate.done.actor xstate.error.actor xstate.error.execution xstate.snapshot.actor xstate.done.state xstate.after xstate.timeout.state xstate.timeout.actor'.split(
+    ' '
+  )
+);
+reservedMachineEventTypes.add(XSTATE_TIMER);
 
 // those values are currently used by @xstate/react directly so it's important to keep the assigned values in sync
 export enum ProcessingStatus {
@@ -143,15 +146,41 @@ export enum ProcessingStatus {
   Stopped = 2
 }
 
-const defaultOptions = Object.freeze({
-  clock: {
-    setTimeout: (fn, ms) => {
-      return setTimeout(fn, ms);
-    },
-    clearTimeout: (id) => {
-      return clearTimeout(id);
+const maxNativeTimeout = 2_147_483_647;
+const longTimers = new WeakMap<object, ReturnType<typeof setTimeout>>();
+
+function createLongTimeout(callback: () => void, delay: number) {
+  const handle = {};
+  const deadline = performance.now() + delay;
+  const tick = () => {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) {
+      callback();
+    } else {
+      longTimers.set(
+        handle,
+        setTimeout(tick, Math.min(maxNativeTimeout, Math.ceil(remaining)))
+      );
     }
-  } as Clock,
+  };
+  longTimers.set(handle, setTimeout(tick, maxNativeTimeout));
+  return handle;
+}
+
+const defaultClock: Clock = {
+  setTimeout(callback, delay) {
+    return Number.isFinite(delay) && delay > maxNativeTimeout
+      ? createLongTimeout(callback, delay)
+      : setTimeout(callback, delay);
+  },
+  clearTimeout(timer: any) {
+    const active = timer && typeof timer === 'object' && longTimers.get(timer);
+    clearTimeout(active || timer);
+  }
+};
+
+const defaultOptions = Object.freeze({
+  clock: defaultClock,
   logger: console.log.bind(console)
 });
 
@@ -163,16 +192,671 @@ function safeCall<T>(fn: ((arg: T) => void) | undefined, arg?: T) {
   }
 }
 
-function executeExecutableEffects(
-  effects: readonly ExecutableEffect[] | undefined,
-  actorScope: ActorScope<any, any, any, any>
-): void {
-  if (!effects?.length) {
+function memoProp<T>(target: object, key: string, value: T): T {
+  Object.defineProperty(target, key, { value });
+  return value;
+}
+
+function clearCollected(a: any): void {
+  a._collectedMicrosteps = a._collectedActions = a._collectedSent = undefined;
+}
+
+function hasInspector(a: any): boolean {
+  return a.system._hasInspectionObservers?.() ?? true;
+}
+
+function executeAction(a: any, action: ExecutableEffect): void {
+  const exec = () => {
+    if (hasInspector(a)) {
+      (a._collectedActions ??= []).push({
+        type: action.type,
+        params: action.params
+      });
+    }
+    const save = executingCustomAction;
+    try {
+      executingCustomAction = true;
+      const result = action.exec();
+      if (isPromise(result)) {
+        void Promise.resolve(result).catch((err) => {
+          if (a._processingStatus !== ProcessingStatus.Stopped) {
+            recoverOrError(a, err);
+          }
+        });
+      }
+    } finally {
+      executingCustomAction = save;
+    }
+  };
+  if (
+    a._processingStatus === ProcessingStatus.Running &&
+    !a._forceDeferredActions
+  ) {
+    exec();
+  } else {
+    (a._deferred ??= []).push(exec);
+  }
+}
+
+function runEffects(a: any, effects: readonly ExecutableEffect[]): void {
+  for (const effect of effects) {
+    executeAction(a, effect);
+  }
+}
+
+function stopProcedure(a: any): void {
+  if (a._processingStatus !== ProcessingStatus.Running) {
     return;
   }
+  a.system.cancelAllTimers(a);
+  a.mailbox?.clear();
+  a.mailbox = undefined;
+  a._boundProcess = undefined;
+  a._mailboxStarted = false;
+  a._processingStatus = ProcessingStatus.Stopped;
+  a.system._unregister(a);
+}
 
-  for (const effect of effects) {
-    actorScope.actionExecutor(effect);
+function finishStop(a: any): void {
+  stopProcedure(a);
+  for (const observer of a.observers ?? emptyInspectionRecords) {
+    safeCall(observer.complete);
+  }
+  a.observers?.clear();
+  a.eventListeners?.clear();
+}
+
+function failActor(a: any, err: unknown, ...extraSnapshots: any[]): void {
+  a._setSnapshot({ ...a._snapshot, status: 'error', error: err });
+  errorActor(a, err, extraSnapshots);
+}
+
+function commitTransition(
+  a: any,
+  snapshot: any,
+  effects: readonly any[],
+  event: EventObject
+): void {
+  a._setSnapshot(snapshot);
+  runEffects(a, effects);
+  updateActor(a, snapshot, event);
+}
+
+function tryRecover(
+  a: any,
+  err: unknown,
+  snapshot = a._snapshot
+): boolean | ContractViolationError {
+  const errorEvent = a.logic.getExecutionErrorEvent?.(snapshot, err);
+  if (!errorEvent) {
+    return false;
+  }
+  const prevInTransition = a._inTransition;
+  a._inTransition = true;
+  try {
+    const [nextSnapshot, effects] = finalizeTransitionResult(
+      a,
+      snapshot,
+      calculateWithRegistry(a, () =>
+        a.logic.transition(snapshot, errorEvent, a)
+      )
+    );
+    commitTransition(a, nextSnapshot, effects, errorEvent);
+    return true;
+  } catch (error) {
+    return error instanceof ContractViolationError ? error : false;
+  } finally {
+    a._inTransition = prevInTransition;
+  }
+}
+
+function recoverOrError(
+  a: any,
+  err: unknown,
+  snapshot = a._snapshot,
+  previousSnapshot?: any
+): boolean {
+  const recovery = tryRecover(a, err, snapshot);
+  if (recovery === true) {
+    return true;
+  }
+  failActor(a, recovery || err, snapshot, previousSnapshot);
+  return false;
+}
+
+function updateActor(a: any, snapshot: any, event: EventObject): void {
+  a._setSnapshot(snapshot);
+  const deferred = a._deferred;
+  for (let i = 0; i < (deferred?.length ?? 0); i++) {
+    try {
+      deferred[i]();
+    } catch (err) {
+      deferred.length = 0;
+      if (recoverOrError(a, err, snapshot)) {
+        return;
+      }
+      break;
+    }
+  }
+  if (deferred) {
+    deferred.length = 0;
+  }
+  if (a._snapshot.status === 'active') {
+    a._next(snapshot);
+  }
+  a._inspectTransition(a._snapshot, event);
+}
+
+function flushInitialEffects(a: any): boolean {
+  if (!a._initialEffects?.length) {
+    return true;
+  }
+  a._forceDeferredActions = true;
+  try {
+    runEffects(a, a._initialEffects);
+    a._initialEffects = undefined;
+    return true;
+  } catch (err) {
+    a._initialEffects = undefined;
+    if (a._deferred) {
+      a._deferred.length = 0;
+    }
+    recoverOrError(a, err);
+    return a._snapshot.status === 'active';
+  } finally {
+    a._forceDeferredActions = false;
+  }
+}
+
+function errorActor(
+  a: any,
+  err: unknown,
+  extraSnapshots?: readonly any[]
+): void {
+  stopProcedure(a);
+  const children = new Set<AnyActor>();
+  for (const snap of [a._snapshot, ...(extraSnapshots ?? [])]) {
+    if (snap?.children) {
+      for (const child of Object.values<any>(snap.children)) {
+        if (child?._parent === a && isFn(child.getSnapshot)) {
+          children.add(child);
+        }
+      }
+    }
+  }
+  for (const child of a.system._peekChildren?.()?.values() ?? []) {
+    if (child._parent === a) {
+      children.add(child);
+    }
+  }
+  for (const child of children) {
+    try {
+      if (child.getSnapshot().status === 'active') {
+        const result = a.system.stopActor(child);
+        if (result) {
+          void Promise.resolve(result).catch(reportUnhandledError);
+        }
+      }
+    } catch (error) {
+      reportUnhandledError(error);
+    }
+  }
+  let reportError = !a._parent && !a.observers?.size;
+  if (a.observers?.size) {
+    let handled = false;
+    for (const observer of a.observers) {
+      const errorListener = observer.error;
+      if (!observer.passive) {
+        reportError ||= !errorListener;
+        handled ||= !!errorListener;
+      }
+      safeCall(errorListener, err);
+    }
+    reportError ||= !handled;
+    a.observers.clear();
+  }
+  if (reportError) {
+    setTimeout(() => {
+      if (!a._errorObserved) {
+        reportUnhandledError(err);
+      }
+    });
+  }
+  a.eventListeners?.clear();
+  if (a._parent) {
+    relayChildLifecycleEvent(
+      a,
+      a._parent,
+      createErrorActorEvent(a.id, err, a.sessionId)
+    );
+  }
+}
+
+function prepareSimulatedCompletion(
+  a: any,
+  stopEvent: any,
+  output: unknown
+): ActorLogicTransitionResult<any> {
+  const [stopped, cleanup] = a.logic.transition(a._snapshot, stopEvent, a);
+  if (stopped.status === 'done' || stopped.status === 'error') {
+    return [stopped, cleanup];
+  }
+  const completionEvent = (a.logic as SimulationLogicMetadata)[
+    systemLogicMetadata
+  ]?.simulationCompletionEvent?.(output);
+  if (completionEvent) {
+    a._lastSourceRef = a;
+    try {
+      const [completed, effects] = a.logic.transition(
+        a._snapshot,
+        completionEvent,
+        a
+      );
+      if (completed.status !== 'done') {
+        fail(
+          isDevelopment
+            ? `Simulated completion did not finish child actor "${a.id}".`
+            : xstateError(79, a.id)
+        );
+      }
+      return [completed, [...cleanup, ...effects]];
+    } finally {
+      a._lastSourceRef = undefined;
+    }
+  }
+  const completed = {
+    ...stopped,
+    status: 'done' as const,
+    output,
+    error: undefined
+  };
+  if (a.logic.validator) {
+    assertValid(a.logic.validator, {
+      kind: 'result',
+      logic: a.logic,
+      snapshot: completed,
+      effects: cleanup
+    });
+  }
+  return [completed, cleanup];
+}
+
+function simulateChildDone(a: any, id: string, output: unknown): void {
+  if (protectSelectionRelay(a)) {
+    return;
+  }
+  const snap: unknown = a.getSnapshot();
+  const child =
+    isMachineSnapshot(snap) &&
+    snap.nodes.some((n) => n.invoke.some((inv) => inv.id === id))
+      ? snap.children[id]
+      : undefined;
+  if (
+    !a._isRunning() ||
+    !(child instanceof Actor) ||
+    child._parent !== a ||
+    (child as any)._invoked !== true ||
+    !child._isRunning() ||
+    child.getSnapshot().status !== 'active'
+  ) {
+    fail(
+      isDevelopment
+        ? `Actor "${a.id}" has no active invoked child with id "${id}".`
+        : xstateError(77, id, a.id)
+    );
+  }
+  if (!(child as any)._mailboxStarted || child._inTransition) {
+    fail(
+      isDevelopment
+        ? `Cannot simulate completion while child actor "${id}" is processing an event.`
+        : xstateError(78, id)
+    );
+  }
+  const completion: SimulatedCompletion = { output };
+  enqueueMailbox(child, {
+    event: { type: XSTATE_STOP },
+    sourceRef: undefined,
+    simulatedCompletion: completion
+  });
+  if (completion.failure) {
+    throw completion.failure.error;
+  }
+}
+
+function enqueueMailbox(a: any, item: ActorMailboxEvent<any>): void {
+  let mailbox = a.mailbox;
+  if (!mailbox) {
+    a._boundProcess ??= (ev: ActorMailboxEvent<any>) => {
+      const prevIn = a._inTransition;
+      const prevBox = a._processingMailbox;
+      a._processingMailbox = a.mailbox;
+      a._inTransition = true;
+      try {
+        processEvent(a, ev);
+      } finally {
+        a._inTransition = prevIn;
+        a._processingMailbox = prevBox;
+      }
+    };
+    mailbox = a.mailbox = new Mailbox(a._boundProcess);
+    if (a._mailboxStarted) {
+      mailbox.start();
+    }
+  }
+  mailbox.enqueue(item);
+}
+
+function processEvent(a: any, item: ActorMailboxEvent<any>): void {
+  const { event, sourceRef, simulatedCompletion } = item;
+  a._lastSourceRef = sourceRef;
+  const prev = a._snapshot;
+  let snap = prev;
+  let computed = false;
+  try {
+    const res = finalizeTransitionResult(
+      a,
+      prev,
+      calculateWithRegistry(a, () =>
+        simulatedCompletion
+          ? prepareSimulatedCompletion(a, event, simulatedCompletion.output)
+          : a.logic.transition(prev, event, a)
+      )
+    );
+    computed = true;
+    if (!res) {
+      return;
+    }
+    const [next, effects] = res;
+    if (
+      next === prev &&
+      !effects.length &&
+      'machine' in prev &&
+      event.type !== XSTATE_STOP &&
+      (!sourceRef || !reservedMachineEventTypes.has(event.type))
+    ) {
+      if (a.options.onUnhandledEvent) {
+        safeCall(() => a.options.onUnhandledEvent?.(event, a._snapshot));
+      } else if (isDevelopment) {
+        const to =
+          event.type === 'xstate.route'
+            ? ` to ${JSON.stringify(event.to)}`
+            : '';
+        const warned = (a._warnedUnhandledTypes ??= new Set());
+        if (!warned.has(event.type + to)) {
+          warned.add(event.type + to);
+          console.warn(
+            `Actor ${a.id} received event "${event.type}"${to} in state ${JSON.stringify(
+              a._snapshot.value
+            )} with no matching transition`
+          );
+        }
+      }
+    }
+    snap = next;
+    commitTransition(a, snap, effects, event);
+  } catch (err) {
+    if (!computed) {
+      clearCollected(a);
+      if (simulatedCompletion) {
+        simulatedCompletion.failure = { error: err };
+        return;
+      }
+    }
+    if (
+      !recoverOrError(
+        a,
+        err,
+        computed ? snap : undefined,
+        computed ? prev : undefined
+      )
+    ) {
+      a._inspectTransition(a._snapshot, event);
+    }
+    return;
+  }
+  if (event.type === XSTATE_STOP && !simulatedCompletion) {
+    finishStop(a);
+  }
+}
+
+function startActorImpl(a: any): any {
+  if (a._processingStatus === ProcessingStatus.Running) {
+    return a;
+  }
+  if (a._processingStatus === ProcessingStatus.Stopped) {
+    const s = a._snapshot.status;
+    if (s === 'done' || s === 'error') {
+      return a;
+    }
+    fail(
+      isDevelopment
+        ? `Actor ${a.id} was stopped and cannot be restarted. Create a new actor with createActor().`
+        : xstateError(48, a.id)
+    );
+  }
+  if (a._syncSnapshot) {
+    a.subscribe({
+      next: (snapshot: Snapshot<unknown>) => {
+        if (snapshot.status === 'active') {
+          relayChildLifecycleEvent(a, a._parent!, {
+            type: 'xstate.snapshot.actor',
+            actorId: a.id,
+            sessionId: a.sessionId,
+            snapshot
+          });
+        }
+      },
+      error: noop
+    });
+  }
+  const status = a._snapshot.status;
+  if (status !== 'error') {
+    a.system._register(a.sessionId, a);
+    if (a.registryKey) {
+      a.system._set(a.registryKey, a);
+    }
+  }
+  a._processingStatus = ProcessingStatus.Running;
+  a._lastSourceRef = a._parent;
+
+  if (status === 'error') {
+    errorActor(a, a._snapshot.error);
+    return a;
+  }
+  if (status === 'stopped' || (status === 'done' && a._restored)) {
+    if (status === 'done') {
+      a._next(a._snapshot);
+    }
+    finishStop(a);
+    return a;
+  }
+  if (status === 'done') {
+    if (flushInitialEffects(a)) {
+      updateActor(a, a._snapshot, createInitEvent(a.options.input));
+    }
+    return a;
+  }
+  if (!a._parent) {
+    a.system.start();
+  }
+  if (!flushInitialEffects(a)) {
+    return a;
+  }
+  if (a.logic.start) {
+    try {
+      a.logic.start(a._snapshot, a, { restored: a._restored });
+    } catch (err) {
+      failActor(a, err);
+      return a;
+    }
+  }
+  if (
+    !a._restored &&
+    !a._deferred?.length &&
+    !a.observers?.size &&
+    !hasInspector(a)
+  ) {
+    if (!refreshSnapshotActorRefRoot(a._snapshot, a, a.system)) {
+      a._setSnapshot(a._snapshot);
+    }
+    clearCollected(a);
+  } else {
+    updateActor(a, a._snapshot, createInitEvent(a.options.input));
+  }
+  if (a._restored) {
+    const timers: readonly LogicalTimer[] = a._snapshot.timers ?? [];
+    const wall = !a.system._clock.now;
+    const now = Date.now();
+    for (const t of timers) {
+      a.system.scheduleTimer(
+        a,
+        { ...getTimerKey(t), occurrence: t.occurrence },
+        wall && t.scheduledAt !== undefined
+          ? Math.min(t.delay, Math.max(0, t.scheduledAt + t.delay - now))
+          : t.delay
+      );
+    }
+    a._restored = false;
+  }
+  a._mailboxStarted = true;
+  a.mailbox?.start();
+  return a;
+}
+
+function calculateWithRegistry<TResult>(
+  actor: Pick<Actor<AnyActorLogic>, 'logic' | 'system'>,
+  calculate: () => TResult
+): TResult {
+  const { logic, system } = actor;
+  return 'root' in logic &&
+    'schemas' in logic &&
+    system._withRegistryTransaction
+    ? system._withRegistryTransaction(calculate)
+    : calculate();
+}
+
+function initActor(a: any, options?: ActorOptions<any>): void {
+  const opts = (
+    options ? { ...defaultOptions, ...options } : defaultOptions
+  ) as InternalActorOptions<any> & typeof defaultOptions;
+  const { clock, logger, parent, syncSnapshot, id, registryKey, inspect } =
+    opts;
+
+  a.system = parent
+    ? parent.system
+    : (opts._systemRef?.current ??
+      createRuntimeSystem(a, {
+        clock,
+        logger,
+        createActorRef,
+        initializeActorRef,
+        discardActorRef
+      }));
+
+  if (!parent && opts._systemRef && !opts._systemRef.current) {
+    opts._systemRef.current = a.system;
+    opts._systemRef.initialize?.();
+  }
+  if (inspect && !parent) {
+    a.system.inspect(toObserver(inspect));
+  }
+  if (opts.onRejectedEvent && !parent) {
+    a.system.onRejectedEvent(opts.onRejectedEvent);
+  }
+
+  a.sessionId = opts._sessionId ?? bookSessionId(a.system);
+  a.id = resolveActorId(a.system, id, { parent, src: opts.src ?? a.logic });
+  a.logger = options?.logger ?? a.system._logger;
+  a.clock = options?.clock ?? a.system._clock;
+  a._parent = parent;
+  a._syncSnapshot = syncSnapshot;
+  a.options = opts;
+  a.src = opts.src ?? a.logic;
+  if (opts.simulate === true) {
+    a.simulate = {
+      childDone: ({ id: childId, output }: { id: string; output: unknown }) =>
+        simulateChildDone(a, childId, output)
+    };
+  }
+  a.ref = a;
+  a._actorScope = a;
+
+  a.registryKey = registryKey;
+  if (opts._deferInitialization) {
+    if (registryKey) {
+      a.system._set(registryKey, a);
+    }
+  } else {
+    a._initialize(undefined, true);
+  }
+}
+
+function initializeActorImpl(a: any, input: unknown, register: boolean): void {
+  if (input !== a.options.input) {
+    a.options = { ...a.options, input };
+  }
+  const restore = a.options._restore;
+  a._restored = restore !== undefined;
+  let registering = false;
+  try {
+    const result = calculateWithRegistry(a, () => {
+      if (register && a.registryKey) {
+        registering = true;
+        a.system._set(a.registryKey, a);
+        registering = false;
+      }
+      if (restore) {
+        return [
+          restore.restore(a),
+          []
+        ] satisfies ActorLogicTransitionResult<any>;
+      }
+      if (a.options._inert) {
+        return;
+      }
+      a._inTransition = true;
+      try {
+        return finalizeTransitionResult(
+          a,
+          undefined,
+          a.logic.initialTransition(a.options.input, a)
+        );
+      } finally {
+        a._inTransition = false;
+      }
+    });
+    if (result) {
+      const [snapshot, effects] = result;
+      a._setSnapshot(snapshot);
+      a._initialEffects = effects.length ? effects : undefined;
+    }
+  } catch (err) {
+    if (registering) {
+      throw err;
+    }
+    a._setSnapshot(
+      restore?.error?.(err) ?? {
+        status: 'error',
+        output: undefined,
+        error: err
+      }
+    );
+    if (a._deferred) {
+      a._deferred.length = 0;
+    }
+  }
+  if (a.registryKey && a._snapshot.status !== 'active') {
+    a.system._unregister(a);
+  }
+  if (hasInspector(a)) {
+    a.system._sendInspectionEvent({
+      type: '@xstate.actor',
+      actorRef: a,
+      parentRef: a._parent,
+      id: a.id,
+      src: a.src,
+      snapshot: a._snapshot
+    });
   }
 }
 
@@ -195,14 +879,16 @@ function createActorRef(
   return new Actor(logic, options);
 }
 
-/** @internal Completes an invoke reference reserved before parent entry. */
 function initializeActorRef(actor: AnyActor, input: unknown): void {
   (actor as Actor<AnyActorLogic>)._initialize(input);
 }
 
-/** @internal Releases actors whose creation effects were discarded. */
 function discardActorRef(actor: AnyActor): void {
-  (actor as Actor<AnyActorLogic>)._discard();
+  if (actor instanceof Actor) {
+    actor._discard();
+  } else {
+    actor.system._unregister(actor);
+  }
 }
 
 /**
@@ -229,11 +915,11 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
    * The clock that is responsible for setting and clearing timeouts, such as
    * delayed events and transitions.
    */
-  public clock: Clock;
-  public options: Readonly<ActorOptions<TLogic>>;
+  public clock!: Clock;
+  public options!: Readonly<ActorOptions<TLogic>>;
 
   /** The unique identifier for this actor relative to its parent. */
-  public id: string;
+  public id!: string;
 
   private _boundProcess?: (
     item: ActorMailboxEvent<EventFromLogic<TLogic>>
@@ -250,7 +936,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   private eventListeners:
     | Map<string, Set<(emittedEvent: EmittedFrom<TLogic>) => void>>
     | undefined;
-  private logger: (...args: any[]) => void;
+  private logger!: (...args: any[]) => void;
 
   /** @internal */
   public _processingStatus: ProcessingStatus = ProcessingStatus.NotStarted;
@@ -260,14 +946,14 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   public _parent?: AnyActor;
   /** @internal */
   public _syncSnapshot?: boolean;
-  public ref: ActorRef<
+  public ref!: ActorRef<
     SnapshotFrom<TLogic>,
     EventFromLogic<TLogic>,
     EmittedFrom<TLogic>,
     SendableEventFromLogic<TLogic>
   >;
   // TODO: add typings for system
-  private _actorScope: ActorScope<
+  private _actorScope!: ActorScope<
     SnapshotFrom<TLogic>,
     EventFromLogic<TLogic>,
     AnyActorSystem,
@@ -293,7 +979,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   public registryKey: string | undefined;
 
   /** The globally unique process ID for this invocation. */
-  public sessionId: string;
+  public sessionId!: string;
 
   private _address?: string;
   /**
@@ -314,7 +1000,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   }
 
   /** The system to which this actor belongs. */
-  public system: AnyActorSystem;
+  public system!: AnyActorSystem;
 
   /** Lifecycle controls available when the actor was created with `simulate: true`. */
   public readonly simulate?: ActorSimulation<TLogic>;
@@ -350,7 +1036,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     return (this._boundSend ??= this._sendPublic.bind(this));
   }
 
-  public src: string | AnyActorLogic;
+  public src!: string | AnyActorLogic;
 
   /**
    * Creates a new actor instance for the given logic with the provided options,
@@ -363,150 +1049,18 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     public logic: TLogic,
     options?: ActorOptions<TLogic>
   ) {
-    const resolvedOptions = (
-      options ? { ...defaultOptions, ...options } : defaultOptions
-    ) as InternalActorOptions<TLogic> & typeof defaultOptions;
-
-    const { clock, logger, parent, syncSnapshot, id, registryKey, inspect } =
-      resolvedOptions;
-
-    this.system = parent
-      ? parent.system
-      : (resolvedOptions._systemRef?.current ??
-        createRuntimeSystem(this, {
-          clock,
-          logger,
-          createActorRef,
-          initializeActorRef,
-          discardActorRef
-        }));
-
-    if (
-      !parent &&
-      resolvedOptions._systemRef &&
-      !resolvedOptions._systemRef.current
-    ) {
-      resolvedOptions._systemRef.current = this.system;
-      resolvedOptions._systemRef.initialize?.();
-    }
-
-    if (inspect && !parent) {
-      // Always inspect at the system-level
-      this.system.inspect(toObserver(inspect));
-    }
-
-    if (resolvedOptions.onRejectedEvent && !parent) {
-      this.system.onRejectedEvent(resolvedOptions.onRejectedEvent);
-    }
-
-    this.sessionId = resolvedOptions._sessionId ?? bookSessionId(this.system);
-    this.id = resolveActorId(this.system, id, {
-      parent,
-      src: resolvedOptions.src ?? logic
-    });
-    this.logger = options?.logger ?? this.system._logger;
-    this.clock = options?.clock ?? this.system._clock;
-    this._parent = parent;
-    this._syncSnapshot = syncSnapshot;
-    this.options = resolvedOptions as ActorOptions<TLogic> &
-      typeof defaultOptions;
-    this.src = resolvedOptions.src ?? logic;
-    if (resolvedOptions.simulate === true) {
-      this.simulate = {
-        childDone: ({ id, output }) => this._simulateChildDone(id, output)
-      };
-    }
-    this.ref = this;
-    this._actorScope = this as unknown as typeof this._actorScope;
-
-    if (registryKey) {
-      this.registryKey = registryKey;
-      this.system._set(registryKey, this);
-    }
-
-    // prepare to collect initial microsteps during initialTransition
-    this._collectedMicrosteps = undefined;
-    if (!resolvedOptions._deferInitialization) {
-      this._initialize();
-    }
+    initActor(this, options);
   }
 
   /** @internal Initializes a reserved invoke reference after parent entry. */
   public _initialize(
-    input: InputFrom<TLogic> | undefined = this.options.input
+    input: InputFrom<TLogic> | undefined = this.options.input,
+    register = false
   ) {
-    if (input !== this.options.input) {
-      this.options = { ...this.options, input };
-    }
-    const options = this.options;
-    const registryKey = this.registryKey;
-    const restore = options._restore;
-    this._restored = restore !== undefined;
-    try {
-      if (restore) {
-        this._setSnapshot(restore.restore(this._actorScope));
-      } else if (options?._inert) {
-        // Inert actors (createInertActorScope) only anchor a scope for pure
-        // transition functions; computing an initial snapshot here would run
-        // init-time side effects (context factories, entry) a second time.
-      } else {
-        this._inTransition = true;
-        try {
-          const [snapshot, effects] = finalizeTransitionResult(
-            this._actorScope,
-            undefined,
-            this.logic.initialTransition(this.options?.input, this._actorScope)
-          );
-          this._setSnapshot(snapshot);
-          this._initialEffects = effects.length ? effects : undefined;
-        } finally {
-          this._inTransition = false;
-        }
-      }
-    } catch (err) {
-      // Restored logic may keep its snapshot shape on restore failures (e.g.
-      // machines). Otherwise we can't get the true
-      // `TSnapshot & { status: 'error'; }`, so this is a lie of sorts.
-      this._setSnapshot(
-        restore?.error?.(err) ??
-          ({
-            status: 'error',
-            output: undefined,
-            error: err
-          } as SnapshotFrom<TLogic>)
-      );
-      // discard any functions deferred during the failed initial snapshot
-      // computation so they can't run against an inconsistent actor
-      if (this._deferred) {
-        this._deferred.length = 0;
-      }
-    }
-
-    if (
-      registryKey &&
-      (this._snapshot as Snapshot<unknown>).status !== 'active'
-    ) {
-      this.system._unregister(this);
-    }
-
-    // Announce actor topology: emitted once for every actor (root and every
-    // spawned/invoked child) so the actor graph can be drawn before any
-    // transitions occur. This is the only place actor identity is announced.
-    if (this.system._hasInspectionObservers?.() ?? true) {
-      this.system._sendInspectionEvent({
-        type: '@xstate.actor',
-        actorRef: this,
-        parentRef: this._parent,
-        id: this.id,
-        src: this.src,
-        snapshot: this._snapshot
-      });
-    }
+    initializeActorImpl(this, input, register);
   }
 
-  // array of functions to defer
   private _deferred: Array<() => void> | undefined;
-
   private _restored = false;
 
   /** @internal */
@@ -522,29 +1076,25 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   }
 
   private get defer(): (fn: () => void) => void {
-    const defer = (fn: () => void) => this._defer(fn);
-    Object.defineProperty(this, 'defer', { value: defer });
-    return defer;
+    return memoProp(this, 'defer', (fn: () => void) => this._defer(fn));
   }
 
   private get stopChild(): (child: AnyActor) => void {
-    const stopChild = (child: AnyActor) => this._stopChild(child);
-    Object.defineProperty(this, 'stopChild', { value: stopChild });
-    return stopChild;
+    return memoProp(this, 'stopChild', (child: AnyActor) =>
+      this._stopChild(child)
+    );
   }
 
   private get emit(): (event: EmittedFrom<TLogic>) => void | PromiseLike<void> {
-    const emit = (event: EmittedFrom<TLogic>) =>
-      publishEmittedEvent(this, event, this.system);
-    Object.defineProperty(this, 'emit', { value: emit });
-    return emit;
+    return memoProp(this, 'emit', (event: EmittedFrom<TLogic>) =>
+      publishEmittedEvent(this, event, this.system)
+    );
   }
 
   private get actionExecutor(): (action: ExecutableEffect) => void {
-    const actionExecutor = (action: ExecutableEffect) =>
-      this._executeAction(action);
-    Object.defineProperty(this, 'actionExecutor', { value: actionExecutor });
-    return actionExecutor;
+    return memoProp(this, 'actionExecutor', (action: ExecutableEffect) =>
+      executeAction(this, action)
+    );
   }
 
   /** @internal */
@@ -560,7 +1110,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   /** @internal */
   public _stopChild(child: AnyActor): void {
     if (child._parent !== this) {
-      throw new Error(
+      fail(
         isDevelopment
           ? `Cannot stop child actor ${child.id} of ${this.id} because it is not a child`
           : xstateError(47, child.id, this.id)
@@ -571,106 +1121,13 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
 
   /** @internal */
   public _executeAction(action: ExecutableEffect): void {
-    const exec = () => {
-      // Record every executed action for the '@xstate.transition' inspection
-      // event's `actions[]` facet (replaces the v5 '@xstate.action' event).
-      if (this.system._hasInspectionObservers?.() ?? true) {
-        (this._collectedActions ??= []).push({
-          type: action.type,
-          params: action.params
-        });
-      }
-      const saveExecutingCustomAction = executingCustomAction;
-      try {
-        executingCustomAction = true;
-        const result = action.exec();
-        if (
-          result &&
-          typeof (result as PromiseLike<unknown>).then === 'function'
-        ) {
-          void Promise.resolve(result).catch((err) => {
-            if (this._processingStatus === ProcessingStatus.Stopped) {
-              return;
-            }
-            this._recoverOrError(err);
-          });
-        }
-      } finally {
-        executingCustomAction = saveExecutingCustomAction;
-      }
-    };
-    if (
-      this._processingStatus === ProcessingStatus.Running &&
-      !this._forceDeferredActions
-    ) {
-      exec();
-    } else {
-      (this._deferred ??= []).push(exec);
-    }
+    executeAction(this, action);
   }
 
-  /** Associates each live snapshot with this actor for later pure transitions. */
   private _setSnapshot(snapshot: SnapshotFrom<TLogic>): void {
     const previousSnapshot = this._snapshot;
     this._snapshot = snapshot;
     setSnapshotActorRef(snapshot, this, this.system, previousSnapshot);
-  }
-
-  private _setErrorSnapshot(
-    err: unknown,
-    snapshot: SnapshotFrom<TLogic> = this._snapshot
-  ) {
-    this._setSnapshot({
-      ...(snapshot as Snapshot<unknown>),
-      status: 'error',
-      error: err
-    } as SnapshotFrom<TLogic>);
-  }
-
-  /** Recover via the logic's error event if possible; otherwise error out. */
-  private _recoverOrError(
-    err: unknown,
-    snapshot?: SnapshotFrom<TLogic>,
-    previousSnapshot?: SnapshotFrom<TLogic>
-  ): boolean {
-    if (this._tryHandleExecutionError(err, snapshot)) {
-      return true;
-    }
-    this._setErrorSnapshot(err);
-    this._error(err, previousSnapshot);
-    return false;
-  }
-
-  private _tryHandleExecutionError(
-    err: unknown,
-    snapshot: SnapshotFrom<TLogic> = this._snapshot
-  ): boolean {
-    // Machine logic can recover from execution errors via `onError`
-    // transitions; the logic decides (so the actor stays logic-agnostic).
-    const errorEvent = this.logic.getExecutionErrorEvent?.(snapshot, err) as
-      | EventFromLogic<TLogic>
-      | undefined;
-    if (!errorEvent) {
-      return false;
-    }
-
-    const inTransition = this._inTransition;
-    this._inTransition = true;
-    try {
-      const [nextSnapshot, effects] = finalizeTransitionResult(
-        this._actorScope,
-        snapshot,
-        this.logic.transition(snapshot, errorEvent, this._actorScope)
-      );
-      this._setSnapshot(nextSnapshot);
-      executeExecutableEffects(effects, this._actorScope);
-      this.update(nextSnapshot, errorEvent);
-      return true;
-    } catch {
-      return false;
-    } finally {
-      this._inTransition = inTransition;
-    }
   }
 
   private _next(snapshot: SnapshotFrom<TLogic>) {
@@ -679,55 +1136,12 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     }
   }
 
-  private update(snapshot: SnapshotFrom<TLogic>, event: EventObject): void {
-    // Update state
-    this._setSnapshot(snapshot);
-
-    // Execute deferred effects
-    const deferred = this._deferred;
-    for (let i = 0; i < (deferred?.length ?? 0); i++) {
-      const deferredFn = deferred![i];
-      try {
-        deferredFn();
-      } catch (err) {
-        // this error can only be caught when executing *initial* actions
-        // it's the only time when we call actions provided by the user through those deferreds
-        // when the actor is already running we always execute them synchronously while transitioning
-        // no "builtin deferred" should actually throw an error since they are either safe
-        // or the control flow is passed through the mailbox and errors should be caught by the `_process` used by the mailbox
-        deferred!.length = 0;
-        if (this._tryHandleExecutionError(err, snapshot)) {
-          return;
-        }
-        this._setErrorSnapshot(err, snapshot);
-        this._error(err);
-        break;
-      }
-    }
-    if (deferred) {
-      deferred.length = 0;
-    }
-
-    switch ((this._snapshot as Snapshot<unknown>).status) {
-      case 'active':
-        this._next(snapshot);
-        break;
-      case 'done':
-      case 'error':
-        // Terminal lifecycle is represented by the ordered
-        // `@xstate.terminate` effect returned by the actor logic.
-        break;
-    }
-    this._inspectTransition(this._snapshot, event);
-  }
-
-  /** @internal Emits the transition inspection event; used by the pure
-   * `transition()` path for snapshots driven outside a live actor. */
+  /** @internal */
   public _inspectTransition(
     snapshot: SnapshotFrom<TLogic>,
     event: EventObject
   ): void {
-    if (this.system._hasInspectionObservers?.() ?? true) {
+    if (hasInspector(this)) {
       this.system._sendInspectionEvent({
         type: '@xstate.transition',
         actorRef: this,
@@ -741,91 +1155,9 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
         eventType: event.type
       });
     }
-    this._collectedMicrosteps = undefined;
-    this._collectedActions = undefined;
-    this._collectedSent = undefined;
+    clearCollected(this);
   }
 
-  private _flushInitialEffects(): boolean {
-    if (!this._initialEffects?.length) {
-      return true;
-    }
-    this._forceDeferredActions = true;
-    try {
-      executeExecutableEffects(this._initialEffects, this._actorScope);
-      this._initialEffects = undefined;
-      return true;
-    } catch (err) {
-      this._initialEffects = undefined;
-      if (this._deferred) {
-        this._deferred.length = 0;
-      }
-      this._recoverOrError(err);
-      return (this._snapshot as Snapshot<unknown>).status === 'active';
-    } finally {
-      this._forceDeferredActions = false;
-    }
-  }
-
-  /**
-   * Subscribe an observer to an actor’s snapshot values.
-   *
-   * @remarks
-   * The observer will receive the actor’s snapshot value when it is emitted.
-   * The observer can be:
-   *
-   * - A plain function that receives the latest snapshot, or
-   * - An observer object whose `.next(snapshot)` method receives the latest
-   *   snapshot
-   *
-   * @example
-   *
-   * ```ts
-   * // Observer as a plain function
-   * const subscription = actor.subscribe((snapshot) => {
-   *   console.log(snapshot);
-   * });
-   * ```
-   *
-   * @example
-   *
-   * ```ts
-   * // Observer as an object
-   * const subscription = actor.subscribe({
-   *   next(snapshot) {
-   *     console.log(snapshot);
-   *   },
-   *   error(err) {
-   *     // ...
-   *   },
-   *   complete() {
-   *     // ...
-   *   }
-   * });
-   * ```
-   *
-   * The return value of `actor.subscribe(observer)` is a subscription object
-   * that has an `.unsubscribe()` method. You can call
-   * `subscription.unsubscribe()` to unsubscribe the observer:
-   *
-   * @example
-   *
-   * ```ts
-   * const subscription = actor.subscribe((snapshot) => {
-   *   // ...
-   * });
-   *
-   * // Unsubscribe the observer
-   * subscription.unsubscribe();
-   * ```
-   *
-   * When the actor is stopped, all of its observers will automatically be
-   * unsubscribed.
-   *
-   * @param observer - Either a plain function that receives the latest
-   *   snapshot, or an observer object whose `.next(snapshot)` method receives
-   *   the latest snapshot
-   */
   public subscribe(observer: Observer<SnapshotFrom<TLogic>>): Subscription;
   public subscribe(
     nextListener?: (snapshot: SnapshotFrom<TLogic>) => void,
@@ -844,34 +1176,19 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       errorListener,
       completeListener
     );
-
     if (this._processingStatus !== ProcessingStatus.Stopped) {
-      (this.observers ??= new Set()).add(observer);
-    } else {
-      switch ((this._snapshot as Snapshot<unknown>).status) {
-        case 'done':
-          safeCall(observer.complete);
-          break;
-        case 'error': {
-          const err = (this._snapshot as Snapshot<unknown>).error;
-          if (!observer.error) {
-            reportUnhandledError(err);
-          } else {
-            if (!observer.passive) {
-              this._errorObserved = true;
-            }
-            safeCall(observer.error, err);
-          }
-          break;
-        }
-      }
+      return addSub((this.observers ??= new Set()), observer);
     }
-
-    return {
-      unsubscribe: () => {
-        this.observers?.delete(observer);
+    const snap = this._snapshot as Snapshot<unknown>;
+    if (snap.status === 'done') {
+      safeCall(observer.complete);
+    } else if (snap.status === 'error' && observer.error) {
+      if (!observer.passive) {
+        this._errorObserved = true;
       }
-    };
+      safeCall(observer.error, snap.error);
+    }
+    return { unsubscribe: noop };
   }
 
   public on<TType extends EmittedFrom<TLogic>['type'] | '*'>(
@@ -881,26 +1198,19 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
         (TType extends '*' ? unknown : { type: TType })
     ) => void
   ): Subscription {
-    let listeners = this.eventListeners?.get(type);
+    const map = (this.eventListeners ??= new Map());
+    let listeners = map.get(type);
     if (!listeners) {
-      listeners = new Set();
-      (this.eventListeners ??= new Map()).set(type, listeners);
+      map.set(type, (listeners = new Set()));
     }
-    listeners.add(handler as (emittedEvent: EmittedFrom<TLogic>) => void);
-
-    return {
-      unsubscribe: () => {
-        listeners.delete(
-          handler as (emittedEvent: EmittedFrom<TLogic>) => void
-        );
-      }
-    };
+    return addSub(listeners, handler as any);
   }
 
   public select<TSelected>(
     selector: (snapshot: SnapshotFrom<TLogic>) => TSelected,
     equalityFn: (a: TSelected, b: TSelected) => boolean = Object.is
   ): Readable<TSelected> {
+    const get = () => selector(this.getSnapshot());
     return {
       subscribe: (
         observerOrFn:
@@ -915,7 +1225,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
           errorListener,
           completeListener
         );
-        let selected = selector(this.getSnapshot());
+        let selected = get();
         return this.subscribe({
           next: (snapshot) => {
             const next = selector(snapshot);
@@ -928,7 +1238,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
           complete: observer.complete
         });
       },
-      get: () => selector(this.getSnapshot())
+      get
     };
   }
 
@@ -937,381 +1247,19 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     const inTransition = this._inTransition;
     this._inTransition = true;
     try {
-      return this._start();
+      return startActorImpl(this);
     } finally {
       this._inTransition = inTransition;
-    }
-  }
-
-  private _start(): this {
-    if (this._processingStatus === ProcessingStatus.Running) {
-      // Do not restart the service if it is already started
-      return this;
-    }
-
-    if (this._processingStatus === ProcessingStatus.Stopped) {
-      const status = (this._snapshot as Snapshot<unknown>).status;
-      if (status === 'done' || status === 'error') {
-        // A terminated actor has nothing left to start.
-        return this;
-      }
-      // Actors are single-use: a stopped actor cannot be restarted.
-      throw new Error(
-        isDevelopment
-          ? `Actor ${this.id} was stopped and cannot be restarted. Create a new actor with createActor().`
-          : xstateError(48, this.id)
-      );
-    }
-
-    if (this._syncSnapshot) {
-      this.subscribe({
-        next: (snapshot: Snapshot<unknown>) => {
-          if (snapshot.status === 'active') {
-            relayChildLifecycleEvent(this, this._parent!, {
-              type: 'xstate.snapshot.actor',
-              actorId: this.id,
-              sessionId: this.sessionId,
-              snapshot
-            });
-          }
-        },
-        error: () => {}
-      });
-    }
-
-    this.system._register(this.sessionId, this);
-    if (this.registryKey) {
-      this.system._set(this.registryKey, this);
-    }
-    this._processingStatus = ProcessingStatus.Running;
-
-    this._lastSourceRef = this._parent;
-
-    const status = (this._snapshot as Snapshot<unknown>).status;
-
-    switch (status) {
-      case 'done':
-        // a state machine can be "done" upon initialization (it could reach a final state using initial microsteps)
-        // we still need to complete observers, flush deferreds etc
-        if (this._restored) {
-          // Restoration does not replay the transition that originally
-          // terminated the actor, and must not notify the parent again.
-          this._next(this._snapshot);
-          this._stopProcedure();
-          this._complete();
-          return this;
-        }
-        if (!this._flushInitialEffects()) {
-          return this;
-        }
-        this.update(
-          this._snapshot,
-          createInitEvent(
-            this.options.input
-          ) as unknown as EventFromLogic<TLogic>
-        );
-        // TODO: rethink cleanup of observers, mailbox, etc
-        return this;
-      case 'error':
-        this._error((this._snapshot as Snapshot<unknown>).error);
-        return this;
-      case 'stopped':
-        // A restored stopped snapshot is terminal: the actor does not process
-        // events or run transitions.
-        this._stopProcedure();
-        this._complete();
-        return this;
-    }
-
-    if (!this._parent) {
-      this.system.start();
-    }
-
-    if (!this._flushInitialEffects()) {
-      return this;
-    }
-
-    if (this.logic.start) {
-      try {
-        this.logic.start(this._snapshot, this._actorScope, {
-          restored: this._restored
-        });
-      } catch (err) {
-        this._setErrorSnapshot(err);
-        this._error(err);
-        return this;
-      }
-    }
-
-    if (
-      !this._restored &&
-      !this._deferred?.length &&
-      !this.observers?.size &&
-      !(this.system._hasInspectionObservers?.() ?? true)
-    ) {
-      // Starting changes the registered system view associated with the
-      // snapshot, even when there is nothing to publish or execute.
-      if (!refreshSnapshotActorRefRoot(this._snapshot, this, this.system)) {
-        this._setSnapshot(this._snapshot);
-      }
-      this._collectedMicrosteps = undefined;
-      this._collectedActions = undefined;
-      this._collectedSent = undefined;
-    } else {
-      this.update(
-        this._snapshot,
-        createInitEvent(this.options.input) as unknown as EventFromLogic<TLogic>
-      );
-    }
-
-    if (this._restored) {
-      const timers =
-        (
-          this._snapshot as unknown as {
-            timers?: readonly LogicalTimer[];
-          }
-        ).timers ?? [];
-      // scheduledAt is only persisted from — and only meaningful under — the
-      // wall clock; a custom clock (a simulated clock, a monotonic counter)
-      // restores every timer with its declared delay. The clamp bounds
-      // remaining time by the declared delay in case the wall clock moved
-      // backwards between persist and restore.
-      const wallClock = !this.system._clock.now;
-      const now = Date.now();
-      for (const timer of timers) {
-        // A timer persisted from a live runtime carries its wall-clock start;
-        // honor the absolute deadline instead of restarting the full delay.
-        // Without a start (a pure-transition snapshot, or an older snapshot)
-        // the declared delay is all there is.
-        const delay =
-          wallClock && timer.scheduledAt !== undefined
-            ? Math.min(
-                timer.delay,
-                Math.max(0, timer.scheduledAt + timer.delay - now)
-              )
-            : timer.delay;
-        this.system.scheduleTimer(
-          this,
-          { ...getTimerKey(timer), occurrence: timer.occurrence },
-          delay
-        );
-      }
-      this._restored = false;
-    }
-
-    this._mailboxStarted = true;
-    this.mailbox?.start();
-
-    return this;
-  }
-
-  private _process(item: ActorMailboxEvent<EventFromLogic<TLogic>>) {
-    const inTransition = this._inTransition;
-    const processingMailbox = this._processingMailbox;
-    this._processingMailbox = this.mailbox;
-    this._inTransition = true;
-    try {
-      this._processEvent(item);
-    } finally {
-      this._inTransition = inTransition;
-      this._processingMailbox = processingMailbox;
-    }
-  }
-
-  private _processEvent({
-    event,
-    sourceRef,
-    simulatedCompletion
-  }: ActorMailboxEvent<EventFromLogic<TLogic>>) {
-    this._lastSourceRef = sourceRef;
-    const previousSnapshot = this._snapshot;
-    let nextState: ActorLogicTransitionResult<SnapshotFrom<TLogic>> | undefined;
-    let caughtError;
-    try {
-      nextState = finalizeTransitionResult(
-        this._actorScope,
-        previousSnapshot,
-        simulatedCompletion
-          ? this._prepareSimulatedCompletion(event, simulatedCompletion.output)
-          : this.logic.transition(previousSnapshot, event, this._actorScope)
-      );
-    } catch (err) {
-      // we wrap it in a box so we can rethrow it later even if falsy value gets caught here
-      caughtError = { err };
-    }
-
-    if (caughtError) {
-      this._collectedMicrosteps = undefined;
-      this._collectedActions = undefined;
-      this._collectedSent = undefined;
-      if (simulatedCompletion) {
-        simulatedCompletion.failure = { error: caughtError.err };
-        return;
-      }
-      if (!this._recoverOrError(caughtError.err)) {
-        this._inspectTransition(this._snapshot, event);
-      }
-      return;
-    }
-    if (!nextState) {
-      return;
-    }
-
-    let snapshot = this._snapshot;
-    try {
-      const [nextSnapshot, effects] = nextState;
-      if (
-        nextSnapshot === previousSnapshot &&
-        !effects.length &&
-        // State machine snapshots only; other logic may ignore events freely.
-        'machine' in (previousSnapshot as object) &&
-        event.type !== XSTATE_STOP &&
-        (!sourceRef || !Object.hasOwn(reservedMachineEventTypes, event.type))
-      ) {
-        this._reportUnhandledEvent(event);
-      }
-      snapshot = nextSnapshot;
-      this._setSnapshot(snapshot);
-      executeExecutableEffects(effects, this._actorScope);
-      this.update(snapshot, event);
-    } catch (err) {
-      if (!this._recoverOrError(err, snapshot, previousSnapshot)) {
-        this._inspectTransition(this._snapshot, event);
-      }
-      return;
-    }
-
-    if (event.type === XSTATE_STOP && !simulatedCompletion) {
-      this._stopProcedure();
-      this._complete();
-    }
-  }
-
-  private _simulateChildDone(id: string, output: unknown): void {
-    if (protectSelectionRelay(this)) {
-      return;
-    }
-    const snapshot: unknown = this.getSnapshot();
-    const child =
-      isMachineSnapshot(snapshot) &&
-      snapshot.nodes.some((node) =>
-        node.invoke.some((invoke) => invoke.id === id)
-      )
-        ? snapshot.children[id]
-        : undefined;
-    if (
-      !this._isRunning() ||
-      !(child instanceof Actor) ||
-      child._parent !== this ||
-      (child as { _invoked?: boolean })._invoked !== true ||
-      !child._isRunning() ||
-      child.getSnapshot().status !== 'active'
-    ) {
-      throw new Error(
-        isDevelopment
-          ? `Actor "${this.id}" has no active invoked child with id "${id}".`
-          : xstateError(77, id, this.id)
-      );
-    }
-    if (!child._mailboxStarted || child._inTransition) {
-      throw new Error(
-        isDevelopment
-          ? `Cannot simulate completion while child actor "${id}" is processing an event.`
-          : xstateError(78, id)
-      );
-    }
-    const completion: SimulatedCompletion = { output };
-    child._enqueue({
-      event: { type: XSTATE_STOP },
-      sourceRef: undefined,
-      simulatedCompletion: completion
-    });
-    if (completion.failure) {
-      throw completion.failure.error;
-    }
-  }
-
-  private _prepareSimulatedCompletion(
-    stopEvent: EventFromLogic<TLogic>,
-    output: unknown
-  ): ActorLogicTransitionResult<SnapshotFrom<TLogic>> {
-    const [stopped, cleanup] = this.logic.transition(
-      this._snapshot,
-      stopEvent,
-      this._actorScope
-    );
-    if (stopped.status === 'done' || stopped.status === 'error') {
-      return [stopped, cleanup];
-    }
-    const completionEvent = (this.logic as SimulationLogicMetadata)[
-      systemLogicMetadata
-    ]?.simulationCompletionEvent?.(output);
-    if (completionEvent) {
-      // Async logic computes the same output and effect record as a real
-      // resolution. Its cleanup comes first because the real work is pending.
-      this._lastSourceRef = this;
-      try {
-        const [completed, effects] = this.logic.transition(
-          this._snapshot,
-          completionEvent,
-          this._actorScope
-        );
-        if (completed.status !== 'done') {
-          throw new Error(
-            isDevelopment
-              ? `Simulated completion did not finish child actor "${this.id}".`
-              : xstateError(79, this.id)
-          );
-        }
-        return [completed, [...cleanup, ...effects]];
-      } finally {
-        this._lastSourceRef = undefined;
-      }
-    }
-    const completed = {
-      ...stopped,
-      status: 'done' as const,
-      output,
-      error: undefined
-    };
-    if (this.logic.validator) {
-      assertValid(this.logic.validator, {
-        kind: 'result',
-        logic: this.logic,
-        snapshot: completed,
-        effects: cleanup
-      });
-    }
-    return [completed, cleanup];
-  }
-
-  private _warnedUnhandledTypes?: Set<string>;
-
-  private _reportUnhandledEvent(event: EventFromLogic<TLogic>): void {
-    safeCall(() => this.options.onUnhandledEvent?.(event, this._snapshot));
-    if (isDevelopment) {
-      const to =
-        event.type === 'xstate.route'
-          ? ` to ${JSON.stringify((event as { to?: unknown }).to)}`
-          : '';
-      const warned = (this._warnedUnhandledTypes ??= new Set());
-      if (!warned.has(event.type + to)) {
-        warned.add(event.type + to);
-        console.warn(
-          `Actor ${this.id} received event "${event.type}"${to} in state ${JSON.stringify(
-            (this._snapshot as { value?: unknown }).value
-          )} with no matching transition`
-        );
-      }
     }
   }
 
   /** @internal */
   public _emit(event: EmittedFrom<TLogic>): void {
-    for (const listeners of [
-      this.eventListeners?.get(event.type),
-      this.eventListeners?.get('*')
-    ]) {
+    const map = this.eventListeners;
+    if (!map) {
+      return;
+    }
+    for (const listeners of [map.get(event.type), map.get('*')]) {
       if (listeners) {
         for (const handler of listeners) {
           safeCall(handler, event);
@@ -1323,11 +1271,8 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   /** @internal */
   public _terminate(termination: ActorTermination): void {
     if (termination.status === 'done') {
-      // The terminal snapshot is published before observer completion and the
-      // parent notification, matching actor lifecycle order.
       this._next(this._snapshot);
-      this._stopProcedure();
-      this._complete();
+      finishStop(this);
       if (this._parent) {
         relayChildLifecycleEvent(
           this,
@@ -1335,10 +1280,8 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
           createDoneActorEvent(this.id, termination.output, this.sessionId)
         );
       }
-      return;
-    }
-    if (termination.status === 'error') {
-      this._error(termination.error);
+    } else if (termination.status === 'error') {
+      errorActor(this, termination.error);
     }
   }
 
@@ -1348,9 +1291,8 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       return;
     }
     this._stop();
-    for (const child of Object.values(
-      (this._snapshot as { children?: Record<string, AnyActor> } | undefined)
-        ?.children ?? {}
+    for (const child of Object.values<any>(
+      (this._snapshot as any)?.children ?? {}
     )) {
       if (child?._parent === this) {
         this.system.discardActorRef(child);
@@ -1365,151 +1307,33 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
         this.system.discardActorRef(effect.actor);
       }
     }
-    this._initialEffects = undefined;
-    this._deferred = undefined;
+    this._initialEffects = this._deferred = undefined;
   }
 
   /** @internal */
   public _stop(): this {
-    if (this._processingStatus === ProcessingStatus.Stopped) {
-      return this;
-    }
-    this.mailbox?.clear();
-    if (this._processingStatus === ProcessingStatus.NotStarted) {
-      this._processingStatus = ProcessingStatus.Stopped;
+    if (this._processingStatus !== ProcessingStatus.Stopped) {
+      this.mailbox?.clear();
+      if (this._processingStatus === ProcessingStatus.NotStarted) {
+        this._processingStatus = ProcessingStatus.Stopped;
+      } else {
+        this._send({ type: XSTATE_STOP } as EventFromLogic<TLogic>);
+      }
       this.system._unregister(this);
-      return this;
     }
-    this._send({ type: XSTATE_STOP } as EventFromLogic<TLogic>);
-    this.system._unregister(this);
-
     return this;
   }
 
   /** Stops the Actor and unsubscribe all listeners. */
   public stop(): this {
     if (this._parent) {
-      throw new Error(
+      fail(
         isDevelopment
           ? 'A non-root actor cannot be stopped directly.'
           : xstateError(49, this.id)
       );
     }
     return this._stop();
-  }
-  private _complete(): void {
-    for (const observer of this.observers ?? emptyInspectionRecords) {
-      safeCall(observer.complete);
-    }
-    this.observers?.clear();
-    this.eventListeners?.clear();
-  }
-
-  /**
-   * Reports an unhandled error unless a consumer observes it before the
-   * report runs. An actor can error before its creator has a chance to
-   * subscribe, so the check waits one macrotask for a subscriber with an
-   * `error` callback.
-   */
-  private _reportUnlessObserved(err: unknown): void {
-    setTimeout(() => {
-      if (!this._errorObserved) {
-        reportUnhandledError(err);
-      }
-    });
-  }
-
-  private _error(err: unknown, previousSnapshot?: SnapshotFrom<TLogic>): void {
-    this._stopProcedure();
-    // Transition calculation or effect execution may fail before child stop
-    // effects run. Keep the previous snapshot's children when calculation has
-    // already removed them, and include children owned by non-machine logic
-    // from the runtime registry.
-    const children = new Set<AnyActor>();
-    for (const snapshot of [this._snapshot, previousSnapshot]) {
-      const snapshotChildren = (
-        snapshot as
-          | {
-              children?: Record<string, AnyActor | undefined>;
-            }
-          | undefined
-      )?.children;
-      for (const child of Object.values(snapshotChildren ?? {})) {
-        if (
-          child?._parent === this &&
-          typeof child.getSnapshot === 'function'
-        ) {
-          children.add(child);
-        }
-      }
-    }
-    for (const child of this.system._peekChildren?.()?.values() ?? []) {
-      if (child._parent === this) {
-        children.add(child);
-      }
-    }
-    for (const child of children) {
-      try {
-        if (child.getSnapshot().status !== 'active') {
-          continue;
-        }
-        const result = this.system.stopActor(child);
-        if (result) {
-          void Promise.resolve(result).catch(reportUnhandledError);
-        }
-      } catch (error) {
-        reportUnhandledError(error);
-      }
-    }
-    if (!this.observers?.size) {
-      if (!this._parent) {
-        this._reportUnlessObserved(err);
-      }
-    } else {
-      let reportError = false;
-      let handled = false;
-
-      for (const observer of this.observers) {
-        const errorListener = observer.error;
-        if (!observer.passive) {
-          reportError ||= !errorListener;
-          handled ||= !!errorListener;
-        }
-        safeCall(errorListener, err);
-      }
-      reportError ||= !handled;
-      this.observers.clear();
-      if (reportError) {
-        this._reportUnlessObserved(err);
-      }
-    }
-    this.eventListeners?.clear();
-
-    if (this._parent) {
-      relayChildLifecycleEvent(
-        this,
-        this._parent,
-        createErrorActorEvent(this.id, err, this.sessionId)
-      );
-    }
-  }
-  private _stopProcedure(): void {
-    if (this._processingStatus !== ProcessingStatus.Running) {
-      // Actor already stopped; do nothing
-      return;
-    }
-
-    // Cancel all delayed events
-    this.system.cancelAllTimers(this);
-
-    // TODO: mailbox.reset
-    this.mailbox?.clear();
-    this.mailbox = undefined;
-    this._boundProcess = undefined;
-    this._mailboxStarted = false;
-
-    this._processingStatus = ProcessingStatus.Stopped;
-    this.system._unregister(this);
   }
 
   /** @internal */
@@ -1528,63 +1352,23 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       this.system.deadLetter(sourceRef, this as AnyActor, event, 'stopped');
       return;
     }
-    this._enqueue({ event, sourceRef });
+    enqueueMailbox(this, { event, sourceRef });
   }
 
-  private _enqueue(item: ActorMailboxEvent<EventFromLogic<TLogic>>) {
-    let mailbox = this.mailbox;
-    if (!mailbox) {
-      this._boundProcess ??= this._process.bind(this);
-      mailbox = this.mailbox = new Mailbox(this._boundProcess);
-      if (this._mailboxStarted) {
-        mailbox.start();
-      }
-    }
-    mailbox.enqueue(item);
-  }
-
-  /**
-   * Sends an event to the running Actor to trigger a transition.
-   *
-   * @param event The event to send
-   */
   private _sendPublic(event: SendableEventFromLogic<TLogic>) {
-    if (isDevelopment && typeof event === 'string') {
-      throw new Error(
+    if (isDevelopment && isStr(event)) {
+      fail(
         `Only event objects may be sent to actors; use .send({ type: "${event}" }) instead`
       );
     }
     this.system._relay(undefined, this, event);
   }
 
-  /**
-   * Returns the actor's serializable logical identity: `{ "@actor": address }`.
-   * The result can be used as an `enq.sendTo(...)` target.
-   */
   public toJSON(): SerializedActorRef {
     return { '@actor': this.address };
   }
 
-  /**
-   * Obtain the internal state of the actor, which can be persisted.
-   *
-   * @remarks
-   * The internal state can be persisted from any actor, not only machines.
-   *
-   * Note that the persisted state is not the same as the snapshot from
-   * {@link Actor.getSnapshot}. Persisted state represents the internal state of
-   * the actor, while snapshots represent the actor's last emitted value.
-   *
-   * Can be restored with {@link ActorOptions.snapshot}
-   * @see https://stately.ai/docs/persistence
-   */
   public getPersistedSnapshot(options?: {
-    /**
-     * Whether persisted machine children embed their own persisted state
-     * (the co-locating runtime's whole-tree checkpoint) or are referenced by
-     * logical address only, leaving each child's state with the runtime that
-     * owns it. Defaults to `true`.
-     */
     embedChildren?: boolean;
   }): PersistedSnapshotOf<TLogic>;
   public getPersistedSnapshot(options?: unknown): PersistedSnapshotOf<TLogic> {
@@ -1598,31 +1382,9 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     return this;
   }
 
-  /**
-   * Read an actor’s snapshot synchronously.
-   *
-   * @remarks
-   * The snapshot is the last value the actor published, not a query of its
-   * private state: the actor emits a snapshot when it transitions, and this
-   * returns that cached last emission. The read is coherent within one
-   * synchronous transition turn because event processing runs to completion;
-   * across asynchronous boundaries it may be stale, like any observed value.
-   *
-   * Only co-located actors publish full snapshots. A location-transparent
-   * remote handle exposes lifecycle only ({ status, output?, error? }): while
-   * the handle exists among its parent's children the child is presumed
-   * `active`, and its terminal result arrives as a completion event.
-   *
-   * Note that some actors, such as callback actors generated with
-   * `createCallbackLogic`, will not emit snapshots.
-   * @see {@link Actor.subscribe} to subscribe to an actor’s snapshot values.
-   * @see {@link Actor.getPersistedSnapshot} to persist the internal state of an actor (which is more than just a snapshot).
-   */
   public getSnapshot(): SnapshotFrom<TLogic> {
     if (isDevelopment && !this._snapshot) {
-      throw new Error(
-        `Snapshot can't be read while the actor initializes itself`
-      );
+      fail(`Snapshot can't be read while the actor initializes itself`);
     }
     return this._snapshot;
   }
@@ -1647,7 +1409,7 @@ export type RequiredActorOptionsFor<TLogic extends AnyActorLogic> = [
   RequiredActorOptionsKeys<TLogic>
 ] extends [never]
   ? {}
-  : { [K in RequiredActorOptionsKeys<TLogic>]: unknown };
+  : { [K in RequiredActorOptionsKeys<TLogic>]: InputFrom<TLogic> };
 
 /** Options accepted by {@link createActor}. */
 type CreateActorOptionsArgs<TLogic extends AnyActorLogic> = [

@@ -1,6 +1,5 @@
 import { XSTATE_STOP } from '../constants.ts';
 import { systemLogicMetadata } from '../systemLogicMetadata.ts';
-import type { AnyActorSystem } from '../system.ts';
 import type {
   AnyActor,
   EventObject,
@@ -19,63 +18,50 @@ export const XSTATE_ATTACHED_FORWARD = 'xstate.attached.forward';
 export function createAttachedLogic(
   attach: (
     input: any,
-    scope: { self: AnyActor; system: AnyActorSystem }
+    relay: (getEvent: () => EventObject) => void
   ) => Subscription | undefined,
-  /**
-   * Names the logic so its generated actor ids get their own prefix, out of
-   * the id space that user sources allocate from.
-   */
   id?: string
 ): any {
-  const initialTransition = (input: unknown, _: unknown) =>
+  const initialTransition = (input: unknown) =>
     [
-      {
-        status: 'active',
-        output: undefined,
-        error: undefined,
-        input
-      },
+      { status: 'active', output: undefined, error: undefined, input },
       []
     ] as const;
 
   const logic = {
     id,
     start: (state: any, { self, system }: any) => {
-      // Don't attach if the target doesn't exist or is stopped.
       const target = state.input.actor;
       if (!target || target.getSnapshot().status === 'stopped') {
         return;
       }
-      const subscription = attach(state.input, { self, system });
+      const subscription = attach(state.input, (getEvent) => {
+        if (self.getSnapshot().status !== 'stopped' && self._parent) {
+          system._relay(self, self, {
+            type: XSTATE_ATTACHED_FORWARD,
+            event: getEvent()
+          });
+        }
+      });
       if (!subscription) {
         return;
       }
-
-      // Attached actors are not registered as children (their `input` holds
-      // non-serializable function mappers), so a parent stop does not cascade
-      // to them. Subscribe to the parent and tear down when it stops/errors,
-      // so the subscription never relays to a stopped parent or leaks the
-      // source subscription.
-      let parentSubscription: Subscription | undefined;
-      let torndown = false;
-      const teardown = () => {
-        if (torndown) {
-          return;
+      let parentSub: Subscription | undefined;
+      let done = false;
+      const unsubscribe = () => {
+        if (!done) {
+          done = true;
+          subscription.unsubscribe();
+          parentSub?.unsubscribe();
         }
-        torndown = true;
-        subscription.unsubscribe();
-        parentSubscription?.unsubscribe();
       };
-
-      const parent: AnyActor | undefined = self._parent;
-      if (parent) {
-        parentSubscription = parent.subscribe({
-          complete: teardown,
-          error: teardown
+      if (self._parent) {
+        parentSub = self._parent.subscribe({
+          complete: unsubscribe,
+          error: unsubscribe
         });
       }
-
-      subscriptions.set(self, { unsubscribe: teardown });
+      subscriptions.set(self, { unsubscribe });
     },
     transition: (state: any, event: EventObject, scope: any) => {
       const self: AnyActor = scope.self;
@@ -96,20 +82,13 @@ export function createAttachedLogic(
       if (event.type === XSTATE_STOP) {
         subscriptions.get(self)?.unsubscribe();
         subscriptions.delete(self);
-        return [
-          {
-            ...state,
-            status: 'stopped',
-            error: undefined
-          },
-          []
-        ];
+        return [{ ...state, status: 'stopped', error: undefined }, []];
       }
       return [state, []];
     },
     initialTransition,
-    getInitialSnapshot: (actorScope: unknown, input: unknown) =>
-      initialTransition(input, actorScope)[0],
+    getInitialSnapshot: (_: unknown, input: unknown) =>
+      initialTransition(input)[0],
     getPersistedSnapshot: (snapshot: Snapshot<unknown>) => snapshot,
     restoreSnapshot: (snapshot: Snapshot<unknown>) => snapshot,
     isInternalEventType: (eventType: string) =>
@@ -117,22 +96,4 @@ export function createAttachedLogic(
   };
   Object.defineProperty(logic, systemLogicMetadata, { value: { kind: id } });
   return logic;
-}
-
-/**
- * Relays a mapped event to the attached actor's parent, unless the attached
- * actor has been stopped (the mapper is not called in that case).
- */
-export function relayMappedToParent(
-  self: AnyActor,
-  system: AnyActorSystem,
-  getEvent: () => EventObject
-): void {
-  if (self.getSnapshot().status === 'stopped' || !self._parent) {
-    return;
-  }
-  system._relay(self, self, {
-    type: XSTATE_ATTACHED_FORWARD,
-    event: getEvent()
-  });
 }

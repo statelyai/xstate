@@ -6,7 +6,7 @@ import {
   EventObject,
   Snapshot
 } from '../types';
-import { createAttachedLogic, relayMappedToParent } from './attached.ts';
+import { createAttachedLogic } from './attached.ts';
 
 /** @public */
 export type SubscriptionSnapshot = Snapshot<undefined> & {
@@ -71,28 +71,20 @@ export function createSubscriptionLogic<
   TOutput = unknown,
   TMappedEvent extends EventObject = EventObject
 >(): SubscriptionActorLogic<TSnapshot, TOutput, TMappedEvent> {
-  return createAttachedLogic(({ actor, mappers }, { self, system }) => {
+  return createAttachedLogic(({ actor, mappers }, relay) => {
     const { done, error, snapshot: onSnapshot } = mappers;
-
     return actor.subscribe({
-      next: (snapshot: TSnapshot) => {
-        if (snapshot.status === 'done' && done) {
-          relayMappedToParent(self, system, () =>
-            done(snapshot.output as TOutput)
-          );
-        } else if (snapshot.status === 'error' && error) {
-          relayMappedToParent(self, system, () => error(snapshot.error));
-        } else if (snapshot.status === 'active' && onSnapshot) {
-          relayMappedToParent(self, system, () => onSnapshot(snapshot));
+      next: (s: TSnapshot) => {
+        if (s.status === 'done') {
+          if (done) relay(() => done(s.output as TOutput));
+        } else if (s.status === 'error') {
+          if (error) relay(() => error(s.error));
+        } else if (s.status === 'active' && onSnapshot) {
+          relay(() => onSnapshot(s));
         }
       },
       error: (err: unknown) => {
-        if (error) {
-          relayMappedToParent(self, system, () => error(err));
-        }
-      },
-      complete: () => {
-        // Actor completed without output (stopped); no action needed
+        if (error) relay(() => error(err));
       }
     });
   }, '@xstate.subscription');

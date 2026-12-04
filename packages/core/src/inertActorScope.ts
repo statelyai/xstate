@@ -23,6 +23,7 @@ import {
 } from './types.ts';
 import { lazyActorScope } from './actorScope.ts';
 import { isAmbientInspectionActive } from './inspectionAmbient.ts';
+import { isObj, noop } from './utils.ts';
 
 /** @internal */
 export function setInertActorScopeSnapshot<T>(
@@ -40,7 +41,7 @@ export function setInertActorScopeSnapshot<T>(
   } else {
     (actorScope.self as any)._snapshot = snapshot;
   }
-  if (attachActorRef && snapshot && typeof snapshot === 'object') {
+  if (attachActorRef && isObj(snapshot)) {
     setSnapshotActorRef(snapshot as any, actorScope.self);
   }
   return snapshot;
@@ -131,7 +132,7 @@ function materializeInertActorScope(actorScope: AnyActorScope): AnyActorScope {
   return getLazyInertActorState(actorScope)!.materialize();
 }
 
-const lazyInertActorScopePrototype = {
+const lazyInertActorScopePrototype: Record<PropertyKey, any> = {
   [lazyActorScope]: true,
   get _parent() {
     const actorScope = this as AnyActorScope;
@@ -139,35 +140,25 @@ const lazyInertActorScopePrototype = {
     return state.parentKnown
       ? state.parent
       : materializeInertActorScope(actorScope).self._parent;
-  },
-  get self() {
-    return materializeInertActorScope(this as AnyActorScope).self;
-  },
-  get defer() {
-    return materializeInertActorScope(this as AnyActorScope).defer;
-  },
-  get id() {
-    return materializeInertActorScope(this as AnyActorScope).id;
-  },
-  get logger() {
-    return materializeInertActorScope(this as AnyActorScope).logger;
-  },
-  get sessionId() {
-    return materializeInertActorScope(this as AnyActorScope).sessionId;
-  },
-  get stopChild() {
-    return materializeInertActorScope(this as AnyActorScope).stopChild;
-  },
-  get system() {
-    return materializeInertActorScope(this as AnyActorScope).system;
-  },
-  get emit() {
-    return materializeInertActorScope(this as AnyActorScope).emit;
-  },
-  get actionExecutor() {
-    return materializeInertActorScope(this as AnyActorScope).actionExecutor;
   }
 };
+for (const key of 'self defer id logger sessionId stopChild system emit actionExecutor'.split(
+  ' '
+)) {
+  Object.defineProperty(lazyInertActorScopePrototype, key, {
+    get() {
+      return (materializeInertActorScope(this as AnyActorScope) as any)[key];
+    }
+  });
+}
+
+/** Reads the system without materializing a lazy planning scope. @internal */
+export function peekActorScopeSystem(actorScope: AnyActorScope) {
+  const state = getLazyInertActorState(actorScope);
+  return state
+    ? (state.materialized ?? state.identityScope)?.system
+    : actorScope.system;
+}
 
 /** Test-only allocation instrumentation. @internal */
 export function setInertActorMaterializationObserver(
@@ -211,6 +202,9 @@ function createMaterializedInertActorScope<T extends AnyActorLogic>(
       ...(system ? { _systemRef: { current: system } } : {})
     } as any
   );
+  if (!system) {
+    self.system = createSnapshotSystem(self.system, {});
+  }
   if (previousSelf?._parent) {
     self._parent = previousSelf._parent;
     // `address` memoizes on first read assuming `_parent` is final; nothing
@@ -218,11 +212,10 @@ function createMaterializedInertActorScope<T extends AnyActorLogic>(
     // a future construction-time read cannot pin a root-shaped address.
     (self as unknown as { _address?: string })._address = undefined;
   }
-  // Reuse the branch actor's scope while keeping planning transactional.
   const scope = Object.create((self as any)._actorScope, {
-    defer: { value: () => {} },
+    defer: { value: noop },
     stopChild: { value: (child: AnyActor) => (child as any)._stop() },
-    actionExecutor: { value: () => {} },
+    actionExecutor: { value: noop },
     _snapshot: {
       enumerable: true,
       configurable: true,
@@ -250,10 +243,7 @@ function createIdentityScope<T extends AnyActorLogic>(
     snapshot?: WeakRef<object>;
   } = {};
   const setSnapshot = (snapshot: unknown) => {
-    cell.snapshot =
-      snapshot && typeof snapshot === 'object'
-        ? new WeakRef(snapshot)
-        : undefined;
+    cell.snapshot = isObj(snapshot) ? new WeakRef(snapshot) : undefined;
   };
   const getIdentityScope = () => {
     if (!cell.scope) {
@@ -301,23 +291,14 @@ export function createInertActorScope<T extends AnyActorLogic>(
   sourceSelf?: AnyActor,
   sourceActorScope?: AnyActorScope
 ): AnyActorScope {
+  const objSnap = isObj(snapshot) ? (snapshot as Snapshot<unknown>) : undefined;
   const sourceScope =
-    sourceActorScope ??
-    (snapshot && typeof snapshot === 'object'
-      ? snapshotActorScopes.get(snapshot as object)
-      : undefined);
-  const sourceState = sourceScope
-    ? getLazyInertActorState(sourceScope)
-    : undefined;
-  const eagerSourceRef =
-    snapshot && typeof snapshot === 'object'
-      ? peekSnapshotActorRef(snapshot as Snapshot<unknown>)
-      : undefined;
+    sourceActorScope ?? (objSnap && snapshotActorScopes.get(objSnap));
+  const sourceState = sourceScope && getLazyInertActorState(sourceScope);
+  const eagerSourceRef = objSnap && peekSnapshotActorRef(objSnap);
   const sourceRef =
     sourceState?.identityProvider ??
-    (snapshot && typeof snapshot === 'object'
-      ? getSnapshotActorRefProvider(snapshot as Snapshot<unknown>)
-      : undefined);
+    (objSnap && getSnapshotActorRefProvider(objSnap));
   const state = {
     snapshot,
     sourceRef,

@@ -4,7 +4,7 @@ description: Run XState logic in a Svelte component with useActor and useActorRe
 ---
 
 ```bash
-npm install xstate@alpha @xstate/svelte@alpha
+npm install xstate@beta @xstate/svelte@beta
 ```
 
 `@xstate/svelte` provides four functions: `useActor(...)`, `useActorRef(...)`, `useSelector(...)` and `useMachine(...)`. They work with Svelte 3, 4 and 5.
@@ -12,9 +12,12 @@ npm install xstate@alpha @xstate/svelte@alpha
 ```svelte
 <script lang="ts">
   import { useActor } from '@xstate/svelte';
-  import { createMachine } from 'xstate';
+  import { createMachine, types } from 'xstate';
 
   const playerMachine = createMachine({
+    schemas: {
+      events: { play: types<void>(), pause: types<void>(), volume: types<{ level: number }>() }
+    },
     context: { volume: 5 },
     initial: 'paused',
     states: {
@@ -22,8 +25,8 @@ npm install xstate@alpha @xstate/svelte@alpha
       playing: {
         on: {
           pause: { target: 'paused' },
-          volume: ({ context, event }) => ({
-            context: { ...context, volume: event.level }
+          volume: ({ event }) => ({
+            context: { volume: event.level }
           })
         }
       }

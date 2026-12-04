@@ -101,9 +101,7 @@ either race its durable wait against the pending `runLogic`/`runStep`
 promises it created (the natural shape when they map to the engine's own
 step primitives), or drain them to empty first. An in-flight step ends by
 completing its actor, and that completion event cannot satisfy a durable
-wait that was already registered with the engine, so the run deadlocks until
-its idle timeout. The in-process loop above needs none of this, because any
-later event resolves its wait. Operations initiated by live child
+wait that was already registered with the engine, so the wait remains pending until the host resolves it or enforces a timeout. In the in-process example, any later event resolves the wait. Operations initiated by live child
 actors (parent sends, timers, terminations) route to your implementations
 with no per-actor wiring. `run()` is convenience over the explicit loop:
 
@@ -194,9 +192,6 @@ Persist `durable.machineId` and
 `durable.machineVersion` with the execution and reject a worker whose values
 differ: a changed machine reorders effect ids, and memoized results silently
 misalign.
-
-That is the whole integration. The rest of this page specifies the contract
-precisely.
 
 ## Identity
 
@@ -399,14 +394,14 @@ A journaled step's closure must contain only the external side effect:
 nothing that re-enters the engine's journal, and nothing that mutates local
 actors.
 
-- **Journaled operations must not nest.** On engines whose journaled step
+- Run one journaled operation at a time on a given call stack. On engines whose journaled step
   cannot start another journaled operation (Restate's `ctx.run`, a Temporal
   activity), an action body that uses its `runtime` argument from inside a
   journaled closure fails or retries the invocation indefinitely. Journal
   `action.exec(runtime)` only when the body is a plain external side effect;
   otherwise run `exec` outside the journal and journal the host-native calls
   the runtime operations make.
-- **Local actor mutations stay outside the journal.** A journaled closure is
+- Apply local actor mutations outside journaled operations. A journaled closure is
   skipped on replay: calling `deliverEvent`, `stopActor`, or starting an
   actor inside one rebuilds a different actor tree than the recorded run,
   silently and with no error. Re-run local mutations unjournaled on every
@@ -554,9 +549,16 @@ The [Effect Cluster workflow example](https://github.com/statelyai/xstate/tree/n
 hosts one machine in a Cluster entity. It commits the request ID together
 with the checkpoint. A persisted Cluster request lets a replacement worker
 recover automatically. It restarts an interrupted invocation or waits until
-the original timer deadline.
+the original timer deadline. A store that commits the checkpoint and a delayed
+Cluster message in one transaction can also let a long timer wake an evicted
+workflow on the current shard owner.
 
-## What next?
+The [approval host example](https://github.com/statelyai/xstate/tree/next/examples/effect-workflows#host-an-approval-machine-on-effect-cluster)
+adapts a root machine with typed events and timers. A client can read its
+checkpoint or wait for its result directly from storage while the entity is
+evicted.
+
+## Next steps
 
 - [Run backend workflows](backend-workflows.md) when your application owns
   snapshot storage and restores an actor per request.

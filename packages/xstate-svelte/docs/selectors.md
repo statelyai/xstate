@@ -33,7 +33,7 @@ The actor only needs `getSnapshot()` and `subscribe(...)`, so any actor referenc
 
 ## Change detection
 
-The store is set only when `compare(previous, next)` returns `false`. A selector is therefore cheaper than reading the whole snapshot: a component that reads `$count` does not re-render when an unrelated part of context changes.
+The binding updates the selected store when `compare(previous, next)` returns `false`. A component that reads `$count` skips updates when only an unrelated context field changes.
 
 ```svelte
 <script lang="ts">

@@ -28,6 +28,7 @@ The root of a machine is a state node. It accepts everything a [state node](#sta
 | `initial` | `string` or `{ target, input }` | Initial child state. The object form passes [state input](state-input.md). |
 | `states` | `Record<string, StateNodeConfig>` | Child [state nodes](states.md). |
 | `on` | `Record<EventType, TransitionConfigOrTarget>` | [Transitions](transitions.md) available in every child state. |
+| `invariants` | Named synchronous predicates | Check [settled snapshots](#machine-invariants). |
 | `entry` | single function | Runs when the machine starts. |
 | `exit` | single function | Runs when the machine completes or the root is re-entered. `actor.stop()` does not run exit functions. |
 | `invoke` | `InvokeConfig` or `InvokeConfig[]` | [Actor logic](invoke.md) invoked for the machine's lifetime. |
@@ -70,6 +71,41 @@ const machine = createMachine({
   }
 });
 ```
+
+## Machine invariants
+
+The experimental `invariants` property at the machine root maps names to
+synchronous predicates. Each predicate receives `{ snapshot }` with the
+machine's `context`, `value`, and `status`. Keep predicates free of side effects.
+Snapshots can share nested values, including mutable objects such as maps.
+Treat the snapshot and all values reachable from it as read-only.
+
+```ts
+const machine = createMachine({
+  context: { balance: 100 },
+  invariants: {
+    nonNegativeBalance: ({ snapshot }) => snapshot.context.balance >= 0
+  }
+});
+```
+
+TypeScript can infer `snapshot.context` as `never` when you add `invariants`
+through a conditional spread such as `...(enabled && { invariants: ... })`.
+Set the property directly with `invariants: enabled ? { ... } : {}` to preserve
+context inference.
+
+XState checks invariants after initialization, after restoring a persisted
+snapshot, and after the microsteps for an event settle. An eventless transition
+can repair an intermediate snapshot before the invariant runs. A failed
+invariant raises `ContractViolationError` before the candidate snapshot is
+committed or its queued effects run. A pure transition throws the error. A live
+actor reports it through its error channel. Candidate actor registry changes
+are published after the checks pass. Explicitly stopping an actor skips the
+invariant check. A new invariant violation in an embedded child fails
+restoration of the enclosing actor. The actor can still stop its existing
+children when it handles a violation. Invariants are omitted from JSON
+definition exports. To collect violations with event traces during testing, see
+[machine contract traversal](./model-based-testing.md#find-machine-contract-violations).
 
 ## State node properties
 

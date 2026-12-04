@@ -1,5 +1,11 @@
 # Changelog
 
+## 7.0.0-beta.1
+
+### Patch Changes
+
+- 7c4a438: Reject `undefined` input at compile time when creating an actor whose logic requires input.
+
 ## 7.0.0-beta.0
 
 ### Minor Changes

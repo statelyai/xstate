@@ -39,7 +39,7 @@ const requestMachine = createMachine({
 
 A request that fails and a request that never answers are different outcomes, and usually need different handling.
 
-- An invocation `timeout` takes its own `onTimeout` transition. The child actor is stopped and no error is raised.
+- An invocation `timeout` takes its own `onTimeout` transition. In this example, entering `timedOut` exits `loading` and stops the child. A targetless timeout handler leaves the child running unless it explicitly stops it.
 - Async logic with its own `timeout` aborts its `AbortSignal` and errors. That error arrives at `onError`, where `error instanceof TimeoutError` distinguishes it from a request that answered with a failure.
 
 ```ts
@@ -85,24 +85,28 @@ const requestMachine = createMachine({
 });
 ```
 
-The delay function runs when `waitingToRetry` is entered, so it reads the attempt count that the failing transition just wrote: 2s, 4s, 8s, 16s, capped at 30s.
+On entry to `waitingToRetry`, the delay reads the updated attempt count. The four retries wait 2, 4, 8, and 16 seconds. The formula caps a delay at 30 seconds.
 
 ## Jitter
 
-When many clients fail at the same moment (a service restart, a network blip), an identical backoff schedule makes them all retry at the same moment too. Spread them out by randomizing the delay:
+Clients that lose a connection together can overload the service if they all retry together. Sample a jitter factor when each workflow starts and keep it in context so replay gives the same delay. Replace the context and delay definitions in the backoff example with these fields.
 
 ```ts
+schemas: { input: types<{ jitter: number }>() },
+context: ({ input }) => ({ attempts: 0, jitter: input.jitter }),
 delays: {
   backoff: ({ context }) => {
     const base = Math.min(30_000, 2 ** context.attempts * 1_000);
-    return base / 2 + Math.random() * (base / 2);
+    return Math.round(base * (0.5 + context.jitter / 2));
   }
 }
 ```
 
-## Give up somewhere
+Import `types` from `xstate`. Pass `{ input: { jitter: Math.random() } }` to `createActor` in the application. In a test, pass `jitter: 0.5`. The first retry then waits 1,500 ms.
 
-Every retry loop needs a state it stops in. `deadLetter` above is a state rather than a thrown error, so it can hold the last error and offer a manual `retry` event. A backend workflow sitting in that state can also be found by a query.
+## Limit attempts
+
+After the last permitted attempt, the machine enters `deadLetter`. Store the last error in context if an operator needs to inspect it. To allow a manual retry, handle `retry` in that state.
 
 ```ts
 deadLetter: {
@@ -112,9 +116,9 @@ deadLetter: {
 
 Reset the attempt counter when the retry is a new decision, such as a person clicking a button, rather than a continuation of the same loop.
 
-> **Warning:** Retries fit transient reads and idempotent jobs. Be careful with payments and other writes: a request that timed out may well have succeeded. Give each attempt an idempotency key so the server can recognize the repeat, and use [durable steps](actor-logic.md) when a resumed workflow must not repeat work it already did.
+> **Warning:** Retries fit transient reads and idempotent jobs. Be careful with payments and other writes: a request that timed out may well have succeeded. Reuse the same idempotency key for every attempt at one logical write so the server can recognize a repeat, and use [durable steps](actor-logic.md) when a resumed workflow must not repeat work it already did.
 
-## What next?
+## Next steps
 
 - [Choose where to put a timeout](timeouts.md).
 - [Configure delays and duration strings](delays.md).

@@ -600,7 +600,10 @@ export const replay = (fixture: TestFixture) =>
     writeFileSync(
       join(consumer, 'test-paths.mjs'),
       `import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createMachine } from 'xstate';
 import { getPathsFromEvents } from 'xstate/graph';
 import {
@@ -667,6 +670,18 @@ await assert.rejects(testPaths(machine, { paths, states }), (error) => {
 });
 await assert.rejects(replayTest(machine, fixture, { states }), ModelTestFailureError);
 assert.equal((await replayTest(machine, fixture, { expect: 'pass' })).finalSnapshot.value, 'approved');
+
+const failureDir = mkdtempSync(join(tmpdir(), 'xstate-test-failures-'));
+for (const failures of [{ dir: failureDir }, true]) {
+  const saved = await testPaths(machine, { paths, states, failures }).catch((error) => error);
+  assert.ok(saved instanceof ModelTestFailureError);
+  assert.match(saved.message, /Saved: /);
+  const replayed = await testPaths(machine, { paths, states, failures }).catch((error) => error);
+  assert.match(replayed.summary, /replayed from/);
+  process.chdir(failureDir);
+}
+assert.equal(readdirSync(failureDir).length, 2);
+assert.ok(existsSync(join(failureDir, '.xstate-test')));
 `
     );
     run(process.execPath, ['test-paths.mjs'], consumer);

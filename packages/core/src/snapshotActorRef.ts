@@ -6,6 +6,7 @@ import {
 import { xstateError } from './xstateError.ts';
 import type { ActorSystemRuntime } from './system.ts';
 import type { AnyActor, Snapshot } from './types.ts';
+import { fail, isFn } from './utils.ts';
 
 /** Snapshot-scoped actor identity and system view. @internal */
 export interface SnapshotActorRef {
@@ -35,13 +36,10 @@ const snapshotSystemViews = new WeakMap<
 // Facilities owned by the execution rather than by one snapshot's view. A view
 // reads and writes them on the execution system, so timers, listeners and the
 // runtime installed through any snapshot are visible through every other.
-const executionFacilities = [
-  'runtime',
-  '_timerMap',
-  '_rejectionListeners',
-  '_inspectionObservers',
-  '_emissionListeners'
-] as const;
+const executionFacilities =
+  'runtime _timerMap _rejectionListeners _inspectionObservers _emissionListeners'.split(
+    ' '
+  );
 // The durable execution that owns each execution system.
 /** A durable execution, as the owner of the views its transitions create. @internal */
 export interface ExecutionOwner {
@@ -50,8 +48,10 @@ export interface ExecutionOwner {
 }
 const executionOwners = new WeakMap<AnyActor['system'], ExecutionOwner>();
 let ambientExecutionOwner: ExecutionOwner | undefined;
-const snapshotActorRefs = new WeakMap<object, SnapshotActorRef>();
-const lazySnapshotActorRefs = new WeakMap<object, () => SnapshotActorRef>();
+const snapshotActorRefs = new WeakMap<
+  object,
+  SnapshotActorRef | (() => SnapshotActorRef)
+>();
 const emptyKeyedActors = new Map<PropertyKey, AnyActor | undefined>();
 
 function copyRegisteredActors(
@@ -143,6 +143,10 @@ export function createSnapshotSystem(
     baseState?.keyedActors ?? getKeyedActors(baseSystem)
   );
   const reverseKeyedActors = new WeakMap<AnyActor, PropertyKey>();
+  let committedKeys: typeof keyedActors | undefined;
+  let readingCommitted = false;
+  const keysForRead = () =>
+    readingCommitted ? (committedKeys ?? keyedActors) : keyedActors;
   // The view's execution system; adoption can make the view its own.
   const execution = () => snapshotSystemViews.get(system)!.executionSystem;
   const forwards = () => {
@@ -174,6 +178,7 @@ export function createSnapshotSystem(
           registryKey !== undefined &&
           keyedActors.get(registryKey) === actor
         ) {
+          committedKeys ??= new Map(keyedActors);
           keyedActors.delete(registryKey);
         }
         reverseKeyedActors.delete(actor);
@@ -182,18 +187,33 @@ export function createSnapshotSystem(
       _set: (registryKey: PropertyKey, actor: AnyActor) => {
         const existing = keyedActors.get(registryKey);
         if (existing && existing !== actor) {
-          throw new Error(
+          fail(
             isDevelopment
               ? `Actor with registry key '${String(registryKey)}' already exists.`
               : xstateError(45, String(registryKey))
           );
         }
+        if (existing !== actor) {
+          committedKeys ??= new Map(keyedActors);
+        }
         keyedActors.set(registryKey, actor);
         reverseKeyedActors.set(actor, registryKey);
         markSystemSnapshotDirty(system);
       },
-      get: (registryKey: PropertyKey) => keyedActors.get(registryKey),
-      getAll: () => Object.fromEntries(keyedActors),
+      _withRegistryTransaction<T>(calculate: () => T): T {
+        return calculate();
+      },
+      _withCommittedRegistry<T>(read: () => T): T {
+        const previous = readingCommitted;
+        readingCommitted = true;
+        try {
+          return read();
+        } finally {
+          readingCommitted = previous;
+        }
+      },
+      get: (registryKey: PropertyKey) => keysForRead().get(registryKey),
+      getAll: () => Object.fromEntries(keysForRead()),
       onEmitted: (listener: Parameters<AnyActor['system']['onEmitted']>[0]) =>
         rootSystem.onEmitted.call(execution(), listener),
       _notifyEmitted: (
@@ -360,33 +380,29 @@ export function takeExecutionOwner(): ExecutionOwner | undefined {
 export function getSnapshotActorRef(
   snapshot: Snapshot<unknown>
 ): SnapshotActorRef | undefined {
-  const existing = snapshotActorRefs.get(snapshot);
-  if (existing) {
-    return existing;
+  const entry = snapshotActorRefs.get(snapshot);
+  if (isFn(entry)) {
+    const created = entry();
+    snapshotActorRefs.set(snapshot, created);
+    return created;
   }
-  const create = lazySnapshotActorRefs.get(snapshot);
-  if (!create) {
-    return undefined;
-  }
-  const created = create();
-  snapshotActorRefs.set(snapshot, created);
-  lazySnapshotActorRefs.delete(snapshot);
-  return created;
+  return entry;
 }
 
 /** Reads an already materialized snapshot association without creating one. @internal */
 export function peekSnapshotActorRef(
   snapshot: Snapshot<unknown>
 ): SnapshotActorRef | undefined {
-  return snapshotActorRefs.get(snapshot);
+  const entry = snapshotActorRefs.get(snapshot);
+  return isFn(entry) ? undefined : entry;
 }
 
 /** Returns the existing identity provider without resolving it. @internal */
 export function getSnapshotActorRefProvider(
   snapshot: Snapshot<unknown>
 ): (() => SnapshotActorRef) | undefined {
-  const existing = snapshotActorRefs.get(snapshot);
-  return existing ? () => existing : lazySnapshotActorRefs.get(snapshot);
+  const entry = snapshotActorRefs.get(snapshot);
+  return entry && (isFn(entry) ? entry : () => entry);
 }
 
 /** Defers actor/system identity allocation until a snapshot capability is used. @internal */
@@ -394,8 +410,7 @@ export function setLazySnapshotActorRef(
   snapshot: Snapshot<unknown>,
   create: () => SnapshotActorRef
 ): void {
-  snapshotActorRefs.delete(snapshot);
-  lazySnapshotActorRefs.set(snapshot, create);
+  snapshotActorRefs.set(snapshot, create);
 }
 
 /**
@@ -407,14 +422,9 @@ export function copySnapshotActorRef(
   source: Snapshot<unknown>,
   target: Snapshot<unknown>
 ): boolean {
-  const ref = snapshotActorRefs.get(source);
-  if (ref) {
-    snapshotActorRefs.set(target, ref);
-    return true;
-  }
-  const create = lazySnapshotActorRefs.get(source);
-  if (create) {
-    lazySnapshotActorRefs.set(target, create);
+  const entry = snapshotActorRefs.get(source);
+  if (entry) {
+    snapshotActorRefs.set(target, entry);
     return true;
   }
   return false;
@@ -426,7 +436,7 @@ export function refreshSnapshotActorRefRoot(
   actor: AnyActor,
   system: AnyActor['system']
 ): boolean {
-  const ref = snapshotActorRefs.get(snapshot);
+  const ref = peekSnapshotActorRef(snapshot);
   const sourceVersion = getSystemSnapshotVersion(system);
   if (
     ref?.actor !== actor ||
@@ -454,13 +464,12 @@ export function setSnapshotActorRef(
   baseSystem: AnyActor['system'] = actor.system,
   previousSnapshot?: Snapshot<unknown>
 ): void {
-  lazySnapshotActorRefs.delete(snapshot);
   const sourceVersion = getSystemSnapshotVersion(baseSystem);
   const previousRef = previousSnapshot
     ? getSnapshotActorRef(previousSnapshot)
     : undefined;
   const reusableRef =
-    previousRef?.actor === actor ? previousRef : getSnapshotActorRef(snapshot);
+    previousRef?.actor === actor ? previousRef : peekSnapshotActorRef(snapshot);
 
   if (
     reusableRef?.actor === actor &&

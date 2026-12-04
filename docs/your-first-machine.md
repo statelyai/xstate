@@ -76,4 +76,16 @@ snapshot.matches('paused'); // true
 snapshot.value; // 'paused'
 ```
 
+To decide whether to enable a Pause button, check the event against the current snapshot.
+
+```ts
+console.log(player.getSnapshot().can({ type: 'pause' })); // false
+player.send({ type: 'play' });
+console.log(player.getSnapshot().can({ type: 'pause' })); // true
+console.log(snapshot.value); // 'paused'
+player.stop();
+```
+
+The earlier `snapshot` keeps the value it had when you read it. Read `player.getSnapshot()` again for the current state, or keep a subscription while the UI is mounted.
+
 Use `matches(...)` when checking a state. It also works with nested and parallel state values.

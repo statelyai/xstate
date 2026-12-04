@@ -338,6 +338,8 @@ class SystemReduction {
   private readonly snapshots = new Map<string, any>();
   private readonly initialEffects = new Map<string, ExecutableEffect[]>();
   private readonly stopping = new Set<string>();
+  private committedRegistry?: MutableSystemSnapshot['registry'];
+  private readingCommittedRegistry = false;
   private readonly deadlines = new IndexedHeap<SystemTimer>(
     (a, b) =>
       a.dueAt < b.dueAt || (a.dueAt === b.dueAt && a.sequence < b.sequence)
@@ -625,7 +627,33 @@ class SystemReduction {
     return handle;
   }
 
+  private withRegistrySnapshot<T>(calculate: () => T): T {
+    if (this.committedRegistry) {
+      return calculate();
+    }
+    this.committedRegistry = this.snapshot.registry;
+    try {
+      return calculate();
+    } finally {
+      this.committedRegistry = undefined;
+    }
+  }
+
+  private registryForWrite() {
+    if (this.snapshot.registry === this.committedRegistry) {
+      this.snapshot.registry = Object.assign(
+        Object.create(null),
+        this.snapshot.registry
+      );
+    }
+    return this.snapshot.registry;
+  }
+
   private system(): any {
+    const registryForRead = () =>
+      this.readingCommittedRegistry
+        ? (this.committedRegistry ?? this.snapshot.registry)
+        : this.snapshot.registry;
     return {
       createActorRef: (logic: AnyActorLogic, options: any) =>
         this.allocate(logic, options),
@@ -640,7 +668,7 @@ class SystemReduction {
             ref['@actor'] === actor.address &&
             ref.incarnation === actor.sessionId
           )
-            delete this.snapshot.registry[key];
+            delete this.registryForWrite()[key];
         }
       },
       _getByAddress: (address: string) => {
@@ -649,11 +677,22 @@ class SystemReduction {
           ? this.handle({ '@actor': address, incarnation: actor.incarnation })
           : undefined;
       },
-      get: (key: string) =>
-        this.snapshot.registry[key] && this.handle(this.snapshot.registry[key]),
+      _withCommittedRegistry: (read: () => unknown) => {
+        const previous = this.readingCommittedRegistry;
+        this.readingCommittedRegistry = true;
+        try {
+          return read();
+        } finally {
+          this.readingCommittedRegistry = previous;
+        }
+      },
+      get: (key: string) => {
+        const ref = registryForRead()[key];
+        return ref && this.handle(ref);
+      },
       getAll: () =>
         Object.fromEntries(
-          Object.entries(this.snapshot.registry).map(([key, ref]) => [
+          Object.entries(registryForRead()).map(([key, ref]) => [
             key,
             this.handle(ref)
           ])
@@ -740,7 +779,7 @@ class SystemReduction {
     }
     this.snapshot.actors[address] = state;
     if (options.registryKey) {
-      this.snapshot.registry[options.registryKey] = ref;
+      this.registryForWrite()[options.registryKey] = ref;
     }
     try {
       if (!options._deferInitialization) {
@@ -787,7 +826,7 @@ class SystemReduction {
         registered['@actor'] === ref['@actor'] &&
         registered.incarnation === ref.incarnation
       ) {
-        delete this.snapshot.registry[key];
+        delete this.registryForWrite()[key];
       }
     }
     const key = JSON.stringify(ref);
@@ -1120,7 +1159,9 @@ class SystemReduction {
     const [snapshot, effects] = finalizeTransitionResult(
       scope,
       previous,
-      logic.transition(previous, this.decode(message.event), scope)
+      this.withRegistrySnapshot(() =>
+        logic.transition(previous, this.decode(message.event), scope)
+      )
     );
     this.store(message.target, snapshot);
     this.effectsFor(message.target, effects);
@@ -1241,11 +1282,9 @@ class SystemReduction {
   }
 
   initialize(input: unknown, id: string, registryKey?: string) {
-    const root = this.allocate(this.logic.get('root')!, {
-      id,
-      input,
-      registryKey
-    });
+    const root = this.withRegistrySnapshot(() =>
+      this.allocate(this.logic.get('root')!, { id, input, registryKey })
+    );
     this.snapshot.root = root.address;
     this.start(this.reference(root));
     this.settle();

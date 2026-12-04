@@ -120,6 +120,35 @@ on: {
 }
 ```
 
+### Postconditions
+
+Return an experimental `ensures` map alongside the context patch or target.
+Each named synchronous predicate receives `{ before, after, event }`. The
+snapshots expose `context`, `value`, and `status`. Use immutable context updates
+to preserve the values available through `before`.
+
+```ts
+withdraw: ({ context, event }) => ({
+  context: { balance: context.balance - event.amount },
+  ensures: {
+    debitsExactAmount: ({ before, after, event }) =>
+      after.context.balance === before.context.balance - event.amount
+  }
+})
+```
+
+XState checks these predicates only when it takes the transition. A rejected
+transition has no postconditions to evaluate, even if a parallel region accepts
+the event. Transitions taken together in a parallel microstep share its before
+and after snapshots. The after snapshot includes exit and entry updates. Later
+eventless or raised-event microsteps have their own snapshots.
+
+A failed postcondition raises `ContractViolationError` with the assertion name
+and source state ID. A pure transition throws. A live actor reports the error
+without committing the candidate snapshot or running that event's queued
+effects. Use [machine invariants](configuration.md#machine-invariants) for
+conditions that must hold after the machine settles.
+
 ## Match event payloads
 
 Internal lifecycle events use stable category types and carry the identity of what produced them:
@@ -174,7 +203,7 @@ if (isUnhandled(snapshot, result)) {
 }
 ```
 
-A running actor reports an unhandled event through the `onUnhandledEvent` option of `createActor(...)`. In the [inspection](inspection.md) stream, the `@xstate.transition` event for an unhandled event carries the unchanged snapshot reference. Development builds also log a warning once per event type per actor. Reserved lifecycle and timer events delivered by actors, and actor stop events, are not reported. Ordinary sends of reserved lifecycle events are rejected as [dead letters](systems.md#dead-letters). Other unhandled events are reported even when their names start with `xstate.`, including obsolete names such as `xstate.done.actor.save`.
+A running actor reports an unhandled event through the `onUnhandledEvent` option of `createActor(...)`. In the [inspection](inspection.md) stream, the `@xstate.transition` event for an unhandled event carries the unchanged snapshot reference. In development, an actor without an `onUnhandledEvent` callback logs one warning per event type for that actor. For `xstate.route`, it logs one warning per destination for that actor. Reserved lifecycle and timer events delivered by actors, and actor stop events, are not reported. Ordinary sends of reserved lifecycle events are rejected as [dead letters](systems.md#dead-letters). Other unhandled events are reported even when their names start with `xstate.`, including obsolete names such as `xstate.done.actor.save`.
 
 ## TypeScript
 
