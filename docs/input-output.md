@@ -6,8 +6,11 @@ description: Pass input to actors and read output when they complete.
 Input provides data when an actor is created.
 
 ```ts
+import { createActor, createMachine, types } from 'xstate';
+
 const greetingMachine = createMachine({
-  context: ({ input }: { input: { name: string } }) => ({ name: input.name })
+  schemas: { input: types<{ name: string }>() },
+  context: ({ input }) => ({ name: input.name })
 });
 
 const greeting = createActor(greetingMachine, {
@@ -32,6 +35,15 @@ const machine = createMachine({
 ```
 
 Read output from a completed snapshot or an invocation's done event.
+
+```ts
+const worker = createActor(machine).start();
+worker.send({ type: 'finish' });
+const completed = worker.getSnapshot();
+if (completed.status === 'done') {
+  console.log(completed.output); // { result: 42 }
+}
+```
 
 The output mapper reads context before the machine runs its [completion exits](final-states.md#completing-the-machine).
 

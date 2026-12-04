@@ -117,7 +117,7 @@ The same two calls work outside the browser: read a snapshot from your database 
 
 Save a running actor before calling `stop()`. With the default clock, pending timers preserve their original deadlines, including downtime. An overdue timer is scheduled with zero delay after restoration. To exclude downtime, save an explicit paused state with the remaining duration. To restart a full delay, reenter the timed state after restoration. See [Persist timers](persistence.md#persist-timers) for runnable examples and custom clock limitations.
 
-## What next?
+## Next steps
 
 - [Persistence](persistence.md) for the full API, snapshot migration and event adaptation.
 - [Run backend workflows](backend-workflows.md) to resume a workflow per request.

@@ -139,6 +139,11 @@ export interface TestCoverageJSON {
  */
 export type TestCoverageThresholds = {
   readonly [K in DimensionKey]?: number;
+} & {
+  /** Reject unknown entries in dimensions that have a threshold. */
+  readonly unknown?: 'fail';
+  /** Minimum number of comparisons between the model and the SUT. */
+  readonly sutComparisons?: number;
 };
 
 type DimensionKey =
@@ -148,6 +153,7 @@ type DimensionKey =
   | 'statuses'
   | 'eventTypes'
   | 'transitions'
+  | 'transitionTargets'
   | 'transitionPairs'
   | 'requirements'
   | 'frontiers';
@@ -159,6 +165,7 @@ const DIMENSION_KEYS: readonly DimensionKey[] = [
   'statuses',
   'eventTypes',
   'transitions',
+  'transitionTargets',
   'transitionPairs',
   'requirements',
   'frontiers'
@@ -223,6 +230,19 @@ function formatTestCoverageId(id: string): string {
   if (kind === 'transition' && rest.length === 3) {
     const [source, eventType, index] = rest as [string, string, unknown];
     return `${source} --${eventType}--> #${String(index)}`;
+  }
+  if (kind === 'transitionTarget' && rest.length === 4) {
+    const [source, eventType, index, targets] = rest as [
+      string,
+      string,
+      unknown,
+      unknown
+    ];
+    const targetList =
+      Array.isArray(targets) && targets.length
+        ? targets.join(', ')
+        : '(targetless)';
+    return `${source} --${eventType}--> #${String(index)} -> ${targetList}`;
   }
   if (kind === 'event-case' && rest.length === 2) {
     const [eventType, caseName] = rest as [string, string];
@@ -843,7 +863,8 @@ export function formatTestCoverageHTML(
 /**
  * Throws an `Error` containing the formatted coverage text when any dimension's
  * covered ratio — `covered / (covered + uncovered)` — is below its threshold.
- * Thresholds are ratios between `0` and `1`.
+ * Thresholds are ratios between `0` and `1`. With `unknown: 'fail'`,
+ * gated dimensions must also have no unknown entries.
  * @experimental
  */
 export function assertTestCoverage(
@@ -851,12 +872,29 @@ export function assertTestCoverage(
   thresholds: TestCoverageThresholds
 ): void {
   const failures: string[] = [];
+  if (thresholds.sutComparisons !== undefined) {
+    const minimum = thresholds.sutComparisons;
+    if (!Number.isSafeInteger(minimum) || minimum < 0) {
+      throw new Error('sutComparisons must be a nonnegative integer.');
+    }
+    if (coverage.sutComparisons < minimum) {
+      failures.push(
+        `sutComparisons: ${coverage.sutComparisons} comparisons, expected at least ${minimum}`
+      );
+    }
+  }
   for (const key of DIMENSION_KEYS) {
     const threshold = thresholds[key];
     if (threshold === undefined) {
       continue;
     }
     const dimension = getDimension(coverage, key);
+    const unknown = coverage[key].unknown;
+    if (thresholds.unknown === 'fail' && unknown.length) {
+      failures.push(
+        `${key}: unknown coverage for ${unknown.map(formatTestCoverageId).join(', ')}`
+      );
+    }
     const considered = dimension.covered.length + dimension.uncovered.length;
     const ratio = considered ? dimension.covered.length / considered : 1;
     if (ratio < threshold) {

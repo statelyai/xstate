@@ -764,6 +764,24 @@ describe('rehydration', () => {
         });
       });
 
+      it.each(['constructor', 'toString', '__proto__'])(
+        'should reject inherited state name %s',
+        (stateName) => {
+          expect(
+            restoreMalformed(
+              machine,
+              persisted({ value: stateName })
+            ).getSnapshot()
+          ).toMatchObject({
+            status: 'error',
+            error: expect.objectContaining({
+              name: 'InvalidSnapshotError',
+              message: `Persisted snapshot references state '${stateName}' which does not exist on machine 'order-approval'.`
+            })
+          });
+        }
+      );
+
       it('should complete a partial state value with initial states', () => {
         const restored = restoreMalformed(
           parallelMachine,

@@ -36,7 +36,7 @@ Two requests for the same entity must not run at once. Both would restore the sa
 
 ## Idempotency
 
-Delivery is at-least-once almost everywhere: a webhook provider retries, a queue redelivers after a timeout, and an operator can double-click. Give every event an idempotency key and record the keys you have already applied.
+A webhook retry, a redelivered message, or a double-click can submit the same operation twice. Give every event an idempotency key and record the keys you have already applied.
 
 ```ts
 export async function handleOrderEvent(
@@ -115,7 +115,7 @@ Pending delayed transitions are part of the snapshot: `snapshot.timers` lists ea
 
 For deadlines that must respect real time, persist the scheduled and due times next to the snapshot and have the host (a scheduler, a queue with a visibility timeout, or a cron job) deliver the event when it is due. Keep short delays such as debounces and retry backoffs inside the machine, where restarting the delay has little effect.
 
-## What next?
+## Next steps
 
 - [Delegate the transition loop to a durable execution host](durable-execution.md).
 - [Persist and version snapshots](persistence.md).

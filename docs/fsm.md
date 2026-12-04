@@ -1,11 +1,9 @@
 ---
 title: Compact finite state machines
-description: Build tiny, typed, flat state machines with xstate/fsm.
+description: Define a flat state machine with xstate/fsm.
 ---
 
-Use `xstate/fsm` when a plain switch statement would work, but you want a
-declarative transition table, type-safe events, and a machine definition that
-can be visualized or upgraded to a full XState machine later.
+Use `xstate/fsm` to describe a flat machine as a transition table. The events can carry typed payloads. You can visualize the definition or migrate it to a full XState machine when you need state hierarchy.
 
 <!-- public exports from packages/core/src/fsm/index.ts; configuration surface from packages/core/src/fsm.ts -->
 

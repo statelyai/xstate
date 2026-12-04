@@ -64,7 +64,7 @@ export function PayButton() {
 
 Each consumer subscribes to the same actor, and Solid's fine-grained updates mean only the expressions that read a changed value re-run.
 
-The actor's lifetime is the provider's lifetime: unmounting `CheckoutProvider` stops the actor and everything it invoked. Mount the provider at the level where the state should live: a cart above the checkout routes, or a session actor above the whole app shell.
+When `CheckoutProvider` is unmounted, its actor and invoked children stop. Mount the provider at the level where the state should live: a cart above the checkout routes, or a session actor above the whole app shell.
 
 ## Module-scope actors
 

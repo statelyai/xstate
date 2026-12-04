@@ -4,17 +4,20 @@ description: Run XState logic in a Solid component with useActor and useActorRef
 ---
 
 ```bash
-npm install xstate@alpha @xstate/solid@alpha
+npm install xstate@beta @xstate/solid@beta
 ```
 
-`@xstate/solid` provides four primitives: `useActor(...)`, `useActorRef(...)`, `fromActorRef(...)` and `useMachine(...)`. They require Solid 2.0.1 or later.
+`@xstate/solid` provides four primitives: `useActor(...)`, `useActorRef(...)`, `fromActorRef(...)` and `useMachine(...)`. They require Solid 2.0.3 or later.
 
 ```tsx
 import { Show } from 'solid-js';
 import { useActor } from '@xstate/solid';
-import { createMachine } from 'xstate';
+import { createMachine, types } from 'xstate';
 
 const playerMachine = createMachine({
+  schemas: {
+    events: { play: types<void>(), pause: types<void>(), volume: types<{ level: number }>() }
+  },
   context: { volume: 5 },
   initial: 'paused',
   states: {
@@ -22,8 +25,8 @@ const playerMachine = createMachine({
     playing: {
       on: {
         pause: { target: 'paused' },
-        volume: ({ context, event }) => ({
-          context: { ...context, volume: event.level }
+        volume: ({ event }) => ({
+          context: { volume: event.level }
         })
       }
     }

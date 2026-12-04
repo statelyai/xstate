@@ -5,23 +5,36 @@ description: Keep independent regions of a state active at the same time.
 
 A parallel state is active in all of its regions at once. Each child of a `type: 'parallel'` state is a region, and every region is entered when the parallel state is entered.
 
-```ts
-active: {
-  type: 'parallel',
+```ts stately="Independent playback and volume"
+import { createMachine } from 'xstate';
+
+const playerMachine = createMachine({
+  initial: 'active',
   states: {
-    playback: {
-      initial: 'stopped',
-      states: { stopped: { on: { play: { target: 'playing' } } }, playing: {} }
-    },
-    volume: {
-      initial: 'audible',
-      states: { audible: { on: { mute: { target: 'muted' } } }, muted: {} }
+    active: {
+      type: 'parallel',
+      states: {
+        playback: {
+          initial: 'stopped',
+          states: {
+            stopped: { on: { play: { target: 'playing' } } },
+            playing: { on: { stop: { target: 'stopped' } } }
+          }
+        },
+        volume: {
+          initial: 'audible',
+          states: {
+            audible: { on: { mute: { target: 'muted' } } },
+            muted: { on: { unmute: { target: 'audible' } } }
+          }
+        }
+      }
     }
   }
-}
+});
 ```
 
-Muting audio does not change playback, and pausing playback does not change volume. Modeling these as one flat state would require `playingMuted`, `stoppedMuted`, `playingAudible` and `stoppedAudible`. Parallel states avoid that combinatorial growth.
+Send `play`, then `mute`. Both `playback.playing` and `volume.muted` are active. Sending `stop` changes playback and keeps the volume muted. Modeling these as one flat state would require `playingMuted`, `stoppedMuted`, `playingAudible` and `stoppedAudible`. Parallel states avoid that combinatorial growth.
 
 A parallel state has no `initial`. Each region that has child states must declare its own `initial`, or machine creation throws.
 

@@ -62,6 +62,48 @@ it('executes mixed targetless and targeted parallel content once in document ord
   actor.stop();
 });
 
+it('preserves the SCXML entry order for internal and external resets', () => {
+  const trace: unknown[] = [];
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="parent">
+      <state id="parent">
+        <onentry><log expr="'parent:entry'" /></onentry>
+        <onexit><log expr="'parent:exit'" /></onexit>
+        <initial><transition target="child"><log expr="'initial'" /></transition></initial>
+        <transition event="INTERNAL_RESET" type="internal" target="child"><log expr="'internal'" /></transition>
+        <state id="child">
+          <onentry><log expr="'child:entry'" /></onentry>
+          <onexit><log expr="'child:exit'" /></onexit>
+          <transition event="EXTERNAL_RESET" target="parent"><log expr="'external'" /></transition>
+        </state>
+      </state>
+    </scxml>
+  `);
+  const actor = createActor(machine, {
+    logger: (value) => trace.push(value)
+  }).start();
+
+  try {
+    trace.length = 0;
+    actor.send({ type: 'INTERNAL_RESET' });
+    expect(trace).toEqual(['child:exit', 'internal', 'child:entry']);
+
+    trace.length = 0;
+    actor.send({ type: 'EXTERNAL_RESET' });
+    expect(trace).toEqual([
+      'child:exit',
+      'parent:exit',
+      'external',
+      'parent:entry',
+      'initial',
+      'child:entry'
+    ]);
+    expect(actor.getSnapshot().value).toEqual({ parent: 'child' });
+  } finally {
+    actor.stop();
+  }
+});
+
 it('runs history-target content before entry and keeps history-default content after parent entry', () => {
   const trace: unknown[] = [];
   const machine = createMachineFromSCXML(`
@@ -70,8 +112,9 @@ it('runs history-target content before entry and keeps history-default content a
         <onexit><log expr="'off:exit'" /></onexit>
         <transition event="RESTORE" target="history"><log expr="'restore'" /></transition>
       </state>
-      <state id="active" initial="a">
+      <state id="active">
         <onentry><log expr="'active:entry'" /></onentry>
+        <initial><transition target="b"><log expr="'initial'" /></transition></initial>
         <transition event="LEAVE" target="off" />
         <history id="history" type="deep"><transition target="a"><log expr="'default'" /></transition></history>
         <state id="a"><onentry><log expr="'a:entry'" /></onentry><transition event="NEXT" target="b" /></state>
@@ -99,6 +142,35 @@ it('runs history-target content before entry and keeps history-default content a
   expect(actor.getSnapshot().value).toEqual({ active: 'b' });
   expect(trace).toEqual(['off:exit', 'restore', 'active:entry', 'b:entry']);
   actor.stop();
+});
+
+it('runs initial transition content before the history default it selects', () => {
+  const trace: unknown[] = [];
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="parent">
+      <state id="parent">
+        <onentry><log expr="'parent:entry'" /></onentry>
+        <initial><transition target="history"><log expr="'initial'" /></transition></initial>
+        <history id="history"><transition target="child"><log expr="'history'" /></transition></history>
+        <state id="child"><onentry><log expr="'child:entry'" /></onentry></state>
+      </state>
+    </scxml>
+  `);
+  const actor = createActor(machine, {
+    logger: (value) => trace.push(value)
+  }).start();
+
+  try {
+    expect(actor.getSnapshot().value).toEqual({ parent: 'child' });
+    expect(trace).toEqual([
+      'parent:entry',
+      'initial',
+      'history',
+      'child:entry'
+    ]);
+  } finally {
+    actor.stop();
+  }
 });
 
 it('checks transition availability without executing SCXML content', () => {
