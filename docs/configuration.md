@@ -89,6 +89,11 @@ const machine = createMachine({
 });
 ```
 
+TypeScript can infer `snapshot.context` as `never` when you add `invariants`
+through a conditional spread such as `...(enabled && { invariants: ... })`.
+Set the property directly with `invariants: enabled ? { ... } : {}` to preserve
+context inference.
+
 XState checks invariants after initialization, after restoring a persisted
 snapshot, and after the microsteps for an event settle. An eventless transition
 can repair an intermediate snapshot before the invariant runs. A failed
