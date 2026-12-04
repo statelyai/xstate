@@ -16,7 +16,7 @@ Check these areas:
 - Framework selectors use packages such as `@xstate/store-react`.
 - Persistence and undo imports use their extension entry points.
 - Tests send public events instead of changing context directly.
-- `fromStore()` requires XState v6; with XState v5, use `@xstate/store@4`.
+- In Store 5, change `fromStore` imports to `@xstate/store/xstate` and install XState v6. With XState v5, use `@xstate/store@4`.
 
 ## Preserve fields when migrating a transition
 

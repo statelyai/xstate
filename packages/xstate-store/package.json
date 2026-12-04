@@ -14,6 +14,7 @@
     "./undo": "./dist/xstate-store-undo.js",
     ".": "./dist/xstate-store.js",
     "./reset": "./dist/xstate-store-reset.js",
+    "./xstate": "./dist/xstate-store-xstate.js",
     "./persist": "./dist/xstate-store-persist.js",
     "./validate": "./dist/xstate-store-validate.js",
     "./package.json": "./package.json"
@@ -58,7 +59,8 @@
       "./undo.ts",
       "./persist.ts",
       "./reset.ts",
-      "./validate.ts"
+      "./validate.ts",
+      "./xstate.ts"
     ]
   }
 }

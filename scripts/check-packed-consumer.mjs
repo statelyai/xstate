@@ -19,8 +19,10 @@
 //
 // Usage: node scripts/check-packed-consumer.mjs
 
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -53,7 +55,8 @@ const PACKAGES = [
   { name: 'xstate', dir: 'core' },
   { name: '@xstate/react', dir: 'xstate-react' },
   { name: '@xstate/effect', dir: 'xstate-effect' },
-  { name: '@xstate/test', dir: 'xstate-test' }
+  { name: '@xstate/test', dir: 'xstate-test' },
+  { name: '@xstate/store', dir: 'xstate-store' }
 ];
 
 const results = [];
@@ -71,8 +74,8 @@ function step(name, fn) {
     });
   }
 }
-function run(command, args, cwd) {
-  const result = spawnSync(command, args, { cwd, encoding: 'utf8' });
+function run(command, args, cwd, env = process.env) {
+  const result = spawnSync(command, args, { cwd, env, encoding: 'utf8' });
   if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(
@@ -726,6 +729,92 @@ assert.ok(existsSync(join(failureDir, '.xstate-test')));
       );
       if (!response.result.representativeEvents.GO[0].allowed) {
         throw new Error('Packed CLI did not generate the required payload.');
+      }
+    }
+  );
+  step(
+    'packed Store root works without XState and the adapter works with it',
+    () => {
+      const standalone = join(work, 'store-consumer');
+      const modules = join(standalone, 'node_modules');
+      const types = join(modules, '@types');
+      mkdirSync(types, { recursive: true });
+      cpSync(
+        join(nodeModules, '@xstate/store'),
+        join(modules, '@xstate/store'),
+        {
+          recursive: true
+        }
+      );
+      symlinkSync(
+        dirname(rootRequire.resolve('@types/node/package.json')),
+        join(types, 'node'),
+        'dir'
+      );
+      const env = { ...process.env, NODE_PATH: '' };
+      run(
+        process.execPath,
+        [
+          '--eval',
+          "require('node:assert/strict').throws(() => require.resolve('xstate'), { code: 'MODULE_NOT_FOUND' });"
+        ],
+        standalone,
+        env
+      );
+      const fixtureDir = join(root, 'packages/xstate-store/test/package');
+      const fixture = readFileSync(join(fixtureDir, 'store.mts.txt'), 'utf8');
+      const entry = join(standalone, 'consumer.mts');
+
+      function compile(source, mode, nodeOnly) {
+        writeFileSync(entry, source);
+        writeFileSync(
+          join(standalone, 'tsconfig.json'),
+          JSON.stringify({
+            compilerOptions: {
+              target: 'ES2022',
+              module: mode === 'NodeNext' ? 'NodeNext' : 'ESNext',
+              moduleResolution: mode,
+              strict: true,
+              skipLibCheck: false,
+              noEmitOnError: true,
+              lib: nodeOnly ? ['ES2022'] : ['ES2022', 'DOM'],
+              types: nodeOnly ? ['node'] : [],
+              outDir: './dist'
+            },
+            files: ['./consumer.mts']
+          })
+        );
+        const result = spawnSync(
+          process.execPath,
+          [compilers[0].path, '-p', 'tsconfig.json'],
+          {
+            cwd: standalone,
+            env,
+            encoding: 'utf8',
+            timeout: 90_000
+          }
+        );
+        if (result.error) throw result.error;
+        return result;
+      }
+
+      const modes = ['NodeNext', 'Bundler'];
+      for (const mode of modes) {
+        for (const nodeOnly of [true, false]) {
+          const positive = compile(fixture, mode, nodeOnly);
+          assert.equal(positive.status, 0, positive.stdout + positive.stderr);
+          run(process.execPath, ['dist/consumer.mjs'], standalone, env);
+        }
+      }
+
+      cpSync(join(nodeModules, 'xstate'), join(modules, 'xstate'), {
+        recursive: true
+      });
+      const adapter = readFileSync(join(fixtureDir, 'xstate.mts.txt'), 'utf8');
+      for (const mode of modes) {
+        const peer = compile(adapter, mode, true);
+        assert.equal(peer.status, 0, peer.stdout + peer.stderr);
+        run(process.execPath, ['dist/consumer.mjs'], standalone, env);
       }
     }
   );
