@@ -1,4 +1,5 @@
 import {
+  ContractViolationError,
   initialTransition,
   isMachineSnapshot,
   isUnhandled,
@@ -48,6 +49,41 @@ import {
 import type { PathGenerator, StatePath, TraversalOptions } from 'xstate/graph';
 
 export type { TestCoverOptions, TestCoverStep } from './coverPaths.ts';
+
+/** A machine contract violation and the traversal events that reached it. @experimental */
+export interface TestContractViolation<
+  TEvent extends EventObject = EventObject
+> {
+  readonly error: ContractViolationError;
+  readonly events: readonly TEvent[];
+}
+
+/** Machine contract violations collected during path generation. @experimental */
+export class TestContractViolationError<
+  TEvent extends EventObject = EventObject
+> extends Error {
+  constructor(readonly violations: readonly TestContractViolation<TEvent>[]) {
+    super(
+      violations
+        .map(({ error, events }) => {
+          const trace = events.map(formatContractEvent).join(' → ');
+          return `${error.message}\n  Trace: ${trace || 'initialization'}`;
+        })
+        .join('\n')
+    );
+    this.name = 'TestContractViolationError';
+  }
+}
+
+function formatContractEvent({ type, ...payload }: EventObject): string {
+  try {
+    return Object.keys(payload).length
+      ? `${type} ${JSON.stringify(payload)}`
+      : type;
+  } catch {
+    return type;
+  }
+}
 
 /**
  * How `testPaths()` produced the paths it executed.
@@ -104,6 +140,11 @@ interface PathOptions<
     | 'simple'
     | 'edges'
     | PathGenerator<TSnapshot, TEvent, TInput>;
+  /**
+   * Collect machine contract violations during planning and throw a report
+   * after exploring the remaining branches. Implies 'edges'.
+   */
+  readonly checkContracts?: boolean;
   /** Exact payloads by event type. Return an empty array to omit a type. Implies 'edges'. */
   readonly cases?: {
     readonly [TType in TEvent['type']]?:
@@ -703,6 +744,7 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       >
     | undefined;
   const useEdges =
+    options.checkContracts ||
     exactCases !== undefined ||
     probes !== undefined ||
     options.pathGenerator === 'edges';
@@ -1052,10 +1094,22 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       });
     } else if (useEdges) {
       pathGeneratorKind = 'edges';
-      const initial =
-        options.start?.snapshot ??
-        options.fromState ??
-        initialTransition(testLogic, options.input)[0];
+      const violations: TestContractViolation<TEvent>[] = [];
+      let initial;
+      try {
+        initial =
+          options.start?.snapshot ??
+          options.fromState ??
+          initialTransition(testLogic, options.input)[0];
+      } catch (error) {
+        if (
+          !options.checkContracts ||
+          !(error instanceof ContractViolationError)
+        ) {
+          throw error;
+        }
+        throw new TestContractViolationError([{ error, events: [] }]);
+      }
       paths = generatePaths(() =>
         planEdgePaths(initial, {
           limit,
@@ -1077,11 +1131,19 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
               return { kind: 'probe', state: snapshot };
             }
           },
+          ...(options.checkContracts && {
+            onContractViolation: (error, events) => {
+              violations.push({ error, events });
+            }
+          }),
           serializeState: serializeTraversalState,
           stopWhen: options.stopWhen,
           toState: options.toState
         })
       );
+      if (violations.length) {
+        throw new TestContractViolationError(violations);
+      }
     } else if (options.paths) {
       pathGeneratorKind = 'custom';
       paths = options.paths;
@@ -1214,6 +1276,7 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     pathGenerator: _pathGenerator,
     cases: _cases,
     checkUnhandled: _checkUnhandled,
+    checkContracts: _checkContracts,
     fromEvents: _fromEvents,
     strictReplay: _strictReplay,
     cover: _cover,

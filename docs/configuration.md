@@ -104,7 +104,8 @@ are published after the checks pass. Explicitly stopping an actor skips the
 invariant check. A new invariant violation in an embedded child fails
 restoration of the enclosing actor. The actor can still stop its existing
 children when it handles a violation. Invariants are omitted from JSON
-definition exports.
+definition exports. To collect violations with event traces during testing, see
+[machine contract traversal](./model-based-testing.md#find-machine-contract-violations).
 
 ## State node properties
 
