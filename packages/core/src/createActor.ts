@@ -1,3 +1,4 @@
+import { ContractViolationError } from './contracts.ts';
 import isDevelopment from '#is-development';
 import { xstateError } from './xstateError.ts';
 import { diagnoseActorOptions } from './devDiagnostics.ts';
@@ -281,7 +282,11 @@ function commitTransition(
   updateActor(a, snapshot, event);
 }
 
-function tryRecover(a: any, err: unknown, snapshot = a._snapshot): boolean {
+function tryRecover(
+  a: any,
+  err: unknown,
+  snapshot = a._snapshot
+): boolean | ContractViolationError {
   const errorEvent = a.logic.getExecutionErrorEvent?.(snapshot, err);
   if (!errorEvent) {
     return false;
@@ -292,12 +297,14 @@ function tryRecover(a: any, err: unknown, snapshot = a._snapshot): boolean {
     const [nextSnapshot, effects] = finalizeTransitionResult(
       a,
       snapshot,
-      a.logic.transition(snapshot, errorEvent, a)
+      calculateWithRegistry(a, () =>
+        a.logic.transition(snapshot, errorEvent, a)
+      )
     );
     commitTransition(a, nextSnapshot, effects, errorEvent);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return error instanceof ContractViolationError ? error : false;
   } finally {
     a._inTransition = prevInTransition;
   }
@@ -309,10 +316,11 @@ function recoverOrError(
   snapshot = a._snapshot,
   previousSnapshot?: any
 ): boolean {
-  if (tryRecover(a, err, snapshot)) {
+  const recovery = tryRecover(a, err, snapshot);
+  if (recovery === true) {
     return true;
   }
-  failActor(a, err, snapshot, previousSnapshot);
+  failActor(a, recovery || err, snapshot, previousSnapshot);
   return false;
 }
 
@@ -548,9 +556,11 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
     const res = finalizeTransitionResult(
       a,
       prev,
-      simulatedCompletion
-        ? prepareSimulatedCompletion(a, event, simulatedCompletion.output)
-        : a.logic.transition(prev, event, a)
+      calculateWithRegistry(a, () =>
+        simulatedCompletion
+          ? prepareSimulatedCompletion(a, event, simulatedCompletion.output)
+          : a.logic.transition(prev, event, a)
+      )
     );
     computed = true;
     if (!res) {
@@ -639,14 +649,16 @@ function startActorImpl(a: any): any {
       error: noop
     });
   }
-  a.system._register(a.sessionId, a);
-  if (a.registryKey) {
-    a.system._set(a.registryKey, a);
+  const status = a._snapshot.status;
+  if (status !== 'error') {
+    a.system._register(a.sessionId, a);
+    if (a.registryKey) {
+      a.system._set(a.registryKey, a);
+    }
   }
   a._processingStatus = ProcessingStatus.Running;
   a._lastSourceRef = a._parent;
 
-  const status = a._snapshot.status;
   if (status === 'error') {
     errorActor(a, a._snapshot.error);
     return a;
@@ -711,6 +723,18 @@ function startActorImpl(a: any): any {
   return a;
 }
 
+function calculateWithRegistry<TResult>(
+  actor: Pick<Actor<AnyActorLogic>, 'logic' | 'system'>,
+  calculate: () => TResult
+): TResult {
+  const { logic, system } = actor;
+  return 'root' in logic &&
+    'schemas' in logic &&
+    system._withRegistryTransaction
+    ? system._withRegistryTransaction(calculate)
+    : calculate();
+}
+
 function initActor(a: any, options?: ActorOptions<any>): void {
   const opts = (
     options ? { ...defaultOptions, ...options } : defaultOptions
@@ -757,39 +781,59 @@ function initActor(a: any, options?: ActorOptions<any>): void {
   a.ref = a;
   a._actorScope = a;
 
-  if (registryKey) {
-    a.registryKey = registryKey;
-    a.system._set(registryKey, a);
-  }
-  if (!opts._deferInitialization) {
-    a._initialize();
+  a.registryKey = registryKey;
+  if (opts._deferInitialization) {
+    if (registryKey) {
+      a.system._set(registryKey, a);
+    }
+  } else {
+    a._initialize(undefined, true);
   }
 }
 
-function initializeActorImpl(a: any, input: unknown): void {
+function initializeActorImpl(a: any, input: unknown, register: boolean): void {
   if (input !== a.options.input) {
     a.options = { ...a.options, input };
   }
   const restore = a.options._restore;
   a._restored = restore !== undefined;
+  let registering = false;
   try {
-    if (restore) {
-      a._setSnapshot(restore.restore(a));
-    } else if (!a.options._inert) {
+    const result = calculateWithRegistry(a, () => {
+      if (register && a.registryKey) {
+        registering = true;
+        a.system._set(a.registryKey, a);
+        registering = false;
+      }
+      if (restore) {
+        return [
+          restore.restore(a),
+          []
+        ] satisfies ActorLogicTransitionResult<any>;
+      }
+      if (a.options._inert) {
+        return;
+      }
       a._inTransition = true;
       try {
-        const [snapshot, effects] = finalizeTransitionResult(
+        return finalizeTransitionResult(
           a,
           undefined,
           a.logic.initialTransition(a.options.input, a)
         );
-        a._setSnapshot(snapshot);
-        a._initialEffects = effects.length ? effects : undefined;
       } finally {
         a._inTransition = false;
       }
+    });
+    if (result) {
+      const [snapshot, effects] = result;
+      a._setSnapshot(snapshot);
+      a._initialEffects = effects.length ? effects : undefined;
     }
   } catch (err) {
+    if (registering) {
+      throw err;
+    }
     a._setSnapshot(
       restore?.error?.(err) ?? {
         status: 'error',
@@ -840,7 +884,11 @@ function initializeActorRef(actor: AnyActor, input: unknown): void {
 }
 
 function discardActorRef(actor: AnyActor): void {
-  (actor as Actor<AnyActorLogic>)._discard();
+  if (actor instanceof Actor) {
+    actor._discard();
+  } else {
+    actor.system._unregister(actor);
+  }
 }
 
 /**
@@ -1006,9 +1054,10 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
 
   /** @internal Initializes a reserved invoke reference after parent entry. */
   public _initialize(
-    input: InputFrom<TLogic> | undefined = this.options.input
+    input: InputFrom<TLogic> | undefined = this.options.input,
+    register = false
   ) {
-    initializeActorImpl(this, input);
+    initializeActorImpl(this, input, register);
   }
 
   private _deferred: Array<() => void> | undefined;

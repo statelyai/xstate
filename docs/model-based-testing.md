@@ -177,6 +177,24 @@ test('every simple path matches the model', async () => {
 
 Use `testPaths()` when the reachable graph is finite and you want every path through it. Use `propertyTest()` when payloads, ordering, or timing matter.
 
+### Find machine contract violations
+
+Edge traversal automatically collects violations of the machine's
+[`invariants`](./configuration.md#machine-invariants) and transition
+`ensures`. Select it with `pathGenerator: 'edges'`, `cases`, or
+`checkUnhandled`. The default path generator is `'shortest'`.
+
+The planner ends each failing branch and keeps exploring from valid snapshots.
+If it finds violations, `testPaths()` throws `TestContractViolationError` before
+starting the system under test. Each entry in `error.violations` contains the
+named `ContractViolationError` and the traversal `events`, including the
+attempted event. Initialization failures have an empty trace. For a raised
+event, the contract error identifies that event while the trace shows the
+events sent by the planner. Each attempted step reports its first violation.
+Coverage depends on the event cases, state identity, and traversal limits.
+If traversal reaches its limit after finding violations, the report also includes
+the limit diagnostic.
+
 ### Cover named scenarios
 
 Pass `cover.requirements` to plan walks that collectively cover named steps or

@@ -371,7 +371,8 @@ type SpawnAllocation = [
   actors: AnyActor[],
   counters: Map<string, number>,
   claimed: Map<string, AnyActor | undefined>,
-  stopped: Set<AnyActor>
+  stopped: Set<AnyActor>,
+  contextActors: AnyActor[]
 ];
 
 const spawnAllocations = new WeakMap<object, SpawnAllocation>();
@@ -380,7 +381,8 @@ const createSpawnAllocation = (): SpawnAllocation => [
   [],
   new Map(),
   new Map(),
-  new Set()
+  new Set(),
+  []
 ];
 
 function getAllocation(
@@ -421,9 +423,27 @@ export function createChildActorRef(
   }
 }
 
+/** @internal Tracks context actors separately so initialization can recover using them. */
+export function trackContextSpawn(
+  actorScope: AnyActorScope,
+  actor: AnyActor
+): void {
+  spawnAllocations.get(actorScope)?.[4].push(actor);
+}
+
 /** @internal Discards allocations from an aborted transition. */
-export function discardSpawnedActors(actorScope: AnyActorScope): void {
-  const actors = spawnAllocations.get(actorScope)?.[0].splice(0) ?? [];
+export function discardSpawnedActors(
+  actorScope: AnyActorScope,
+  includeContext = false
+): void {
+  const allocation = spawnAllocations.get(actorScope);
+  if (!allocation) {
+    return;
+  }
+  const actors = allocation[0].splice(0);
+  if (includeContext) {
+    actors.push(...allocation[4].splice(0));
+  }
   for (const actor of actors) {
     actorScope.system.discardActorRef(actor);
     recordStoppedChild(actorScope, actor);
@@ -437,6 +457,7 @@ export function completeSpawnAllocation(actorScope: AnyActorScope): void {
     allocation[0].length = 0;
     allocation[2].clear();
     allocation[3].clear();
+    allocation[4].length = 0;
   }
 }
 

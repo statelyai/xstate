@@ -1638,6 +1638,10 @@ the same rules as other path strategies. Edge mode keeps each planned path
 and concrete event case, so `allowDuplicatePaths` and `serializeEvent` do not
 apply.
 
+Edge traversal collects machine invariant and transition `ensures` violations
+during planning. After exploring the remaining branches, it throws
+`TestContractViolationError` with the original errors and their event traces.
+
 `checkUnhandled` adds one path ending in a selected unhandled event. The
 event must leave the model snapshot unchanged, and when `sut.read()` and
 `sut.projectModel()` are supplied, the runner compares the resulting SUT

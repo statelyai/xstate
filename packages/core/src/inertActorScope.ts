@@ -152,6 +152,14 @@ for (const key of 'self defer id logger sessionId stopChild system emit actionEx
   });
 }
 
+/** Reads the system without materializing a lazy planning scope. @internal */
+export function peekActorScopeSystem(actorScope: AnyActorScope) {
+  const state = getLazyInertActorState(actorScope);
+  return state
+    ? (state.materialized ?? state.identityScope)?.system
+    : actorScope.system;
+}
+
 /** Test-only allocation instrumentation. @internal */
 export function setInertActorMaterializationObserver(
   observer: (() => void) | undefined
@@ -194,6 +202,9 @@ function createMaterializedInertActorScope<T extends AnyActorLogic>(
       ...(system ? { _systemRef: { current: system } } : {})
     } as any
   );
+  if (!system) {
+    self.system = createSnapshotSystem(self.system, {});
+  }
   if (previousSelf?._parent) {
     self._parent = previousSelf._parent;
     // `address` memoizes on first read assuming `_parent` is final; nothing

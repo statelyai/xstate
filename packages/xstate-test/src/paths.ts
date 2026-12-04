@@ -9,6 +9,8 @@ import {
 import { resolveFailuresOption, type FailuresOption } from './failures.ts';
 
 export {
+  TestContractViolationError,
+  type TestContractViolation,
   type TestCoverOptions,
   type TestCoverStep,
   type TestPathRunResult,
