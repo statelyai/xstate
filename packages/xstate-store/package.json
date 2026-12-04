@@ -11,10 +11,10 @@
   "homepage": "https://github.com/statelyai/xstate/tree/main/packages/xstate-store#readme",
   "license": "MIT",
   "exports": {
-    "./core": "./dist/xstate-store-core.js",
     "./undo": "./dist/xstate-store-undo.js",
     ".": "./dist/xstate-store.js",
     "./reset": "./dist/xstate-store-reset.js",
+    "./xstate": "./dist/xstate-store-xstate.js",
     "./persist": "./dist/xstate-store-persist.js",
     "./validate": "./dist/xstate-store-validate.js",
     "./package.json": "./package.json"
@@ -60,7 +60,7 @@
       "./persist.ts",
       "./reset.ts",
       "./validate.ts",
-      "./core.ts"
+      "./xstate.ts"
     ]
   }
 }

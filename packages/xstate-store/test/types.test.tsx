@@ -2,9 +2,9 @@ import { createActor } from 'xstate';
 import {
   createStore,
   createStoreLogic,
-  fromStore,
   type StoreSchemas
 } from '../src/index.ts';
+import { fromStore } from '../src/xstate.ts';
 import { z } from 'zod';
 
 describe('emitted', () => {

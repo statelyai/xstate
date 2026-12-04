@@ -6,7 +6,7 @@ import {
   type EventPayloadMap,
   type EventObject,
   type StandardSchemaV1
-} from '@xstate/store/core';
+} from '@xstate/store';
 import { reset } from '@xstate/store/reset';
 import { undoRedo } from '@xstate/store/undo';
 import { persist, createBroadcastStorage } from '@xstate/store/persist';
@@ -38,13 +38,13 @@ sameStore.trigger.add({ by: 3 });
 subscription.unsubscribe();
 const count: number = sameStore.getSnapshot().context.count;
 if (count !== 5 || changes.at(-1) !== 5) {
-  throw new Error('Public core commands or subscriptions lost state');
+  throw new Error('Store commands or subscriptions lost state');
 }
 
 const atom = createAtom(1);
 atom.set((value) => value + 2);
 if (atom.get() !== 3) {
-  throw new Error('Public core atom did not update');
+  throw new Error('Store atom did not update');
 }
 
 const countSchema: StandardSchemaV1<unknown, { count: number }> = {
@@ -111,7 +111,7 @@ const persisted = createStore({
   on: { add: (context) => ({ count: context.count + 1 }) }
 }).with(
   persist({
-    name: 'public-core',
+    name: 'public-store',
     storage: {
       getItem: (key) => values.get(key) ?? null,
       setItem: (key, value) => {
@@ -125,7 +125,7 @@ const persisted = createStore({
 );
 persisted.trigger.add();
 if (persisted.getSnapshot().context.count !== 1) {
-  throw new Error('Persist extension blocked a public core edit');
+  throw new Error('Persist extension blocked a Store edit');
 }
 
 export function channelToHost(

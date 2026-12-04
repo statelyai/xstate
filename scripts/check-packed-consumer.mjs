@@ -733,7 +733,7 @@ assert.ok(existsSync(join(failureDir, '.xstate-test')));
     }
   );
   step(
-    'packed Store entry works in strict consumers without the XState peer',
+    'packed Store root works without XState and the adapter works with it',
     () => {
       const standalone = join(work, 'store-consumer');
       const modules = join(standalone, 'node_modules');
@@ -762,7 +762,7 @@ assert.ok(existsSync(join(failureDir, '.xstate-test')));
         env
       );
       const fixtureDir = join(root, 'packages/xstate-store/test/package');
-      const fixture = readFileSync(join(fixtureDir, 'core.mts.txt'), 'utf8');
+      const fixture = readFileSync(join(fixtureDir, 'store.mts.txt'), 'utf8');
       const entry = join(standalone, 'consumer.mts');
 
       function compile(source, mode, nodeOnly) {
@@ -810,12 +810,9 @@ assert.ok(existsSync(join(failureDir, '.xstate-test')));
       cpSync(join(nodeModules, 'xstate'), join(modules, 'xstate'), {
         recursive: true
       });
-      const identity = readFileSync(
-        join(fixtureDir, 'identity.mts.txt'),
-        'utf8'
-      );
+      const adapter = readFileSync(join(fixtureDir, 'xstate.mts.txt'), 'utf8');
       for (const mode of modes) {
-        const peer = compile(identity, mode, true);
+        const peer = compile(adapter, mode, true);
         assert.equal(peer.status, 0, peer.stdout + peer.stderr);
         run(process.execPath, ['dist/consumer.mjs'], standalone, env);
       }
