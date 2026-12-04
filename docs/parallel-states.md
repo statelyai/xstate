@@ -138,7 +138,7 @@ Send `NEXT` for the first step and `CONTINUE` for the second. Both receiving reg
 
 ## Completion
 
-A parallel state completes only when every region has reached a [final state](final-states.md). Its `onDone` transition is then taken, with an output object keyed by region.
+A parallel state completes when every region has reached an active [final state](final-states.md) and the last final state's entry actions have run. Its `onDone` transition receives an output object keyed by region.
 
 When a compound or nested parallel region finishes before its siblings, the aggregate includes the output produced when that region completed.
 

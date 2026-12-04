@@ -1611,6 +1611,45 @@ describe('parallel states', () => {
 });
 
 describe('parallel onDone output aggregation', () => {
+  it('captures nested parallel output after the last final state enters', () => {
+    const machine = createMachine({
+      type: 'parallel',
+      context: { ready: false },
+      output: ({ event }) => event.output,
+      states: {
+        nested: {
+          type: 'parallel',
+          states: {
+            first: { type: 'final', output: 'first' },
+            last: {
+              type: 'final',
+              entry: () => ({ context: { ready: true } }),
+              output: ({ context }) => context.ready
+            }
+          }
+        },
+        slow: {
+          initial: 'waiting',
+          states: {
+            waiting: { on: { FINISH: { target: 'done' } } },
+            done: { type: 'final', output: 'slow' }
+          }
+        }
+      }
+    });
+
+    const actor = createActor(machine).start();
+    expect(actor.getSnapshot().status).toBe('active');
+
+    actor.send({ type: 'FINISH' });
+
+    expect(actor.getSnapshot().status).toBe('done');
+    expect(actor.getSnapshot().output).toEqual({
+      nested: { first: 'first', last: true },
+      slow: 'slow'
+    });
+  });
+
   it.each(['live', 'restored', 'system'])(
     'uses each region’s original output across macrosteps (%s)',
     (mode) => {

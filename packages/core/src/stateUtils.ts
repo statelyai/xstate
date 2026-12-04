@@ -275,6 +275,9 @@ export function isInFinalState(
   stateNodeSet: Set<AnyStateNode>,
   stateNode: AnyStateNode
 ): boolean {
+  if (!stateNodeSet.has(stateNode)) {
+    return false;
+  }
   if (stateNode.type === 'compound') {
     return getChildren(stateNode).some(
       (s) => s.type === 'final' && stateNodeSet.has(s)
