@@ -62,15 +62,18 @@ export interface TestContractViolation<
 export class TestContractViolationError<
   TEvent extends EventObject = EventObject
 > extends Error {
-  constructor(readonly violations: readonly TestContractViolation<TEvent>[]) {
-    super(
-      violations
-        .map(({ error, events }) => {
-          const trace = events.map(formatContractEvent).join(' → ');
-          return `${error.message}\n  Trace: ${trace || 'initialization'}`;
-        })
-        .join('\n')
-    );
+  constructor(
+    readonly violations: readonly TestContractViolation<TEvent>[],
+    cause?: Error
+  ) {
+    const diagnostics = violations.map(({ error, events }) => {
+      const trace = events.map(formatContractEvent).join(' → ');
+      return `${error.message}\n  Trace: ${trace || 'initialization'}`;
+    });
+    if (cause) {
+      diagnostics.push(cause.message);
+    }
+    super(diagnostics.join('\n'), cause && { cause });
     this.name = 'TestContractViolationError';
   }
 }
@@ -1044,7 +1047,10 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
   };
 
   // A declaration, since preconstruct's parser reads `<T>(` as JSX.
-  function generatePaths<T>(generate: () => T): T {
+  function generatePaths<T>(
+    generate: () => T,
+    violations?: readonly TestContractViolation<TEvent>[]
+  ): T {
     try {
       return generate();
     } catch (error) {
@@ -1052,10 +1058,14 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
         error instanceof Error &&
         error.message === 'Traversal limit exceeded'
       ) {
-        throw new Error(
+        const limitError = new Error(
           `Path generation exceeded \`limit\` (${limit} traversal steps) before it exhausted the model. A machine whose context grows without bound never runs out of states, because every distinct context is a distinct state. Pass \`serializeState\` to merge equivalent states, prune traversal with \`stopWhen\` or \`toState\`, or raise \`limit\`.`,
           { cause: error }
         );
+        if (violations?.length) {
+          throw new TestContractViolationError(violations, limitError);
+        }
+        throw limitError;
       }
       throw error;
     }
@@ -1101,7 +1111,7 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
         }
         throw new TestContractViolationError([{ error, events: [] }]);
       }
-      paths = generatePaths(() =>
+      const generateEdgePaths = () =>
         planEdgePaths(initial, {
           limit,
           events: traversalEvents,
@@ -1128,8 +1138,8 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
           serializeState: serializeTraversalState,
           stopWhen: options.stopWhen,
           toState: options.toState
-        })
-      );
+        });
+      paths = generatePaths(generateEdgePaths, violations);
       if (violations.length) {
         throw new TestContractViolationError(violations);
       }

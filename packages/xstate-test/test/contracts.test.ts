@@ -147,3 +147,38 @@ it('propagates unrelated traversal errors', async () => {
     error
   );
 });
+
+it('preserves collected contract violations when edge traversal reaches its limit', async () => {
+  const machine = createMachine({
+    schemas: { events: { bad: types<{}>(), good: types<{}>() } },
+    context: { count: 0 },
+    on: {
+      bad: () => ({ ensures: { staysValid: () => false } }),
+      good: () => ({ context: { count: 1 } })
+    }
+  });
+
+  const truncated = testPaths(machine, {
+    cases: { bad: [{}], good: [{}] },
+    limit: 2
+  });
+  await expect(truncated).rejects.toBeInstanceOf(TestContractViolationError);
+  await expect(truncated).rejects.toMatchObject({
+    message: expect.stringMatching(/staysValid[\s\S]+Path generation exceeded/),
+    cause: expect.objectContaining({
+      message: expect.stringContaining('Path generation exceeded')
+    }),
+    violations: [
+      { error: { assertion: 'staysValid' }, events: [{ type: 'bad' }] }
+    ]
+  });
+
+  const limitOnly = testPaths(machine, {
+    cases: { bad: [], good: [{}] },
+    limit: 1
+  });
+  await expect(limitOnly).rejects.toThrow('Path generation exceeded');
+  await expect(limitOnly).rejects.not.toBeInstanceOf(
+    TestContractViolationError
+  );
+});

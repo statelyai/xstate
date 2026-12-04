@@ -192,6 +192,8 @@ attempted event. Initialization failures have an empty trace. For a raised
 event, the contract error identifies that event while the trace shows the
 events sent by the planner. Each attempted step reports its first violation.
 Coverage depends on the event cases, state identity, and traversal limits.
+If traversal reaches its limit after finding violations, the report also includes
+the limit diagnostic.
 
 ### Cover named scenarios
 
