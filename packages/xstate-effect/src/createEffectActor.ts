@@ -123,7 +123,7 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
         | undefined;
       const getDelivered = () => delivered;
       const timers = new Map<string, Fiber.Fiber<void>>();
-      // Spawned actors whose stop or termination has not reached the
+      // Local actors whose stop or termination has not reached the
       // adapter yet. A parent can drop a child from its snapshot while that
       // stop waits in the durable operation queue.
       const localActors = new Set<AnyActor>();
@@ -180,6 +180,8 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
             localActors.add(child);
           },
           startActor: (child) => {
+            // Restored actors start without going through spawnActor.
+            localActors.add(child);
             child.start();
           },
           stopActor: (child) => {
