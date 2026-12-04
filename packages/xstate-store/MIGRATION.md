@@ -2,6 +2,8 @@
 
 This guide covers changes in `packages/xstate-store` only.
 
+For Store 5, see the [Store 5 migration guide](docs/migration.md).
+
 ## Added
 
 ### Standard Schema typing

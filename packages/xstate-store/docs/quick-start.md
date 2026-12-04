@@ -62,11 +62,11 @@ console.log(counter.getSnapshot().context.count); // 10
 
 ## Run store logic as an XState actor
 
-Use `fromStore` when a machine needs to own a child that updates data through store transitions. The returned logic also works with `createActor`.
+Use `fromStore` when a machine needs to own a child that updates data through store transitions. Install XState v6 to use the returned logic with a machine or with `createActor`.
 
 ```ts
 import { createActor } from 'xstate';
-import { fromStore } from '@xstate/store';
+import { fromStore } from '@xstate/store/xstate';
 
 const cartLogic = fromStore({
   context: { items: 0 },
