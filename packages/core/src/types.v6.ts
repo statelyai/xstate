@@ -703,6 +703,48 @@ type InlineInvokeOnDone<
                 }) => Record<string, unknown>);
           };
 
+/**
+ * The `input` config for inline (unregistered-logic) invoke branches.
+ *
+ * When the actor map has registered sources, the mapper branch returns `never`
+ * rather than `unknown`: passing a registered logic value as `src` makes
+ * TypeScript narrow the invoke union to the matching registered branch plus the
+ * inline branch, and a competing `(args) => unknown` (or
+ * `=> NonReducibleUnknown`) signature subtype-reduces the registered branch's
+ * `(args) => InputFrom<...>` out of the union, losing contextual return typing
+ * (so literal properties widen to `string`). Returning `never` lets the
+ * registered branch's signature win union reduction while still contextually
+ * typing `args` for unregistered inline logic (whose mapper function is
+ * accepted by `NonReducibleUnknown`).
+ *
+ * With no registered sources (empty or permissive maps) there is no competing
+ * branch, so `=> unknown` is kept.
+ */
+type InlineInvokeInput<
+  TContext extends MachineContext,
+  TEvent extends EventObject,
+  TEmitted extends EventObject,
+  TChildren extends Record<string, AnyActorRef | undefined>,
+  TActorMap extends Sources['actors'],
+  TInput = undefined
+> = [keyof TActorMap & string] extends [never]
+  ?
+      | ((
+          args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
+        ) => unknown)
+      | NonReducibleUnknown
+  : string extends keyof TActorMap
+    ?
+        | ((
+            args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
+          ) => unknown)
+        | NonReducibleUnknown
+    :
+        | ((
+            args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
+          ) => never)
+        | NonReducibleUnknown;
+
 type InlineChildInvokeConfig<
   TContext extends MachineContext,
   TEvent extends EventObject,
@@ -753,11 +795,14 @@ type InlineChildInvokeConfig<
     >;
     id: K;
     src: LogicForChildRef<TChildren[K]>;
-    input?:
-      | ((
-          args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
-        ) => unknown)
-      | NonReducibleUnknown;
+    input?: InlineInvokeInput<
+      TContext,
+      TEvent,
+      TEmitted,
+      TChildren,
+      TActorMap,
+      TInput
+    >;
   };
 }>;
 
@@ -825,17 +870,14 @@ type InlineInvokeConfig<
           TRejection
         >;
         src: AnyActorLogic;
-        input?:
-          | ((
-              args: InvokeInputArgs<
-                TContext,
-                TEvent,
-                TEmitted,
-                TChildren,
-                TInput
-              >
-            ) => unknown)
-          | NonReducibleUnknown;
+        input?: InlineInvokeInput<
+          TContext,
+          TEvent,
+          TEmitted,
+          TChildren,
+          TActorMap,
+          TInput
+        >;
       };
 
 /**
