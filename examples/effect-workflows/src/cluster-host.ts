@@ -2,6 +2,9 @@ import { Context, Effect, Option, Schedule, Schema, Stream } from 'effect';
 import {
   ClusterSchema,
   Entity,
+  EntityAddress,
+  EntityId,
+  EntityType,
   MessageStorage,
   Sharding
 } from 'effect/cluster';
@@ -15,7 +18,14 @@ import type {
 } from 'xstate';
 import { createDurable } from 'xstate/durable';
 import type { WorkflowCheckpoint } from './cluster-persistence.ts';
-import { saveWakeEffect, TimerWake, wakeRpc } from './cluster-schema.ts';
+import {
+  deliverRpc,
+  DurableDelivery,
+  saveClusterRequest,
+  saveWakeEffect,
+  TimerWake,
+  wakeRpc
+} from './cluster-schema.ts';
 
 export interface ClusterCheckpoint {
   version: string;
@@ -40,9 +50,22 @@ export class ClusterCheckpointStore extends Context.Service<
   }
 >()('example/ClusterCheckpointStore') {}
 
+const clusterSend = Schema.Struct({
+  entityType: Schema.NonEmptyString,
+  entityId: Schema.NonEmptyString,
+  shardGroup: Schema.NonEmptyString,
+  event: Schema.Json
+});
+const decodeClusterSend = Schema.decodeUnknownSync(clusterSend);
+
+/** Register under the action name sendClusterMessage in the machine setup. */
+export function sendClusterMessage(_params: typeof clusterSend.Type): never {
+  throw new Error('sendClusterMessage must run in a Cluster host.');
+}
+
 function unsupported(): never {
   throw new Error(
-    'This Cluster host supports root machine transitions and timers only.'
+    'This Cluster host supports root machine transitions, timers, and sendClusterMessage only.'
   );
 }
 
@@ -59,13 +82,15 @@ export function createClusterHost<M extends AnyStateMachine>({
   machine,
   input,
   event,
-  output
+  output,
+  shardGroup = 'default'
 }: {
   type: string;
   machine: M;
   input: Schema.Codec<InputFrom<M>, Schema.Json>;
   event: Schema.Codec<EventFromLogic<M>, Schema.Json>;
   output: Schema.ConstraintDecoder<OutputFrom<M>>;
+  shardGroup?: string;
 }) {
   const version = JSON.stringify([machine.id, machine.version]);
   assertRootOnly(machine.root);
@@ -84,8 +109,9 @@ export function createClusterHost<M extends AnyStateMachine>({
       ...commitRpc,
       payload: { requestId: Schema.NonEmptyString, event: Schema.Json }
     }).annotate(ClusterSchema.Persisted, true),
-    wakeRpc
-  ]);
+    wakeRpc,
+    deliverRpc
+  ]).annotate(ClusterSchema.ShardGroup, () => shardGroup);
 
   const checkVersion = (record: ClusterCheckpoint | undefined) =>
     record && record.version !== version
@@ -94,7 +120,11 @@ export function createClusterHost<M extends AnyStateMachine>({
 
   type Command =
     | { type: 'start'; input: InputFrom<M> }
-    | { type: 'send'; requestId: string; event: EventFromLogic<M> }
+    | {
+        type: 'send' | 'deliver';
+        requestId: string;
+        event: EventFromLogic<M>;
+      }
     | { type: 'wake'; wake: TimerWake };
 
   const toLayer = (options?: Parameters<typeof entity.toLayer>[1]) =>
@@ -118,12 +148,12 @@ export function createClusterHost<M extends AnyStateMachine>({
                 return yield* Effect.fail('The workflow has not started.');
               }
               const key =
-                command.type === 'send'
-                  ? `send:${command.requestId}`
+                'requestId' in command
+                  ? `${command.type}:${command.requestId}`
                   : command.type;
               if (
                 previous &&
-                command.type === 'send' &&
+                'requestId' in command &&
                 Object.hasOwn(previous.receipts, key)
               ) {
                 return previous.receipts[key];
@@ -145,8 +175,25 @@ export function createClusterHost<M extends AnyStateMachine>({
               const step = yield* Effect.tryPromise({
                 catch: errorText,
                 try: async () => {
+                  const outgoing: Array<
+                    typeof clusterSend.Type & { messageId: string }
+                  > = [];
                   const execution = createDurable<AnyStateMachine>(machine, {
-                    executeAction: unsupported,
+                    executeAction: (action, metadata) => {
+                      if (
+                        action.type !== 'sendClusterMessage' ||
+                        action.action !== sendClusterMessage
+                      )
+                        unsupported();
+                      outgoing.push({
+                        ...decodeClusterSend(action.args[0]),
+                        messageId: JSON.stringify([
+                          address.entityType,
+                          address.entityId,
+                          metadata.id
+                        ])
+                      });
+                    },
                     waitForEvent: unsupported,
                     enqueueRootEvent: unsupported,
                     sendEvent: unsupported,
@@ -166,7 +213,7 @@ export function createClusterHost<M extends AnyStateMachine>({
                     await execution.executeEffects(restored);
                     if (current.status !== 'active')
                       throw new Error('The workflow has ended.');
-                    if (command.type === 'send') {
+                    if ('requestId' in command) {
                       if (command.event.type.startsWith('xstate.')) {
                         throw new Error(
                           'Internal events cannot be sent by clients.'
@@ -196,23 +243,28 @@ export function createClusterHost<M extends AnyStateMachine>({
                   if (Object.keys(snapshot.children).length > 0) unsupported();
                   for (const { descriptor } of effects) {
                     if (
-                      descriptor.kind !== 'builtin' ||
-                      ![
-                        '@xstate.raise',
-                        '@xstate.cancel',
-                        '@xstate.terminate'
-                      ].includes(descriptor.type)
+                      !(
+                        descriptor.kind === 'action' &&
+                        descriptor.type === 'sendClusterMessage'
+                      ) &&
+                      (descriptor.kind !== 'builtin' ||
+                        ![
+                          '@xstate.raise',
+                          '@xstate.cancel',
+                          '@xstate.terminate'
+                        ].includes(descriptor.type))
                     )
                       unsupported();
                   }
                   await execution.executeEffects(effects);
                   const checkpoint: WorkflowCheckpoint =
                     execution.checkpoint(snapshot);
-                  return checkpoint;
+                  return { checkpoint, outgoing };
                 }
               });
 
-              const revision = step.nextTransitionIndex;
+              const { checkpoint, outgoing } = step;
+              const revision = checkpoint.nextTransitionIndex;
               const receipts = previous?.receipts ?? {};
               yield* store
                 .commit(
@@ -221,7 +273,7 @@ export function createClusterHost<M extends AnyStateMachine>({
                   previous?.checkpoint.nextTransitionIndex,
                   {
                     version,
-                    checkpoint: step,
+                    checkpoint,
                     receipts:
                       command.type === 'wake'
                         ? receipts
@@ -229,7 +281,25 @@ export function createClusterHost<M extends AnyStateMachine>({
                   }
                 )
                 .pipe(Effect.orDie);
-              for (const timer of step.snapshot.timers ?? []) {
+              for (const message of outgoing) {
+                const entityId = EntityId.make(message.entityId);
+                yield* saveClusterRequest({
+                  rpc: deliverRpc,
+                  tag: deliverRpc._tag,
+                  payload: new DurableDelivery({
+                    messageId: message.messageId,
+                    event: message.event
+                  }),
+                  address: EntityAddress.make({
+                    entityType: EntityType.make(message.entityType),
+                    entityId,
+                    shardId: sharding.getShardId(entityId, message.shardGroup)
+                  }),
+                  storage,
+                  sharding
+                }).pipe(Effect.orDie);
+              }
+              for (const timer of checkpoint.snapshot.timers ?? []) {
                 if (
                   previousTimers.some(
                     (prior) => prior.occurrence === timer.occurrence
@@ -272,6 +342,14 @@ export function createClusterHost<M extends AnyStateMachine>({
               Effect.mapError(errorText),
               Effect.flatMap((event) =>
                 apply({ type: 'send', requestId: payload.requestId, event })
+              ),
+              Effect.map(requireRevision)
+            ),
+          Deliver: ({ payload }) =>
+            decodeEvent(payload.event).pipe(
+              Effect.mapError(errorText),
+              Effect.flatMap((event) =>
+                apply({ type: 'deliver', requestId: payload.messageId, event })
               ),
               Effect.map(requireRevision)
             ),
@@ -339,5 +417,14 @@ export function createClusterHost<M extends AnyStateMachine>({
     };
   });
 
-  return { toLayer, client, read };
+  const encodeEvent = Schema.encodeSync(event);
+  const target = (entityId: string, value: EventFromLogic<M>) =>
+    decodeClusterSend({
+      entityType: type,
+      entityId,
+      shardGroup,
+      event: encodeEvent(value)
+    });
+
+  return { toLayer, client, read, target };
 }

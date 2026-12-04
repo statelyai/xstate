@@ -556,7 +556,10 @@ workflow on the current shard owner.
 The [approval host example](https://github.com/statelyai/xstate/tree/next/examples/effect-workflows#host-an-approval-machine-on-effect-cluster)
 adapts a root machine with typed events and timers. A client can read its
 checkpoint or wait for its result directly from storage while the entity is
-evicted.
+evicted. The [dispatch example](https://github.com/statelyai/xstate/tree/next/examples/effect-workflows#send-between-cluster-machines)
+commits the sender's checkpoint with a Cluster message. The recipient commits
+a delivery receipt with its checkpoint so redelivery after a crash can return
+the saved revision.
 
 ## Next steps
 
