@@ -67,8 +67,9 @@ it('replays child start and completion safely and rejects results from cancelled
     await startingChild.waitFor('childCommitted');
     const started = await reader.runPromise(firstReservation.snapshot);
     expect(orderWithChild?.snapshot).toMatchObject({
-      value: 'reserving',
-      context: { attempt: 1 }
+      value: { reserving: 'waiting' },
+      context: { attempt: 1 },
+      children: { reservation: { src: 'remoteReservation' } }
     });
     expect(started?.snapshot).toMatchObject({
       value: 'reserving',
@@ -110,7 +111,7 @@ it('replays child start and completion safely and rejects results from cancelled
     await second.waitFor('reserved', ({ attempt }) => attempt === 2);
     const replacement = await reader.runPromise(order.snapshot);
     expect(replacement?.snapshot).toMatchObject({
-      value: 'reserving',
+      value: { reserving: 'waiting' },
       context: { attempt: 2 }
     });
 
@@ -141,6 +142,7 @@ it('replays child start and completion safely and rejects results from cancelled
       value: 'confirmed',
       output: 2
     });
+    expect(completed?.snapshot).toHaveProperty('children', {});
     expect(await deliveries('XStateOrder', 'order')).toEqual([
       { processed: 1 },
       { processed: 1 },
@@ -160,6 +162,9 @@ it('replays child start and completion safely and rejects results from cancelled
       { timeout: 8000 }
     );
     expect(await reader.runPromise(order.snapshot)).toEqual(completed);
+    expect(
+      await deliveries('XStateReservation', reservationId('order', 2))
+    ).toEqual([{ processed: 1 }]);
   } finally {
     await Promise.all(workers.map((worker) => worker.kill()));
     await reader.dispose();
@@ -200,7 +205,9 @@ it('waits for the committed confirmation when cancellation arrives before its re
     await worker.waitFor('resultQueued');
     worker.send({ type: 'cancel' });
     await worker.waitFor('cancellationRequested');
-    expect((await read())?.snapshot).toMatchObject({ value: 'cancelling' });
+    expect((await read())?.snapshot).toMatchObject({
+      value: { reserving: 'cancelling' }
+    });
     expect((await reader.runPromise(child.snapshot))?.snapshot).toMatchObject({
       value: 'reserved'
     });
