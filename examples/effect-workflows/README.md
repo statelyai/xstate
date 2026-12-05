@@ -190,6 +190,31 @@ Store JSON-serializable context and output. Invoked and spawned actors,
 live actor sends, emits, and other custom actions fall outside this host.
 The preceding example covers an interrupted invoked Effect.
 
+### Own a child workflow
+
+<!-- Order and reservation workflow from src/cluster-order.ts -->
+
+The order workflow in `cluster-order.ts` starts an inventory reservation on a
+separate shard. Use the same ID for the order entity and its `orderId` input.
+Each reservation has an entity ID derived from that order ID and the attempt
+number. The order stores its new attempt and queues the child start in the
+same transaction.
+
+Pass `{ start: input }` to a destination's `target` to initialize it when it
+has no checkpoint. The destination applies the first event in the same
+transaction as initialization. Later deliveries use the stored checkpoint.
+The reservation's cancel event also supplies startup input, so it can close
+the child even if it arrives first.
+
+An order in cancellation waits for the reservation's result. It can start
+another reservation once the child reports release. If inventory already
+confirmed, the committed confirmation completes the order.
+
+The reservation sends its result with its attempt number. The order accepts
+only the current attempt while it waits. The example uses explicit durable
+events to start, cancel, and complete the child. Tests kill workers after
+the child start and parent completion commits and before acknowledgment.
+
 ## Update an example
 
 <!-- sync-docs.mjs copies annotated snippets into the package guides and README -->

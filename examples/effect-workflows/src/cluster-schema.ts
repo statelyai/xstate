@@ -99,7 +99,8 @@ export class DurableDelivery extends Schema.Class<DurableDelivery>(
   'DurableDelivery'
 )({
   messageId: Schema.NonEmptyString,
-  event: Schema.Json
+  event: Schema.Json,
+  start: Schema.optionalKey(Schema.Json)
 }) {
   [PrimaryKey.symbol]() {
     return this.messageId;
