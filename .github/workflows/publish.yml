@@ -129,10 +129,31 @@ jobs:
           ref: ${{ needs.select-mode.outputs.source-sha }}
 
       - name: Publish to npm
+        id: publish
         # https://github.com/changesets/action
         uses: changesets/action/publish@22ccf9aa43179fe9e27dc62e575971d28cce197c # v2.0.0
         with:
           pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}
+          push-git-tags: ${{ github.event_name != 'workflow_dispatch' }}
+          create-github-releases: ${{ github.event_name != 'workflow_dispatch' }}
+
+      - name: Create recovery releases
+        if: github.event_name == 'workflow_dispatch' && steps.publish.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ needs.select-mode.outputs.source-sha }}
+          PUBLISHED_PACKAGES: ${{ steps.publish.outputs.published-packages }}
+        run: |
+          tags=$(jq -er '.[] | "\(.name)@\(.version)"' <<< "$PUBLISHED_PACKAGES")
+          while IFS= read -r tag; do
+            prerelease=false
+            if [[ "${tag##*@}" == *-* ]]; then
+              prerelease=true
+            fi
+            gh release create "$tag" --target "$SOURCE_SHA" \
+              --prerelease="$prerelease" --notes "Published from $SOURCE_SHA."
+          done <<< "$tags"
 
       - name: Verify coordinated beta tags
         if: github.ref == 'refs/heads/next'
