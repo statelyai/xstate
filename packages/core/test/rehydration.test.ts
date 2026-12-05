@@ -36,6 +36,35 @@ describe('rehydration', () => {
       expect(service.getSnapshot().hasTag('foo')).toBe(true);
     });
 
+    it('keeps a child whose invoke id is __proto__', () => {
+      const child = createMachine({
+        initial: 'x',
+        states: { x: {} }
+      });
+      const machine = createMachine({
+        initial: 'a',
+        states: {
+          a: {
+            invoke: { id: '__proto__', src: child }
+          }
+        }
+      });
+
+      const actorRef = createActor(machine).start();
+      const persistedState = JSON.parse(
+        JSON.stringify(actorRef.getPersistedSnapshot())
+      ) as { children: Record<string, unknown> };
+      actorRef.stop();
+
+      expect(Object.keys(persistedState.children)).toEqual(['__proto__']);
+
+      const service = restoreActor(machine, persistedState).start();
+      expect(Object.keys(service.getSnapshot().children)).toEqual([
+        '__proto__'
+      ]);
+      service.stop();
+    });
+
     it('should not call exit actions when machine gets stopped immediately', () => {
       const actual: string[] = [];
       const machine = createMachine({
