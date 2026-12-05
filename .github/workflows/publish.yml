@@ -5,6 +5,12 @@ on:
     branches:
       - main
       - next
+  workflow_dispatch:
+    inputs:
+      publish-pending:
+        description: Publish versions already in package manifests before processing changesets
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -16,11 +22,12 @@ permissions: {} # each job should define its own permission explicitly
 jobs:
   select-mode:
     name: Select Mode
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
       mode: ${{ steps.select-mode.outputs.mode }}
-      publish-plan-artifact-id: ${{ steps.select-mode.outputs.publish-plan-artifact-id }}
+      publish-plan-artifact-id: ${{ steps.publish-plan.outputs.artifact-id }}
     permissions:
       contents: read # to check out repo (actions/checkout)
     steps:
@@ -28,8 +35,23 @@ jobs:
 
       - name: Select mode
         id: select-mode
-        # https://github.com/changesets/action
-        uses: changesets/action/select-mode@22ccf9aa43179fe9e27dc62e575971d28cce197c # v2.0.0
+        env:
+          CHANGESETS_PUBLISH_PENDING: ${{ inputs.publish-pending }}
+        run: |
+          plan="$RUNNER_TEMP/publish-plan.json"
+          pnpm exec changeset publish-plan --output "$plan"
+          mode="$(node scripts/select-release-mode.mjs "$plan")"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      - name: Upload publish plan
+        id: publish-plan
+        if: steps.select-mode.outputs.mode == 'publish'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/publish-plan.json
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
 
   version:
     name: Version

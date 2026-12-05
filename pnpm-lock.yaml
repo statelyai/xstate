@@ -67,12 +67,27 @@ importers:
       '@babel/preset-typescript':
         specifier: ^7.29.7
         version: 7.29.7(@babel/core@7.29.7(supports-color@5.5.0))
+      '@changesets/assemble-release-plan':
+        specifier: ^7.0.0
+        version: 7.0.0
       '@changesets/cli':
         specifier: ^3.0.0
         version: 3.0.0
+      '@changesets/config':
+        specifier: ^4.0.0
+        version: 4.0.0
+      '@changesets/pre':
+        specifier: ^3.0.0
+        version: 3.0.0
+      '@changesets/read':
+        specifier: ^1.0.0
+        version: 1.0.0
       '@manypkg/cli':
         specifier: ^0.22.0
         version: 0.22.0
+      '@manypkg/get-packages':
+        specifier: ^3.1.0
+        version: 3.1.0
       '@oxlint/plugins':
         specifier: ^1.76.0
         version: 1.83.0
