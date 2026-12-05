@@ -308,7 +308,13 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
       if (actorData.registryKey) {
         resolvedActorScope.system._set(actorData.registryKey, handle);
       }
-      children[actorId] = handle;
+      // defineProperty keeps ids like `__proto__` as own data properties.
+      Object.defineProperty(children, actorId, {
+        value: handle,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
       continue;
     }
 
@@ -339,7 +345,13 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
       (actor as any)._invoked = true;
     }
 
-    children[actorId] = actor;
+    // defineProperty keeps ids like `__proto__` as own data properties.
+    Object.defineProperty(children, actorId, {
+      value: actor,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
     const childSnapshot = actor.getSnapshot();
     if (
       childState === undefined &&
