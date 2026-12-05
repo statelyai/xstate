@@ -461,7 +461,9 @@ export function getPersistedSnapshot<
       typeof child.src !== 'string' &&
       (!options || !('__unsafeAllowInlineActors' in (options as object)))
     ) {
-      throw new Error('An inline child actor cannot be persisted.');
+      throw new Error(
+        'An inline child actor cannot be persisted. Register the actor logic in setup({ actors: { ... } }) and pass its key to spawn().'
+      );
     }
     childrenJson[id as keyof typeof childrenJson] = {
       snapshot: child.getPersistedSnapshot(options),

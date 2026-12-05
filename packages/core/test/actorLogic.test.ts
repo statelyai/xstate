@@ -1035,8 +1035,10 @@ describe('machine logic', () => {
     expect(rehydratedActor.getSnapshot().children.child).toBe(undefined);
   });
 
-  it('should persist a spawned actor with referenced src', () => {
-    const reducer = fromTransition((s) => s, { count: 42 });
+  it('should restore a spawned actor with referenced src from JSON', () => {
+    const reducer = fromTransition((state) => ({ count: state.count + 1 }), {
+      count: 42
+    });
     const machine = createMachine({
       types: {
         context: {} as {
@@ -1066,7 +1068,7 @@ describe('machine logic', () => {
     });
 
     const newActor = createActor(machine, {
-      snapshot: persistedSnapshot
+      snapshot: JSON.parse(JSON.stringify(persistedSnapshot))
     }).start();
 
     const snapshot = newActor.getSnapshot();
@@ -1074,6 +1076,8 @@ describe('machine logic', () => {
     expect(snapshot.context.ref).toBe(snapshot.children.child);
 
     expect(snapshot.context.ref.getSnapshot().context.count).toBe(42);
+    snapshot.context.ref.send({ type: 'increment' });
+    expect(snapshot.context.ref.getSnapshot().context.count).toBe(43);
   });
 
   it('should not persist a spawned actor with inline src', () => {
@@ -1090,7 +1094,7 @@ describe('machine logic', () => {
     expect(() =>
       actorRef.getPersistedSnapshot()
     ).toThrowErrorMatchingInlineSnapshot(
-      `[Error: An inline child actor cannot be persisted.]`
+      '[Error: An inline child actor cannot be persisted. Register the actor logic in setup({ actors: { ... } }) and pass its key to spawn().]'
     );
   });
 
