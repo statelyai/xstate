@@ -25,6 +25,24 @@ total.subscribe((value) => console.log(value));
 
 Select a cart total, visible rows or an unread count instead of subscribing every consumer to the whole store.
 
+## Name a shared selector
+
+Declare selectors on reusable store logic when several consumers need the same calculation. Read or subscribe to the resulting selection on `store.selectors`.
+
+```ts
+import { createStoreLogic } from '@xstate/store';
+
+type Cart = { quantity: number; unitPrice: number };
+const cartLogic = createStoreLogic({
+  context: (input: Cart) => input,
+  on: { add: (context) => ({ ...context, quantity: context.quantity + 1 }) },
+  selectors: { total: (context: Cart) => context.quantity * context.unitPrice }
+});
+const cart = cartLogic.createStore({ quantity: 2, unitPrice: 5 });
+cart.trigger.add();
+console.log(cart.selectors.total.get()); // 15
+```
+
 ## Atoms
 
 Use an atom for one independent value or a value derived from other atoms.
@@ -39,7 +57,37 @@ query.set('  State Machines  ');
 normalizedQuery.get(); // 'state machines'
 ```
 
-Use a reducer atom when updates are best expressed as events. Use a store when several values change together in named transitions.
+Use a reducer atom to restrict how callers update a single value. Here the caller supplies a volume adjustment and the reducer enforces the range.
+
+```ts
+import { createReducerAtom } from '@xstate/store';
+
+const volume = createReducerAtom(5, (current, delta: number) =>
+  Math.max(0, Math.min(10, current + delta))
+);
+volume.send(8);
+console.log(volume.get()); // 10
+```
+
+Use `createAsyncAtom` for a derived value that loads asynchronously. Read dependencies before the first `await`; changing one can start a new request. Pass the signal to the request so recomputation cancels the previous one.
+
+```ts
+import { createAsyncAtom, createAtom } from '@xstate/store';
+
+const documentId = createAtom('draft');
+const contents = createAsyncAtom(async ({ signal }) => {
+  const response = await fetch('/documents/' + documentId.get(), { signal });
+  if (!response.ok) throw new Error('Could not load document');
+  return response.text();
+});
+
+contents.subscribe((value) => {
+  if (value.status === 'done') console.log(value.data);
+  if (value.status === 'error') console.error(value.error);
+});
+```
+
+Render a loading state for `pending` and read `error` for `error`. A late result from a superseded request cannot replace the current result.
 
 Use a [source atom](./source-atoms.md) for an external snapshot value whose
 listener should be shared across direct and derived subscribers.

@@ -3,7 +3,7 @@ title: Test XState logic
 description: Test state transitions, actor behavior and async outcomes.
 ---
 
-Test observable behavior: the event sent, the resulting snapshot and effects at system boundaries. Every test has the same three parts: create the actor, send events, and assert on the snapshot.
+Test observable behavior by sending an event and checking the resulting snapshot. When the behavior includes I/O, also check the effect at the application boundary.
 
 ```ts
 test('pauses while playing', () => {
@@ -127,7 +127,7 @@ test('retries after the backoff', () => {
 });
 ```
 
-`clock.increment(ms)` advances by a duration and `clock.set(ms)` moves to an absolute time; both fire every timer that has come due. `provide({ delays: { backoff: 0 } })` is the blunter alternative when the test cares that a retry happens, not when.
+Use `clock.increment(ms)` to advance by a duration or `clock.set(ms)` to move to an absolute time. Both fire timers that have come due. To test retry behavior independently of its duration, override the named delay with `provide({ delays: { backoff: 0 } })`. After scheduling the retry, call `clock.increment(0)` to fire the timer before reading the snapshot.
 
 ## Emitted events
 
@@ -169,7 +169,7 @@ Serializing through JSON matters: it catches context that cannot survive a datab
 
 For an order workflow, test the successful payment path and a declined payment retry. For an upload, test completion and cancellation while the request is active. For a form, test one valid submission and each rule that blocks one.
 
-## What next?
+## Next steps
 
 - [Look up `waitFor`, `transition` and `SimulatedClock`](utilities.md).
 - [Swap implementations with `provide(...)`](setup-and-provide.md).
@@ -182,3 +182,15 @@ For an order workflow, test the successful payment path and a declined payment r
 `getPathsFromEvents(logic, events, options)` from `xstate/graph` follows only the supplied event sequence. It can replay finite sequences even when the logic has an unbounded reachable context, such as a counter. It honors `input`, `fromState`, `filterEvents`, `stopWhen`, and `toState`; a filtered or stopped step throws an invalid-transition error. `limit` bounds the number of replayed events. Custom state and event serializers may return any string, including empty strings and names such as `constructor`.
 
 `xstate/graph` only generates paths. To run a path against an implementation and compare it with the machine after every step, pass it to `testPaths(machine, { paths, sut })` from `@xstate/test`. See [Model-based testing](model-based-testing.md).
+
+`xstate/graph` also exports two static helpers for tools that analyze a machine without running it. `getInitialStateNodes(machine.root)` returns the state nodes of the initial configuration. `getTransitionEntrySet(transition)` returns the state nodes a transition enters, including the default descendants of its targets, the untargeted regions of parallel states, and the ancestors inside its transition domain. History targets resolve to their default targets unless you pass a history value. The transition's `target` and `reenter` are used as given, so pass a transition returned by `getMicrosteps()` to get the entry set of a function transition:
+
+```ts
+import { getMicrosteps, initialTransition } from 'xstate';
+import { getTransitionEntrySet } from 'xstate/graph';
+
+const [snapshot] = initialTransition(machine);
+const [[, , [taken]]] = getMicrosteps(machine, snapshot, { type: 'SUBMIT' });
+
+getTransitionEntrySet(taken).map((stateNode) => stateNode.id);
+```

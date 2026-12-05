@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.js"],
+      "entry": ["scripts/*.js", "scripts/select-release-mode.mjs"],
       "project": ["scripts/*.js"]
     },
     "packages/core": {

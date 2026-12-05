@@ -128,7 +128,7 @@ Snapshot context is omitted by default. Use `serializeSnapshot` to include selec
 
 If you use `@statelyai/inspect`, follow [Migrate to SDK inspection](migrate-inspector.md). The SDK has a different API and transport protocol.
 
-## What next?
+## Next steps
 
 - [Inspection](inspection.md) for every property on each inspection event type.
 - [Listen and subscribe](listen-and-subscribe.md) for reading actor state in application code.

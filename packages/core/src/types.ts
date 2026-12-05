@@ -1,3 +1,4 @@
+import type { TransitionEnsures } from './contracts.ts';
 import type { Reject, RejectionResult, TransitionCheck } from './rejections.ts';
 import type { SendableEventFromMachine } from './eventTypes.ts';
 import type {
@@ -674,6 +675,7 @@ export type TransitionConfigFunction<
 ) =>
   | {
       reject?: never;
+      ensures?: TransitionEnsures<_TCtx, TCurrentEvent>;
       target?: TransitionTargetString | TransitionTargetString[];
       context?: TransitionContextPatch<_TCtx>;
       reenter?: boolean;
@@ -2154,6 +2156,7 @@ export interface ActorOptions<TLogic extends AnyActorLogic> {
    * Reserved lifecycle and timer events delivered by actors, and actor stop
    * events, are not reported. Other unhandled sends are reported even when
    * their event type starts with `xstate.`.
+   * Supplying this callback replaces the default development warning.
    *
    * @param event The unhandled event.
    * @param snapshot The actor's (unchanged) snapshot.

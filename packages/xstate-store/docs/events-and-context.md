@@ -33,10 +33,11 @@ Use events that describe what happened. `itemAdded` and `filtersCleared` are eas
 
 ## Runtime schemas
 
-Use Standard Schema-compatible validators when events cross a network, storage or user-input boundary.
+Schemas infer payload types. Add the `validateSchemas()` extension to check incoming events, resulting context, and emitted payloads at runtime. The checks run synchronously.
 
 ```ts
 import { createStore } from '@xstate/store';
+import { validateSchemas } from '@xstate/store/validate';
 import { z } from 'zod';
 
 const store = createStore({
@@ -52,8 +53,10 @@ const store = createStore({
       items: [...context.items, event.item]
     })
   }
-});
+}).with(validateSchemas());
 ```
+
+An invalid payload throws `StoreValidationError` before the transition updates the store. For example, an external caller that sends a number for `item` fails the string schema.
 
 ## Pure transitions
 

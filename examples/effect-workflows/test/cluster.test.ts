@@ -24,6 +24,17 @@ import {
   workflowLayer,
   type WorkflowStore
 } from '../src/cluster.ts';
+import { toWallDeadline } from '../src/cluster-persistence.ts';
+
+it('converts logical timer deadlines to the Cluster wall clock', () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(10_000);
+  try {
+    expect(toWallDeadline(100, 500, 200)).toBe(10_400);
+    expect(toWallDeadline(100, 50, 200)).toBe(10_000);
+  } finally {
+    now.mockRestore();
+  }
+});
 
 function diskStore(
   directory: string,

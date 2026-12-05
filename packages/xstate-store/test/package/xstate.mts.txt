@@ -1,0 +1,14 @@
+import { fromStore } from '@xstate/store/xstate';
+import { createActor } from 'xstate';
+
+const actor = createActor(
+  fromStore({
+    context: { count: 0 },
+    on: { add: (context) => ({ count: context.count + 1 }) }
+  })
+).start();
+actor.send({ type: 'add' });
+if (actor.getSnapshot().context.count !== 1) {
+  throw new Error('Store XState adapter did not update the actor snapshot');
+}
+actor.stop();

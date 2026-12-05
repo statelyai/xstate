@@ -1,5 +1,12 @@
 name: 'CI setup'
 description: ''
+inputs:
+  ref:
+    description: Git revision to check out
+    default: ''
+  fetch-depth:
+    description: Number of commits to fetch
+    default: '1'
 runs:
   using: 'composite'
   steps:
@@ -8,6 +15,8 @@ runs:
     - name: Check out repository
       uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       with:
+        ref: ${{ inputs.ref }}
+        fetch-depth: ${{ inputs.fetch-depth }}
         persist-credentials: false
 
     - name: Install pnpm

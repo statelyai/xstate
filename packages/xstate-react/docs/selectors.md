@@ -18,7 +18,7 @@ function Cart() {
 
 The selector runs on every snapshot. The component re-renders only when the selected value differs from the previous one, compared with `===` by default.
 
-Select the smallest value the component actually renders: a count, a label, or `snapshot.matches('loading')`. Selecting `snapshot.context` re-renders the component on any context change.
+Select the smallest value the component renders: a count, a label, or `snapshot.matches('loading')`. Selecting `snapshot.context` re-renders the component on any context change.
 
 ```tsx
 const isUploading = useSelector(actorRef, (s) => s.matches('uploading'));

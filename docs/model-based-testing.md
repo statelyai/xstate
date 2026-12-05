@@ -177,6 +177,24 @@ test('every simple path matches the model', async () => {
 
 Use `testPaths()` when the reachable graph is finite and you want every path through it. Use `propertyTest()` when payloads, ordering, or timing matter.
 
+### Find machine contract violations
+
+Edge traversal automatically collects violations of the machine's
+[`invariants`](./configuration.md#machine-invariants) and transition
+`ensures`. Select it with `pathGenerator: 'edges'`, `cases`, or
+`checkUnhandled`. The default path generator is `'shortest'`.
+
+The planner ends each failing branch and keeps exploring from valid snapshots.
+If it finds violations, `testPaths()` throws `TestContractViolationError` before
+starting the system under test. Each entry in `error.violations` contains the
+named `ContractViolationError` and the traversal `events`, including the
+attempted event. Initialization failures have an empty trace. For a raised
+event, the contract error identifies that event while the trace shows the
+events sent by the planner. Each attempted step reports its first violation.
+Coverage depends on the event cases, state identity, and traversal limits.
+If traversal reaches its limit after finding violations, the report also includes
+the limit diagnostic.
+
 ### Cover named scenarios
 
 Pass `cover.requirements` to plan walks that collectively cover named steps or
@@ -184,7 +202,8 @@ consecutive step sequences. For example, approval and cancellation might each
 end a request. The planner uses separate walks for those outcomes and opens a
 fresh SUT session for each. It prefers fewer sessions, then fewer total events.
 Set `cover.maxPaths` if your test environment has a fixed session budget. If
-planning fails, the SUT does not start. See the [coverage planning
+planning fails, the SUT does not start, unless `failures: { replay: 'only', key }`
+replays saved failures. See the [coverage planning
 options](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#testpaths-options).
 
 For deterministic tests without fast-check, import `testPaths()` and
@@ -251,6 +270,8 @@ Graph traversal executes transition functions. If one throws, `getAdjacencyMap()
 XState v6 removes the v5 `createTestModel` and `TestModel` exports from `xstate/graph`. Use `testPaths()` from `@xstate/test/paths` in place of `path.test()`.
 
 The experimental [`createTestModel()` in `@xstate/test/paths`](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#standalone-models) runs and replays standalone specifications written with TypeScript functions.
+
+To inspect the explored edges, pass the result of `getAdjacencyMap` to `adjacencyMapToArray` from `xstate/graph`. Each row contains `state`, `event`, and `nextState`. To concatenate two existing paths, `joinPaths(head, tail)` requires the first step of `tail` to start at the same snapshot object as `head.state`. It removes the duplicated step and adds the weights.
 
 ## Read a failure
 
@@ -328,7 +349,27 @@ const { coverage } = await propertyTest(cartMachine, { events, sut: cartSut });
 assertTestCoverage(coverage, { transitions: 1, stateNodes: 1 });
 ```
 
-To stop generating as soon as coverage is reached, pass `until: { transitions: 1 }` and a `maxRuns` budget. `formatTestCoverageJUnit()`, `formatTestCoverageHTML()`, and `testCoverageToJSON()` write the same coverage as CI artifacts.
+A function transition has one id in `transitions`, whichever target it returns. The `transitionTargets` dimension records each transition with the target state nodes it resolved to, so each target a function transition returned gets its own id. Function transition targets are added only when a run takes them, so a `transitionTargets: 1` threshold cannot detect a target that no run reached. To require a specific branch, check `coverage.transitionTargets.covered` for its id. See [Coverage](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#coverage).
+
+For a projection-based test, add `sutComparisons: 1` to the coverage assertion to require at least one app comparison.
+
+To stop when the required coverage is reached, use the same policy for
+`until` and the post-run assertion. The assertion also checks runs that
+stop after reaching their budget.
+
+```ts
+const requiredCoverage = { transitions: 1, unknown: 'fail' } as const;
+const { coverage } = await propertyTest(cartMachine, {
+  events,
+  sut: cartSut,
+  maxRuns: 100,
+  until: requiredCoverage
+});
+assertTestCoverage(coverage, requiredCoverage);
+```
+
+`formatTestCoverageJUnit()`, `formatTestCoverageHTML()`, and
+`testCoverageToJSON()` write the coverage as CI artifacts.
 
 ## Invoked actors and delays
 
@@ -350,7 +391,7 @@ await propertyTest(orderMachine, {
 
 fast-check chooses whether each charge succeeds or fails, when the result arrives, and how far the clock moves, and shrinks all three. No real service is called.
 
-## What next?
+## Next steps
 
 - [Work through the full cart example](https://github.com/statelyai/xstate/tree/next/examples/property-testing-cart), including invoked actors and a replayed failure.
 - [Test a web page with Playwright](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#test-a-web-page-with-playwright).

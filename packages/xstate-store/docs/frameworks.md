@@ -3,25 +3,30 @@ title: Framework bindings
 description: Use XState Store with a UI framework.
 ---
 
-XState Store includes bindings for React, Vue and Solid.
+Select the part of a store snapshot that a component renders. For example, this React component subscribes to the counter from the [Store quick start](quick-start.md).
 
 ```tsx
 import { useSelector } from '@xstate/store-react';
 
-const count = useSelector(store, (snapshot) => snapshot.context.count);
+export function Counter() {
+  const count = useSelector(store, (snapshot) => snapshot.context.count);
+  return <button onClick={() => store.trigger.increment()}>{count}</button>;
+}
 ```
 
-Use the matching package entry point for the framework:
+## Read a selected value
 
-- `@xstate/store-react`
-- `@xstate/store-vue`
-- `@xstate/store-svelte`
-- `@xstate/store-solid`
-- `@xstate/store-preact`
-- `@xstate/store-angular`
+| Package | Select from an existing store | Read the result |
+| --- | --- | --- |
+| `@xstate/store-react` | `useSelector(store, selectCount)` | Use the value during render. |
+| `@xstate/store-preact` | `useSelector(store, selectCount)` | Use the value during render. |
+| `@xstate/store-vue` | `useSelector(store, selectCount)` | Read `count.value` in script or `count` in the template. |
+| `@xstate/store-svelte` | `useSelector(store, selectCount)` | Read `$count` in the component. |
+| `@xstate/store-solid` | `useSelector(store, selectCount)` | Call the accessor, `count()`, in JSX. |
+| `@xstate/store-angular` | `injectStore(store, selectCount)` | Call the signal, `count()`, in the template. Create it in an injection context. |
 
-Create the store outside a component when components should share it. Create it inside an application provider when each application instance needs separate state.
+For each row, `selectCount` receives a snapshot and returns `snapshot.context.count`.
 
-Bindings expose `useSelector(...)` for an existing store and `useStore(...)` for a store created with the component lifecycle. Use selectors for values such as a cart total or the visible rows in a table.
+## Choose the store lifetime
 
-Do not create a shared server-side store at module scope. Create one per request.
+Pass the same store to components that share edits. To give two editors independent undo histories, create one store per editor. During server rendering, create a store per request so users cannot see each other's state.
