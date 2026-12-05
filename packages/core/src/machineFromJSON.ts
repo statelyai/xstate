@@ -395,16 +395,18 @@ function createExpressionResolver(
     if (!value || typeof value !== 'object') {
       return value;
     }
-    const result: Record<string, unknown> = {};
-    for (const key of Object.keys(value)) {
-      result[key] = resolveValue(
-        (value as Record<string, unknown>)[key],
-        slot,
-        scope,
-        toPath(path, key)
-      );
-    }
-    return result;
+    // fromEntries defines own keys, so a `__proto__` key is kept, not dropped
+    return Object.fromEntries(
+      Object.keys(value).map((key) => [
+        key,
+        resolveValue(
+          (value as Record<string, unknown>)[key],
+          slot,
+          scope,
+          toPath(path, key)
+        )
+      ])
+    );
   }
 
   function makeScope(x: any, extra?: Record<string, unknown>) {
@@ -1012,8 +1014,7 @@ export function machineFromJSON(
           'context' in result &&
           (result as any).context
         ) {
-          context ??= {};
-          Object.assign(context, (result as any).context);
+          context = { ...context, ...(result as any).context };
         }
         continue;
       }
@@ -1047,16 +1048,16 @@ export function machineFromJSON(
             );
             break;
           case '@xstate.assign':
-            context ??= {};
-            Object.assign(
-              context,
-              resolveValue(
+            // spread, not Object.assign, so a `__proto__` key stays an own key
+            context = {
+              ...context,
+              ...(resolveValue(
                 action.context,
                 'transitionContext',
                 makeScope(current(), { params: x.params }),
                 `${actionPath}.context`
-              )
-            );
+              ) as MachineContext)
+            };
             break;
         }
         continue;
@@ -1086,8 +1087,7 @@ export function machineFromJSON(
         stack.concat(action.type)
       );
       if (result.context) {
-        context ??= {};
-        Object.assign(context, result.context);
+        context = { ...context, ...result.context };
       }
     }
     return { context };
