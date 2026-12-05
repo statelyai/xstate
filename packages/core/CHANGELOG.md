@@ -1,5 +1,11 @@
 # xstate
 
+## 5.33.5
+
+### Patch Changes
+
+- [#6007](https://github.com/statelyai/xstate/pull/6007) [`0887b81`](https://github.com/statelyai/xstate/commit/0887b81fe0660048cbdfcf657e03d4bbb9b2141a) Thanks [@davidkpiano](https://github.com/davidkpiano)! - The development error for persisting an inline spawned actor now explains how to register its logic in `setup({ actors: { player: playerMachine } })` and spawn it with `spawn('player', { id, input })`.
+
 ## 5.33.4
 
 ### Patch Changes
