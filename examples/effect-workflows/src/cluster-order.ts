@@ -93,12 +93,63 @@ export const reservationHost = createClusterHost({
   })
 });
 
+const outcome = Schema.Union([reserved, released]);
+const reservationSnapshot = Schema.Struct({ context: reservationInput });
+const readReservationInput = (snapshot: unknown) =>
+  Schema.decodeUnknownSync(reservationSnapshot)(snapshot).context;
+
+// The parent persists this actor's input. The Cluster host runs the real
+// reservation on its own shard and delivers the result to this invocation.
+const remoteReservation = setup({
+  schemas: {
+    input: types<typeof reservationInput.Type>(),
+    context: types<typeof reservationInput.Type>(),
+    output: types<typeof outcome.Type>()
+  }
+}).createMachine({
+  context: ({ input }) => input,
+  initial: 'pending',
+  states: { pending: {} }
+});
+
+function reservationCommand(
+  input: typeof reservationInput.Type,
+  type: 'BEGIN' | 'CANCEL'
+) {
+  return reservationHost.target(
+    reservationId(input.orderId, input.attempt),
+    { type },
+    { start: input }
+  );
+}
+
 export const orderHost = createClusterHost({
   type: orderType,
   input: orderInput,
   event: orderEvent,
   output: Schema.Int,
+  invocation: {
+    id: 'reservation',
+    source: 'remoteReservation',
+    start: (input) =>
+      reservationCommand(
+        Schema.decodeUnknownSync(reservationInput)(input),
+        'BEGIN'
+      ),
+    cancel: (snapshot) =>
+      reservationCommand(readReservationInput(snapshot), 'CANCEL'),
+    completion: (event, snapshot) => {
+      if (
+        (event.type === 'RESERVED' || event.type === 'RELEASED') &&
+        event.attempt === readReservationInput(snapshot).attempt
+      ) {
+        return { output: event };
+      }
+      return undefined;
+    }
+  },
   machine: setup({
+    actors: { remoteReservation },
     schemas: {
       input: types<typeof orderInput.Type>(),
       context: types<typeof reservationInput.Type>(),
@@ -113,55 +164,43 @@ export const orderHost = createClusterHost({
     actions: { sendClusterMessage }
   }).createMachine({
     id: 'cluster-order',
-    version: '1',
+    version: '2',
     context: ({ input }) => ({ ...input, attempt: 0 }),
     output: ({ context }) => context.attempt,
     initial: 'idle',
     states: {
       idle: {
         on: {
-          RESERVE: ({ context, actions }, enqueue) => {
-            const attempt = context.attempt + 1;
-            const start = { orderId: context.orderId, attempt };
-            enqueue(
-              actions.sendClusterMessage,
-              reservationHost.target(
-                reservationId(context.orderId, attempt),
-                { type: 'BEGIN' },
-                { start }
-              )
-            );
-            return { target: 'reserving', context: { attempt } };
-          }
+          RESERVE: ({ context }) => ({
+            target: 'reserving',
+            context: { attempt: context.attempt + 1 }
+          })
         }
       },
       reserving: {
-        on: {
-          CANCEL: ({ context, actions }, enqueue) => {
-            enqueue(
-              actions.sendClusterMessage,
-              reservationHost.target(
-                reservationId(context.orderId, context.attempt),
-                { type: 'CANCEL' },
-                { start: context }
-              )
-            );
-            return { target: 'cancelling' };
+        invoke: {
+          id: 'reservation',
+          src: 'remoteReservation',
+          input: ({ context }) => context,
+          onDone: ({ event }) =>
+            event.output.type === 'RESERVED'
+              ? { target: 'confirmed' }
+              : { target: 'idle' }
+        },
+        initial: 'waiting',
+        states: {
+          waiting: {
+            on: {
+              CANCEL: ({ context, actions }, enqueue) => {
+                enqueue(
+                  actions.sendClusterMessage,
+                  reservationCommand(context, 'CANCEL')
+                );
+                return { target: 'cancelling' };
+              }
+            }
           },
-          RESERVED: ({ context, event }) =>
-            event.attempt === context.attempt
-              ? { target: 'confirmed' }
-              : undefined
-        }
-      },
-      cancelling: {
-        on: {
-          RELEASED: ({ context, event }) =>
-            event.attempt === context.attempt ? { target: 'idle' } : undefined,
-          RESERVED: ({ context, event }) =>
-            event.attempt === context.attempt
-              ? { target: 'confirmed' }
-              : undefined
+          cancelling: {}
         }
       },
       confirmed: { type: 'final' }

@@ -185,9 +185,10 @@ deployment, use `clusterCheckpointMigrations` there and provide
 `clusterCheckpointStorage` to workers. The store requires an active
 transaction on that SQL client and rejects stale checkpoint revisions.
 
-This host supports root transitions, root timers, and `sendClusterMessage`.
-Store JSON-serializable context and output. Invoked and spawned actors,
-live actor sends, emits, and other custom actions fall outside this host.
+This host supports root transitions, root timers, `sendClusterMessage`, and
+one configured remote invocation. Store JSON-serializable context and output.
+Other invoked or spawned actors, live actor sends, emits, and custom actions
+fall outside this host.
 The preceding example covers an interrupted invoked Effect.
 
 ### Own a child workflow
@@ -210,10 +211,16 @@ An order in cancellation waits for the reservation's result. It can start
 another reservation once the child reports release. If inventory already
 confirmed, the committed confirmation completes the order.
 
-The reservation sends its result with its attempt number. The order accepts
-only the current attempt while it waits. The example uses explicit durable
-events to start, cancel, and complete the child. Tests kill workers after
-the child start and parent completion commits and before acknowledgment.
+The order uses XState's `invoke` to own its reservation. The Cluster host
+persists the invocation input and queues the child start. The reservation
+returns its attempt number with its result. The host checks that number
+against the current invocation, then delivers the result to `onDone`.
+The order keeps the invocation active during cancellation until inventory
+reports its result. An exit that stops the invocation early queues cancellation.
+
+The order uses checkpoint version `2`. Start a new order entity when trying
+this version of the example. Tests kill workers after the child start and
+parent completion commits and before acknowledgment.
 
 ## Update an example
 
