@@ -138,22 +138,36 @@ jobs:
           create-github-releases: ${{ github.event_name != 'workflow_dispatch' }}
 
       - name: Create recovery releases
-        if: github.event_name == 'workflow_dispatch' && steps.publish.outputs.published == 'true'
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && steps.publish.outputs.published == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SOURCE_SHA: ${{ needs.select-mode.outputs.source-sha }}
           PUBLISHED_PACKAGES: ${{ steps.publish.outputs.published-packages }}
         run: |
-          tags=$(jq -er '.[] | "\(.name)@\(.version)"' <<< "$PUBLISHED_PACKAGES")
-          while IFS= read -r tag; do
+          packages=$(jq -er '.[] | [.name, .version] | @tsv' <<< "$PUBLISHED_PACKAGES")
+          while IFS=$'\t' read -r name version; do
+            tag="$name@$version"
+            changelog="$(pnpm --filter "$name" exec pwd)/CHANGELOG.md"
+            if [ ! -f "$changelog" ]; then
+              gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SOURCE_SHA"
+              continue
+            fi
+
+            notes="$RUNNER_TEMP/release-notes.md"
+            awk -v heading="## $version" '
+              /^## / { if (entry) exit; entry = ($0 == heading); next }
+              entry { print }
+              END { if (!entry) exit 1 }
+            ' "$changelog" > "$notes"
+
             prerelease=false
-            if [[ "${tag##*@}" == *-* ]]; then
+            if [[ "$version" == *-* ]]; then
               prerelease=true
             fi
-            gh release create "$tag" --target "$SOURCE_SHA" \
-              --prerelease="$prerelease" --notes "Published from $SOURCE_SHA."
-          done <<< "$tags"
+            gh release create "$tag" --target "$SOURCE_SHA" --title "$tag" \
+              --prerelease="$prerelease" --notes-file "$notes"
+          done <<< "$packages"
 
       - name: Verify coordinated beta tags
         if: github.ref == 'refs/heads/next'
