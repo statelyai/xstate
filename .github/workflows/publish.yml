@@ -129,10 +129,61 @@ jobs:
           ref: ${{ needs.select-mode.outputs.source-sha }}
 
       - name: Publish to npm
+        id: publish
         # https://github.com/changesets/action
         uses: changesets/action/publish@22ccf9aa43179fe9e27dc62e575971d28cce197c # v2.0.0
         with:
           pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}
+          push-git-tags: ${{ github.event_name != 'workflow_dispatch' }}
+          create-github-releases: ${{ github.event_name != 'workflow_dispatch' }}
+
+      - name: Create recovery releases
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && steps.publish.outputs.published == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ needs.select-mode.outputs.source-sha }}
+          PUBLISHED_PACKAGES: ${{ steps.publish.outputs.published-packages }}
+        run: |
+          create_recovery_release() {
+            local name="$1" version="$2" tag="$1@$2"
+            local ref="refs/tags/$tag" observed package_dir changelog notes prerelease
+
+            if ! gh api "repos/$GH_REPO/git/refs" -f "ref=$ref" -f "sha=$SOURCE_SHA" >/dev/null; then
+              observed=$(git ls-remote origin "$ref") || return
+              [ "$observed" = "$SOURCE_SHA"$'\t'"$ref" ] || return 1
+            fi
+
+            package_dir=$(pnpm --filter "$name" exec pwd) || return
+            changelog="$package_dir/CHANGELOG.md"
+            if [ ! -f "$changelog" ]; then
+              return 0
+            fi
+
+            notes="$RUNNER_TEMP/release-notes.md"
+            awk -v heading="## $version" '
+              /^## / { if (entry) exit; entry = ($0 == heading); next }
+              entry { print }
+              END { if (!entry) exit 1 }
+            ' "$changelog" > "$notes" || return
+
+            prerelease=false
+            if [[ "$version" == *-* ]]; then
+              prerelease=true
+            fi
+            gh release create "$tag" --verify-tag --title "$tag" \
+              --prerelease="$prerelease" --notes-file "$notes"
+          }
+
+          packages=$(jq -er '.[] | [.name, .version] | @tsv' <<< "$PUBLISHED_PACKAGES")
+          status=0
+          while IFS=$'\t' read -r name version; do
+            if ! create_recovery_release "$name" "$version"; then
+              echo "Failed to create a recovery release for $name@$version." >&2
+              status=1
+            fi
+          done <<< "$packages"
+          exit "$status"
 
       - name: Verify coordinated beta tags
         if: github.ref == 'refs/heads/next'
