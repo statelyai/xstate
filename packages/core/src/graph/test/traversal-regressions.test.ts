@@ -71,6 +71,65 @@ it.each([getShortestPaths, getSimplePaths])(
   }
 );
 
+it.each([getShortestPaths, getSimplePaths])(
+  'explores both parallel completion outputs with equal values and context',
+  (generate) => {
+    const machine = setup({
+      schemas: {
+        events: { DECIDE: z.object({ ok: z.boolean() }), CHECKED: z.object({}) }
+      }
+    }).createMachine({
+      initial: 'waiting',
+      states: {
+        waiting: {
+          type: 'parallel',
+          states: {
+            decision: {
+              initial: 'pending',
+              states: {
+                pending: { on: { DECIDE: { target: 'done' } } },
+                done: {
+                  type: 'final',
+                  output: ({ event }: { event: { ok?: boolean } }) => event.ok
+                }
+              }
+            },
+            checks: {
+              initial: 'pending',
+              states: {
+                pending: { on: { CHECKED: { target: 'done' } } },
+                done: { type: 'final' }
+              }
+            }
+          },
+          onDone: ({ event: { output } }) => {
+            const approved =
+              typeof output === 'object' &&
+              output !== null &&
+              'decision' in output &&
+              output.decision === true;
+            return { target: approved ? 'approved' : 'rejected' };
+          }
+        },
+        approved: { type: 'final' },
+        rejected: { type: 'final' }
+      }
+    });
+    const paths = generate(machine, {
+      events: (snapshot) =>
+        snapshot.matches({ waiting: { decision: 'done' } })
+          ? [{ type: 'CHECKED' }]
+          : [
+              { type: 'DECIDE', ok: true },
+              { type: 'DECIDE', ok: false }
+            ]
+    });
+    expect(paths.map(({ state }) => state.value)).toEqual(
+      expect.arrayContaining(['approved', 'rejected'])
+    );
+  }
+);
+
 it('distinguishes remembered history without serializing live state nodes', () => {
   const machine = createMachine({
     initial: 'outside',

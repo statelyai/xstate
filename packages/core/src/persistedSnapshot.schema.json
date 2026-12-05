@@ -38,6 +38,14 @@
       "type": "object",
       "additionalProperties": { "type": "object" }
     },
+    "parallelRegionOutputs": {
+      "description": "Private: outputs of completed parallel regions, keyed by state node id.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": { "output": {} }
+      }
+    },
     "children": {
       "type": "object",
       "additionalProperties": { "$ref": "#/$defs/child" }

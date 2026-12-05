@@ -1,5 +1,6 @@
 import { Context, Effect, Schema } from 'effect';
 import { createActor, createMachine, machineVersions } from 'xstate';
+import { restoreActor } from 'xstate/persist';
 import {
   createEffectActor,
   createSnapshotCodec,
@@ -45,6 +46,113 @@ it('round-trips an actual machine snapshot and restores it', async () => {
       })
     )
   );
+});
+
+it.each(['/upload.txt', undefined])(
+  'resumes from a parallel checkpoint with an existing schema (output: %s)',
+  async (url) => {
+    const completed = vi.fn();
+    const upload = createMachine({
+      id: 'counter',
+      version: '2',
+      context: { count: 0 },
+      initial: 'uploading',
+      states: {
+        uploading: {
+          type: 'parallel',
+          states: {
+            transfer: {
+              initial: 'pending',
+              states: {
+                pending: { on: { UPLOADED: { target: 'sent' } } },
+                sent: {
+                  type: 'final',
+                  output: ({ event }: { event: { url?: string } }) => event.url
+                }
+              }
+            },
+            checks: {
+              initial: 'pending',
+              states: {
+                pending: { on: { CHECKED: { target: 'done' } } },
+                done: { type: 'final' }
+              }
+            }
+          },
+          onDone: ({ event }, enq) => {
+            enq(completed, event.output);
+            return { target: 'complete' };
+          }
+        },
+        complete: { type: 'final' }
+      }
+    });
+    const uploadCodec = createSnapshotCodec(upload, SnapshotSchema);
+    const actor = createActor(upload).start();
+    let restored: typeof actor | undefined;
+    try {
+      const uploaded = { type: 'UPLOADED', url };
+      actor.send(uploaded);
+      const snapshot = await Effect.runPromise(
+        Effect.flatMap(
+          uploadCodec.encode(actor.getPersistedSnapshot()),
+          uploadCodec.decode
+        )
+      );
+      restored = restoreActor(upload, snapshot).start();
+      restored.send({ type: 'CHECKED' });
+      expect(restored.getSnapshot().value).toBe('complete');
+      expect(completed).toHaveBeenCalledExactlyOnceWith({
+        transfer: url,
+        checks: undefined
+      });
+    } finally {
+      actor.stop();
+      restored?.stop();
+    }
+  }
+);
+
+it('retains region outputs omitted by a schema for an embedded child', async () => {
+  const embeddedCodec = createSnapshotCodec(
+    machine,
+    Schema.Struct({
+      ...fields,
+      children: Schema.Record(
+        Schema.String,
+        Schema.Struct({ address: Schema.String, snapshot: SnapshotSchema })
+      )
+    })
+  );
+  const parallelRegionOutputs = { transfer: { output: '/upload.txt' } };
+  const snapshot = {
+    ...persisted(),
+    children: {
+      worker: {
+        address: 'counter/worker',
+        snapshot: { ...persisted(), parallelRegionOutputs }
+      }
+    }
+  };
+  const decoded = await Effect.runPromise(
+    Effect.flatMap(embeddedCodec.encode(snapshot), embeddedCodec.decode)
+  );
+  expect(decoded.children.worker.snapshot).toMatchObject({
+    parallelRegionOutputs
+  });
+});
+
+it('rejects non-JSON region outputs omitted by the schema', async () => {
+  const snapshot = {
+    ...persisted(),
+    parallelRegionOutputs: { transfer: { output: 1n } }
+  };
+  expect(
+    await Effect.runPromise(Effect.flip(codec.encode(snapshot)))
+  ).toMatchObject({
+    _tag: 'SnapshotCodecError',
+    path: '$.parallelRegionOutputs.transfer.output'
+  });
 });
 
 it('retains rich values through explicit bidirectional schemas', async () => {
