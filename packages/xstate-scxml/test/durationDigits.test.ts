@@ -27,6 +27,26 @@ it.each(['s', '.s', 'namedDelay'])(
   }
 );
 
+it('preserves saved delay values and accepts shorthand after keys in SCXML config', () => {
+  const [, effects] = initialTransition(
+    createMachineFromSCXMLConfig({
+      delays: { saved: '5m' },
+      initial: 'waiting',
+      states: {
+        waiting: {
+          after: { saved: { target: 'done' }, '5m': { target: 'done' } }
+        },
+        done: {}
+      }
+    })
+  );
+
+  expect(effects).toMatchObject([
+    { type: '@xstate.raise', delay: 5 },
+    { type: '@xstate.raise', delay: 300000 }
+  ]);
+});
+
 it('still rejects an empty SCXML delay descriptor', () => {
   expect(() =>
     createMachineFromSCXMLConfig({

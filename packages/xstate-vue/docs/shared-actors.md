@@ -66,7 +66,7 @@ const canPay = useSelector(checkoutRef, (snapshot) => snapshot.matches('review')
 
 Every consumer subscribes to the same actor and re-renders only when its own selection changes.
 
-The actor's lifetime is the provider's lifetime: unmounting `CheckoutProvider` stops the actor and everything it invoked. Mount the provider at the level where the state should live: a cart above the checkout routes, or a session actor above the whole app shell.
+When `CheckoutProvider` is unmounted, its actor and invoked children stop. Mount the provider at the level where the state should live: a cart above the checkout routes, or a session actor above the whole app shell.
 
 ## Shared composables
 

@@ -1,6 +1,7 @@
 import {
   allocateChildId,
   assertChildIdFree,
+  trackContextSpawn,
   reserveChildId
 } from './transitionActions.ts';
 import { resolveRegisteredActorSource } from './actorSource.ts';
@@ -58,6 +59,7 @@ export function createSpawner(
       src: referencedSrc ?? src,
       registryKey: options?.registryKey
     });
+    trackContextSpawn(actorScope, actor);
     spawnedChildren[actor.id] = actor;
     return actor;
   }) as Spawner;

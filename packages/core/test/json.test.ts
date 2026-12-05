@@ -1784,6 +1784,33 @@ describe('json', () => {
   });
 });
 
+describe('context keys', () => {
+  it('keeps a context key named __proto__', () => {
+    const json = JSON.parse(
+      '{"initial":"a","context":{"__proto__":1,"k":3},"states":{"a":{}}}'
+    );
+
+    const context = createActor(machineFromJSON(json)).start().getSnapshot()
+      .context as Record<string, unknown>;
+
+    expect(Object.keys(context)).toEqual(['__proto__', 'k']);
+    expect(Object.getPrototypeOf(context)).toBe(Object.prototype);
+  });
+
+  it('keeps a __proto__ key assigned by @xstate.assign', () => {
+    const json = JSON.parse(
+      '{"initial":"a","context":{"k":1},"states":{"a":{"on":{"go":{"actions":[{"type":"@xstate.assign","context":{"__proto__":{"x":1},"k":2}}]}}}}}'
+    );
+    const actor = createActor(machineFromJSON(json)).start();
+
+    actor.send({ type: 'go' });
+    const context = actor.getSnapshot().context as Record<string, unknown>;
+
+    expect(Object.keys(context)).toEqual(['k', '__proto__']);
+    expect(Object.getPrototypeOf(context)).toBe(Object.prototype);
+  });
+});
+
 describe('reserved source names', () => {
   it.each(['@xstate.raise', 'xstate.raise'])(
     "rejects provided source name '%s'",

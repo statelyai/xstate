@@ -118,6 +118,14 @@ export function getMachineSerializationDiagnostics(
     ancestors.add(value);
     for (const [key, entry] of Object.entries(value)) {
       const pointer = `${path}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`;
+      if (pointer === '/invariants' && entry !== undefined) {
+        diagnostics.push({
+          code: 'omitted-value',
+          path: pointer,
+          message: 'Machine invariants are omitted from JSON definitions.'
+        });
+        continue;
+      }
       const sourceEntry = /^\/(actions|guards|actors|delays)$/.test(path);
       visit(entry, pointer, sourceEntry);
     }
@@ -325,6 +333,7 @@ export function machineConfigToJSON(
   config: Record<string, unknown>
 ): MachineJSON {
   const result = stateNodeConfigToJSON(config);
+  delete result.invariants;
 
   const internalEvents = Object.keys(
     ((config.schemas as Record<string, unknown> | undefined)?.internalEvents as

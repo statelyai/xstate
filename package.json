@@ -66,7 +66,7 @@
     "changeset": "changeset",
     "release": "changeset publish",
     "version": "changeset version",
-    "test:tooling": "node scripts/build-package-docs.mjs && node --test scripts/typecheck-examples.test.cjs scripts/check-export-stability.test.mjs scripts/check-release-tags.test.mjs scripts/agent-cli.test.mjs"
+    "test:tooling": "node scripts/build-package-docs.mjs && node --test scripts/typecheck-examples.test.cjs scripts/check-export-stability.test.mjs scripts/check-release-tags.test.mjs scripts/select-release-mode.test.mjs scripts/agent-cli.test.mjs"
   },
   "repository": {
     "type": "git",
@@ -85,8 +85,13 @@
     "@babel/preset-env": "^7.29.7",
     "@babel/preset-react": "^7.29.7",
     "@babel/preset-typescript": "^7.29.7",
+    "@changesets/assemble-release-plan": "^7.0.0",
     "@changesets/cli": "^3.0.0",
+    "@changesets/config": "^4.0.0",
+    "@changesets/pre": "^3.0.0",
+    "@changesets/read": "^1.0.0",
     "@manypkg/cli": "^0.22.0",
+    "@manypkg/get-packages": "^3.1.0",
     "@oxlint/plugins": "^1.76.0",
     "@preconstruct/cli": "^2.8.13",
     "@types/node": "25.2.1",

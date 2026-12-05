@@ -28,7 +28,14 @@ import type {
   LogicalTimer,
   SerializedActorRef
 } from './types.ts';
-import { describeMachine, isActorRefLike, matchesState } from './utils.ts';
+import {
+  describeMachine,
+  fail,
+  isActorRefLike,
+  isObj,
+  isStr,
+  matchesState
+} from './utils.ts';
 import {
   copySnapshotActorRef,
   getSnapshotActorRef,
@@ -100,12 +107,7 @@ function compactSnapshotRecord<T extends object>(value: T | undefined): T {
 
 /** @public */
 export function isMachineSnapshot(value: unknown): value is AnyMachineSnapshot {
-  return (
-    !!value &&
-    typeof value === 'object' &&
-    'machine' in value &&
-    'value' in value
-  );
+  return isObj(value) && 'machine' in value && 'value' in value;
 }
 
 type Values<T> = T[keyof T];
@@ -567,47 +569,7 @@ export type MachineSnapshot<
       TStateSchema
     >;
 
-const machineSnapshotMatches = function matches(
-  this: AnyMachineSnapshot,
-  testValue: StateValue
-) {
-  if (typeof testValue === 'string' && isStateId(testValue)) {
-    const stateNode = this.machine.getStateNodeById(testValue);
-    return this.nodes.includes(stateNode);
-  }
-  return matchesState(testValue, this.value);
-};
-
-const machineSnapshotHasTag = function hasTag(
-  this: AnyMachineSnapshot,
-  tag: string
-) {
-  return this.tags.has(tag);
-};
-
-const machineSnapshotCan = function can(
-  this: AnyMachineSnapshot,
-  event: EventObject
-) {
-  if (isDevelopment && !this.machine) {
-    console.warn(
-      `state.can(...) used outside of a machine-created State object; this will always return false.`
-    );
-  }
-
-  // The dry-run logic lives on the machine so that non-machine bundles
-  // (e.g. `createFSM`) don't pay for the transition-resolution machinery.
-  return this.machine?._canTransition(this, event) ?? false;
-};
-
-const machineSnapshotCheck = function check(
-  this: AnyMachineSnapshot,
-  event: EventObject
-) {
-  return this.machine?._checkTransition(this, event) ?? { status: 'unhandled' };
-};
-
-const machineSnapshotToJSON = function toJSON(this: AnyMachineSnapshot) {
+function stripSnapshot(snapshot: AnyMachineSnapshot) {
   const {
     nodes,
     _stateInputs,
@@ -624,28 +586,49 @@ const machineSnapshotToJSON = function toJSON(this: AnyMachineSnapshot) {
     hasTag,
     matches,
     ...jsonValues
-  } = this;
-  return { ...jsonValues, tags: Array.from(tags) };
-};
+  } = snapshot;
+  return jsonValues;
+}
 
-const machineSnapshotGetMeta = function getMeta(this: AnyMachineSnapshot) {
-  const meta: Record<string, any> = {};
-  for (const stateNode of this.nodes) {
-    if (stateNode.meta !== undefined) {
-      meta[stateNode.id] = stateNode.meta;
+const snapshotMethods = {
+  matches(this: AnyMachineSnapshot, testValue: StateValue) {
+    return isStr(testValue) && isStateId(testValue)
+      ? this.nodes.includes(this.machine.getStateNodeById(testValue))
+      : matchesState(testValue, this.value);
+  },
+  hasTag(this: AnyMachineSnapshot, tag: string) {
+    return this.tags.has(tag);
+  },
+  can(this: AnyMachineSnapshot, event: EventObject) {
+    if (isDevelopment && !this.machine) {
+      console.warn(
+        `state.can(...) used outside of a machine-created State object; this will always return false.`
+      );
     }
+    return this.machine?._canTransition(this, event) ?? false;
+  },
+  check(this: AnyMachineSnapshot, event: EventObject) {
+    return (
+      this.machine?._checkTransition(this, event) ?? { status: 'unhandled' }
+    );
+  },
+  toJSON(this: AnyMachineSnapshot) {
+    return { ...stripSnapshot(this), tags: [...this.tags] };
+  },
+  getMeta(this: AnyMachineSnapshot) {
+    const meta: Record<string, any> = {};
+    for (const node of this.nodes) {
+      if (node.meta !== undefined) {
+        meta[node.id] = node.meta;
+      }
+    }
+    return meta;
+  },
+  getInputs<TStateSchema extends StateSchema>(
+    this: AnyMachineSnapshot & { _stateInputs: StateIdInputs<TStateSchema> }
+  ): StateIdInputs<TStateSchema> {
+    return this._stateInputs;
   }
-  return meta;
-};
-
-const machineSnapshotGetInputs = function getInputs<
-  TStateSchema extends StateSchema
->(
-  this: AnyMachineSnapshot & {
-    _stateInputs: StateIdInputs<TStateSchema>;
-  }
-): StateIdInputs<TStateSchema> {
-  return this._stateInputs;
 };
 
 function collectTags(stateNodes: Array<AnyStateNode>): Set<string> {
@@ -669,7 +652,8 @@ export function createMachineSnapshot<
 >(
   config: StateConfig<TContext, TEvent>,
   machine: AnyStateMachine,
-  actorRef?: AnyActor
+  actorRef?: AnyActor,
+  cachedTags?: Set<string>
 ): MachineSnapshot<
   TContext,
   TEvent,
@@ -689,7 +673,7 @@ export function createMachineSnapshot<
     nodes: config._nodes,
     value: (config.value ??
       getStateValue(machine.root, config._nodes)) as never,
-    tags: collectTags(config._nodes),
+    tags: cachedTags ?? collectTags(config._nodes),
     children: compactSnapshotRecord(config.children) as TChildren,
     timers: compactTimers(config.timers),
     historyValue: compactSnapshotRecord(config.historyValue),
@@ -697,13 +681,13 @@ export function createMachineSnapshot<
     _nextTimerId: config._nextTimerId ?? 0,
     _nextTimerOccurrence: config._nextTimerOccurrence ?? 0,
     _nextActorIds: config._nextActorIds,
-    matches: machineSnapshotMatches as never,
-    hasTag: machineSnapshotHasTag,
-    can: machineSnapshotCan,
-    check: machineSnapshotCheck as never,
-    getMeta: machineSnapshotGetMeta,
-    getInputs: machineSnapshotGetInputs,
-    toJSON: machineSnapshotToJSON
+    matches: snapshotMethods.matches as never,
+    hasTag: snapshotMethods.hasTag,
+    can: snapshotMethods.can,
+    check: snapshotMethods.check as never,
+    getMeta: snapshotMethods.getMeta,
+    getInputs: snapshotMethods.getInputs,
+    toJSON: snapshotMethods.toJSON
   };
   if (isDevelopment) {
     freezeContext(snapshot.context);
@@ -718,67 +702,20 @@ export function cloneMachineSnapshot<TState extends AnyMachineSnapshot>(
   snapshot: TState,
   config: Partial<StateConfig<any, any>> = {}
 ): TState {
-  const configWithSnapshot = {
-    ...snapshot,
-    ...config
-  } as StateConfig<any, any>;
-
-  if ((config._nodes ?? snapshot.nodes) === snapshot.nodes) {
-    const clonedSnapshot = {
-      status: configWithSnapshot.status as never,
-      output: configWithSnapshot.output,
-      error: configWithSnapshot.error,
-      machine: snapshot.machine,
-      context: configWithSnapshot.context,
-      nodes: snapshot.nodes,
-      value: snapshot.value,
-      tags: snapshot.tags,
-      children: compactSnapshotRecord(configWithSnapshot.children),
-      timers: compactTimers(configWithSnapshot.timers),
-      historyValue: compactSnapshotRecord(configWithSnapshot.historyValue),
-      _stateInputs: compactSnapshotRecord(configWithSnapshot._stateInputs),
-      _nextTimerId: configWithSnapshot._nextTimerId ?? 0,
-      _nextTimerOccurrence: configWithSnapshot._nextTimerOccurrence ?? 0,
-      _nextActorIds: configWithSnapshot._nextActorIds,
-      matches: machineSnapshotMatches as never,
-      hasTag: machineSnapshotHasTag,
-      can: machineSnapshotCan,
-      check: machineSnapshotCheck as never,
-      getMeta: machineSnapshotGetMeta,
-      getInputs: machineSnapshotGetInputs,
-      toJSON: machineSnapshotToJSON
-    } as unknown as TState;
-    if (isDevelopment) {
-      freezeContext(clonedSnapshot.context);
-    }
-    copySnapshotActorRef(snapshot, clonedSnapshot);
-    return clonedSnapshot;
-  }
-
+  const sameNodes = !config._nodes || config._nodes === snapshot.nodes;
   const clonedSnapshot = createMachineSnapshot(
     {
-      ...configWithSnapshot,
-      value: undefined
-    },
-    snapshot.machine
+      ...snapshot,
+      ...config,
+      _nodes: config._nodes ?? snapshot.nodes,
+      value: sameNodes ? snapshot.value : undefined
+    } as any,
+    snapshot.machine,
+    undefined,
+    sameNodes ? snapshot.tags : undefined
   ) as unknown as TState;
   copySnapshotActorRef(snapshot, clonedSnapshot);
   return clonedSnapshot;
-}
-
-function serializeHistoryValue(
-  historyValue: HistoryValue
-): PersistedHistoryValue {
-  const result: PersistedHistoryValue = {};
-
-  for (const key in historyValue) {
-    const value = historyValue[key];
-    if (Array.isArray(value)) {
-      result[key] = value.map((item) => ({ id: item.id }));
-    }
-  }
-
-  return result;
 }
 
 export function getPersistedSnapshot<
@@ -808,23 +745,14 @@ export function getPersistedSnapshot<
     _nextTimerId,
     _nextTimerOccurrence,
     _nextActorIds,
-    tags,
     machine,
     children,
     timers,
-    context,
-    can,
-    check,
-    hasTag,
-    matches,
-    getMeta,
-    getInputs,
-    toJSON,
-    ...jsonValues
+    context
   } = snapshot;
+  const jsonValues = stripSnapshot(snapshot);
 
   if (isDevelopment) {
-    // Before persistContext, which rejects cycles with an error.
     warnOnNonJsonPayload(
       {
         context,
@@ -839,18 +767,15 @@ export function getPersistedSnapshot<
   const childrenJson: Record<string, unknown> = {};
   const timersJson: unknown[] = [];
   const snapshotActor = getSnapshotActorRef(snapshot)?.actor;
-  // Invocation identity is needed only when restoring a simulation.
   const persistInvocation =
     snapshotActor && 'simulate' in snapshotActor && !!snapshotActor.simulate;
-
   const embedChildren =
     (options as { embedChildren?: boolean } | undefined)?.embedChildren !==
     false;
+
   for (const id in children) {
     const child = children[id] as any;
-    const sourceKey = typeof child.src === 'string' ? child.src : undefined;
-    // An inline invoke has no source key; it restores through the invoke
-    // definition with its id among the active states.
+    const sourceKey = isStr(child.src) ? child.src : undefined;
     const invoked =
       sourceKey === undefined &&
       child._invoked === true &&
@@ -858,56 +783,45 @@ export function getPersistedSnapshot<
     if (
       sourceKey === undefined &&
       !invoked &&
-      (!options || !('__unsafeAllowInlineActors' in (options as object)))
+      (!isObj(options) || !('__unsafeAllowInlineActors' in options))
     ) {
-      throw new Error(
+      fail(
         isDevelopment
           ? 'An inline child actor cannot be persisted.'
           : xstateError(41, id)
       );
     }
-    // Children are referenced by their logical address. Embedding the child
-    // state is the co-locating runtime's whole-tree checkpoint capability;
-    // remote handles never embed — their state lives with another runtime.
     const embed = embedChildren && !isRemoteActorRef(child);
     if (!embed && sourceKey === undefined) {
-      // Fail where it is actionable: a by-address reference without a
-      // registered source key could be persisted but never restored.
-      throw new Error(
+      fail(
         isDevelopment
           ? `Unable to persist child '${id}' by address: it requires a registered source key.`
           : xstateError(42, id)
       );
     }
-    childrenJson[id as keyof typeof childrenJson] = {
-      address: child.address,
-      // The explicit marker disambiguates a by-address reference from a child
-      // whose own persisted snapshot happens to be undefined.
-      ...(embed
-        ? { snapshot: child.getPersistedSnapshot(options) }
-        : {
-            remote: true,
-            // A remote handle's sessionId IS the host-supplied incarnation
-            // token, round-tripped verbatim. A local child persisted by
-            // address never stamps its own sessionId: that value is this
-            // incarnation's, not a durable identity, and it would make
-            // persisted snapshots nondeterministic across replays.
-            incarnation: isRemoteActorRef(child) ? child.sessionId : undefined
-          }),
-      ...(invoked ? {} : { src: child.src }),
-      ...(persistInvocation && embed && !invoked && child._invoked === true
-        ? { invoked: true }
-        : {}),
-      registryKey: child.registryKey,
-      syncSnapshot: child._syncSnapshot
-    };
+    // defineProperty keeps ids like `__proto__` as own data properties.
+    Object.defineProperty(childrenJson, id, {
+      value: {
+        address: child.address,
+        ...(embed
+          ? { snapshot: child.getPersistedSnapshot(options) }
+          : {
+              remote: true,
+              incarnation: isRemoteActorRef(child) ? child.sessionId : undefined
+            }),
+        ...(invoked ? {} : { src: child.src }),
+        ...(persistInvocation && embed && !invoked && child._invoked === true
+          ? { invoked: true }
+          : {}),
+        registryKey: child.registryKey,
+        syncSnapshot: child._syncSnapshot
+      },
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
   }
 
-  // Only the wall clock is stamped into persisted timers: a custom clock's
-  // readings (a simulated clock, a monotonic counter) are meaningless in any
-  // other process, and restoring them under the wall clock would fire every
-  // pending delay instantly. Pure-transition snapshots have no local
-  // schedule; durable executions record an accepted start separately.
   const scheduledTimers = snapshotActor?.system?._clock?.now
     ? undefined
     : snapshotActor?.system?._snapshot?._scheduledTimers;
@@ -917,37 +831,19 @@ export function getPersistedSnapshot<
       event = { ...event };
       delete (event as EventObject & { sessionId?: string }).sessionId;
     }
-    let target: string | { type: 'parent' } | SerializedActorRef;
-    if (timer.target === 'self') {
-      target = 'self';
-    } else if (isSerializedActorRef(timer.target)) {
-      // An address-backed target resolves when the timer fires.
-      target = { ...timer.target };
-    } else {
-      const childId = Object.entries(children).find(
-        ([, child]) => child === timer.target
-      )?.[0];
-      if (childId) {
-        target = childId;
-      } else if (
-        timer.target === getSnapshotActorRef(snapshot)?.actor._parent
-      ) {
-        target = { type: 'parent' };
-      } else {
-        throw new Error(
-          isDevelopment
-            ? `Unable to persist timer ${timer.id !== undefined ? `'${timer.id}'` : `for event '${timer.event.type}'`}: target actor '${timer.target.id}' is no longer addressable from this snapshot.`
-            : xstateError(43, timer.target.id)
-        );
-      }
-    }
-    // A live runtime knows when the timer is due; persist the wall-clock
-    // start (dueAt - declared delay) so restore can honor the absolute
-    // deadline. Derived from dueAt, not the scheduling moment, so repeated
-    // persist/restore cycles keep the same deadline. Without a live schedule
-    // (a restored-but-never-started actor, a pure-transition snapshot) the
-    // timer's accepted durable start or carried-in start passes through,
-    // so re-persisting cannot push the deadline back.
+    const target: string | { type: 'parent' } | SerializedActorRef =
+      timer.target === 'self'
+        ? 'self'
+        : isSerializedActorRef(timer.target)
+          ? { ...timer.target }
+          : (Object.keys(children).find((k) => children[k] === timer.target) ??
+            (timer.target === snapshotActor?._parent
+              ? { type: 'parent' }
+              : fail(
+                  isDevelopment
+                    ? `Unable to persist timer ${timer.id !== undefined ? `'${timer.id}'` : `for event '${timer.event.type}'`}: target actor '${timer.target.id}' is no longer addressable from this snapshot.`
+                    : xstateError(43, timer.target.id)
+                )));
     const scheduled =
       scheduledTimers?.[
         getScheduledTimerKey(snapshotActor!, getTimerKey(timer))
@@ -967,37 +863,37 @@ export function getPersistedSnapshot<
     });
   }
 
-  const persisted: Record<string, unknown> = {
+  const historyValue: PersistedHistoryValue = {};
+  for (const key in jsonValues.historyValue) {
+    const value = jsonValues.historyValue[key];
+    if (Array.isArray(value)) {
+      historyValue[key] = value.map((item) => ({ id: item.id }));
+    }
+  }
+
+  return {
     ...jsonValues,
     context: persistContext(
       context,
-      () => getSnapshotActorRef(snapshot)?.actor.id ?? machine.id
+      () => snapshotActor?.id ?? machine.id
     ) as any,
     children: childrenJson,
     timers: timersJson,
-    historyValue: serializeHistoryValue(jsonValues.historyValue)
-  };
-
-  if (_stateInputs && Object.keys(_stateInputs).length > 0) {
-    persisted.stateInputs = _stateInputs;
-  }
-  // Stores such as Convex reject `_`-prefixed field names.
-  persisted.nextTimerId = _nextTimerId;
-  if (_nextTimerOccurrence > 0) {
-    persisted.nextTimerOccurrence = _nextTimerOccurrence;
-  }
-  if (_nextActorIds && Object.keys(_nextActorIds).length > 0) {
-    persisted.nextActorIds = _nextActorIds;
-  }
-
-  if (machine.version !== undefined) {
-    persisted.machine = {
-      id: machine.id,
-      version: machine.version
-    };
-  }
-
-  return persisted as Snapshot<unknown>;
+    historyValue,
+    ...(_stateInputs && Object.keys(_stateInputs).length
+      ? { stateInputs: _stateInputs }
+      : {}),
+    nextTimerId: _nextTimerId,
+    ...(_nextTimerOccurrence > 0
+      ? { nextTimerOccurrence: _nextTimerOccurrence }
+      : {}),
+    ...(_nextActorIds && Object.keys(_nextActorIds).length
+      ? { nextActorIds: _nextActorIds }
+      : {}),
+    ...(machine.version !== undefined
+      ? { machine: { id: machine.id, version: machine.version } }
+      : {})
+  } as any;
 }
 
 function warnOnNonJsonPayload(
@@ -1021,25 +917,23 @@ function persistContext(
   path = 'context',
   ancestors: object[] = []
 ) {
-  // `ancestors` is the current descent path: a shared, non-circular object
-  // reached twice is fine; one that contains itself is not JSON.
   ancestors.push(contextPart);
   let copy: typeof contextPart | undefined;
+  const clone = () =>
+    (copy ??= Array.isArray(contextPart)
+      ? (contextPart.slice() as typeof contextPart)
+      : { ...contextPart });
   for (const key in contextPart) {
     const value = contextPart[key];
-    if (value && typeof value === 'object') {
+    if (isObj(value)) {
       if (isActorRefLike(value)) {
-        copy ??= Array.isArray(contextPart)
-          ? (contextPart.slice() as typeof contextPart)
-          : { ...contextPart };
-        // The address lets refs to non-children still route after restore.
-        copy[key] = { '@actor': (value as any as AnyActor).address };
+        clone()[key] = { '@actor': (value as any as AnyActor).address };
       } else {
         const valuePath = Array.isArray(contextPart)
           ? `${path}[${key}]`
           : `${path}.${key}`;
         if (ancestors.includes(value)) {
-          throw new Error(
+          fail(
             isDevelopment
               ? `Cannot persist actor "${getActorId()}": circular reference at ${valuePath}`
               : xstateError(44, getActorId(), valuePath)
@@ -1052,10 +946,7 @@ function persistContext(
           ancestors
         );
         if (result !== value) {
-          copy ??= Array.isArray(contextPart)
-            ? (contextPart.slice() as typeof contextPart)
-            : { ...contextPart };
-          copy[key] = result;
+          clone()[key] = result;
         }
       }
     }

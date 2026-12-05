@@ -17,7 +17,7 @@ Ordinary JavaScript conditions narrow context and event data for the updates and
 
 ## Where are `and`, `or`, `not` and `stateIn`?
 
-Guards are plain JavaScript in v6, so the combinators are gone. Write conditions with `&&`, `||` and `!` inside the transition function, and return `undefined` to reject the event. `stateIn(...)` is replaced by `self.getSnapshot().matches('some.state')` or, for a state id, `self.getSnapshot().matches('#someId')`. See [guards](guards.md).
+Guards are plain JavaScript in v6, so the combinators are gone. Write conditions with `&&`, `||` and `!` inside the transition function, and check the condition before calling `enq`. Returning `undefined` at that point leaves the event unhandled. For the current microstep, use `matchesState('some.state', value)` with the transition's `value`. To query the last committed snapshot by ID, use `self.getSnapshot().matches('#someId')`. See [guards](guards.md).
 
 ## Does typegen exist in v6?
 
@@ -29,7 +29,9 @@ Both packages were removed. Instead of `@xstate/immer`, return an updated `conte
 
 ## Can I run v5 and v6 side by side?
 
-There is no supported dual-install story. If you want to migrate one machine at a time in a single application, the generic npm alias technique applies: install the second copy under another name, for example `npm install xstate5@npm:xstate@5`, and import from that alias in the modules that still use v5. Treat the two as separate libraries. Actors, snapshots and types are not interchangeable across them, so do not pass a v5 actor into a v6 machine or the reverse. Keep framework bindings and other integration packages on the same major as the core instance they consume; an alias changes your import specifier, not the runtime protocol or peer dependency expected by an integration.
+To migrate one machine at a time, you can install v5 under an npm alias, for example `npm install xstate5@npm:xstate@5`. Import that alias in the modules that still use v5. XState does not provide a compatibility layer between the versions.
+
+Keep each actor, its snapshots, and its framework binding with the core version that created it. An npm alias changes the module name. It does not change the binding's peer dependency or make actors interchangeable.
 
 ## Do v5 persisted snapshots work in v6?
 
@@ -37,7 +39,7 @@ No. The internal snapshot shape changed and v5 persisted snapshots are not binar
 
 ## Why is my event ignored?
 
-Either the current state defines no transition for that event type, or the transition function returned `undefined`. Events with no matching transition are ignored, and a transition function that returns `undefined` rejects the event, leaving the state unchanged and running no effects, as long as it did not call `enq` first. A function that calls `enq` is always taken; see [guards](guards.md). Check `snapshot.value` and `snapshot.can({ type: 'yourEvent' })`. See [troubleshooting](troubleshooting.md).
+If a transition returns `undefined` before calling `enq`, a wildcard or parent transition can still handle the event. If none handles it, the state stays the same and no effects run. A transition that calls `enq` can also keep the same state while running effects. See [guards](guards.md). Check `snapshot.value` and `snapshot.can({ type: 'yourEvent' })`. See [troubleshooting](troubleshooting.md).
 
 ## Why didn't my context update?
 

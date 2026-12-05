@@ -454,8 +454,12 @@ sut: {
 or per path. The session it returns is disposed at the end of the run, whether
 the run passed or failed. After every stable step, the runner compares
 `projectSut(read())` with `projectModel(snapshot)` using `equivalent`, which
-defaults to structural, key-order-insensitive deep equality. Omit `read` and `projectModel` to check the SUT only
-through `states` assertions.
+defaults to structural, key-order-insensitive deep equality. Provide both
+`read()` and `projectModel()` for observation comparison. Use
+`assertTestCoverage(coverage, { sutComparisons: 1 })` to require at least one
+comparison. For a projection-only replay, require one comparison for the
+initial state and one for each event. Assertion-only tests can omit the
+projection.
 
 The [session members](#sut) are listed in the reference.
 
@@ -519,10 +523,36 @@ when the graph is too large to enumerate.
 
 Both entry points resolve with `{ coverage }`. Coverage counts what the runs
 exercised across these dimensions: `states`, `stateNodes`, `configurations`,
-`statuses`, `eventTypes`, `transitions`, `transitionPairs`, `requirements`,
-and `frontiers`. Each dimension sorts its ids into `covered`,
-`uncovered`, `unreachable`, and `unknown`. Transition hits come from the
-microsteps XState took, not from the states that were visited.
+`statuses`, `eventTypes`, `transitions`, `transitionTargets`,
+`transitionPairs`, `requirements`, and `frontiers`. Each dimension sorts its
+ids into `covered`, `uncovered`, `unreachable`, and `unknown`. Transition hits
+come from the microsteps XState took, not from the states that were visited.
+
+A function transition, such as `on: { SUBMIT: ({ event }) => ... }`, is one
+transition definition with one id in `transitions`, whichever target it
+returns. `transitionTargets` records each transition together with the target
+state nodes it resolved to, so each branch of a function transition gets its
+own id. Static transitions are declared up front with their config targets.
+Function transition branches are added when a run takes them: a branch that no
+run took is not listed in `uncovered`, and the dimension's total grows as runs
+take new branches.
+
+Ids are built from targets, not from return statements. Two branches of one
+function transition that return the same targets share an id. To tell them
+apart, use [source-backed transition coverage](https://github.com/statelyai/xstate/blob/next/docs/model-based-testing.md#source-backed-transition-coverage).
+
+Reachability is computed from config targets, starting at the initial state.
+A state node that only a function transition targets is `unknown` until a run
+visits it, and so are the transitions out of it. A state node that only a
+`start` snapshot activates is `unreachable` until a run visits it. Once a run
+visits a state node, even one it leaves within the same step, that node, the
+state nodes reachable from it through config targets, and the transitions out
+of them are `uncovered` until a run covers them. Parts of the machine that no
+run reached keep their `unreachable` or `unknown` status. `stateNodes` counts
+only settled snapshots, so a state node that runs only pass through stays
+`uncovered`. When a run takes a transition to a history state, only its settled
+snapshots count as visits, because the state nodes it enters depend on the
+saved history.
 
 Coverage is relative to the events you supplied and the bounds you set. Full
 transition coverage means every declared transition was taken at least once,
@@ -1045,8 +1075,18 @@ contains the formatted report:
 ```ts
 const { coverage } = await propertyTest(cartMachine, { events, sut: cartSut });
 
-assertTestCoverage(coverage, { transitions: 1, stateNodes: 1 });
+assertTestCoverage(coverage, { transitions: 1, stateNodes: 1, unknown: 'fail' });
 ```
+
+`unknown: 'fail'` rejects unknown entries in every dimension with a threshold.
+By default, ratios use covered and uncovered entries. Unknown entries and
+entries classified as unreachable are excluded from that ratio. Add
+`sutComparisons: 1` to require at least one model-to-SUT comparison.
+
+A `transitionTargets` threshold counts static transitions and the function
+transition branches that runs took. It cannot detect a function transition
+branch that no run took. To require specific branches, check
+`coverage.transitionTargets.covered` for their ids.
 
 To stop a campaign as soon as coverage is reached, use `until`. Runs are
 executed in batches of `batchRuns` (default `25`), up to `maxRuns` (default
@@ -1137,7 +1177,9 @@ them.
 ### Replay a failure
 
 A `ModelTestFailureError` carries a `fixture`: a JSON-safe record of the sequence
-that failed. Save it, and replay it with `replayTest()`:
+that failed. A `testPaths()` path that diverges from its planned states has no
+`fixture`, because a replay does not compare the run with the planned path.
+Save the fixture, and replay it with `replayTest()`:
 
 ```ts
 import { ModelTestFailureError, replayTest, type TestFixture } from '@xstate/test';
@@ -1206,27 +1248,39 @@ Saved: .xstate-test/cart-store/<hash>.json
 The next campaign replays every saved fixture with `replayTest()` before it
 generates anything. A fixture that still fails throws that failure at once,
 with `(replayed from <file>)` added to its summary. A fixture that no longer
-fails is deleted, and the campaign runs.
+fails is deleted, and the campaign runs. `testPaths()` plans its paths
+first, so with `replay: 'first'` a path-planning error throws before any
+fixture replays. To replay saved fixtures for a model that path planning
+cannot finish, use `replay: 'only'` with an explicit `key`.
 
 | Option | Default | Description |
 | --- | --- | --- |
 | `dir` | `'.xstate-test'` | The directory failures are saved in. |
-| `replay` | `'first'` | `'first'` replays saved fixtures, then runs the campaign. `'only'` replays them and skips the campaign. `false` saves without replaying. |
+| `replay` | `'first'` | `'first'` replays saved fixtures, then runs the campaign. `'only'` replays them and skips the campaign; `testPaths()` replays them even when path planning fails, if `key` is set. `false` saves without replaying. |
 | `key` | machine id and a hash | The subdirectory of `dir`. Defaults to the machine's `id` plus a hash of the event cases, the oracles configured, and the mode. |
 
-`failures: true` uses the defaults. `testPaths()` accepts the same option.
+`failures: true` uses the defaults. `testPaths()` accepts the same option,
+from both `@xstate/test` and `@xstate/test/paths`.
 Two tests that run the same machine with different oracles, such as a
 `sut` that differs only in its implementation, share the default key; set
 `key` so each replays only its own failures.
 
 Add `.xstate-test/` to `.gitignore` to keep failures local, or commit it so
 CI replays the failures found on developer machines first. A run that
-starts from a `start` snapshot is not saved.
+starts from a `start` snapshot is not saved. A `testPaths()` path that
+diverges from its planned states is not saved either: replaying a fixture
+re-sends its events but does not compare the run with the planned path.
 
 `createTestFailureStore(options)` returns the store `failures` creates. Any
 object with `load(key)`, `onFailure(fixture, key, failure)`, and optionally
 `remove(stored, key)` works as a store, such as one backed by a database;
 this is the `TestFailureStore` interface.
+
+`failures: true` and `failures: { dir, replay, key }` use the file-system
+store, which requires Node.js: it loads `node:fs/promises`, `node:path`, and
+`node:crypto` when a run reads or writes failures. Importing `@xstate/test`
+or `@xstate/test/paths` does not load them. In other runtimes, pass a custom
+`TestFailureStore`.
 
 ### Record an offline regression suite
 
@@ -1563,6 +1617,7 @@ In addition to the shared options:
 | `checkUnhandled` | none | A map of event types to `true` or predicates receiving `{ snapshot, event }`. Adds no-op checks only where the machine cannot handle the event. Implies `'edges'`. |
 | `paths` | none | Runs these paths instead of generating any. |
 | `fromEvents` | none | Runs the single path built from this event sequence. |
+| `strictReplay` | none | With `fromEvents` on an XState machine, rejects unhandled events before SUT setup. Use `start.snapshot` or `fromState` to replay from a snapshot. Pass `true` or `{ allowUnhandled: ({ snapshot, event }) => boolean }` for intentional no-ops. |
 | `cover` | none | Plans walks that collectively cover the named steps or consecutive step sequences before executing them. |
 | `samples` | `3` | Payloads sampled from each event case and outcome generator. An integer of at least `1`. |
 | `seed` | `0` | Sampling seed. Each case samples from its own stream, so adding a case leaves the other cases' payloads unchanged. |
@@ -1582,6 +1637,10 @@ concrete event names for wildcard handlers. Timers and invoke outcomes follow
 the same rules as other path strategies. Edge mode keeps each planned path
 and concrete event case, so `allowDuplicatePaths` and `serializeEvent` do not
 apply.
+
+Edge traversal collects machine invariant and transition `ensures` violations
+during planning. After exploring the remaining branches, it throws
+`TestContractViolationError` with the original errors and their event traces.
 
 `checkUnhandled` adds one path ending in a selected unhandled event. The
 event must leave the model snapshot unchanged, and when `sut.read()` and
@@ -1626,7 +1685,8 @@ await replayTest(machine, fixture, {
 Planning uses user events, including no-ops, in pure mode. The `limit` budget
 applies to both finding and combining walks. If planning fails,
 `testPaths()` reports the reason and any missing requirements before creating
-SUT sessions.
+SUT sessions. With `failures: { replay: 'only', key }`, it replays the saved
+failures instead.
 
 `testPaths()` rejects `commands`. It resolves with `results`, one
 `{ path, passed, error }` per path, and sets `coverage.exploration.strategy`
@@ -1662,6 +1722,7 @@ key must hold:
 | Key | Holds when |
 | --- | --- |
 | `stateNodes`, `transitions`, `transitionPairs`, `requirements` | `covered / (covered + uncovered)` is at least the value. |
+| `unknown: 'fail'` | Every coverage dimension with a threshold has zero unknown entries, including conditions nested under `any`. |
 | `eventCases` | The share of event cases executed at least once is at least the value. |
 | `runs` | At least this many runs completed. |
 | `timeMs` | At least this many milliseconds elapsed. |
@@ -1743,6 +1804,7 @@ listed in `coverage.temporal.inconclusive`.
 | Field | Description |
 | --- | --- |
 | `states`, `stateNodes`, `configurations`, `statuses`, `eventTypes`, `transitions`, `frontiers` | `TestCoverageDimension`: `counts`, `covered`, `uncovered`, `unreachable`, `unknown`. |
+| `transitionTargets` | A dimension of `["transitionTarget", source, eventType, index, targetIds]` ids. `targetIds` is the sorted list of target state node ids the transition resolved to, or `[]` for a targetless transition. `source`, `eventType`, and `index` match the transition's id in `transitions`, `["transition", source, eventType, index]`. Static transitions are declared up front; function transition branches appear once a run takes them. |
 | `transitionPairs` | A dimension of `"<first> -> <second>"` ids plus `truncated`. Only pairs of transitions with static targets are declared up front, up to 2,000; a pair involving a transition whose target is computed by a function appears once a run takes it. |
 | `requirements` | A dimension of `meta.requirements` ids plus `sources`, the state nodes and transitions that declare each id. |
 | `eventCases` | `{ [caseId]: { weight, generated, applicable, executed, ignored } }`. |
@@ -1782,7 +1844,7 @@ transition that declares it is covered.
 | `message` | `summary` and the cause's message; a `Reproduce:` line with the fast-check `seed`, `path`, and `replayPath`; a `Fixture:` line when `fixture` is set; `Shrunk N time(s)` when fast-check shrank the counterexample; `Saved: <file>` when `failures` saved it; then the trace, one line per entry, and fast-check's report when `verbose` is set. |
 | `trace` | `TestTrace`: `start`, `initialSnapshot`, `timeline`, `events`, `commands`, `steps`, `finalSnapshot`, `finalObservation`, `swarm`, `mode`, `outcomes`. |
 | `cause` | The error thrown by the oracle or the SUT. |
-| `fixture` | A `TestFixture` for `replayTest()`. |
+| `fixture` | A `TestFixture` for `replayTest()`. Not set when a `testPaths()` path diverged from its planned states. |
 | `replay` | fast-check metadata: `engine`, `engineVersion`, `seed`, `path`, `replayPath`, `numShrinks`, `data`. |
 | `coverage` | Coverage up to the failure. |
 

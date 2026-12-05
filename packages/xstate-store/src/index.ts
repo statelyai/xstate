@@ -1,5 +1,4 @@
 export { shallowEqual } from './shallowEqual.ts';
-export { fromStore } from './fromStore.ts';
 export { createStore, createStoreConfig, createStoreLogic } from './store.ts';
 export {
   createAtom,

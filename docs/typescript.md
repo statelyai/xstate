@@ -201,6 +201,8 @@ to disable it. Persistence, restoration, immediate raised events, action and
 guard parameters, static meta and tags, and `snapshot.can()` are not validation
 boundaries.
 
+Use `isTypeSchema(schema)` to identify a schema created by `types<T>()` when writing tooling. Its type parameter is erased at runtime. It cannot check an unknown payload or generate representative values.
+
 ## Type helpers
 
 | Helper | Derives |

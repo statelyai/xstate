@@ -6,7 +6,7 @@ XState Store is a library for **simple event-based state management**. If you wa
 
 - **Extremely simple**: transitions update state via events, just like Redux, Zustand, Pinia, etc.
 - **Small**: no required runtime dependencies
-- **XState compatible**: use it with (or without) XState, or convert to XState machines when you need to handle more complex logic & effects. `fromStore()` requires XState v6; with XState v5, use `@xstate/store@4`.
+- **XState compatible**: [run Store logic as an actor](#xstate-integration).
 - **Extra type-safe**: great typing out of the box, with strong inference and no awkwardness.
 
 > [!NOTE]
@@ -18,6 +18,18 @@ XState Store is a library for **simple event-based state management**. If you wa
 # yarn add @xstate/store
 # pnpm add @xstate/store
 npm install @xstate/store
+```
+
+## XState integration
+
+<!-- Store and XState adapter entry points from src/index.ts, src/xstate.ts, and package.json -->
+
+Import stores and atoms from `@xstate/store`. Store 5 only needs the `xstate` peer
+when you use the actor adapter. Install XState v6 and import `fromStore` from
+`@xstate/store/xstate`. With XState v5, use `@xstate/store@4`.
+
+```ts
+import { fromStore } from '@xstate/store/xstate';
 ```
 
 ## Quick start

@@ -251,9 +251,10 @@ it('preserves typed rejections from an object-wrapped transition', () => {
 });
 
 it.each([undefined, 7])(
-  'uses wrapper state input as the fallback for invoke callback input %s',
+  'checks postconditions with resolved input for invoke callback input %s',
   async (value) => {
     const inputs: { value: number }[] = [];
+    const valuesAfterEntry: number[] = [];
     const s = setup({
       schemas: { context: types<{ x: number }>() },
       states: {
@@ -270,16 +271,25 @@ it.each([undefined, 7])(
             src: wrapperInputWorker,
             onDone: {
               input: { value: 42 },
-              to: () =>
-                value === undefined
-                  ? { target: 'ready' as const }
-                  : { target: 'ready' as const, input: { value } }
+              to: () => ({
+                target: 'ready' as const,
+                ...(value === undefined ? {} : { input: { value } }),
+                ensures: {
+                  receivedStateInput: ({ after, event }) => {
+                    expectTypeOf(event.output).toEqualTypeOf<number>();
+                    expectTypeOf(after.context.x).toEqualTypeOf<number>();
+                    valuesAfterEntry.push(after.context.x);
+                    return after.context.x === (value ?? 42);
+                  }
+                }
+              })
             }
           })
         },
         ready: {
           entry: ({ input }) => {
             inputs.push(input);
+            return { context: { x: input.value } };
           }
         }
       }
@@ -288,6 +298,7 @@ it.each([undefined, 7])(
     try {
       await waitFor(actor, (snapshot) => snapshot.matches('ready'));
       expect(inputs).toEqual([{ value: value ?? 42 }]);
+      expect(valuesAfterEntry).toEqual([value ?? 42]);
     } finally {
       actor.stop();
     }

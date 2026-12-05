@@ -5,15 +5,25 @@ description: Fix common problems when building with XState.
 
 ## An event does nothing
 
-Check the current snapshot and transitions defined for that state. Events without matching transitions are ignored.
+Read the snapshot immediately before sending the event. Check the payload against the current state.
+
+```ts
+const event = { type: 'submit' } as const;
+const before = actor.getSnapshot();
+console.log(before.status, before.value, before.can(event));
+actor.send(event);
+console.log(actor.getSnapshot().value);
+```
+
+If the actor is active and `can` returns false, inspect the active state, its ancestors, and their guards. An accepted transition can also leave the state value unchanged while it updates context or queues an effect. See [transitions](transitions.md).
 
 ## Context did not update
 
-Return the next context from the transition function. Do not mutate `context` and return nothing.
+Return a patch such as `{ context: { count: context.count + 1 } }`. For a nested field, copy the other fields of the nested object. See [context updates](context.md#update-context).
 
 ## An async request keeps running
 
-Pass the `signal` from `createAsyncLogic(...)` to the async API.
+Check that the transition exits the state that invokes the request. Pass the `signal` from `createAsyncLogic(...)` to the async API. A targetless transition leaves the invocation running. See [cancel async work](cancellation.md).
 
 ## A restored actor starts from the beginning
 

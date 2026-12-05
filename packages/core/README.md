@@ -138,6 +138,10 @@ timers without replaying entry actions. Await `executeEffects()` before persisti
 to retain accepted timer deadlines. The host handles root error snapshots;
 `run()` rejects with the root error. See [durable execution](https://github.com/statelyai/xstate/blob/next/docs/durable-execution.md).
 
+<!-- machine invariants and transition postconditions from packages/core/src/contracts.ts -->
+
+Declare experimental [machine invariants](https://github.com/statelyai/xstate/blob/next/docs/configuration.md#machine-invariants) at the machine root to check settled snapshots. Return [postconditions](https://github.com/statelyai/xstate/blob/next/docs/transitions.md#postconditions) in `ensures` to check the microstep that takes a transition.
+
 <!-- state context refinements from packages/core/src/setup.ts and packages/core/src/State.ts -->
 
 For [typestates](https://github.com/statelyai/xstate/blob/next/docs/typestates.md), declare state-level `schemas.context`

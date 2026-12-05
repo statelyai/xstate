@@ -2,6 +2,7 @@
 export declare const createdInvokeConfig: unique symbol;
 
 import { SetupStateSchemas, StandardSchemaV1 } from './schema.types.ts';
+import type { MachineInvariants } from './contracts.ts';
 import type { RejectionsFromConfig } from './rejections.ts';
 import type {
   ActionSchemas,
@@ -443,6 +444,8 @@ export type Next_MachineConfig<
    * being accepted and silently ignored: nothing reads it in v6.
    */
   types?: RemovedTypesKey;
+  /** Named assertions checked on settled machine snapshots. */
+  invariants?: MachineInvariants<DoNotInfer<TContext>>;
   /** Declared only so that the removed top-level key is rejected. */
   internalEvents?: '`internalEvents` moved to `schemas.internalEvents` in v6.';
   schemas?: MachineSchemas<
@@ -703,6 +706,48 @@ type InlineInvokeOnDone<
                 }) => Record<string, unknown>);
           };
 
+/**
+ * The `input` config for inline (unregistered-logic) invoke branches.
+ *
+ * When the actor map has registered sources, the mapper branch returns `never`
+ * rather than `unknown`: passing a registered logic value as `src` makes
+ * TypeScript narrow the invoke union to the matching registered branch plus the
+ * inline branch, and a competing `(args) => unknown` (or
+ * `=> NonReducibleUnknown`) signature subtype-reduces the registered branch's
+ * `(args) => InputFrom<...>` out of the union, losing contextual return typing
+ * (so literal properties widen to `string`). Returning `never` lets the
+ * registered branch's signature win union reduction while still contextually
+ * typing `args` for unregistered inline logic (whose mapper function is
+ * accepted by `NonReducibleUnknown`).
+ *
+ * With no registered sources (empty or permissive maps) there is no competing
+ * branch, so `=> unknown` is kept.
+ */
+type InlineInvokeInput<
+  TContext extends MachineContext,
+  TEvent extends EventObject,
+  TEmitted extends EventObject,
+  TChildren extends Record<string, AnyActorRef | undefined>,
+  TActorMap extends Sources['actors'],
+  TInput = undefined
+> = [keyof TActorMap & string] extends [never]
+  ?
+      | ((
+          args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
+        ) => unknown)
+      | NonReducibleUnknown
+  : string extends keyof TActorMap
+    ?
+        | ((
+            args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
+          ) => unknown)
+        | NonReducibleUnknown
+    :
+        | ((
+            args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
+          ) => never)
+        | NonReducibleUnknown;
+
 type InlineChildInvokeConfig<
   TContext extends MachineContext,
   TEvent extends EventObject,
@@ -753,11 +798,14 @@ type InlineChildInvokeConfig<
     >;
     id: K;
     src: LogicForChildRef<TChildren[K]>;
-    input?:
-      | ((
-          args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
-        ) => unknown)
-      | NonReducibleUnknown;
+    input?: InlineInvokeInput<
+      TContext,
+      TEvent,
+      TEmitted,
+      TChildren,
+      TActorMap,
+      TInput
+    >;
   };
 }>;
 
@@ -825,17 +873,14 @@ type InlineInvokeConfig<
           TRejection
         >;
         src: AnyActorLogic;
-        input?:
-          | ((
-              args: InvokeInputArgs<
-                TContext,
-                TEvent,
-                TEmitted,
-                TChildren,
-                TInput
-              >
-            ) => unknown)
-          | NonReducibleUnknown;
+        input?: InlineInvokeInput<
+          TContext,
+          TEvent,
+          TEmitted,
+          TChildren,
+          TActorMap,
+          TInput
+        >;
       };
 
 /**
@@ -1895,17 +1940,80 @@ type IsoTimeParts =
   | `${DurationInt}M${IsoSeconds}S`
   | `${DurationInt}H${DurationInt}M${IsoSeconds}S`;
 
-/**
- * @public Duration-string `after` keys, which are parsed rather than looked
- * up: numeric strings (milliseconds), `ms` / `s` suffixes (case-insensitive)
- * and uppercase ISO 8601 durations (`PT1M30S`, `P1D`, `P1DT12H`).
- */
-export type DelayDurationKey =
+// Template patterns contextualize transition values. Check the exact grammar
+// separately against the inferred keys, where leading zeros are preserved.
+type ShorthandHours = '' | `${number}h`;
+type ShorthandMinutes = `${ShorthandHours}${'' | `${number}m`}`;
+type ShorthandSeconds = `${ShorthandMinutes}${'' | `${number}s`}`;
+type ShorthandDuration =
+  | `${number}h`
+  | `${ShorthandHours}${number}m`
+  | `${ShorthandMinutes}${number}s`
+  | `${ShorthandSeconds}${number}ms`;
+
+type LegacyDelayDurationKey =
   | `${number}`
   | `${DurationInt}${'ms' | 'MS' | 'Ms' | 'mS'}`
   | `${DurationDecimal}${'s' | 'S'}`
   | `P${IsoDateParts}`
   | `P${IsoDateParts | ''}T${IsoTimeParts}`;
+
+/**
+ * @public Duration-string `after` key patterns, including shorthand
+ * (`1h10m10s`, `0.5h`) and ISO 8601 (`PT1M30S`, `P1D`).
+ */
+export type DelayDurationKey = LegacyDelayDurationKey | ShorthandDuration;
+
+type ShorthandDigit = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
+
+type TakeShorthandDigits<
+  T extends string,
+  TSeen extends boolean = false
+> = T extends `${ShorthandDigit}${infer TRest}`
+  ? TakeShorthandDigits<TRest, true>
+  : [T, TSeen];
+
+type SmallerShorthandUnits = {
+  h: 'm' | 's' | 'ms';
+  m: 's' | 'ms';
+  s: 'ms';
+  ms: never;
+};
+
+type ShorthandUnit = keyof SmallerShorthandUnits;
+
+type IsShorthandSegment<
+  T extends string,
+  TAllowed extends ShorthandUnit,
+  TWhole = TakeShorthandDigits<T>
+> = TWhole extends [infer TRest extends string, infer THasDigits]
+  ? TRest extends `.${infer TFraction}`
+    ? TakeShorthandDigits<TFraction> extends [TAllowed, true]
+      ? true
+      : false
+    : THasDigits extends true
+      ? TRest extends TAllowed
+        ? true
+        : TRest extends `${infer TUnit extends 'h' | 'm' | 's'}${infer TNext}`
+          ? TUnit extends TAllowed
+            ? IsShorthandSegment<TNext, SmallerShorthandUnits[TUnit]>
+            : false
+          : false
+      : false
+  : false;
+
+type InvalidDelayKeys<
+  TKeys extends string,
+  TDelays extends string
+> = TKeys extends TDelays
+  ? never
+  : TKeys extends LegacyDelayDurationKey
+    ? TKeys extends `-${string}${'s' | 'S'}`
+      ? TKeys
+      : never
+    : IsShorthandSegment<TKeys, ShorthandUnit> extends true
+      ? never
+      : TKeys;
 
 // Checks only `after` keys (and nested `states`): a bad `after` key is accepted
 // structurally, so it needs validation here. A bad `timeout` string is already
@@ -1915,7 +2023,7 @@ type InvalidDelayReferences<TConfig, TDelays extends string> = 0 extends 1 &
   ? never
   :
       | (TConfig extends { after: infer TAfter }
-          ? Exclude<Extract<keyof TAfter, string>, TDelays | DelayDurationKey>
+          ? InvalidDelayKeys<Extract<keyof TAfter, string>, TDelays>
           : never)
       | (TConfig extends { states: infer TStates }
           ? TStates extends Record<string, unknown>
@@ -1932,15 +2040,13 @@ type InvalidDelayReferenceErrors<
   TConfig,
   TDelays extends string
 > = (TConfig extends { after: infer TAfter }
-  ? [
-      Exclude<Extract<keyof TAfter, string>, TDelays | DelayDurationKey>
-    ] extends [never]
+  ? [InvalidDelayKeys<Extract<keyof TAfter, string>, TDelays>] extends [never]
     ? {}
     : {
         after: {
-          [K in Exclude<
+          [K in InvalidDelayKeys<
             Extract<keyof TAfter, string>,
-            TDelays | DelayDurationKey
+            TDelays
           >]: `Delay '${K}' is not declared in delays.`;
         };
       }

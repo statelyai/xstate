@@ -1,3 +1,7 @@
+import {
+  assertMachineInvariants,
+  ContractViolationError
+} from '../contracts.ts';
 import { upgradeLegacyPersistedSnapshot } from '../legacySnapshot.ts';
 import isDevelopment from '#is-development';
 import { Actor } from '../createActor.ts';
@@ -126,14 +130,19 @@ export function restoreLogicSnapshot<TLogic extends AnyActorLogic>(
 
 function createRestoreHook(
   logic: AnyActorLogic,
-  persisted: unknown
+  persisted: unknown,
+  onContractViolation?: (error: ContractViolationError) => void
 ): ActorRestoreHook {
   return {
     restore: (actorScope) => restoreLogicSnapshot(logic, persisted, actorScope),
-    error: (error) =>
-      logic instanceof StateMachine
+    error: (error) => {
+      if (error instanceof ContractViolationError) {
+        onContractViolation?.(error);
+      }
+      return logic instanceof StateMachine
         ? createRestoreErrorSnapshot(logic, persisted, error)
-        : undefined
+        : undefined;
+    }
   };
 }
 
@@ -260,6 +269,16 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     }
   > = snapshotData.children;
 
+  const discardChildren = () => {
+    for (const child of Object.values(children)) {
+      if (child instanceof Actor) {
+        resolvedActorScope.system.discardActorRef(child);
+      } else {
+        resolvedActorScope.system._unregister(child);
+      }
+    }
+  };
+
   for (const actorId of Object.keys(snapshotChildren)) {
     const actorData = snapshotChildren[actorId];
 
@@ -289,7 +308,13 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
       if (actorData.registryKey) {
         resolvedActorScope.system._set(actorData.registryKey, handle);
       }
-      children[actorId] = handle;
+      // defineProperty keeps ids like `__proto__` as own data properties.
+      Object.defineProperty(children, actorId, {
+        value: handle,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
       continue;
     }
 
@@ -298,12 +323,17 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
 
     const logic = childLogics.get(actorId)!;
 
+    let contractViolation: ContractViolationError | undefined;
     const actor = resolvedActorScope.system.createActorRef(logic, {
       id: actorId,
       parent: resolvedActorScope.self,
       syncSnapshot: actorData.syncSnapshot,
       ...(childState !== undefined
-        ? { _restore: createRestoreHook(logic, childState) }
+        ? {
+            _restore: createRestoreHook(logic, childState, (error) => {
+              contractViolation = error;
+            })
+          }
         : {}),
       src,
       registryKey: actorData.registryKey
@@ -315,7 +345,25 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
       (actor as any)._invoked = true;
     }
 
-    children[actorId] = actor;
+    // defineProperty keeps ids like `__proto__` as own data properties.
+    Object.defineProperty(children, actorId, {
+      value: actor,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+    const childSnapshot = actor.getSnapshot();
+    if (
+      childState === undefined &&
+      childSnapshot.status === 'error' &&
+      childSnapshot.error instanceof ContractViolationError
+    ) {
+      contractViolation = childSnapshot.error;
+    }
+    if (contractViolation) {
+      discardChildren();
+      throw contractViolation;
+    }
   }
 
   const timers: LogicalTimer[] = [];
@@ -519,6 +567,13 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     machine,
     resolvedActorScope.self
   ) as AnyMachineSnapshot;
+
+  try {
+    assertMachineInvariants(restoredSnapshot, resolvedActorScope);
+  } catch (error) {
+    discardChildren();
+    throw error;
+  }
 
   if (usesInertScope) {
     setInertActorScopeSnapshot(resolvedActorScope, restoredSnapshot, false);

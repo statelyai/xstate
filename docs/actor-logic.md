@@ -18,9 +18,10 @@ Actor logic defines how an actor processes events and produces snapshots.
 | `createEmptyActor(...)` | A placeholder actor. |
 
 ```ts
-import { createAsyncLogic } from 'xstate';
+import { createAsyncLogic, types } from 'xstate';
 
 const loadUser = createAsyncLogic({
+  schemas: { input: types<{ id: string }>() },
   run: async ({ input, signal }) => {
     const response = await fetch(`/users/${input.id}`, { signal });
     return response.json();
@@ -35,7 +36,11 @@ Async logic also accepts an `id` and a `timeout`. The `id` identifies the logic,
 ```ts
 import { createAsyncLogic } from 'xstate';
 
-const chargeCard = createAsyncLogic({
+const chargeCard = createAsyncLogic<
+  { id: string },
+  { amount: number },
+  { type: 'charged'; id: string }
+>({
   id: 'chargeCard',
   timeout: '10s',
   run: async ({ input, signal }, enq) => {
@@ -63,7 +68,7 @@ Choose logic by lifecycle:
 - Use callback logic for a WebSocket, DOM listener or callback API.
 - Use observable logic for a stream such as location or sensor updates.
 
-Async logic produces a final output or error but does not receive events. Callback logic can receive and send events. Each `sendBack(event)` enters the callback actor's mailbox and forwards the event to its parent in a transition. This transition publishes a new snapshot with the same content. Machine logic supports both events and snapshots.
+Async logic produces a final output or error but does not receive events. Callback logic can receive and send events. Each `sendBack(event)` enters the callback actor's mailbox and forwards the event to its parent in a transition. This transition publishes a new snapshot with the same content. In the built-in runtime, parent-bound events are delivered after the sender finishes processing its current event. If the parent replaces the callback actor in response, the old callback's cleanup runs before the replacement starts. Machine logic supports both events and snapshots.
 
 Callback logic can receive events and return cleanup:
 

@@ -4,7 +4,7 @@ import {
   initialTransition,
   transition
 } from 'xstate';
-import { fromStore } from '../src/index.ts';
+import { fromStore } from '../src/xstate.ts';
 import type { StoreEffectEnqueue } from '../src/index.ts';
 import { z } from 'zod';
 

@@ -1,3 +1,4 @@
+import type { TransitionEnsures } from './contracts.ts';
 import type {
   Reject,
   RejectionResult,
@@ -930,13 +931,11 @@ type SetupStateTransitionChildSchemas<TStateSchema extends SetupStateSchema> =
     ? TChildStateSchemas
     : {};
 
-type SetupStateTransitionSchemas<
+type SetupStateTransitionSchemasBase<
   TSiblingStateSchemas extends Record<string, SetupStateSchema>,
   TStateSchema extends SetupStateSchema
-> = SetupStateAncestorContextMarker<
-  SetupStateAncestorContext<TSiblingStateSchemas>
-> &
-  (IsParallelSetupStateParent<TSiblingStateSchemas> extends true
+> =
+  IsParallelSetupStateParent<TSiblingStateSchemas> extends true
     ? StrictSetupStateSchemas<
         {},
         SetupStateTransitionChildSchemas<TStateSchema>,
@@ -961,7 +960,22 @@ type SetupStateTransitionSchemas<
               {},
               RootSetupStateSchemas<TSiblingStateSchemas>,
               SetupStateSelfSchema<TStateSchema>
-            >);
+            >;
+
+type SetupStateContextKeys<TContext> = TContext extends unknown
+  ? keyof TContext
+  : never;
+
+type SetupStateTransitionSchemas<
+  TSiblingStateSchemas extends Record<string, SetupStateSchema>,
+  TStateSchema extends SetupStateSchema,
+  TAncestorContext = SetupStateAncestorContext<TSiblingStateSchemas>
+> = [keyof TAncestorContext | SetupStateContextKeys<TAncestorContext>] extends [
+  never
+]
+  ? SetupStateTransitionSchemasBase<TSiblingStateSchemas, TStateSchema>
+  : SetupStateAncestorContextMarker<TAncestorContext> &
+      SetupStateTransitionSchemasBase<TSiblingStateSchemas, TStateSchema>;
 
 type SetupStateChildSchemas<TStateSchema extends SetupStateSchema> =
   TStateSchema['states'] extends Record<string, SetupStateSchema>
@@ -4922,7 +4936,13 @@ type StateTransitionFunction<
       TTarget,
       TKnownTarget,
       TAllowOmittedInput
-    > & { reject?: never })
+    > & {
+      reject?: never;
+      ensures?: TransitionEnsures<
+        Cast<NonNullable<RootContext<TContext>>, MachineContext>,
+        TExpressionEvent
+      >;
+    })
   | void
   | RejectionResult<TRejection>;
 
