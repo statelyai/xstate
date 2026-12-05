@@ -1,5 +1,11 @@
 # xstate
 
+## 6.0.0-beta.10
+
+### Patch Changes
+
+- 54e6679: `machineFromJSON()` now keeps object keys named `__proto__` (for example in `context` or an `@xstate.assign` action) as own keys, instead of dropping them or using their value as the object's prototype.
+
 ## 6.0.0-beta.9
 
 ### Minor Changes
