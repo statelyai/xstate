@@ -190,7 +190,17 @@ return `undefined` do not start another eventless chain. Subscribers receive
 only the settled snapshot. During construction, callbacks receive
 `{ type: 'xstate.init' }`; afterward, they receive the triggering event.
 
-There is no transition-count limit. An unconditional cycle does not terminate.
+`createFSM` throws during construction if a state declares a literal `always`
+transition with no target or with the current state as its target. Both
+transitions would remain enabled, even if they assign context. Remove the
+transition or use a function that returns `undefined` when it should stop.
+
+The static loop check skips getter-defined targets. Settling evaluates those
+getters, including at startup, so a getter-defined target can still loop.
+
+An eventless callback is evaluated again after an enabled transition, even
+when the state and context are unchanged. There is no transition-count limit.
+A cycle such as `a → b → a` can run indefinitely.
 Each state supports one `always` transition. Transition arrays and a separate
 guard API are not supported.
 
