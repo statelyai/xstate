@@ -11,10 +11,15 @@ const reserved = Schema.Struct({
   type: Schema.Literal('RESERVED'),
   attempt: Schema.Int
 });
+const released = Schema.Struct({
+  type: Schema.Literal('RELEASED'),
+  attempt: Schema.Int
+});
 const orderEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal('RESERVE') }),
   Schema.Struct({ type: Schema.Literal('CANCEL') }),
-  reserved
+  reserved,
+  released
 ]);
 const reservationEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal('BEGIN') }),
@@ -55,16 +60,31 @@ export const reservationHost = createClusterHost({
             target: 'reserving',
             context: { starts: context.starts + 1 }
           }),
-          CANCEL: { target: 'cancelled' }
+          CANCEL: ({ actions, context }, enqueue) => {
+            enqueue(
+              actions.sendClusterMessage,
+              reservationResult(context, 'RELEASED')
+            );
+            return { target: 'cancelled' };
+          }
         }
       },
       reserving: {
         on: {
           CONFIRM: ({ actions, context }, enqueue) => {
-            enqueue(actions.sendClusterMessage, reservationResult(context));
+            enqueue(
+              actions.sendClusterMessage,
+              reservationResult(context, 'RESERVED')
+            );
             return { target: 'reserved' };
           },
-          CANCEL: { target: 'cancelled' }
+          CANCEL: ({ actions, context }, enqueue) => {
+            enqueue(
+              actions.sendClusterMessage,
+              reservationResult(context, 'RELEASED')
+            );
+            return { target: 'cancelled' };
+          }
         }
       },
       reserved: { type: 'final' },
@@ -85,7 +105,8 @@ export const orderHost = createClusterHost({
       events: {
         RESERVE: types<void>(),
         CANCEL: types<void>(),
-        RESERVED: types<{ attempt: number }>()
+        RESERVED: types<{ attempt: number }>(),
+        RELEASED: types<{ attempt: number }>()
       },
       output: types<number>()
     },
@@ -125,8 +146,18 @@ export const orderHost = createClusterHost({
                 { start: context }
               )
             );
-            return { target: 'idle' };
+            return { target: 'cancelling' };
           },
+          RESERVED: ({ context, event }) =>
+            event.attempt === context.attempt
+              ? { target: 'confirmed' }
+              : undefined
+        }
+      },
+      cancelling: {
+        on: {
+          RELEASED: ({ context, event }) =>
+            event.attempt === context.attempt ? { target: 'idle' } : undefined,
           RESERVED: ({ context, event }) =>
             event.attempt === context.attempt
               ? { target: 'confirmed' }
@@ -139,10 +170,11 @@ export const orderHost = createClusterHost({
 });
 
 function reservationResult(
-  context: typeof reservationInput.Type
+  context: typeof reservationInput.Type,
+  type: 'RESERVED' | 'RELEASED'
 ): Parameters<typeof sendClusterMessage>[0] {
   return orderHost.target(context.orderId, {
-    type: 'RESERVED',
+    type,
     attempt: context.attempt
   });
 }

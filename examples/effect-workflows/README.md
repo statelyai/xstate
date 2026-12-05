@@ -206,6 +206,10 @@ transaction as initialization. Later deliveries use the stored checkpoint.
 The reservation's cancel event also supplies startup input, so it can close
 the child even if it arrives first.
 
+An order in cancellation waits for the reservation's result. It can start
+another reservation once the child reports release. If inventory already
+confirmed, the committed confirmation completes the order.
+
 The reservation sends its result with its attempt number. The order accepts
 only the current attempt while it waits. The example uses explicit durable
 events to start, cancel, and complete the child. Tests kill workers after

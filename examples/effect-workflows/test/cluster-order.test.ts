@@ -98,6 +98,14 @@ it('replays child start and completion safely and rejects results from cancelled
       },
       { timeout: 8000 }
     );
+    await vi.waitFor(
+      async () => {
+        expect(
+          (await reader.runPromise(order.snapshot))?.snapshot
+        ).toMatchObject({ value: 'idle' });
+      },
+      { timeout: 8000 }
+    );
     second.send({ type: 'reserve', attempt: 2 });
     await second.waitFor('reserved', ({ attempt }) => attempt === 2);
     const replacement = await reader.runPromise(order.snapshot);
@@ -110,6 +118,7 @@ it('replays child start and completion safely and rejects results from cancelled
     await vi.waitFor(
       async () => {
         expect(await deliveries('XStateOrder', 'order')).toEqual([
+          { processed: 1 },
           { processed: 1 }
         ]);
       },
@@ -134,6 +143,7 @@ it('replays child start and completion safely and rejects results from cancelled
     });
     expect(await deliveries('XStateOrder', 'order')).toEqual([
       { processed: 1 },
+      { processed: 1 },
       { processed: 0 }
     ]);
     await second.kill();
@@ -142,6 +152,7 @@ it('replays child start and completion safely and rejects results from cancelled
     await vi.waitFor(
       async () => {
         expect(await deliveries('XStateOrder', 'order')).toEqual([
+          { processed: 1 },
           { processed: 1 },
           { processed: 1 }
         ]);
@@ -155,3 +166,56 @@ it('replays child start and completion safely and rejects results from cancelled
     await rm(directory, { recursive: true, force: true });
   }
 }, 120_000);
+
+it('waits for the committed confirmation when cancellation arrives before its result', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'xstate-cluster-order-race-'));
+  const filename = join(directory, 'cluster.sqlite');
+  const reader = ManagedRuntime.make(
+    clusterCheckpointSqlLayer.pipe(
+      Layer.provide(SqliteClient.layer({ filename, busyTimeout: '5 seconds' }))
+    )
+  );
+  const worker = openClusterWorker<Command, Observation>(
+    './cluster-order-worker.ts',
+    [filename, String(await freePort()), 'holdResult']
+  );
+  const order = orderHost.read('order');
+  const read = () => reader.runPromise(order.snapshot);
+  try {
+    await worker.waitFor('ready');
+    worker.send({ type: 'start' });
+    await worker.waitFor('started');
+    worker.send({ type: 'reserve', attempt: 1 });
+    await worker.waitFor('reserved');
+    const child = reservationHost.read(reservationId('order', 1));
+    await vi.waitFor(
+      async () => {
+        expect(
+          (await reader.runPromise(child.snapshot))?.snapshot
+        ).toMatchObject({ value: 'reserving' });
+      },
+      { timeout: 8000 }
+    );
+    worker.send({ type: 'confirm', attempt: 1 });
+    await worker.waitFor('resultQueued');
+    worker.send({ type: 'cancel' });
+    await worker.waitFor('cancellationRequested');
+    expect((await read())?.snapshot).toMatchObject({ value: 'cancelling' });
+    expect((await reader.runPromise(child.snapshot))?.snapshot).toMatchObject({
+      value: 'reserved'
+    });
+    await vi.waitFor(
+      async () => {
+        expect((await read())?.snapshot).toMatchObject({
+          value: 'confirmed',
+          output: 1
+        });
+      },
+      { timeout: 8000 }
+    );
+  } finally {
+    await worker.kill();
+    await reader.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 60_000);

@@ -32,6 +32,8 @@ export type Command =
 export type Observation =
   | { type: 'ready' }
   | { type: 'started' }
+  | { type: 'cancellationRequested' }
+  | { type: 'resultQueued' }
   | { type: 'reserved'; attempt: number }
   | { type: 'childPending' }
   | { type: 'childCommitted' }
@@ -88,9 +90,42 @@ const checkpoints = Layer.effect(
   })
 ).pipe(Layer.provide(clusterCheckpointSqlLayer));
 
+const holdResult = Layer.effect(
+  MessageStorage.MessageStorage,
+  Effect.gen(function* () {
+    const storage = yield* MessageStorage.MessageStorage;
+    const sql = yield* SqlClient.SqlClient;
+    return {
+      ...storage,
+      saveRequest: (message) =>
+        storage.saveRequest(message).pipe(
+          Effect.tap(() => {
+            if (
+              mode !== 'holdResult' ||
+              message.envelope.tag !== 'Deliver' ||
+              message.envelope.address.entityType !== 'XStateOrder'
+            )
+              return Effect.void;
+            return sql`
+          UPDATE cluster_messages SET deliver_at = ${Date.now() + 5000}
+          WHERE id = ${String(message.envelope.requestId)}
+        `.pipe(
+              Effect.asVoid,
+              Effect.orDie,
+              Effect.andThen(
+                sql.afterCommit(
+                  Effect.sync(() => observe({ type: 'resultQueued' }))
+                )
+              )
+            );
+          })
+        )
+    };
+  })
+);
 const runtime = ManagedRuntime.make(
   Layer.merge(orderHost.toLayer(), reservationHost.toLayer()).pipe(
-    Layer.provide(checkpoints),
+    Layer.provide(Layer.merge(checkpoints, holdResult)),
     Layer.provideMerge(clusterRunner(Number(port), ['default', 'inventory'])),
     Layer.provide(SqliteClient.layer({ filename, busyTimeout: '5 seconds' }))
   )
@@ -111,6 +146,7 @@ const handle = Effect.fn(function* (command: Command) {
       return;
     case 'cancel':
       yield* order.send('cancel-1', { type: 'CANCEL' });
+      observe({ type: 'cancellationRequested' });
       return;
     case 'confirm': {
       const reservation = (yield* reservationHost.client)(
