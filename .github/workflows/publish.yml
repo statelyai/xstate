@@ -7,10 +7,10 @@ on:
       - next
   workflow_dispatch:
     inputs:
-      publish-pending:
-        description: Publish versions already in package manifests before processing changesets
-        type: boolean
-        default: false
+      release-sha:
+        description: Full SHA of the merged version commit to publish
+        type: string
+        required: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -27,21 +27,39 @@ jobs:
     timeout-minutes: 20
     outputs:
       mode: ${{ steps.select-mode.outputs.mode }}
+      source-sha: ${{ steps.select-mode.outputs.source-sha }}
       publish-plan-artifact-id: ${{ steps.publish-plan.outputs.artifact-id }}
     permissions:
       contents: read # to check out repo (actions/checkout)
     steps:
       - uses: $/.github/actions/ci-setup
+        with:
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '1' }}
 
       - name: Select mode
         id: select-mode
         env:
-          CHANGESETS_PUBLISH_PENDING: ${{ inputs.publish-pending }}
+          RELEASE_SHA: ${{ inputs.release-sha }}
         run: |
+          source_sha=$(git rev-parse HEAD)
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+               ! git log --first-parent --format=%H | grep -Fx "$RELEASE_SHA" >/dev/null; then
+              echo 'Select a full commit SHA from the release branch history.' >&2
+              exit 1
+            fi
+            source_sha="$RELEASE_SHA"
+            git worktree add --detach "$RUNNER_TEMP/release-source" "$source_sha"
+            cd "$RUNNER_TEMP/release-source"
+          fi
+
           plan="$RUNNER_TEMP/publish-plan.json"
-          pnpm exec changeset publish-plan --output "$plan"
-          mode="$(node scripts/select-release-mode.mjs "$plan")"
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          node "$GITHUB_WORKSPACE/node_modules/@changesets/cli/bin.js" publish-plan --output "$plan"
+          mode="$(node "$GITHUB_WORKSPACE/scripts/select-release-mode.mjs" "$plan" "$RELEASE_SHA")"
+          {
+            echo "mode=$mode"
+            echo "source-sha=$source_sha"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Upload publish plan
         id: publish-plan
@@ -83,6 +101,8 @@ jobs:
       contents: read # to check out repo (actions/checkout)
     steps:
       - uses: $/.github/actions/ci-setup
+        with:
+          ref: ${{ needs.select-mode.outputs.source-sha }}
 
       - name: Build
         run: pnpm build
@@ -96,7 +116,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: pack
+    needs: [select-mode, pack]
     runs-on: ubuntu-latest
     environment: npm
     timeout-minutes: 20
@@ -105,6 +125,8 @@ jobs:
       id-token: write # to use OpenID Connect token for trusted publishing (changesets/action)
     steps:
       - uses: $/.github/actions/ci-setup
+        with:
+          ref: ${{ needs.select-mode.outputs.source-sha }}
 
       - name: Publish to npm
         # https://github.com/changesets/action

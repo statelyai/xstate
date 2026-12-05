@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -61,7 +62,7 @@ test('ignored changesets do not block an already-versioned beta', async (t) => {
   assert.equal(await selectReleaseMode(root, []), 'none');
 });
 
-test('ordinary runs version eligible changesets and recovery can publish pending betas', async (t) => {
+test('ordinary runs version eligible changesets', async (t) => {
   const root = await fixture(t);
   await writeFile(
     join(root, '.changeset/runtime.md'),
@@ -69,12 +70,45 @@ test('ordinary runs version eligible changesets and recovery can publish pending
   );
   assert.equal(await selectReleaseMode(root, pending), 'version');
   assert.equal(await selectReleaseMode(root, []), 'version');
+});
+
+test('recovery publishes from the version commit and rejects a later source', async (t) => {
+  const root = await fixture(t);
+  const git = (...args) => execFileSync('git', args, { cwd: root });
+  const commit = (message) => {
+    git('add', '.');
+    git(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      'commit',
+      '-qm',
+      message
+    );
+  };
+  const manifest = join(root, 'packages/runtime/package.json');
+  const writeVersion = (version) =>
+    writeFile(manifest, JSON.stringify({ name: '@example/runtime', version }));
+
+  git('init', '-q');
+  await writeVersion('1.0.0-beta.8');
+  commit('Previous beta');
+  await writeVersion('1.0.0-beta.9');
+  commit('Version packages');
   assert.equal(
-    await selectReleaseMode(root, pending, { publishPending: true }),
+    await selectReleaseMode(root, pending, { recover: true }),
     'publish'
   );
-  assert.equal(
-    await selectReleaseMode(root, [], { publishPending: true }),
-    'none'
+  assert.equal(await selectReleaseMode(root, [], { recover: true }), 'none');
+
+  await writeFile(
+    join(root, 'packages/runtime/index.js'),
+    'export const laterFix = true;\n'
+  );
+  commit('Later change');
+  await assert.rejects(
+    selectReleaseMode(root, pending, { recover: true }),
+    /does not version @example\/runtime@1\.0\.0-beta\.9/
   );
 });

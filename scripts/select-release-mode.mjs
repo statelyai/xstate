@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assembleReleasePlan } from '@changesets/assemble-release-plan';
 import { readConfig } from '@changesets/config';
@@ -9,13 +11,8 @@ import { getPackages } from '@manypkg/get-packages';
 export async function selectReleaseMode(
   root,
   publishPlan,
-  { publishPending = false } = {}
+  { recover = false } = {}
 ) {
-  const publishMode = publishPlan.length > 0 ? 'publish' : 'none';
-  if (publishPending) {
-    return publishMode;
-  }
-
   const packages = await getPackages(root);
   const [changesets, preState, { config, errors }] = await Promise.all([
     readChangesets(packages.rootDir),
@@ -31,7 +28,36 @@ export async function selectReleaseMode(
     config,
     preState
   );
-  return releases.length > 0 ? 'version' : publishMode;
+  if (releases.length > 0) {
+    if (recover) {
+      throw new Error(
+        'The selected release commit has unversioned changesets.'
+      );
+    }
+    return 'version';
+  }
+
+  if (recover) {
+    const packagesByName = new Map(
+      packages.packages.map((pkg) => [pkg.packageJson.name, pkg])
+    );
+    for (const { name, version } of publishPlan.flat()) {
+      const pkg = packagesByName.get(name);
+      const manifest = `${relative(packages.rootDir, pkg.dir)}/package.json`;
+      const previous = JSON.parse(
+        execFileSync('git', ['show', `HEAD^:${manifest}`], {
+          cwd: packages.rootDir,
+          encoding: 'utf8'
+        })
+      );
+      if (previous.version === version || pkg.packageJson.version !== version) {
+        throw new Error(
+          `The selected release commit does not version ${name}@${version}.`
+        );
+      }
+    }
+  }
+  return publishPlan.length > 0 ? 'publish' : 'none';
 }
 
 if (
@@ -44,7 +70,7 @@ if (
   }
   console.log(
     await selectReleaseMode(process.cwd(), plan, {
-      publishPending: process.env.CHANGESETS_PUBLISH_PENDING === 'true'
+      recover: Boolean(process.argv[3])
     })
   );
 }
