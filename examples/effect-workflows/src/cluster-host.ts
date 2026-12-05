@@ -54,7 +54,8 @@ const clusterSend = Schema.Struct({
   entityType: Schema.NonEmptyString,
   entityId: Schema.NonEmptyString,
   shardGroup: Schema.NonEmptyString,
-  event: Schema.Json
+  event: Schema.Json,
+  start: Schema.optionalKey(Schema.Json)
 });
 const decodeClusterSend = Schema.decodeUnknownSync(clusterSend);
 
@@ -122,6 +123,7 @@ export function createClusterHost<M extends AnyStateMachine>({
     | { type: 'start'; input: InputFrom<M> }
     | {
         type: 'send' | 'deliver';
+        start?: Schema.Json;
         requestId: string;
         event: EventFromLogic<M>;
       }
@@ -144,9 +146,25 @@ export function createClusterHost<M extends AnyStateMachine>({
               if (command.type === 'start' && previous) {
                 return previous.receipts.start;
               }
-              if (command.type !== 'start' && !previous) {
+              const bootstrap =
+                command.type === 'deliver' ? command.start : undefined;
+              if (
+                command.type !== 'start' &&
+                !previous &&
+                bootstrap === undefined
+              ) {
                 return yield* Effect.fail('The workflow has not started.');
               }
+              const initial =
+                command.type === 'start'
+                  ? { input: command.input }
+                  : !previous && bootstrap !== undefined
+                    ? {
+                        input: yield* decodeInput(bootstrap).pipe(
+                          Effect.mapError(errorText)
+                        )
+                      }
+                    : undefined;
               const key =
                 'requestId' in command
                   ? `${command.type}:${command.requestId}`
@@ -201,16 +219,45 @@ export function createClusterHost<M extends AnyStateMachine>({
                     scheduleTimer: () => {},
                     cancelTimer: () => {}
                   });
+                  const execute = async (
+                    transition: ReturnType<typeof execution.initialTransition>
+                  ) => {
+                    const [snapshot, effects] = transition;
+                    if (Object.keys(snapshot.children).length > 0)
+                      unsupported();
+                    for (const { descriptor } of effects) {
+                      if (
+                        !(
+                          descriptor.kind === 'action' &&
+                          descriptor.type === 'sendClusterMessage'
+                        ) &&
+                        (descriptor.kind !== 'builtin' ||
+                          ![
+                            '@xstate.raise',
+                            '@xstate.cancel',
+                            '@xstate.terminate'
+                          ].includes(descriptor.type))
+                      )
+                        unsupported();
+                    }
+                    await execution.executeEffects(effects);
+                    return snapshot;
+                  };
                   let result: ReturnType<typeof execution.initialTransition>;
                   if (command.type === 'start') {
                     result = execution.initialTransition(command.input);
                   } else {
-                    if (!previous)
-                      throw new Error('The workflow has not started.');
-                    const [current, restored] = execution.restore(
-                      previous.checkpoint
-                    );
-                    await execution.executeEffects(restored);
+                    let current;
+                    if (previous) {
+                      const restored = execution.restore(previous.checkpoint);
+                      current = await execute(restored);
+                    } else {
+                      if (!initial)
+                        throw new Error('The workflow has not started.');
+                      current = await execute(
+                        execution.initialTransition(initial.input)
+                      );
+                    }
                     if (current.status !== 'active')
                       throw new Error('The workflow has ended.');
                     if ('requestId' in command) {
@@ -239,24 +286,7 @@ export function createClusterHost<M extends AnyStateMachine>({
                       });
                     }
                   }
-                  const [snapshot, effects] = result;
-                  if (Object.keys(snapshot.children).length > 0) unsupported();
-                  for (const { descriptor } of effects) {
-                    if (
-                      !(
-                        descriptor.kind === 'action' &&
-                        descriptor.type === 'sendClusterMessage'
-                      ) &&
-                      (descriptor.kind !== 'builtin' ||
-                        ![
-                          '@xstate.raise',
-                          '@xstate.cancel',
-                          '@xstate.terminate'
-                        ].includes(descriptor.type))
-                    )
-                      unsupported();
-                  }
-                  await execution.executeEffects(effects);
+                  const snapshot = await execute(result);
                   const checkpoint: WorkflowCheckpoint =
                     execution.checkpoint(snapshot);
                   return { checkpoint, outgoing };
@@ -265,7 +295,7 @@ export function createClusterHost<M extends AnyStateMachine>({
 
               const { checkpoint, outgoing } = step;
               const revision = checkpoint.nextTransitionIndex;
-              const receipts = previous?.receipts ?? {};
+              const receipts = previous?.receipts ?? { start: revision };
               yield* store
                 .commit(
                   type,
@@ -288,7 +318,8 @@ export function createClusterHost<M extends AnyStateMachine>({
                   tag: deliverRpc._tag,
                   payload: new DurableDelivery({
                     messageId: message.messageId,
-                    event: message.event
+                    event: message.event,
+                    ...(message.start !== undefined && { start: message.start })
                   }),
                   address: EntityAddress.make({
                     entityType: EntityType.make(message.entityType),
@@ -349,7 +380,12 @@ export function createClusterHost<M extends AnyStateMachine>({
             decodeEvent(payload.event).pipe(
               Effect.mapError(errorText),
               Effect.flatMap((event) =>
-                apply({ type: 'deliver', requestId: payload.messageId, event })
+                apply({
+                  type: 'deliver',
+                  requestId: payload.messageId,
+                  event,
+                  start: payload.start
+                })
               ),
               Effect.map(requireRevision)
             ),
@@ -418,12 +454,18 @@ export function createClusterHost<M extends AnyStateMachine>({
   });
 
   const encodeEvent = Schema.encodeSync(event);
-  const target = (entityId: string, value: EventFromLogic<M>) =>
+  const encodeInput = Schema.encodeSync(input);
+  const target = (
+    entityId: string,
+    value: EventFromLogic<M>,
+    options?: { start: InputFrom<M> }
+  ) =>
     decodeClusterSend({
       entityType: type,
       entityId,
       shardGroup,
-      event: encodeEvent(value)
+      event: encodeEvent(value),
+      ...(options && { start: encodeInput(options.start) })
     });
 
   return { toLayer, client, read, target };

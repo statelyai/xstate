@@ -559,7 +559,9 @@ checkpoint or wait for its result directly from storage while the entity is
 evicted. The [dispatch example](https://github.com/statelyai/xstate/tree/next/examples/effect-workflows#send-between-cluster-machines)
 commits the sender's checkpoint with a Cluster message. The recipient commits
 a delivery receipt with its checkpoint so redelivery after a crash can return
-the saved revision.
+the saved revision. The [order example](https://github.com/statelyai/xstate/tree/next/examples/effect-workflows#own-a-child-workflow)
+uses that transaction to start a reservation on another shard. The parent
+matches completion to the current reservation attempt.
 
 ## Next steps
 
