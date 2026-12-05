@@ -53,7 +53,7 @@ describe('rehydration', () => {
       const actorRef = createActor(machine).start();
       const persistedState = JSON.parse(
         JSON.stringify(actorRef.getPersistedSnapshot())
-      ) as { children: Record<string, unknown> };
+      ) as ReturnType<typeof actorRef.getPersistedSnapshot>;
       actorRef.stop();
 
       expect(Object.keys(persistedState.children)).toEqual(['__proto__']);
