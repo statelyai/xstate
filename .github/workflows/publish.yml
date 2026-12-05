@@ -145,13 +145,19 @@ jobs:
           SOURCE_SHA: ${{ needs.select-mode.outputs.source-sha }}
           PUBLISHED_PACKAGES: ${{ steps.publish.outputs.published-packages }}
         run: |
-          packages=$(jq -er '.[] | [.name, .version] | @tsv' <<< "$PUBLISHED_PACKAGES")
-          while IFS=$'\t' read -r name version; do
-            tag="$name@$version"
-            changelog="$(pnpm --filter "$name" exec pwd)/CHANGELOG.md"
+          create_recovery_release() {
+            local name="$1" version="$2" tag="$1@$2"
+            local ref="refs/tags/$tag" observed package_dir changelog notes prerelease
+
+            if ! gh api "repos/$GH_REPO/git/refs" -f "ref=$ref" -f "sha=$SOURCE_SHA" >/dev/null; then
+              observed=$(git ls-remote origin "$ref") || return
+              [ "$observed" = "$SOURCE_SHA"$'\t'"$ref" ] || return 1
+            fi
+
+            package_dir=$(pnpm --filter "$name" exec pwd) || return
+            changelog="$package_dir/CHANGELOG.md"
             if [ ! -f "$changelog" ]; then
-              gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SOURCE_SHA"
-              continue
+              return 0
             fi
 
             notes="$RUNNER_TEMP/release-notes.md"
@@ -159,15 +165,25 @@ jobs:
               /^## / { if (entry) exit; entry = ($0 == heading); next }
               entry { print }
               END { if (!entry) exit 1 }
-            ' "$changelog" > "$notes"
+            ' "$changelog" > "$notes" || return
 
             prerelease=false
             if [[ "$version" == *-* ]]; then
               prerelease=true
             fi
-            gh release create "$tag" --target "$SOURCE_SHA" --title "$tag" \
+            gh release create "$tag" --verify-tag --title "$tag" \
               --prerelease="$prerelease" --notes-file "$notes"
+          }
+
+          packages=$(jq -er '.[] | [.name, .version] | @tsv' <<< "$PUBLISHED_PACKAGES")
+          status=0
+          while IFS=$'\t' read -r name version; do
+            if ! create_recovery_release "$name" "$version"; then
+              echo "Failed to create a recovery release for $name@$version." >&2
+              status=1
+            fi
           done <<< "$packages"
+          exit "$status"
 
       - name: Verify coordinated beta tags
         if: github.ref == 'refs/heads/next'
