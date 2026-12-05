@@ -6,7 +6,7 @@ This is a monorepo containing XState, @xstate/store, and related packages.
 
 ## PR instructions
 
-- Run `pnpm test` to run the tests in all packages, only for changes that affect mulitple packages.
+- Run `pnpm test` to run the tests in all packages, only for changes that affect multiple packages.
 - Run `pnpm test:core` to only run core XState tests.
 - Run `pnpm test:store` to only run @xstate/store tests.
 - Run `pnpm lint` and `pnpm format:check` to check linting and formatting.
