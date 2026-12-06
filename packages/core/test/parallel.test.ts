@@ -1157,6 +1157,45 @@ describe('parallel states', () => {
         c: 'two'
       });
     });
+
+    it('should exit and enter only active states among many inactive siblings', () => {
+      const log: string[] = [];
+      const idle = Object.fromEntries(
+        Array.from({ length: 200 }, (_, i) => [`idle${i}`, {}])
+      );
+      const machine = createMachine({
+        type: 'parallel',
+        states: {
+          wide: {
+            initial: 'a',
+            states: {
+              a: {
+                exit: () => void log.push('exit a'),
+                on: { go: { target: 'b' } }
+              },
+              b: {
+                entry: () => void log.push('enter b'),
+                exit: () => void log.push('exit b'),
+                on: { go: { target: 'a' } }
+              },
+              ...idle
+            }
+          },
+          other: {
+            initial: 'x',
+            states: { x: { exit: () => void log.push('exit x') } }
+          }
+        }
+      });
+
+      const actor = createActor(machine);
+      actor.start();
+      actor.send({ type: 'go' });
+      actor.send({ type: 'go' });
+
+      expect(log).toEqual(['exit a', 'enter b', 'exit b']);
+      expect(actor.getSnapshot().value).toEqual({ wide: 'a', other: 'x' });
+    });
   });
 
   // https://github.com/statelyai/xstate/issues/191
@@ -2023,44 +2062,5 @@ describe('parallel onDone output aggregation', () => {
         b: { from: 'b' }
       }
     });
-  });
-
-  it('should exit and enter only active states among many inactive siblings', () => {
-    const log: string[] = [];
-    const idle = Object.fromEntries(
-      Array.from({ length: 200 }, (_, i) => [`idle${i}`, {}])
-    );
-    const machine = createMachine({
-      type: 'parallel',
-      states: {
-        wide: {
-          initial: 'a',
-          states: {
-            a: {
-              exit: () => void log.push('exit a'),
-              on: { go: { target: 'b' } }
-            },
-            b: {
-              entry: () => void log.push('enter b'),
-              exit: () => void log.push('exit b'),
-              on: { go: { target: 'a' } }
-            },
-            ...idle
-          }
-        },
-        other: {
-          initial: 'x',
-          states: { x: { exit: () => void log.push('exit x') } }
-        }
-      }
-    });
-
-    const actor = createActor(machine);
-    actor.start();
-    actor.send({ type: 'go' });
-    actor.send({ type: 'go' });
-
-    expect(log).toEqual(['exit a', 'enter b', 'exit b']);
-    expect(actor.getSnapshot().value).toEqual({ wide: 'a', other: 'x' });
   });
 });
