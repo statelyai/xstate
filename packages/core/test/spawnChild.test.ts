@@ -348,4 +348,24 @@ describe('spawnChild action', () => {
       Array.from({ length: 25 }, (_, i) => `child-${2 * i + 1}`)
     );
   });
+
+  it('keeps a child with id "__proto__" spawned in initial entry as an own key', () => {
+    const cleanup = vi.fn();
+    const machine = createMachine({
+      actors: { child: createCallbackLogic(() => cleanup) },
+      entry: (_, enq) => {
+        enq.spawn('child', { id: '__proto__' });
+      }
+    });
+    const actor = createActor(machine).start();
+    const { children } = actor.getSnapshot();
+
+    expect(Object.keys(children)).toEqual(['__proto__']);
+    expect(Object.getPrototypeOf(children)).toBe(Object.prototype);
+    expect(() => actor.getPersistedSnapshot()).not.toThrow();
+
+    actor.stop();
+
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
 });
