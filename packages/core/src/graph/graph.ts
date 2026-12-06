@@ -67,6 +67,7 @@ export function serializeSnapshot(snapshot: Snapshot<any>): SerializedSnapshot {
   const machineSnapshot = isMachineSnapshot(snapshot) ? snapshot : undefined;
   const inputs = machineSnapshot?.getInputs();
   const history = machineSnapshot?.historyValue;
+  const regionOutputs = machineSnapshot?._parallelRegionOutputs;
   return JSON.stringify({
     value,
     context: Object.keys(context ?? {}).length ? context : undefined,
@@ -81,6 +82,14 @@ export function serializeSnapshot(snapshot: Snapshot<any>): SerializedSnapshot {
               id,
               nodes.map((node) => node.id)
             ])
+          )
+        : undefined,
+    parallelRegionOutputs:
+      regionOutputs && Object.keys(regionOutputs).length
+        ? Object.fromEntries(
+            Object.keys(regionOutputs)
+              .sort()
+              .map((id) => [id, regionOutputs[id]])
           )
         : undefined
   }) as SerializedSnapshot;

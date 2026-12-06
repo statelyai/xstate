@@ -366,3 +366,48 @@ it('allows an SCXML script to mutate a declared ECMAScript array', () => {
   expect(actor.getSnapshot().context.items).toEqual(['item']);
   actor.stop();
 });
+
+it.each(['waiting', 'rightFinal'])(
+  'omits parallel completion data and preserves compound donedata (%s)',
+  (rightInitial) => {
+    const machine = createMachineFromSCXML(`
+      <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+        datamodel="ecmascript" initial="join">
+        <datamodel>
+          <data id="leftData" expr="null" />
+          <data id="parallelData" expr="null" />
+        </datamodel>
+        <parallel id="join">
+          <transition event="done.state.left">
+            <assign location="leftData" expr="_event.data" />
+          </transition>
+          <transition event="done.state.join" target="complete">
+            <assign location="parallelData" expr="_event.data" />
+          </transition>
+          <state id="left" initial="leftFinal">
+            <final id="leftFinal">
+              <donedata><param name="value" expr="7" /></donedata>
+            </final>
+          </state>
+          <state id="right" initial="${rightInitial}">
+            <state id="waiting"><transition event="FINISH" target="rightFinal" /></state>
+            <final id="rightFinal" />
+          </state>
+        </parallel>
+        <final id="complete" />
+      </scxml>
+    `);
+    const actor = createActor(machine).start();
+    try {
+      if (rightInitial === 'waiting') {
+        expect(actor.getSnapshot().status).toBe('active');
+        actor.send({ type: 'FINISH' });
+      }
+      expect(actor.getSnapshot().value).toBe('complete');
+      expect(actor.getSnapshot().context.leftData).toEqual({ value: 7 });
+      expect(actor.getSnapshot().context.parallelData).toBeUndefined();
+    } finally {
+      actor.stop();
+    }
+  }
+);

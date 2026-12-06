@@ -325,6 +325,9 @@ export function isInFinalState(
   stateNodeSet: Set<AnyStateNode>,
   stateNode: AnyStateNode
 ): boolean {
+  if (!stateNodeSet.has(stateNode)) {
+    return false;
+  }
   if (stateNode.type === 'compound') {
     return getChildren(stateNode).some(
       (s) => s.type === 'final' && stateNodeSet.has(s)
@@ -1770,6 +1773,27 @@ function microstep(
       const stateInputMap: Record<string, Record<string, unknown>> = {};
       let stateInputsChanged = false;
       const activeIds = new Set([...mutStateNodeSet].map((sn) => sn.id));
+      const previousRegionOutputs = currentSnapshot._parallelRegionOutputs;
+      let changedRegionOutputs:
+        | NonNullable<typeof previousRegionOutputs>
+        | undefined;
+      const mutableRegionOutputs = (): NonNullable<
+        typeof previousRegionOutputs
+      > =>
+        (changedRegionOutputs ??= Object.assign(
+          Object.create(null),
+          previousRegionOutputs
+        ));
+      if (previousRegionOutputs) {
+        for (const node of currentSnapshot.nodes) {
+          if (
+            Object.hasOwn(previousRegionOutputs, node.id) &&
+            !isInFinalState(mutStateNodeSet, node)
+          ) {
+            delete mutableRegionOutputs()[node.id];
+          }
+        }
+      }
       for (const [id, input] of Object.entries(
         currentSnapshot._stateInputs ?? {}
       )) {
@@ -1943,9 +1967,12 @@ function microstep(
         let rootCompletionNode = ancestorMarker || stateNodeToEnter;
 
         if (parent?.type === 'compound') {
-          internalQueue.push(
-            createDoneStateEvent(parent.id, resolveNodeOutput(stateNodeToEnter))
-          );
+          const output = resolveNodeOutput(stateNodeToEnter);
+          if (parent.parent?.type === 'parallel') {
+            mutableRegionOutputs()[parent.id] =
+              output === undefined ? {} : { output };
+          }
+          internalQueue.push(createDoneStateEvent(parent.id, output));
         }
 
         while (
@@ -1955,7 +1982,13 @@ function microstep(
         ) {
           completedNodes.add(ancestorMarker);
           const regionOutput: Record<string, unknown> = {};
+          const cachedOutputs = changedRegionOutputs ?? previousRegionOutputs;
           for (const region of getChildren(ancestorMarker)) {
+            if (cachedOutputs && Object.hasOwn(cachedOutputs, region.id)) {
+              regionOutput[region.key] = cachedOutputs[region.id].output;
+              continue;
+            }
+
             if (region.type === 'final') {
               regionOutput[region.key] = resolveNodeOutput(region);
             } else if (region.type === 'parallel') {
@@ -1975,6 +2008,11 @@ function microstep(
           internalQueue.push(
             createDoneStateEvent(ancestorMarker.id, regionOutput)
           );
+          if (ancestorMarker.parent?.type === 'parallel') {
+            mutableRegionOutputs()[ancestorMarker.id] = {
+              output: regionOutput
+            };
+          }
           rootCompletionNode = ancestorMarker;
           ancestorMarker = ancestorMarker.parent;
         }
@@ -1988,9 +2026,14 @@ function microstep(
         });
       }
 
-      if (stateInputsChanged) {
+      if (stateInputsChanged || changedRegionOutputs) {
+        const regionOutputs = changedRegionOutputs ?? previousRegionOutputs;
         nextState = cloneMachineSnapshot(nextState, {
-          _stateInputs: stateInputMap
+          _stateInputs: stateInputMap,
+          _parallelRegionOutputs:
+            regionOutputs && Object.keys(regionOutputs).length
+              ? regionOutputs
+              : undefined
         });
       }
     };

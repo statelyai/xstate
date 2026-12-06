@@ -321,6 +321,11 @@ interface MachineSnapshotBase<
   /** @internal */
   _stateInputs: Record<string, Record<string, unknown>>;
   /** @internal */
+  _parallelRegionOutputs?: StateConfig<
+    TContext,
+    TEvent
+  >['_parallelRegionOutputs'];
+  /** @internal */
   _nextTimerId: number;
   /** @internal Next scheduling occurrence, independent of anonymous timer keys. */
   _nextTimerOccurrence: number;
@@ -573,6 +578,7 @@ function stripSnapshot(snapshot: AnyMachineSnapshot) {
   const {
     nodes,
     _stateInputs,
+    _parallelRegionOutputs,
     _nextTimerId,
     _nextTimerOccurrence,
     _nextActorIds,
@@ -678,6 +684,9 @@ export function createMachineSnapshot<
     timers: compactTimers(config.timers),
     historyValue: compactSnapshotRecord(config.historyValue),
     _stateInputs: compactSnapshotRecord(config._stateInputs),
+    ...(config._parallelRegionOutputs && {
+      _parallelRegionOutputs: config._parallelRegionOutputs
+    }),
     _nextTimerId: config._nextTimerId ?? 0,
     _nextTimerOccurrence: config._nextTimerOccurrence ?? 0,
     _nextActorIds: config._nextActorIds,
@@ -742,6 +751,7 @@ export function getPersistedSnapshot<
   const {
     nodes,
     _stateInputs,
+    _parallelRegionOutputs,
     _nextTimerId,
     _nextTimerOccurrence,
     _nextActorIds,
@@ -758,7 +768,8 @@ export function getPersistedSnapshot<
         context,
         output: jsonValues.output,
         error: jsonValues.error,
-        stateInputs: _stateInputs
+        stateInputs: _stateInputs,
+        parallelRegionOutputs: _parallelRegionOutputs
       },
       machine.id
     );
@@ -883,6 +894,13 @@ export function getPersistedSnapshot<
     ...(_stateInputs && Object.keys(_stateInputs).length
       ? { stateInputs: _stateInputs }
       : {}),
+    ...(_parallelRegionOutputs && {
+      parallelRegionOutputs: persistContext(
+        _parallelRegionOutputs,
+        () => snapshotActor?.id ?? machine.id,
+        'parallelRegionOutputs'
+      )
+    }),
     nextTimerId: _nextTimerId,
     ...(_nextTimerOccurrence > 0
       ? { nextTimerOccurrence: _nextTimerOccurrence }
@@ -900,7 +918,13 @@ function warnOnNonJsonPayload(
   persisted: Record<string, unknown>,
   machineId: string
 ) {
-  for (const key of ['context', 'output', 'error', 'stateInputs']) {
+  for (const key of [
+    'context',
+    'output',
+    'error',
+    'stateInputs',
+    'parallelRegionOutputs'
+  ]) {
     const found = findNonJsonPath(persisted[key], key);
     if (found) {
       console.warn(

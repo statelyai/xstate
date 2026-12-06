@@ -469,6 +469,8 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     nextTimerOccurrence,
     nextActorIds,
     stateInputs: _persistedStateInputs,
+    parallelRegionOutputs = (snapshot as AnyMachineSnapshot)
+      ._parallelRegionOutputs,
     ...persistedRest
   } = snapshot as any;
   // Fold generated-shaped child ids into the counters as a floor: snapshots
@@ -562,7 +564,17 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
         Object.entries(snapshotData.stateInputs ?? {}).filter(([id]) =>
           nodes.some((node) => node.id === id)
         )
-      )
+      ),
+      _parallelRegionOutputs: parallelRegionOutputs
+        ? reviveContext(
+            Object.fromEntries(
+              Object.entries(parallelRegionOutputs).filter(([id]) =>
+                nodes.some((node) => node.id === id)
+              )
+            ),
+            true
+          )
+        : undefined
     },
     machine,
     resolvedActorScope.self
