@@ -252,11 +252,11 @@ it.each([
   ['0m1.', 's', 1111.111111111111],
   ['P1.', 'W', 672000000]
 ] as const)(
-  'still parses %s<306 digits>%s, which is too long to scale',
+  'scales a fraction of 306 digits exactly: %s<306 digits>%s',
   (prefix, suffix, expected) => {
     expect(
       parseDurationToMilliseconds(`${prefix}${'1'.repeat(306)}${suffix}`)
-    ).toBeCloseTo(expected, 6);
+    ).toBe(expected);
   }
 );
 
@@ -273,32 +273,44 @@ it.each([
   }
 );
 
-it('keeps a fraction too small to scale', () => {
-  expect(parseDurationToMilliseconds(`PT0.${'0'.repeat(308)}1S`)).toBeGreaterThan(
-    0
-  );
+it('keeps a fraction smaller than a millisecond', () => {
+  expect(parseDurationToMilliseconds(`PT0.${'0'.repeat(308)}1S`)).toBe(1e-306);
 });
 
 it.each([
-  ['seconds', `PT${'9'.repeat(309)}S`],
-  ['hours', `PT${'9'.repeat(309)}H`],
-  ['days', `P${'9'.repeat(309)}D`],
-  ['weeks', `P${'9'.repeat(309)}W`]
-] as const)(
-  'rejects an ISO 8601 duration that overflows to Infinity: %s',
-  (_unit, duration) => {
-    expect(parseDurationToMilliseconds(duration)).toBeUndefined();
+  ['PT0.263H', 'PT0.2630000000000000H', 946800],
+  ['1.313h', '1.313000000000000h', 4726800],
+  ['PT0.5S', 'PT0.50000000000000000000S', 500],
+  ['0m1.025s', '0m1.0250000000000000000s', 1025]
+] as const)('schedules %s and %s alike', (plain, padded, expected) => {
+  for (const duration of [plain, padded]) {
+    expect(parseDurationToMilliseconds(duration)).toBe(expected);
 
-    expect(() =>
-      initialTransition(
-        createMachine({
-          initial: 'waiting',
-          states: {
-            waiting: { after: { [duration]: { target: 'done' } } },
-            done: {}
-          }
-        })
-      )
-    ).toThrow();
+    const clock = new SimulatedClock();
+    const actor = createActor(
+      createMachine({
+        initial: 'waiting',
+        states: {
+          waiting: { after: { [duration]: { target: 'done' } } },
+          done: { type: 'final' }
+        }
+      }),
+      { clock }
+    ).start();
+
+    clock.increment(expected - 1);
+    expect(actor.getSnapshot().value).toBe('waiting');
+    clock.increment(1);
+    expect(actor.getSnapshot().value).toBe('done');
+    actor.stop();
   }
-);
+});
+
+it.each([
+  ['PT0.9999999999999999S', 999.9999999999999],
+  ['0m0.9999999999999999s', 999.9999999999999],
+  ['P0.64209774988W', 388340719.127424],
+  ['PT0.70242565125M', 42145.539075]
+] as const)('rounds the fraction of %s only once', (duration, expected) => {
+  expect(parseDurationToMilliseconds(duration)).toBe(expected);
+});
