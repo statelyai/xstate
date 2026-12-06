@@ -1383,6 +1383,7 @@ function computeEntrySet(
     AnyTransitionDefinition,
     Set<AnyStateNode>
   >();
+  const retainedTargets = new Set<AnyStateNode>();
   for (const transition of transitions) {
     const domain = getTransitionDomain(
       transition,
@@ -1399,12 +1400,18 @@ function computeEntrySet(
         !isHistoryNode(targetNode) &&
         (transition.source !== targetNode ||
           transition.source !== domain ||
-          reenter) &&
-        !(targetNode === domain && !targetNode.parent && isActive(targetNode))
+          reenter)
       ) {
-        enteredTargets.add(targetNode);
-        statesToEnter.add(targetNode);
-        statesForDefaultEntry.add(targetNode);
+        if (targetNode === domain && isActive(targetNode)) {
+          // The domain is not exited, so an active target that is the domain
+          // (the machine root or a parallel region) stays active. Only its
+          // descendants are reset.
+          retainedTargets.add(targetNode);
+        } else {
+          enteredTargets.add(targetNode);
+          statesToEnter.add(targetNode);
+          statesForDefaultEntry.add(targetNode);
+        }
       }
       addDescendantStatesToEnter(targetNode);
     }
@@ -1435,7 +1442,8 @@ function computeEntrySet(
     statesToEnter,
     statesForDefaultEntry,
     historyDefaultsByParent,
-    enteredTargetsByTransition
+    enteredTargetsByTransition,
+    retainedTargets
   };
 }
 
@@ -1749,7 +1757,8 @@ function microstep(
         statesToEnter,
         statesForDefaultEntry,
         historyDefaultsByParent,
-        enteredTargetsByTransition
+        enteredTargetsByTransition,
+        retainedTargets
       } = computeEntrySet(
         filteredTransitions,
         currentSnapshot.historyValue,
@@ -1793,13 +1802,17 @@ function microstep(
 
       const completedNodes = new Set<AnyStateNode>();
       const root = currentSnapshot.machine.root;
-      const defaultOnlyRoot =
-        (statesForDefaultEntry.has(root) ||
-          historyDefaultsByParent.has(root)) &&
-        !statesToEnter.has(root);
+      // Retained targets and the root are visited without being entered, so
+      // their initial and history default transitions still run.
+      const defaultOnlyNodes = new Set(retainedTargets);
+      if (
+        statesForDefaultEntry.has(root) ||
+        historyDefaultsByParent.has(root)
+      ) {
+        defaultOnlyNodes.add(root);
+      }
       for (const stateNodeToEnter of [
-        ...statesToEnter,
-        ...(defaultOnlyRoot ? [root] : [])
+        ...new Set([...statesToEnter, ...defaultOnlyNodes])
       ].sort((a, b) => a.order - b.order)) {
         const entering = statesToEnter.has(stateNodeToEnter);
         mutStateNodeSet.add(stateNodeToEnter);
@@ -1933,7 +1946,7 @@ function microstep(
 
         resolveEffects(actions);
 
-        if (stateNodeToEnter.type !== 'final') {
+        if (!entering || stateNodeToEnter.type !== 'final') {
           continue;
         }
 

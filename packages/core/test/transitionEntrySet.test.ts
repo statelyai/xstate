@@ -28,6 +28,7 @@ describe('getTransitionEntrySet()', () => {
         type: 'parallel',
         on: {
           STAY: { target: '#m.p.r1.b' },
+          REGION: { target: '#m.p.r1' },
           RESET: { target: '#m.p.r1.b', reenter: true }
         },
         states: {
@@ -96,6 +97,12 @@ describe('getTransitionEntrySet()', () => {
       'm.p.r1.b.leaf',
       'm.p.r2',
       'm.p.r2.c'
+    ]);
+  });
+
+  it('does not enter an active region that is the domain', () => {
+    expect(ids(getTransitionEntrySet(transition('m.p', 'REGION')))).toEqual([
+      'm.p.r1.a'
     ]);
   });
 
