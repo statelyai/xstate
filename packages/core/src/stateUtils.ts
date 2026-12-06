@@ -2453,9 +2453,19 @@ export function macrostep(
       selectionResults
     );
 
-    const rejected = [...selectionResults.values()].some((result) =>
-      isRejection(result.result)
-    );
+    let rejected = false;
+    for (const [transition, selection] of selectionResults) {
+      if (!isRejection(selection.result)) continue;
+      rejected = true;
+      // Recorded for the actor's `onRejection` hook and the
+      // `@xstate.transition` inspection event's `rejections` field.
+      if (!isInertActorScope(actorScope)) {
+        ((actorScope.self as any)._collectedRejections ??= []).push({
+          source: transition.source.id,
+          reasons: selection.result.reject
+        });
+      }
+    }
     if (isErr && !transitions.length && !rejected) {
       if (
         currentEvent.type === 'xstate.error.actor' &&

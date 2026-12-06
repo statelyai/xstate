@@ -5,6 +5,8 @@ import {
   AnyTransitionDefinition,
   Snapshot
 } from './types.ts';
+import type { EventObject } from './base.types.ts';
+import type { TransitionRejection } from './rejections.ts';
 
 /**
  * A record of a single action executed during a transition.
@@ -106,6 +108,12 @@ export interface TransitionInspectionEvent extends BaseInspectionEventProperties
   actions: ActionRecord[];
   /** The events relayed to other actors during the transition (always present). */
   sent: SentRecord[];
+  /**
+   * The rejections returned by `reject(...)` for the event, grouped by
+   * rejecting state (always present; empty when nothing rejected the event).
+   * A `partial` event has both taken `microsteps` and `rejections`.
+   */
+  rejections: TransitionRejection<EventObject>[];
 }
 
 /**

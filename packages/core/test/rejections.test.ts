@@ -676,3 +676,145 @@ describe('transition rejection', () => {
     actor.stop();
   });
 });
+
+describe('onRejection', () => {
+  const checkout = createMachine({
+    id: 'checkout',
+    schemas: {
+      events: { submit: types<void>(), edit: types<void>() },
+      rejections: {
+        'email.required': types<void>(),
+        'balance.insufficient': types<{
+          available: number;
+          required: number;
+        }>()
+      }
+    },
+    initial: 'editing',
+    states: {
+      editing: {
+        on: {
+          submit: ({ reject }) =>
+            reject([
+              { type: 'balance.insufficient', available: 20, required: 50 }
+            ]),
+          edit: {}
+        }
+      }
+    }
+  });
+
+  it('reports typed rejections for a sent event', () => {
+    const onRejection = vi.fn();
+    const actor = createActor(checkout, {
+      onRejection: (event, rejections, snapshot) => {
+        expectTypeOf(event.type).toEqualTypeOf<'submit' | 'edit'>();
+        const reason = rejections[0].reasons[0];
+        if (reason.type === 'balance.insufficient') {
+          expectTypeOf(reason.available).toEqualTypeOf<number>();
+        }
+        onRejection(event, rejections, snapshot.value);
+      }
+    }).start();
+
+    actor.send({ type: 'submit' });
+
+    expect(onRejection).toHaveBeenCalledTimes(1);
+    expect(onRejection).toHaveBeenCalledWith(
+      { type: 'submit' },
+      [
+        {
+          source: 'checkout.editing',
+          reasons: [
+            { type: 'balance.insufficient', available: 20, required: 50 }
+          ]
+        }
+      ],
+      'editing'
+    );
+    const check = actor.getSnapshot().check({ type: 'submit' });
+    expect(check.status).toBe('rejected');
+    expect(onRejection.mock.calls[0][1]).toEqual(
+      check.status === 'rejected' ? check.rejections : undefined
+    );
+    actor.stop();
+  });
+
+  it('is not called for accepted or unhandled events', () => {
+    const onRejection = vi.fn();
+    const actor = createActor(checkout, {
+      onRejection,
+      onUnhandledEvent: () => {}
+    }).start();
+
+    actor.send({ type: 'edit' });
+    actor.send({ type: 'unknown' } as any);
+
+    expect(onRejection).not.toHaveBeenCalled();
+    actor.stop();
+  });
+
+  it('reports the rejecting region of a partially accepted event', () => {
+    const onRejection = vi.fn();
+    const machine = createMachine({
+      id: 'parallel',
+      schemas: { rejections: { blocked: types<void>() } },
+      type: 'parallel',
+      states: {
+        payment: {
+          on: { submit: ({ reject }) => reject([{ type: 'blocked' }]) }
+        },
+        activity: {
+          initial: 'idle',
+          states: {
+            idle: { on: { submit: { target: 'recorded' } } },
+            recorded: {}
+          }
+        }
+      }
+    });
+    const actor = createActor(machine, { onRejection }).start();
+
+    actor.send({ type: 'submit' });
+
+    expect(actor.getSnapshot().matches({ activity: 'recorded' })).toBe(true);
+    expect(onRejection).toHaveBeenCalledTimes(1);
+    expect(onRejection.mock.calls[0][1]).toEqual([
+      { source: 'parallel.payment', reasons: [{ type: 'blocked' }] }
+    ]);
+    actor.stop();
+  });
+
+  it('adds rejections to the transition inspection event', () => {
+    const transitions: any[] = [];
+    const actor = createActor(checkout, {
+      inspect: (ev) => {
+        if (ev.type === '@xstate.transition') transitions.push(ev);
+      }
+    }).start();
+
+    actor.send({ type: 'submit' });
+    actor.send({ type: 'edit' });
+
+    const submit = transitions.find((t) => t.event.type === 'submit');
+    const edit = transitions.find((t) => t.event.type === 'edit');
+    expect(submit.rejections).toEqual([
+      {
+        source: 'checkout.editing',
+        reasons: [{ type: 'balance.insufficient', available: 20, required: 50 }]
+      }
+    ]);
+    expect(edit.rejections).toEqual([]);
+    expect(transitions[0].rejections).toEqual([]);
+    actor.stop();
+  });
+
+  it('does not report rejections from snapshot.check', () => {
+    const onRejection = vi.fn();
+    const actor = createActor(checkout, { onRejection }).start();
+    actor.getSnapshot().check({ type: 'submit' });
+    actor.getSnapshot().can({ type: 'submit' });
+    expect(onRejection).not.toHaveBeenCalled();
+    actor.stop();
+  });
+});
