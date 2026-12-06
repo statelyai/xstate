@@ -1461,7 +1461,7 @@ describe('machine logic', () => {
     expect(() =>
       actorRef.getPersistedSnapshot()
     ).toThrowErrorMatchingInlineSnapshot(
-      `[Error: An inline child actor cannot be persisted.]`
+      `[Error: An inline child actor cannot be persisted. Register the actor logic in createMachine({ actors: { child: childLogic } }) and spawn it with spawn(actors.child) or enq.spawn('child').]`
     );
   });
   it('should have access to the system', async () => {

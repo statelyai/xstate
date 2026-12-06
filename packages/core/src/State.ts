@@ -787,7 +787,7 @@ export function getPersistedSnapshot<
     ) {
       fail(
         isDevelopment
-          ? 'An inline child actor cannot be persisted.'
+          ? "An inline child actor cannot be persisted. Register the actor logic in createMachine({ actors: { child: childLogic } }) and spawn it with spawn(actors.child) or enq.spawn('child')."
           : xstateError(41, id)
       );
     }
