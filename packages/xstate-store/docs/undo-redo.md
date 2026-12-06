@@ -1,0 +1,54 @@
+---
+title: Undo and redo
+description: Add history controls to an XState Store.
+---
+
+Use the undo extension from `@xstate/store/undo`.
+
+```ts
+import { createStore } from '@xstate/store';
+import { undoRedo } from '@xstate/store/undo';
+
+const store = createStore({
+  context: { title: 'Draft' },
+  on: { rename: (_, event: { title: string }) => ({ title: event.title }) }
+});
+const historyStore = store.with(undoRedo());
+
+historyStore.trigger.rename({ title: 'Release notes' });
+historyStore.trigger.undo();
+console.log(historyStore.getSnapshot().context.title); // 'Draft'
+historyStore.trigger.redo();
+console.log(historyStore.getSnapshot().context.title); // 'Release notes'
+```
+
+With the default event strategy, calling `redo()` with no redo history leaves the context unchanged. Use the snapshot strategy below if controls rely on `can.undo()` and `can.redo()` to indicate available history. Send all edits and history events through the returned store. Keep transient UI data outside history when users should not undo it.
+
+The event strategy replays store events. The snapshot strategy restores saved contexts.
+
+```ts
+const historyStore = store.with(
+  undoRedo({
+    strategy: 'snapshot',
+    historyLimit: 100,
+    getTransactionId: (event) =>
+      'transactionId' in event ? String(event.transactionId) : undefined,
+    skipEvent: (event) => event.type === 'cursorMoved'
+  })
+);
+```
+
+Use transactions to group several text edits into one undo step. Skip events such as cursor movement, presence and analytics.
+
+Undo and redo fit document editors and drawing tools. They usually should not reverse network responses or another user's changes.
+
+## TypeScript
+
+The extension adds typed `undo` and `redo` methods to `trigger` and `can`.
+
+## Undo cheatsheet
+
+```ts
+historyStore.trigger.undo();
+historyStore.trigger.redo();
+```

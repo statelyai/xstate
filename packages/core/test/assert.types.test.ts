@@ -1,9 +1,9 @@
-import { assertEvent, ExtractEvent, InspectionEvent } from '../src';
+import { assertEvent, InspectionEvent } from '../src';
 
 describe('assertEvent generics', () => {
   it('narrows a non-generic event the same way as before', () => {
     function handle(event: InspectionEvent) {
-      assertEvent(event, '@xstate.event');
+      assertEvent(event, '@xstate.transition');
       event.event satisfies { type: string };
     }
   });
@@ -13,19 +13,20 @@ describe('assertEvent generics', () => {
     // type for a generic `TEvent`, so every property access on `event`
     // after the assertion errored with "Property '...' does not exist".
     function handle<TEvent extends InspectionEvent>(event: TEvent) {
-      assertEvent(event, '@xstate.event');
+      assertEvent(event, '@xstate.transition');
+      event.type satisfies '@xstate.transition';
       event.event satisfies { type: string };
     }
   });
 
   it('excludes properties that only exist on other members of the generic union', () => {
     // Guards against a fix that widens the assertion instead of narrowing it
-    // correctly: `snapshot` exists on other InspectionEvent variants, but not
-    // on the one asserted here, so it must still be a type error.
+    // correctly: `parentRef` exists on the `@xstate.actor` variant, but not on
+    // the one asserted here, so it must still be a type error.
     function handle<TEvent extends InspectionEvent>(event: TEvent) {
-      assertEvent(event, '@xstate.event');
-      // @ts-expect-error
-      event.snapshot;
+      assertEvent(event, '@xstate.transition');
+      // @ts-expect-error `parentRef` only exists on `@xstate.actor`
+      event.parentRef;
     }
   });
 
@@ -92,77 +93,169 @@ describe('assertEvent with union-typed `type` fields', () => {
   });
 });
 
-describe('partial wildcard event descriptors', () => {
+describe('assertEvent with a catch-all event union', () => {
   type Events =
-    | { type: 'FEEDBACK' }
-    | { type: 'FEEDBACK.GOOD'; value: number }
-    | { type: 'OTHER'; other: boolean };
-  type NestedEvents =
-    | Events
-    | { type: 'FEEDBACK.GOOD.DETAILED'; message: string };
+    | { type: string; raw: unknown }
+    | { type: 'greet'; message: string };
 
-  it('preserves the prefix event when narrowing a concrete event', () => {
+  it('narrows a concrete catch-all union to the matching literal member', () => {
     function handle(event: Events) {
-      assertEvent(event, 'FEEDBACK.*');
-      event.type satisfies 'FEEDBACK' | 'FEEDBACK.GOOD';
-      // @ts-expect-error the prefix event has no value
-      event.value;
-
-      if (event.type === 'FEEDBACK') {
-        event satisfies { type: 'FEEDBACK' };
-      }
-      if (event.type === 'FEEDBACK.GOOD') {
-        event.value satisfies number;
-      }
-      // @ts-expect-error unrelated events are excluded
-      event.other;
+      assertEvent(event, 'greet');
+      event.message satisfies string;
+      // @ts-expect-error `raw` only exists on the catch-all member
+      event.raw;
     }
   });
 
-  it('preserves the prefix event when narrowing an event with a generic payload', () => {
-    function handle<TValue>(
-      event:
-        | { type: 'FEEDBACK' }
-        | { type: 'FEEDBACK.GOOD'; value: TValue }
-        | { type: 'OTHER'; other: boolean }
-    ) {
-      assertEvent(event, 'FEEDBACK.*');
-      event.type satisfies 'FEEDBACK' | 'FEEDBACK.GOOD';
-      // @ts-expect-error the prefix event has no value
-      event.value;
-
-      if (event.type === 'FEEDBACK') {
-        event satisfies { type: 'FEEDBACK' };
-      }
-      if (event.type === 'FEEDBACK.GOOD') {
-        event.value satisfies TValue;
-      }
-      // @ts-expect-error unrelated events are excluded
-      event.other;
+  it('does not expose a member payload for a generic catch-all union', () => {
+    // For `TEvent` = the whole union the assertion leaves only the literal
+    // member; for `TEvent` = the catch-all member alone it may leave an event
+    // without `message`. Neither payload is safe for every `TEvent`.
+    function handle<TEvent extends Events>(event: TEvent) {
+      assertEvent(event, 'greet');
+      // @ts-expect-error `message` is not guaranteed for every `TEvent`
+      event.message;
+      // @ts-expect-error `raw` is not guaranteed for every `TEvent`
+      event.raw;
     }
   });
 
-  it('preserves nested prefixes in descriptor arrays', () => {
-    function handle(event: NestedEvents) {
-      assertEvent(event, ['FEEDBACK.GOOD.*', 'OTHER']);
-      event.type satisfies 'FEEDBACK.GOOD' | 'FEEDBACK.GOOD.DETAILED' | 'OTHER';
-
-      if (event.type === 'FEEDBACK.GOOD') {
-        event.value satisfies number;
-      }
-      // @ts-expect-error only the detailed event has a message
+  it('falls back to the catch-all member when no literal matches', () => {
+    function handle(event: Events) {
+      assertEvent(event, 'other');
+      event.raw satisfies unknown;
+      // @ts-expect-error `message` only exists on the literal member
       event.message;
     }
   });
 
-  it('includes bare and nested prefixes in ExtractEvent', () => {
-    const prefix: ExtractEvent<Events, 'FEEDBACK.*'> = { type: 'FEEDBACK' };
-    const nestedPrefix: ExtractEvent<NestedEvents, 'FEEDBACK.GOOD.*'> = {
-      type: 'FEEDBACK.GOOD',
-      value: 42
-    };
+  it('narrows a concrete catch-all union to the catch-all member for a `string` descriptor', () => {
+    function handle(event: Events, descriptor: string) {
+      assertEvent(event, descriptor);
+      event.raw satisfies unknown;
+      // @ts-expect-error `message` only exists on the literal member
+      event.message;
+    }
+  });
 
-    prefix.type satisfies 'FEEDBACK';
-    nestedPrefix.value satisfies number;
+  it('falls back to the catch-all member when no literal member is assignable', () => {
+    // `{ type: 'a' | 'b' }` is not assignable to the descriptor `'a'`.
+    function handle(
+      event: { type: string; raw: unknown } | { type: 'a' | 'b'; value: string }
+    ) {
+      assertEvent(event, 'a');
+      event.raw satisfies unknown;
+      // @ts-expect-error `value` only exists on the literal member
+      event.value;
+    }
+  });
+});
+
+describe('assertEvent with a template-literal event member', () => {
+  type Events =
+    | { type: `greet.${string}`; raw: unknown }
+    | { type: 'greet.hello'; message: string };
+
+  it('keeps the template-literal member for a concrete event', () => {
+    // A `greet.${string}` event may have the type `greet.hello` without `message`,
+    // so neither payload is guaranteed after the assertion.
+    function handle(event: Events) {
+      assertEvent(event, 'greet.hello');
+      event.type satisfies `greet.${string}`;
+      // @ts-expect-error `raw` only exists on the template-literal member
+      event.raw;
+      // @ts-expect-error `message` is not guaranteed
+      event.message;
+    }
+  });
+
+  it('keeps the template-literal member for a generic event', () => {
+    function handle<TEvent extends Events>(event: TEvent) {
+      assertEvent(event, 'greet.hello');
+      // @ts-expect-error `raw` only exists on the template-literal member
+      event.raw;
+      // @ts-expect-error `message` is not guaranteed
+      event.message;
+    }
+  });
+});
+
+describe('assertEvent with overlapping template-literal event members', () => {
+  type Events =
+    | { type: `greet.${string}.hello`; message: string }
+    | { type: `greet.good.${string}`; raw: unknown };
+
+  it('requires a payload check for a template descriptor in generic code', () => {
+    function handle<TEvent extends Events>(
+      event: TEvent,
+      descriptor: `greet.${string}.hello`
+    ) {
+      assertEvent(event, descriptor);
+      // @ts-expect-error a matching event can carry raw instead
+      event.message;
+      return 'message' in event && typeof event.message === 'string'
+        ? event.message.length
+        : undefined;
+    }
+
+    expect(
+      handle({ type: 'greet.good.hello', raw: null }, 'greet.good.hello')
+    ).toBeUndefined();
+    expect(
+      handle({ type: 'greet.good.hello', message: 'hello' }, 'greet.good.hello')
+    ).toBe(5);
+  });
+
+  it('requires a payload check for a template descriptor on a concrete union', () => {
+    function handle(event: Events, descriptor: `greet.${string}.hello`) {
+      assertEvent(event, descriptor);
+      // @ts-expect-error a matching event can carry raw instead
+      event.message;
+      return 'message' in event ? event.message.length : undefined;
+    }
+    expect(
+      handle({ type: 'greet.good.hello', raw: null }, 'greet.good.hello')
+    ).toBeUndefined();
+  });
+});
+
+it('keeps the bare prefix when asserting a generic wildcard event', () => {
+  type Events =
+    | { type: 'greet'; prefix: true }
+    | { type: `greet.${string}`; raw: string };
+
+  function handle<TEvent extends Events>(event: TEvent) {
+    assertEvent(event, 'greet.*');
+    // @ts-expect-error A bare `greet` event has no raw payload.
+    event.raw;
+    return 'raw' in event && typeof event.raw === 'string'
+      ? event.raw.length
+      : undefined;
+  }
+
+  expect(handle({ type: 'greet', prefix: true })).toBeUndefined();
+  expect(handle({ type: 'greet.hello', raw: 'hello' })).toBe(5);
+});
+
+describe('assertEvent with an array of descriptors', () => {
+  type Events =
+    | { type: `greet.${string}`; raw: unknown }
+    | { type: 'leave'; message: string }
+    | { type: 'other'; count: number };
+
+  it('narrows a generic event for a single descriptor', () => {
+    function handle<TEvent extends Events>(event: TEvent) {
+      assertEvent(event, 'leave');
+      event.message satisfies string;
+    }
+  });
+
+  it('does not expose a payload for a generic event with several descriptors', () => {
+    // A `greet.${string}` event can have the type `greet.hello` without `message`.
+    function handle<TEvent extends Events>(event: TEvent) {
+      assertEvent(event, ['greet.hello', 'leave']);
+      // @ts-expect-error a matching greet event has no `message`
+      event.message;
+    }
   });
 });

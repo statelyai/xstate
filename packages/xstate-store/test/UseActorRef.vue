@@ -9,7 +9,7 @@
 import { Ref, defineComponent } from 'vue';
 import { useActorRef, useSelector } from '@xstate/vue';
 
-import { fromStore } from '../src/index.ts';
+import { fromStore } from '../src/xstate.ts';
 
 export default defineComponent({
   emits: ['rerender'],

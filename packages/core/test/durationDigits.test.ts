@@ -1,0 +1,224 @@
+import {
+  createActor,
+  createAsyncLogic,
+  createMachine,
+  SimulatedClock,
+  TimeoutError,
+  initialTransition,
+  machineFromJSON
+} from '../src/index.ts';
+import { parseDurationToMilliseconds } from '../src/delay.ts';
+
+it.each(['s', '.s', ' S ', ' .S '])(
+  'rejects a seconds duration without digits: %s',
+  (duration) => {
+    expect(parseDurationToMilliseconds(duration)).toBeUndefined();
+
+    expect(() =>
+      initialTransition(
+        createMachine({
+          initial: 'waiting',
+          states: {
+            waiting: { after: { [duration]: { target: 'done' } } },
+            done: {}
+          }
+        })
+      )
+    ).toThrow();
+  }
+);
+
+it.each([
+  ['0s', 0],
+  ['.0s', 0],
+  ['0.s', 0],
+  ['5s', 5000],
+  ['1.5s', 1500],
+  ['.5s', 500],
+  ['1.s', 1000],
+  [' 1.025S ', 1025],
+  ['250ms', 250],
+  ['PT1M30S', 90000]
+] as const)('preserves a numeric duration: %s', (duration, expected) => {
+  expect(parseDurationToMilliseconds(duration)).toBe(expected);
+});
+
+it.each([
+  ['1h10m10s', 4210000],
+  ['60m', 3600000],
+  ['1h05m', 3900000],
+  ['0.0005h', 1800],
+  ['0.5h', 1800000],
+  ['1m0.5s', 60500],
+  ['2s0.5ms', 2000.5],
+  ['PT1H10M10S', 4210000]
+] as const)('schedules an after transition with %s', (delay, milliseconds) => {
+  const clock = new SimulatedClock();
+  const actor = createActor(
+    createMachine({
+      initial: 'waiting',
+      states: {
+        waiting: { after: { [delay]: { target: 'done' } } },
+        done: { type: 'final' }
+      }
+    }),
+    { clock }
+  ).start();
+
+  clock.increment(milliseconds - 1);
+  expect(actor.getSnapshot().value).toBe('waiting');
+  clock.increment(1);
+  expect(actor.getSnapshot().value).toBe('done');
+});
+
+it.each(['1h10m10s', '0.5h', 'PT1H10M10S'])(
+  'uses a configured delay before parsing %s',
+  (delay) => {
+    const [, effects] = initialTransition(
+      createMachine({
+        delays: { [delay]: 0 },
+        initial: 'waiting',
+        states: {
+          waiting: { after: { [delay]: { target: 'done' } } },
+          done: {}
+        }
+      })
+    );
+
+    expect(effects).toHaveLength(1);
+    expect(effects[0]).toMatchObject({ type: '@xstate.raise', delay: 0 });
+  }
+);
+
+it.each([
+  '10s1m',
+  '1m2m',
+  '1.5h10m',
+  '1h 10m',
+  '1h10mx',
+  ' 5m ',
+  '5M',
+  '0.5hr',
+  '1e3m',
+  '-1m',
+  `${'9'.repeat(309)}h`
+])('rejects invalid shorthand: %s', (delay) => {
+  expect(parseDurationToMilliseconds(delay)).toBeUndefined();
+});
+
+it('preserves a configured delay whose name has no digits', () => {
+  const [snapshot, effects] = initialTransition(
+    createMachine({
+      delays: { s: 250 },
+      initial: 'waiting',
+      states: {
+        waiting: { after: { s: { target: 'done' } } },
+        done: {}
+      }
+    })
+  );
+
+  expect(snapshot.status).toBe('active');
+  expect(effects).toHaveLength(1);
+  expect(effects[0]).toMatchObject({ type: '@xstate.raise', delay: 250 });
+});
+
+it.each(['s', '.s', 'namedDelay'])(
+  'loads a configured zero delay from JSON: %s',
+  (delay) => {
+    for (const inline of [false, true]) {
+      const [snapshot, effects] = initialTransition(
+        machineFromJSON(
+          {
+            ...(inline ? { delays: { [delay]: 0 } } : {}),
+            initial: 'waiting',
+            states: {
+              waiting: { after: { [delay]: { target: 'done' } } },
+              done: {}
+            }
+          },
+          inline ? {} : { delays: { [delay]: 0 } }
+        )
+      );
+
+      expect(snapshot.status).toBe('active');
+      expect(effects).toHaveLength(1);
+      expect(effects[0]).toMatchObject({ type: '@xstate.raise', delay: 0 });
+    }
+  }
+);
+
+it.each(['s', '.s', 'invalid'])(
+  'rejects an unparseable async timeout without starting work: %s',
+  (timeout) => {
+    let runs = 0;
+    const actor = createActor(
+      createAsyncLogic({
+        timeout,
+        run: () => {
+          runs++;
+          return new Promise<never>(() => {});
+        }
+      })
+    );
+    actor.subscribe({ error: () => {} });
+    actor.start();
+
+    expect(actor.getSnapshot().status).toBe('error');
+    expect(runs).toBe(0);
+    actor.stop();
+  }
+);
+
+it('keeps omitted and valid async timeouts distinct', () => {
+  for (const timeout of [undefined, '0s', '.5s', '0m0.5s', 'PT0.5S']) {
+    const clock = new SimulatedClock();
+    const actor = createActor(
+      createAsyncLogic({ timeout, run: () => new Promise<never>(() => {}) }),
+      { clock }
+    );
+    actor.subscribe({ error: () => {} });
+    actor.start();
+    clock.increment(500);
+
+    const snapshot = actor.getSnapshot();
+    expect(snapshot.status).toBe(timeout === undefined ? 'active' : 'error');
+    if (timeout !== undefined) {
+      expect(snapshot.error).toBeInstanceOf(TimeoutError);
+    }
+    actor.stop();
+  }
+});
+
+it('preserves saved delay values and accepts shorthand after keys in JSON', () => {
+  const [, effects] = initialTransition(
+    machineFromJSON({
+      delays: { saved: '5m' },
+      initial: 'waiting',
+      states: {
+        waiting: {
+          after: { saved: { target: 'done' }, '5m': { target: 'done' } }
+        },
+        done: {}
+      }
+    })
+  );
+
+  expect(effects).toMatchObject([
+    { type: '@xstate.raise', delay: 5 },
+    { type: '@xstate.raise', delay: 300000 }
+  ]);
+});
+
+it('still rejects an empty JSON delay descriptor', () => {
+  expect(() =>
+    machineFromJSON({
+      delays: { namedDelay: '' },
+      initial: 'waiting',
+      states: {
+        waiting: { after: { namedDelay: { target: 'done' } } },
+        done: {}
+      }
+    })
+  ).toThrow();
+});

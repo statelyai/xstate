@@ -1,78 +1,72 @@
-import { MachineSnapshot } from './State.ts';
-import type { StateMachine } from './StateMachine.ts';
+import isDevelopment from '#is-development';
+import { xstateError } from './xstateError.ts';
 import { NULL_EVENT, STATE_DELIMITER } from './constants.ts';
-import { evaluateGuard } from './guards.ts';
+import type { SetupStateSchemas } from './schema.types.ts';
 import { memo } from './memo.ts';
 import {
-  BuiltinAction,
-  formatInitialTransition,
+  evaluateCandidate,
   formatTransition,
-  formatTransitions,
   getCandidates,
-  getDelayedTransitions
+  getDelayedTransitions,
+  matchesActorSession,
+  type TransitionSelectionResults
 } from './stateUtils.ts';
 import type {
   DelayedTransitionDefinition,
   EventObject,
+  TimerKey,
   InitialTransitionDefinition,
-  InvokeDefinition,
   MachineContext,
   Mapper,
-  StateNodeConfig,
-  StateNodeDefinition,
-  StateNodesConfig,
-  StatesDefinition,
   TransitionDefinition,
   TransitionDefinitionMap,
-  TODO,
-  UnknownAction,
-  ParameterizedObject,
   AnyStateMachine,
   AnyStateNodeConfig,
-  ProvidedActor,
-  NonReducibleUnknown,
   EventDescriptor,
+  AnyActorScope,
+  AnyStateNode,
+  AnyEventObject,
+  AnyAction,
+  AnyTransitionConfig,
+  AnyTransitionDefinition,
+  AnyMachineSnapshot,
+  AnyInvokeDefinition,
+  InvokeDefinition,
   MetaObject
 } from './types.ts';
+import type { NonReducibleUnknown } from './typeUtils.ts';
 import {
   createInvokeId,
+  fail,
+  hasUnescapedDot,
+  isFn,
+  isObj,
+  isStr,
   mapValues,
   toArray,
   toTransitionConfigArray
 } from './utils.ts';
 
 const EMPTY_OBJECT = {};
-
-const toSerializableAction = (action: UnknownAction) => {
-  if (typeof action === 'string') {
-    return { type: action };
-  }
-  if (typeof action === 'function') {
-    if ('resolve' in action) {
-      return { type: (action as BuiltinAction).type };
-    }
-    return {
-      type: action.name
-    };
-  }
-  return action;
-};
+const CHOICE_CONFIG_KEYS =
+  'invoke after on entry exit always states initial onDone timeout onTimeout history target output'.split(
+    ' '
+  );
 
 interface StateNodeOptions<
-  TContext extends MachineContext,
-  TEvent extends EventObject,
   TStateMeta extends MetaObject,
   TTransitionMeta extends MetaObject
 > {
   _key: string;
-  _parent?: StateNode<TContext, TEvent, TStateMeta, TTransitionMeta>;
+  _parent?: StateNode<any, any, TStateMeta, TTransitionMeta>;
   _machine: AnyStateMachine;
 }
 
+/** @public */
 export class StateNode<
   TContext extends MachineContext = MachineContext,
   TEvent extends EventObject = EventObject,
-  TStateMeta extends MetaObject = MetaObject,
+  TStateMeta extends MetaObject = any,
   TTransitionMeta extends MetaObject = TStateMeta
 > {
   /**
@@ -89,17 +83,22 @@ export class StateNode<
    * - `'compound'` - nested child state nodes (XOR)
    * - `'parallel'` - orthogonal nested child state nodes (AND)
    * - `'history'` - history state node
+   * - `'choice'` - pure routing decision state node
    * - `'final'` - final state node
    */
-  public type: 'atomic' | 'compound' | 'parallel' | 'final' | 'history';
+  public type:
+    | 'atomic'
+    | 'compound'
+    | 'parallel'
+    | 'final'
+    | 'history'
+    | 'choice';
   /** The string path from the root machine node to this node. */
   public path: string[];
   /** The child state nodes. */
-  public states: StateNodesConfig<
-    TContext,
-    TEvent,
-    TStateMeta,
-    TTransitionMeta
+  public states: Record<
+    string,
+    StateNode<TContext, TEvent, TStateMeta, TTransitionMeta>
   >;
   /**
    * The type of history on this state node. Can be:
@@ -109,37 +108,21 @@ export class StateNode<
    */
   public history: false | 'shallow' | 'deep';
   /** The action(s) to be executed upon entering the state node. */
-  public entry: UnknownAction[];
+  public entry: AnyAction | undefined;
   /** The action(s) to be executed upon exiting the state node. */
-  public exit: UnknownAction[];
+  public exit: AnyAction | undefined;
   /** The parent state node. */
   public parent?: StateNode<TContext, TEvent, TStateMeta, TTransitionMeta>;
   /** The root machine node. */
-  public machine: StateMachine<
-    TContext,
-    TEvent,
-    any, // children
-    any, // actor
-    any, // action
-    any, // guard
-    any, // delay
-    any, // state value
-    any, // tag
-    any, // input
-    any, // output
-    any, // emitted
-    TStateMeta,
-    any, // state schema
-    TTransitionMeta
-  >;
+  public machine: AnyStateMachine;
   /**
    * The meta data associated with this state node, which will be returned in
    * State instances.
    */
   public meta?: TStateMeta;
   /**
-   * The output data sent with the "xstate.done.state._id_" event if this is a
-   * final state node.
+   * The output data sent with the `xstate.done.state` event if this is a final
+   * state node.
    */
   public output?:
     | Mapper<MachineContext, EventObject, unknown, EventObject>
@@ -153,47 +136,74 @@ export class StateNode<
 
   public description?: string;
 
+  public schemas: SetupStateSchemas | undefined;
+
   public tags: string[] = [];
   public transitions!: Map<
     string,
-    TransitionDefinition<TContext, TEvent, TTransitionMeta>[]
+    TransitionDefinition<any, any, TTransitionMeta>[]
   >;
-  public always?: Array<
-    TransitionDefinition<TContext, TEvent, TTransitionMeta>
+  public always?: Array<TransitionDefinition<any, any, TTransitionMeta>>;
+  public invoke: Array<
+    InvokeDefinition<any, any, any, TTransitionMeta, any, any, any, any>
   >;
+  public on!: TransitionDefinitionMap<any, any, TTransitionMeta>;
+  public after!: Array<DelayedTransitionDefinition<any, any, TTransitionMeta>>;
+  public events!: Array<EventDescriptor<any>>;
+  public ownEvents!: Array<EventDescriptor<any>>;
+  private _candidateCache?: Map<string, AnyTransitionDefinition[]>;
 
   constructor(
     /** The raw config used to create the machine. */
-    public config: StateNodeConfig<
-      TContext,
-      TEvent,
-      TODO, // actors
-      TODO, // actions
-      TODO, // guards
-      TODO, // delays
-      TODO, // tags
-      TODO, // output
-      TODO, // emitted
-      TStateMeta,
-      TTransitionMeta
-    >,
-    options: StateNodeOptions<TContext, TEvent, TStateMeta, TTransitionMeta>
+    public config: AnyStateNodeConfig,
+    options: StateNodeOptions<TStateMeta, TTransitionMeta>
   ) {
     this.parent = options._parent;
     this.key = options._key;
     this.machine = options._machine;
+    if (this.parent && hasUnescapedDot(this.key)) {
+      fail(
+        isDevelopment
+          ? `State key "${this.key}" contains ".". Nest the states or escape it as "${this.key.replaceAll(/(?<!\\)\./g, '\\\\.')}".`
+          : xstateError(57, this.key)
+      );
+    }
     this.path = this.parent ? this.parent.path.concat(this.key) : [];
+    const firstStateKey = this.config.states
+      ? Object.keys(this.config.states)[0]
+      : undefined;
+    // The implicit id is the path from the root, prefixed by the machine id
+    // when it has one: `shop.checkout`, or `checkout` without a machine id.
     this.id =
-      this.config.id || [this.machine.id, ...this.path].join(STATE_DELIMITER);
+      this.config.id ||
+      (this.machine.id ? [this.machine.id, ...this.path] : this.path).join(
+        STATE_DELIMITER
+      );
     this.type =
       this.config.type ||
-      (this.config.states && Object.keys(this.config.states).length
+      (firstStateKey !== undefined
         ? 'compound'
         : this.config.history
           ? 'history'
           : 'atomic');
     this.description = this.config.description;
+    this.schemas = this.config.schemas;
 
+    validateStateNodeConfig(this);
+    if (isDevelopment) {
+      warnOnFinalStateBehavior(this);
+    }
+
+    const existing = this.machine.idMap.get(this.id);
+    // Valid keys escape their dots, so two implicit ids cannot coincide; an
+    // explicit id that equals another id would make `#id` ambiguous.
+    if (existing) {
+      fail(
+        isDevelopment
+          ? `Duplicate state id '${this.id}': the states at '${existing.path.join(STATE_DELIMITER)}' and '${this.path.join(STATE_DELIMITER)}' both have it. State ids must be unique; rename the explicit \`id\`.`
+          : xstateError(58, this.id)
+      );
+    }
     this.order = this.machine.idMap.size;
     this.machine.idMap.set(this.id, this);
 
@@ -201,25 +211,20 @@ export class StateNode<
       this.config.states
         ? mapValues(
             this.config.states,
-            (stateConfig: AnyStateNodeConfig, key) => {
-              const stateNode = new StateNode(stateConfig, {
-                _parent: this,
-                _key: key,
-                _machine: this.machine
-              });
-              return stateNode;
-            }
+            (stateConfig: AnyStateNodeConfig, key) =>
+              new StateNode<any, any, TStateMeta, TTransitionMeta>(
+                stateConfig,
+                { _parent: this, _key: key, _machine: this.machine }
+              )
           )
         : EMPTY_OBJECT
-    ) as StateNodesConfig<TContext, TEvent>;
+    ) as typeof this.states;
 
     if (this.type === 'compound' && !this.config.initial) {
-      throw new Error(
-        `No initial state specified for compound state node "#${
-          this.id
-        }". Try adding { initial: "${
-          Object.keys(this.states)[0]
-        }" } to the state config.`
+      fail(
+        isDevelopment
+          ? `No initial state specified for compound state node "#${this.id}". Try adding { initial: "${firstStateKey}" } to the state config.`
+          : xstateError(59, this.id)
       );
     }
 
@@ -227,297 +232,429 @@ export class StateNode<
     this.history =
       this.config.history === true ? 'shallow' : this.config.history || false;
 
-    this.entry = toArray(this.config.entry).slice();
-    this.exit = toArray(this.config.exit).slice();
+    this.entry = this.config.entry as AnyAction | undefined;
+    this.exit = this.config.exit as AnyAction | undefined;
 
     this.meta = this.config.meta;
     this.output =
       this.type === 'final' || !this.parent ? this.config.output : undefined;
     this.tags = toArray(config.tags).slice();
+    this.invoke = toArray(this.config.invoke).map((invokeConfig, i) => {
+      const { src, registryKey } = invokeConfig;
+      const invokeId = createInvokeId(this.id, i);
+      const resolvedId = invokeConfig.id ?? invokeId;
+
+      return {
+        ...invokeConfig,
+        // Registered (string) sources persist by key; inline logic has no
+        // source key and restores through this invoke definition's id.
+        src: typeof src === 'string' ? src : undefined,
+        logic: src,
+        id: resolvedId,
+        registryKey
+      } as AnyInvokeDefinition;
+    }) as typeof this.invoke;
   }
 
   /** @internal */
   public _initialize() {
+    this.after = getDelayedTransitions(this) as any;
     this.transitions = formatTransitions(this) as typeof this.transitions;
-    if (this.config.always) {
-      this.always = toTransitionConfigArray(this.config.always).map((t) =>
-        formatTransition(this, NULL_EVENT, t)
-      );
+    if (this.type === 'choice') {
+      this.always = formatChoiceTransitions(this) as typeof this.always;
+    } else if (this.config.always) {
+      this.always = mapTransitionConfigs(
+        this,
+        'always',
+        this.config.always,
+        (transition) => formatTransition(this, NULL_EVENT, transition)
+      ) as typeof this.always;
     }
 
-    Object.keys(this.states).forEach((key) => {
+    for (const key of Object.keys(this.states)) {
       this.states[key]._initialize();
-    });
-  }
+    }
 
-  /** The well-structured state node definition. */
-  public get definition(): StateNodeDefinition<
-    TContext,
-    TEvent,
-    TStateMeta,
-    TTransitionMeta
-  > {
-    return {
-      id: this.id,
-      key: this.key,
-      version: this.machine.version,
-      type: this.type,
-      initial: this.initial
-        ? {
-            target: this.initial.target,
-            source: this,
-            actions: this.initial.actions.map(toSerializableAction),
-            eventType: null as any,
-            reenter: false,
-            meta: this.initial.meta,
-            description: this.initial.description,
-            toJSON: () => ({
-              target: this.initial.target.map((t) => `#${t.id}`),
-              source: `#${this.id}`,
-              actions: this.initial.actions.map(toSerializableAction),
-              eventType: null as any,
-              meta: this.initial.meta,
-              description: this.initial.description
-            })
-          }
-        : undefined,
-      history: this.history,
-      states: mapValues(
-        this.states,
-        (state: StateNode<TContext, TEvent, TStateMeta, TTransitionMeta>) =>
-          state.definition
-      ) as StatesDefinition<TContext, TEvent, TStateMeta, TTransitionMeta>,
-      on: this.on,
-      transitions: [...this.transitions.values()].flat().map((t) => ({
-        ...t,
-        actions: t.actions.map(toSerializableAction)
-      })),
-      entry: this.entry.map(toSerializableAction),
-      exit: this.exit.map(toSerializableAction),
-      meta: this.meta,
-      order: this.order || -1,
-      output: this.output,
-      invoke: this.invoke,
-      description: this.description,
-      tags: this.tags
-    };
+    this._refreshEventMetadata();
   }
 
   /** @internal */
-  public toJSON() {
-    return this.definition;
+  public _refreshEventMetadata() {
+    const on = {} as TransitionDefinitionMap<any, any, TTransitionMeta>;
+    const ownEvents: EventDescriptor<any>[] = [];
+    for (const [descriptor, transitions] of this.transitions) {
+      (on as any)[descriptor] = transitions.slice();
+      if (
+        transitions.some(
+          (transition) =>
+            transition.target || transition.reenter || transition.to
+        )
+      ) {
+        ownEvents.push(descriptor);
+      }
+    }
+    this.on = on;
+    this.ownEvents = ownEvents;
+
+    const events = new Set<EventDescriptor<any>>(ownEvents);
+    for (const state of Object.values(this.states)) {
+      for (const event of state.events) {
+        events.add(event);
+      }
+    }
+    this.events = Array.from(events);
   }
 
-  /** The logic invoked as actors by this state node. */
-  public get invoke(): Array<
-    InvokeDefinition<
-      TContext,
-      TEvent,
-      ProvidedActor,
-      ParameterizedObject,
-      ParameterizedObject,
-      string,
-      TODO, // TEmitted
-      TTransitionMeta
-    >
-  > {
-    return memo(this, 'invoke', () =>
-      toArray(this.config.invoke).map((invokeConfig, i) => {
-        const { src, systemId } = invokeConfig;
-        const resolvedId = invokeConfig.id ?? createInvokeId(this.id, i);
-        const sourceName =
-          typeof src === 'string'
-            ? src
-            : `xstate.invoke.${createInvokeId(this.id, i)}`;
-
-        return {
-          ...invokeConfig,
-          src: sourceName,
-          id: resolvedId,
-          systemId: systemId,
-          toJSON() {
-            const { onDone, onError, ...invokeDefValues } = invokeConfig;
-            return {
-              ...invokeDefValues,
-              type: 'xstate.invoke',
-              src: sourceName,
-              id: resolvedId
-            };
-          }
-        } as InvokeDefinition<
-          TContext,
-          TEvent,
-          ProvidedActor,
-          ParameterizedObject,
-          ParameterizedObject,
-          string,
-          TODO, // TEmitted
-          TTransitionMeta
-        >;
-      })
-    );
-  }
-
-  /** The mapping of events to transitions. */
-  public get on(): TransitionDefinitionMap<TContext, TEvent, TTransitionMeta> {
-    return memo(this, 'on', () => {
-      const transitions = this.transitions;
-
-      return [...transitions]
-        .flatMap(([descriptor, t]) => t.map((t) => [descriptor, t] as const))
-        .reduce(
-          (map: any, [descriptor, transition]) => {
-            map[descriptor] = map[descriptor] || [];
-            map[descriptor].push(transition);
-            return map;
-          },
-          {} as TransitionDefinitionMap<TContext, TEvent, TTransitionMeta>
-        );
-    });
-  }
-
-  public get after(): Array<
-    DelayedTransitionDefinition<TContext, TEvent, TTransitionMeta>
-  > {
-    return memo(
-      this,
-      'delayedTransitions',
-      () => getDelayedTransitions(this) as any
-    );
-  }
-
-  public get initial(): InitialTransitionDefinition<
-    TContext,
-    TEvent,
-    TTransitionMeta
-  > {
-    return memo(
-      this,
-      'initial',
-      () =>
-        formatInitialTransition(
-          this,
-          this.config.initial
-        ) as typeof this.initial
-    );
+  public get initial(): InitialTransitionDefinition<TTransitionMeta> {
+    return memo(this, 'initial', () =>
+      formatInitialTransition(this, this.config.initial)
+    ) as InitialTransitionDefinition<TTransitionMeta>;
   }
 
   /** @internal */
   public next(
-    snapshot: MachineSnapshot<
-      TContext,
-      TEvent,
-      any,
-      any,
-      any,
-      any,
-      any, // TMeta
-      any // TStateSchema
-    >,
-    event: TEvent
-  ): TransitionDefinition<TContext, TEvent, TTransitionMeta>[] | undefined {
-    const eventType = event.type;
-    const actions: UnknownAction[] = [];
-
-    let selectedTransition:
-      | TransitionDefinition<TContext, TEvent, TTransitionMeta>
-      | undefined;
-
-    const candidates: Array<
-      TransitionDefinition<TContext, TEvent, TTransitionMeta>
-    > = memo(
-      this,
-      `candidates-${eventType}`,
-      () =>
-        getCandidates(this, eventType) as Array<
-          TransitionDefinition<TContext, TEvent, TTransitionMeta>
-        >
-    );
+    snapshot: AnyMachineSnapshot,
+    event: AnyEventObject,
+    actorScope: AnyActorScope,
+    selectionResults?: TransitionSelectionResults
+  ): Array<AnyTransitionDefinition> | undefined {
+    // Final states are inert: as in SCXML, they take no transitions.
+    if (this.type === 'final') {
+      return undefined;
+    }
+    let candidates = this._candidateCache?.get(event.type);
+    if (!candidates) {
+      candidates = getCandidates(this, event);
+      (this._candidateCache ??= new Map()).set(event.type, candidates);
+    }
 
     for (const candidate of candidates) {
-      const { guard } = candidate;
-      const resolvedContext = snapshot.context;
-
-      let guardPassed = false;
-
-      try {
-        guardPassed =
-          !guard ||
-          evaluateGuard<TContext, TEvent>(
-            guard,
-            resolvedContext,
-            event,
-            snapshot
-          );
-      } catch (err: any) {
-        const guardType =
-          typeof guard === 'string'
-            ? guard
-            : typeof guard === 'object'
-              ? guard.type
-              : undefined;
-        throw new Error(
-          `Unable to evaluate guard ${
-            guardType ? `'${guardType}' ` : ''
-          }in transition for event '${eventType}' in state node '${
-            this.id
-          }':\n${err.message}`
-        );
-      }
+      const guardPassed = evaluateCandidate(
+        candidate,
+        event,
+        snapshot,
+        this,
+        actorScope,
+        selectionResults
+      );
 
       if (guardPassed) {
-        actions.push(...candidate.actions);
-        selectedTransition = candidate;
-        break;
+        return [candidate];
       }
     }
 
-    return selectedTransition ? [selectedTransition] : undefined;
+    return undefined;
+  }
+}
+
+function validateStateNodeConfig(stateNode: AnyStateNode) {
+  const config = stateNode.config as any;
+
+  if (stateNode.type === 'history') {
+    const targets = toArray(config.target);
+    if (!targets.length || !targets.every((t) => isStr(t) && t.trim())) {
+      fail(
+        isDevelopment
+          ? `History state "${stateNode.id}" must declare a non-empty \`target\`.`
+          : xstateError(60, stateNode.id)
+      );
+    }
   }
 
-  /** All the event types accepted by this state node and its descendants. */
-  public get events(): Array<EventDescriptor<TEvent>> {
-    return memo(this, 'events', () => {
-      const { states } = this;
-      const events = new Set(this.ownEvents);
+  if (stateNode.type !== 'choice') {
+    if (isDevelopment && config.choice !== undefined) {
+      fail(
+        `State "${stateNode.id}" has \`choice\`, but \`choice\` can only be used with \`type: 'choice'\`.`
+      );
+    }
+    return;
+  }
 
-      if (states) {
-        for (const stateId of Object.keys(states)) {
-          const state = states[stateId];
-          if (state.states) {
-            for (const event of state.events) {
-              events.add(`${event}`);
+  if (!isFn(config.choice)) {
+    fail(
+      isDevelopment
+        ? `Choice state "${stateNode.id}" must declare a \`choice\` function.`
+        : xstateError(61, stateNode.id)
+    );
+  }
+
+  if (isDevelopment) {
+    for (const key of CHOICE_CONFIG_KEYS) {
+      if (config[key] !== undefined) {
+        fail(`Choice state "${stateNode.id}" cannot declare \`${key}\`.`);
+      }
+    }
+  }
+}
+
+const FINAL_STATE_IGNORED_KEYS = ['invoke', 'on', 'after'] as const;
+
+function warnOnFinalStateBehavior(stateNode: AnyStateNode): void {
+  if (stateNode.type !== 'final') {
+    return;
+  }
+  const config = stateNode.config as Record<string, unknown>;
+  const declared = FINAL_STATE_IGNORED_KEYS.filter(
+    (key) => config[key] !== undefined
+  );
+  if (declared.length) {
+    console.warn(
+      `State "${stateNode.id}" is final and declares ${declared
+        .map((key) => `"${key}"`)
+        .join(', ')}; final states cannot run actors or take transitions.`
+    );
+  }
+}
+
+function formatChoiceTransitions(
+  stateNode: AnyStateNode
+): AnyTransitionDefinition[] {
+  const choice = (stateNode.config as any).choice;
+  return [
+    formatTransition(stateNode, NULL_EVENT, {
+      to: (args: any) => {
+        const result = choice(args);
+        if (!result || result.target === undefined) {
+          fail(
+            isDevelopment
+              ? `Choice state "${stateNode.id}" must resolve to a target.`
+              : xstateError(62, stateNode.id)
+          );
+        }
+        if (isDevelopment) {
+          for (const key of ['actions', 'to'] as const) {
+            if (result[key] !== undefined) {
+              fail(
+                `Choice state "${stateNode.id}" cannot declare \`${key}\` on a choice.`
+              );
             }
           }
         }
+        return result;
       }
+    } as AnyTransitionConfig)
+  ];
+}
 
-      return Array.from(events);
-    });
+function mapTransitionConfigs<T>(
+  stateNode: AnyStateNode,
+  name: string,
+  transitionsConfig: unknown,
+  mapper: (transition: AnyTransitionConfig) => T
+): T[] {
+  return toTransitionConfigArray(
+    transitionsConfig as any,
+    name,
+    stateNode.id
+  ).map(mapper);
+}
+
+function formatTransitions<
+  TContext extends MachineContext,
+  TEvent extends EventObject
+>(
+  stateNode: AnyStateNode
+): Map<string, TransitionDefinition<TContext, TEvent>[]> {
+  const transitions = new Map<
+    string,
+    TransitionDefinition<TContext, AnyEventObject>[]
+  >();
+  const addTransitions = (
+    descriptor: string,
+    additions: AnyTransitionDefinition[]
+  ) => {
+    const existing = transitions.get(descriptor);
+    if (existing) {
+      existing.push(...additions);
+    } else {
+      transitions.set(descriptor, additions);
+    }
+  };
+  if (stateNode.config.on) {
+    for (const descriptor of Object.keys(stateNode.config.on)) {
+      if (descriptor === NULL_EVENT) {
+        fail(
+          isDevelopment
+            ? 'Null events ("") cannot be specified as a transition key. Use `always: { ... }` instead.'
+            : xstateError(63, stateNode.id)
+        );
+      }
+      transitions.set(
+        descriptor,
+        mapTransitionConfigs(
+          stateNode,
+          descriptor,
+          stateNode.config.on[descriptor],
+          (t) => formatTransition(stateNode, descriptor, t)
+        )
+      );
+    }
   }
-
-  /**
-   * All the events that have transitions directly from this state node.
-   *
-   * Excludes any inert events.
-   */
-  public get ownEvents(): Array<EventDescriptor<TEvent>> {
-    const keys = Object.keys(Object.fromEntries(this.transitions));
-    const events = new Set(
-      keys.filter((descriptor) => {
-        return this.transitions
-          .get(descriptor)!
-          .some(
-            (transition) =>
-              !(
-                !transition.target &&
-                !transition.actions.length &&
-                !transition.reenter
-              )
-          );
-      })
+  if (stateNode.config.onDone) {
+    addTransitions(
+      'xstate.done.state',
+      mapTransitionConfigs(stateNode, 'onDone', stateNode.config.onDone, (t) =>
+        formatTransition(stateNode, 'xstate.done.state', {
+          ...t,
+          matches: { ...t.matches, stateId: stateNode.id }
+        })
+      )
     );
-
-    return Array.from(events);
   }
+  if (stateNode.config.onError) {
+    transitions.set(
+      'xstate.error.*',
+      mapTransitionConfigs(
+        stateNode,
+        'onError',
+        stateNode.config.onError,
+        (t) => formatTransition(stateNode, 'xstate.error.*', t)
+      )
+    );
+  }
+  const cancelTimeoutTransition = (
+    descriptor: string,
+    timeoutKey: TimerKey,
+    actorId: string
+  ): AnyTransitionDefinition =>
+    formatTransition(stateNode, descriptor, {
+      matches: { actorId },
+      _eventMatcher: (event: EventObject, snapshot: AnyMachineSnapshot) =>
+        matchesActorSession(event, snapshot, actorId),
+      to: (_args: any, enq: any) => {
+        enq.cancel(timeoutKey);
+        return {};
+      }
+    } as AnyTransitionConfig);
+
+  const wrapInvokeCompletion = (
+    descriptor: string,
+    transitionConfig: AnyTransitionConfig,
+    timeoutKey: TimerKey
+  ): AnyTransitionDefinition => {
+    const { target, to, reenter, ...rest } = transitionConfig;
+    return formatTransition(stateNode, descriptor, {
+      ...rest,
+      reenter,
+      to: (args: any, enq: any) => {
+        if (to) {
+          let didEnqueue = false;
+          const proxy = new Proxy(enq, {
+            apply(t, thisArg, argArray) {
+              didEnqueue = true;
+              return Reflect.apply(t, thisArg, argArray);
+            },
+            get(t, prop, receiver) {
+              const value = Reflect.get(t, prop, receiver);
+              return isFn(value)
+                ? (...argArray: any[]) => {
+                    didEnqueue = true;
+                    return value.apply(t, argArray);
+                  }
+                : value;
+            }
+          });
+          const result = to(args, proxy);
+          if (result !== undefined || didEnqueue) {
+            enq.cancel(timeoutKey);
+          }
+          return result;
+        }
+        enq.cancel(timeoutKey);
+        return { target, reenter };
+      }
+    } as AnyTransitionConfig);
+  };
+
+  for (const invokeDef of stateNode.invoke) {
+    const actorId = invokeDef.id;
+    const matchActor = (event: EventObject, snapshot: AnyMachineSnapshot) =>
+      matchesActorSession(event, snapshot, actorId);
+    const timeoutKey: TimerKey | undefined =
+      invokeDef.timeout !== undefined
+        ? { event: { type: 'xstate.timeout.actor', actorId } as EventObject }
+        : undefined;
+    const addInvoke = (
+      configKey: 'onDone' | 'onError' | 'onSnapshot',
+      descriptor: string,
+      cancelTimeout: boolean
+    ) => {
+      const cfg = invokeDef[configKey];
+      if (!cfg) {
+        if (cancelTimeout && configKey === 'onDone' && timeoutKey) {
+          addTransitions(descriptor, [
+            cancelTimeoutTransition(descriptor, timeoutKey, actorId)
+          ]);
+        }
+        return;
+      }
+      const list = mapTransitionConfigs(
+        stateNode,
+        `invoke.${configKey}`,
+        cfg,
+        (raw) => {
+          const t = {
+            ...raw,
+            matches: { ...raw.matches, actorId },
+            _eventMatcher: matchActor
+          };
+          return cancelTimeout && timeoutKey
+            ? wrapInvokeCompletion(descriptor, t, timeoutKey)
+            : formatTransition(stateNode, descriptor, t);
+        }
+      );
+      if (cancelTimeout && configKey === 'onDone' && timeoutKey) {
+        list.push(cancelTimeoutTransition(descriptor, timeoutKey, actorId));
+      }
+      addTransitions(descriptor, list);
+    };
+    addInvoke('onDone', 'xstate.done.actor', true);
+    addInvoke('onError', 'xstate.error.actor', true);
+    addInvoke('onSnapshot', 'xstate.snapshot.actor', false);
+  }
+
+  for (const delayed of stateNode.after) {
+    addTransitions(delayed.eventType, [
+      delayed as TransitionDefinition<TContext, AnyEventObject>
+    ]);
+  }
+  return transitions as Map<string, TransitionDefinition<TContext, any>[]>;
+}
+
+function formatInitialTransition(
+  stateNode: AnyStateNode,
+  _target:
+    | string
+    | {
+        target: string | string[];
+        input?: any;
+        to?: (...args: any[]) => any;
+        meta?: any;
+        description?: string;
+      }
+    | undefined
+): InitialTransitionDefinition {
+  const cfg: any = isObj(_target) ? _target : { target: _target };
+  const targetStrings = toArray(cfg.target).filter(Boolean) as string[];
+  const resolved = targetStrings.map((t) =>
+    t.startsWith('#')
+      ? stateNode.machine.getStateNodeById(t.slice(1))
+      : stateNode.states[t]
+  );
+  const missing = targetStrings.find((_, i) => !resolved[i]);
+  if (missing !== undefined) {
+    fail(
+      isDevelopment
+        ? `Initial state node "${missing}" not found on parent state node #${stateNode.id}`
+        : xstateError(64, missing, stateNode.id)
+    );
+  }
+  return {
+    source: stateNode,
+    target: resolved.length ? (resolved as AnyStateNode[]) : undefined,
+    input: cfg.input,
+    to: cfg.to,
+    meta: cfg.meta,
+    description: cfg.description
+  };
 }

@@ -5,6 +5,12 @@ on:
     branches:
       - main
       - next
+  workflow_dispatch:
+    inputs:
+      release-sha:
+        description: Full SHA of the merged version commit to publish
+        type: string
+        required: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -16,20 +22,54 @@ permissions: {} # each job should define its own permission explicitly
 jobs:
   select-mode:
     name: Select Mode
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
       mode: ${{ steps.select-mode.outputs.mode }}
-      publish-plan-artifact-id: ${{ steps.select-mode.outputs.publish-plan-artifact-id }}
+      source-sha: ${{ steps.select-mode.outputs.source-sha }}
+      publish-plan-artifact-id: ${{ steps.publish-plan.outputs.artifact-id }}
     permissions:
       contents: read # to check out repo (actions/checkout)
     steps:
       - uses: $/.github/actions/ci-setup
+        with:
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '1' }}
 
       - name: Select mode
         id: select-mode
-        # https://github.com/changesets/action
-        uses: changesets/action/select-mode@22ccf9aa43179fe9e27dc62e575971d28cce197c # v2.0.0
+        env:
+          RELEASE_SHA: ${{ inputs.release-sha }}
+        run: |
+          source_sha=$(git rev-parse HEAD)
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+               ! git log --first-parent --format=%H | grep -Fx "$RELEASE_SHA" >/dev/null; then
+              echo 'Select a full commit SHA from the release branch history.' >&2
+              exit 1
+            fi
+            source_sha="$RELEASE_SHA"
+            git worktree add --detach "$RUNNER_TEMP/release-source" "$source_sha"
+            cd "$RUNNER_TEMP/release-source"
+          fi
+
+          plan="$RUNNER_TEMP/publish-plan.json"
+          node "$GITHUB_WORKSPACE/node_modules/@changesets/cli/bin.js" publish-plan --output "$plan"
+          mode="$(node "$GITHUB_WORKSPACE/scripts/select-release-mode.mjs" "$plan" "$RELEASE_SHA")"
+          {
+            echo "mode=$mode"
+            echo "source-sha=$source_sha"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload publish plan
+        id: publish-plan
+        if: steps.select-mode.outputs.mode == 'publish'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/publish-plan.json
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
 
   version:
     name: Version
@@ -61,6 +101,8 @@ jobs:
       contents: read # to check out repo (actions/checkout)
     steps:
       - uses: $/.github/actions/ci-setup
+        with:
+          ref: ${{ needs.select-mode.outputs.source-sha }}
 
       - name: Build
         run: pnpm build
@@ -74,7 +116,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: pack
+    needs: [select-mode, pack]
     runs-on: ubuntu-latest
     environment: npm
     timeout-minutes: 20
@@ -83,9 +125,70 @@ jobs:
       id-token: write # to use OpenID Connect token for trusted publishing (changesets/action)
     steps:
       - uses: $/.github/actions/ci-setup
+        with:
+          ref: ${{ needs.select-mode.outputs.source-sha }}
 
       - name: Publish to npm
+        id: publish
         # https://github.com/changesets/action
         uses: changesets/action/publish@22ccf9aa43179fe9e27dc62e575971d28cce197c # v2.0.0
         with:
           pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}
+          push-git-tags: ${{ github.event_name != 'workflow_dispatch' }}
+          create-github-releases: ${{ github.event_name != 'workflow_dispatch' }}
+
+      - name: Create recovery releases
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && steps.publish.outputs.published == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ needs.select-mode.outputs.source-sha }}
+          PUBLISHED_PACKAGES: ${{ steps.publish.outputs.published-packages }}
+        run: |
+          create_recovery_release() {
+            local name="$1" version="$2" tag="$1@$2"
+            local ref="refs/tags/$tag" observed package_dir changelog notes prerelease
+
+            if ! gh api "repos/$GH_REPO/git/refs" -f "ref=$ref" -f "sha=$SOURCE_SHA" >/dev/null; then
+              observed=$(git ls-remote origin "$ref") || return
+              [ "$observed" = "$SOURCE_SHA"$'\t'"$ref" ] || return 1
+            fi
+
+            package_dir=$(pnpm --filter "$name" exec pwd) || return
+            changelog="$package_dir/CHANGELOG.md"
+            if [ ! -f "$changelog" ]; then
+              return 0
+            fi
+
+            notes="$RUNNER_TEMP/release-notes.md"
+            awk -v heading="## $version" '
+              /^## / { if (entry) exit; entry = ($0 == heading); next }
+              entry { print }
+              END { if (!entry) exit 1 }
+            ' "$changelog" > "$notes" || return
+
+            prerelease=false
+            if [[ "$version" == *-* ]]; then
+              prerelease=true
+            fi
+            gh release create "$tag" --verify-tag --title "$tag" \
+              --prerelease="$prerelease" --notes-file "$notes"
+          }
+
+          packages=$(jq -er '.[] | [.name, .version] | @tsv' <<< "$PUBLISHED_PACKAGES")
+          status=0
+          while IFS=$'\t' read -r name version; do
+            if ! create_recovery_release "$name" "$version"; then
+              echo "Failed to create a recovery release for $name@$version." >&2
+              status=1
+            fi
+          done <<< "$packages"
+          exit "$status"
+
+      - name: Verify coordinated beta tags
+        if: github.ref == 'refs/heads/next'
+        run: |
+          release_tag="$(node -e "const fs = require('node:fs'); if (fs.existsSync('.changeset/pre.json')) console.log(JSON.parse(fs.readFileSync('.changeset/pre.json', 'utf8')).tag ?? '')")"
+          if [ "$release_tag" = beta ]; then
+            pnpm check:release-tags --tag beta
+          fi

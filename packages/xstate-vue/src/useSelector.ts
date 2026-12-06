@@ -9,6 +9,7 @@ const noop = () => {
   /* ... */
 };
 
+/** @public */
 export function useSelector<
   TActor extends Pick<AnyActorRef, 'getSnapshot' | 'subscribe'> | undefined,
   T
@@ -42,7 +43,6 @@ export function useSelector<
           updateSelectedIfChanged(selector(emitted));
         },
         error: () => {
-          // the error snapshot is not delivered through `next`
           updateSelectedIfChanged(selector(newActor.getSnapshot()));
         },
         complete: noop

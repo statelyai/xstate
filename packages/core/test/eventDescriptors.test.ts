@@ -1,14 +1,67 @@
-import { createMachine, createActor, setup, assertEvent } from '../src/index';
+import z from 'zod';
+import { createMachine, createActor, assertEvent } from '../src/index';
+import { machineFromJSON } from '../src/machineFromJSON';
 
 describe('event descriptors', () => {
+  it('selects serialized transition arrays by shallow event payload matches', () => {
+    const machine = machineFromJSON({
+      initial: 'pending',
+      states: {
+        pending: {
+          on: {
+            result: [
+              {
+                matches: { actorId: 'first' },
+                target: 'first'
+              },
+              {
+                matches: { actorId: 'second' },
+                target: 'second'
+              }
+            ]
+          }
+        },
+        first: {},
+        second: {}
+      }
+    });
+    const actor = createActor(machine).start();
+
+    actor.send({ type: 'result', actorId: 'second' } as any);
+
+    expect(actor.getSnapshot().value).toBe('second');
+  });
+
+  it('selects canonical actor events by actor ID', () => {
+    const job = createMachine({ type: 'final' });
+    const machine = createMachine({
+      initial: 'pending',
+      states: {
+        pending: {
+          invoke: { id: 'job', src: job },
+          on: {
+            'xstate.done.actor': {
+              matches: { actorId: 'job' },
+              target: 'complete'
+            }
+          }
+        },
+        complete: {}
+      }
+    });
+    const actor = createActor(machine).start();
+
+    expect(actor.getSnapshot().value).toBe('complete');
+  });
+
   it('should fallback to using wildcard transition definition (if specified)', () => {
     const machine = createMachine({
       initial: 'A',
       states: {
         A: {
           on: {
-            FOO: 'B',
-            '*': 'C'
+            FOO: { target: 'B' },
+            '*': { target: 'C' }
           }
         },
         B: {},
@@ -27,8 +80,8 @@ describe('event descriptors', () => {
       states: {
         A: {
           on: {
-            '*': 'fail',
-            NEXT: 'pass'
+            '*': { target: 'fail' },
+            NEXT: { target: 'pass' }
           }
         },
         fail: {},
@@ -47,8 +100,8 @@ describe('event descriptors', () => {
       states: {
         A: {
           on: {
-            'foo.*': 'fail',
-            'foo.bar': 'pass'
+            'foo.*': { target: 'fail' },
+            'foo.bar': { target: 'pass' }
           }
         },
         fail: {},
@@ -67,8 +120,8 @@ describe('event descriptors', () => {
       states: {
         A: {
           on: {
-            'foo.*': 'fail',
-            'foo.bar.*': 'pass'
+            'foo.*': { target: 'fail' },
+            'foo.bar.*': { target: 'pass' }
           }
         },
         fail: {},
@@ -87,11 +140,12 @@ describe('event descriptors', () => {
       states: {
         A: {
           on: {
-            'foo.bar.*': {
-              target: 'fail',
-              guard: () => false
+            'foo.bar.*': () => {
+              if (1 + 1 !== 2) {
+                return { target: 'fail' };
+              }
             },
-            'foo.*': 'pass'
+            'foo.*': { target: 'pass' }
           }
         },
         fail: {},
@@ -110,11 +164,12 @@ describe('event descriptors', () => {
       states: {
         A: {
           on: {
-            'foo.bar': {
-              guard: () => false,
-              target: 'fail'
+            'foo.bar': () => {
+              if (false) {
+                return { target: 'fail' };
+              }
             },
-            'foo.*': 'pass'
+            'foo.*': { target: 'pass' }
           }
         },
         fail: {},
@@ -133,7 +188,7 @@ describe('event descriptors', () => {
       states: {
         start: {
           on: {
-            'event*': 'success'
+            'event*': { target: 'success' }
           }
         },
         success: {
@@ -161,7 +216,7 @@ describe('event descriptors', () => {
       states: {
         start: {
           on: {
-            'event.*': 'success'
+            'event.*': { target: 'success' }
           }
         },
         success: {
@@ -189,7 +244,7 @@ describe('event descriptors', () => {
       states: {
         start: {
           on: {
-            'event.*': 'success'
+            'event.*': { target: 'success' }
           }
         },
         success: {
@@ -223,7 +278,7 @@ describe('event descriptors', () => {
       states: {
         start: {
           on: {
-            'event.*': 'success'
+            'event.*': { target: 'success' }
           }
         },
         success: {
@@ -245,7 +300,7 @@ describe('event descriptors', () => {
       states: {
         start: {
           on: {
-            'event.foo.bar.*': 'success'
+            'event.foo.bar.*': { target: 'success' }
           }
         },
         success: {
@@ -269,8 +324,8 @@ describe('event descriptors', () => {
       states: {
         start: {
           on: {
-            'event.*.bar.*': 'success',
-            '*.event.*': 'success'
+            'event.*.bar.*': { target: 'success' },
+            '*.event.*': { target: 'success' }
           }
         },
         success: {
@@ -299,6 +354,9 @@ describe('event descriptors', () => {
         [
           "Infix wildcards in transition events are not allowed. Check the "*.event.*" transition.",
         ],
+        [
+          "Actor x:0 received event "event.foo.bar.first.second" in state "start" with no matching transition",
+        ],
       ]
     `);
     warnSpy.mockClear();
@@ -320,6 +378,9 @@ describe('event descriptors', () => {
         [
           "Infix wildcards in transition events are not allowed. Check the "*.event.*" transition.",
         ],
+        [
+          "Actor x:0 received event "whatever.event" in state "start" with no matching transition",
+        ],
       ]
     `);
   });
@@ -332,8 +393,8 @@ describe('event descriptors', () => {
       states: {
         start: {
           on: {
-            'event*.bar.*': 'success',
-            '*event.*': 'success'
+            'event*.bar.*': { target: 'success' },
+            '*event.*': { target: 'success' }
           }
         },
         success: {
@@ -356,6 +417,9 @@ describe('event descriptors', () => {
         [
           "Wildcards can only be the last token of an event descriptor (e.g., "event.*") or the entire event descriptor ("*"). Check the "*event.*" event.",
         ],
+        [
+          "Actor x:0 received event "eventually.bar.baz" in state "start" with no matching transition",
+        ],
       ]
     `);
     warnSpy.mockClear();
@@ -374,6 +438,9 @@ describe('event descriptors', () => {
         [
           "Wildcards can only be the last token of an event descriptor (e.g., "event.*") or the entire event descriptor ("*"). Check the "*event.*" event.",
         ],
+        [
+          "Actor x:0 received event "prevent.whatever" in state "start" with no matching transition",
+        ],
       ]
     `);
   });
@@ -391,9 +458,12 @@ describe('event descriptors', () => {
       | { type: 'OTHER' };
 
     const handleEventSpy = vi.fn();
-    const machine = setup({
-      types: {
-        events: {} as FeedbackEvents
+    const machine = createMachine({
+      schemas: {
+        events: {
+          'FEEDBACK.MESSAGE': z.object({ message: z.string() }),
+          'FEEDBACK.RATE': z.object({ rate: z.number() })
+        }
       },
       actions: {
         handleEvent: ({ event }: { event: FeedbackEvents }) => {
@@ -401,20 +471,29 @@ describe('event descriptors', () => {
 
           if (event.type === 'FEEDBACK.MESSAGE') {
             event.message satisfies string;
+
+            // @ts-expect-error
+            event.message satisfies number;
+            // @ts-expect-error
+            event.rate;
           } else {
             event.rate satisfies number;
+
+            // @ts-expect-error
+            event.rate satisfies string;
+            // @ts-expect-error
+            event.message;
           }
 
           handleEventSpy(event);
         }
-      }
-    }).createMachine({
+      },
       initial: 'listening',
       states: {
         listening: {
           on: {
-            'FEEDBACK.*': {
-              actions: 'handleEvent'
+            'FEEDBACK.*': ({ actions, event }, enq) => {
+              enq(actions.handleEvent, { event });
             }
           }
         }

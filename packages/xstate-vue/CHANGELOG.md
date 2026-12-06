@@ -1,10 +1,103 @@
 # @xstate/vue
 
-## 5.0.2
+## 6.0.0-beta.2
 
 ### Patch Changes
 
-- [#5812](https://github.com/statelyai/xstate/pull/5812) [`016daa7`](https://github.com/statelyai/xstate/commit/016daa76a45c4baaeade00034996f2617b45a7fa) Thanks [@ybai08](https://github.com/ybai08)! - `useSelector(…)` now updates its selected value when an actor errors. This also updates the `snapshot` returned by `useActor(…)` and `useMachine(…)`, so its `status` and `error` reflect the failure.
+- 1a5d653: Document form input bindings that use Vue writable computed properties and update machine context through events.
+
+## 6.0.0-beta.1
+
+### Minor Changes
+
+- 168d8ac: Keep shared actors running until their owning Vue effect scope is disposed. With VueUse's `createSharedComposable`, unmounting one consumer no longer stops an actor still used by another consumer. The last consumer's disposal stops the actor, and a later consumer gets a fresh actor.
+  
+  ```ts
+  const useCheckout = createSharedComposable(() => useMachine(checkoutMachine));
+  ```
+  
+  Vue 3.2 or later is now required. Actors still start when the first consumer mounts and remain unstarted during server rendering.
+
+## 6.0.0-beta.0
+
+### Minor Changes
+
+- 81dd3dd: `useActorRef`, `useActor` and `useMachine` accept an already-created actor, such as one from `restoreActor`. The `snapshot` option is removed; restore the actor with `restoreActor` from `xstate/persist` and pass it to the hook. The hook starts the actor on mount and stops it on unmount, as it does for actors it creates. Create the actor once per component instance.
+  
+  ```ts
+  import { useActor } from '@xstate/vue';
+  import { restoreActor } from 'xstate/persist';
+  
+  // in setup()
+  const { snapshot, send } = useActor(restoreActor(machine, persisted));
+  ```
+
+### Patch Changes
+
+- 6cf6982: XState v6 enters beta. No further breaking changes are planned for APIs tagged `@public`; any that are needed will be called out with a migration path. APIs tagged `@experimental` may still change.
+
+## 6.0.0-alpha.5
+
+### Patch Changes
+
+- ce9fab5: Public exports now carry `@public` or `@experimental` stability tags.
+
+## 6.0.0-alpha.4
+
+### Patch Changes
+
+- 5b6df81: `xstate` is now a required peer dependency of `@xstate/react`, `@xstate/vue`, `@xstate/svelte`, and `@xstate/solid`. Package managers now warn when `xstate` is missing instead of letting the adapter fail at runtime.
+  
+  `useActorRef()`, `useActor()`, and `useMachine()` in `@xstate/react` no longer write implementations provided on a later render onto the machine passed on the first render. A module-level machine shared by several components keeps its own implementations:
+  
+  ```tsx
+  const machine = createMachine({
+    actions: { notify: () => {} },
+    on: { DO: ({ actions }, enq) => enq(actions.notify) }
+  });
+  
+  function Custom({ onNotify }) {
+    // Only this component's actor uses `onNotify`.
+    useActorRef(machine.provide({ actions: { notify: onNotify } }));
+    return null;
+  }
+  
+  function Plain() {
+    // Still uses the original `notify`.
+    useActorRef(machine);
+    return null;
+  }
+  ```
+
+## 6.0.0-alpha.3
+
+### Patch Changes
+
+- 73fa80b: `useActor`, `useActorRef` and `useMachine` now require `input` for machines that declare a required input schema, matching `createActor`. Passing a persisted `snapshot` instead of `input` is allowed.
+
+## 6.0.0-alpha.2
+
+### Patch Changes
+
+- 69b6663: Keep selected values current when subscriptions start or resume. Vue and Solid now expose terminal error snapshots, and Solid preserves array/object context changes without changing the actor's source data. Vue uses one snapshot subscription per `useActor` call.
+  
+  React store selectors now honor custom comparisons when the selector argument is omitted.
+
+## 6.0.0-alpha.1
+
+### Patch Changes
+
+- [#5543](https://github.com/statelyai/xstate/pull/5543) [`52970ea`](https://github.com/statelyai/xstate/commit/52970ea75489305fd7bf1223f9b413770cd6d925) Thanks [@davidkpiano](https://github.com/davidkpiano)! - The `send` function returned by `useMachine` (`@xstate/vue`) and `useActor` (`@xstate/svelte`) is now typed as the actor's own `send` signature, matching `actorRef.send`'s overloads.
+
+- Updated dependencies [[`52970ea`](https://github.com/statelyai/xstate/commit/52970ea75489305fd7bf1223f9b413770cd6d925), [`021cc56`](https://github.com/statelyai/xstate/commit/021cc563e75d2e4d130c34e2d274565c2df6ec76), [`52970ea`](https://github.com/statelyai/xstate/commit/52970ea75489305fd7bf1223f9b413770cd6d925), [`52970ea`](https://github.com/statelyai/xstate/commit/52970ea75489305fd7bf1223f9b413770cd6d925), [`52970ea`](https://github.com/statelyai/xstate/commit/52970ea75489305fd7bf1223f9b413770cd6d925), [`52970ea`](https://github.com/statelyai/xstate/commit/52970ea75489305fd7bf1223f9b413770cd6d925), [`d9079cd`](https://github.com/statelyai/xstate/commit/d9079cd8586b4be4154dbfc296219b391f1cd85c), [`52970ea`](https://github.com/statelyai/xstate/commit/52970ea75489305fd7bf1223f9b413770cd6d925), [`52970ea`](https://github.com/statelyai/xstate/commit/52970ea75489305fd7bf1223f9b413770cd6d925), [`52970ea`](https://github.com/statelyai/xstate/commit/52970ea75489305fd7bf1223f9b413770cd6d925), [`52970ea`](https://github.com/statelyai/xstate/commit/52970ea75489305fd7bf1223f9b413770cd6d925), [`52970ea`](https://github.com/statelyai/xstate/commit/52970ea75489305fd7bf1223f9b413770cd6d925), [`96aee67`](https://github.com/statelyai/xstate/commit/96aee679d4bd8041eb25df6bda2d9eef2ab7169f), [`52970ea`](https://github.com/statelyai/xstate/commit/52970ea75489305fd7bf1223f9b413770cd6d925), [`021cc56`](https://github.com/statelyai/xstate/commit/021cc563e75d2e4d130c34e2d274565c2df6ec76), [`52970ea`](https://github.com/statelyai/xstate/commit/52970ea75489305fd7bf1223f9b413770cd6d925)]:
+  - xstate@6.0.0-alpha.1
+
+## 6.0.0-alpha.0
+
+### Patch Changes
+
+- Updated dependencies [[`54b0f8b`](https://github.com/statelyai/xstate/commit/54b0f8b22679721d567ca7e2b7074e86a41de6ef), [`8b309a1`](https://github.com/statelyai/xstate/commit/8b309a17415b4522a99a374753731471b8784dd5), [`6031736`](https://github.com/statelyai/xstate/commit/6031736fb13fee88439cdbbc329f7b23f7387a63), [`54b0f8b`](https://github.com/statelyai/xstate/commit/54b0f8b22679721d567ca7e2b7074e86a41de6ef), [`8b309a1`](https://github.com/statelyai/xstate/commit/8b309a17415b4522a99a374753731471b8784dd5), [`d11c72d`](https://github.com/statelyai/xstate/commit/d11c72df0d83cfa5fc4445995b85e79a601c1c9e), [`46692e3`](https://github.com/statelyai/xstate/commit/46692e3c51ed6c830a01361ef74653949d5259d6), [`46692e3`](https://github.com/statelyai/xstate/commit/46692e3c51ed6c830a01361ef74653949d5259d6)]:
+  - xstate@6.0.0-alpha.0
 
 ## 5.0.1
 
