@@ -1046,6 +1046,80 @@ describe('parallel states', () => {
     });
   });
 
+  describe('conflicting transitions', () => {
+    const createConflictMachine = (handledIn: 'a' | 'b') =>
+      createMachine({
+        initial: 'p',
+        states: {
+          p: {
+            type: 'parallel',
+            on: { go: { target: 'elsewhere' } },
+            states: {
+              a: {
+                initial: 'a1',
+                states: {
+                  a1: handledIn === 'a' ? { on: { go: { target: 'a2' } } } : {},
+                  a2: {}
+                }
+              },
+              b: {
+                initial: 'b1',
+                states: {
+                  b1: handledIn === 'b' ? { on: { go: { target: 'b2' } } } : {},
+                  b2: {}
+                }
+              }
+            }
+          },
+          elsewhere: {}
+        }
+      });
+
+    it('prefers a descendant transition found later over its ancestor transition', () => {
+      const actor = createActor(createConflictMachine('b')).start();
+      actor.send({ type: 'go' });
+
+      expect(actor.getSnapshot().value).toEqual({
+        p: { a: 'a1', b: 'b2' }
+      });
+    });
+
+    it('prefers a descendant transition found first over its ancestor transition', () => {
+      const actor = createActor(createConflictMachine('a')).start();
+      actor.send({ type: 'go' });
+
+      expect(actor.getSnapshot().value).toEqual({
+        p: { a: 'a2', b: 'b1' }
+      });
+    });
+
+    it('takes the transitions of all regions that do not conflict', () => {
+      const machine = createMachine({
+        type: 'parallel',
+        states: Object.fromEntries(
+          ['a', 'b', 'c'].map((key) => [
+            key,
+            {
+              initial: 'one',
+              states: {
+                one: { on: { go: { target: 'two' } } },
+                two: {}
+              }
+            }
+          ])
+        )
+      });
+      const actor = createActor(machine).start();
+      actor.send({ type: 'go' });
+
+      expect(actor.getSnapshot().value).toEqual({
+        a: 'two',
+        b: 'two',
+        c: 'two'
+      });
+    });
+  });
+
   // https://github.com/statelyai/xstate/issues/191
   describe('nested flat parallel states', () => {
     const machine = createMachine({
