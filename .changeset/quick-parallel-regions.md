@@ -2,4 +2,4 @@
 'xstate': patch
 ---
 
-Machines with many parallel regions now process events faster. Selecting the transitions to take no longer does work that grows quadratically with the number of active regions.
+Machines with many parallel regions now process events faster. Selecting the transitions to take does less work when many regions are active.
