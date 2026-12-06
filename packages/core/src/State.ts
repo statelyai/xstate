@@ -799,21 +799,27 @@ export function getPersistedSnapshot<
           : xstateError(42, id)
       );
     }
-    childrenJson[id] = {
-      address: child.address,
-      ...(embed
-        ? { snapshot: child.getPersistedSnapshot(options) }
-        : {
-            remote: true,
-            incarnation: isRemoteActorRef(child) ? child.sessionId : undefined
-          }),
-      ...(invoked ? {} : { src: child.src }),
-      ...(persistInvocation && embed && !invoked && child._invoked === true
-        ? { invoked: true }
-        : {}),
-      registryKey: child.registryKey,
-      syncSnapshot: child._syncSnapshot
-    };
+    // defineProperty keeps ids like `__proto__` as own data properties.
+    Object.defineProperty(childrenJson, id, {
+      value: {
+        address: child.address,
+        ...(embed
+          ? { snapshot: child.getPersistedSnapshot(options) }
+          : {
+              remote: true,
+              incarnation: isRemoteActorRef(child) ? child.sessionId : undefined
+            }),
+        ...(invoked ? {} : { src: child.src }),
+        ...(persistInvocation && embed && !invoked && child._invoked === true
+          ? { invoked: true }
+          : {}),
+        registryKey: child.registryKey,
+        syncSnapshot: child._syncSnapshot
+      },
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
   }
 
   const scheduledTimers = snapshotActor?.system?._clock?.now

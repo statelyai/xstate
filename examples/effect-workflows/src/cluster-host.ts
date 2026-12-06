@@ -10,6 +10,7 @@ import {
 } from 'effect/cluster';
 import { Rpc } from 'effect/rpc';
 import type {
+  AnyActor,
   AnyStateMachine,
   AnyStateNode,
   EventFromLogic,
@@ -66,13 +67,28 @@ export function sendClusterMessage(_params: typeof clusterSend.Type): never {
 
 function unsupported(): never {
   throw new Error(
-    'This Cluster host supports root machine transitions, timers, and sendClusterMessage only.'
+    'This Cluster host supports root transitions, timers, durable sends, and a configured remote invocation.'
   );
 }
 
-function assertRootOnly(node: AnyStateNode) {
-  if (node.invoke.length) unsupported();
-  for (const child of Object.values(node.states)) assertRootOnly(child);
+interface RemoteInvocation<TEvent> {
+  id: string;
+  source: string;
+  start(input: unknown): typeof clusterSend.Type;
+  cancel(snapshot: unknown): typeof clusterSend.Type;
+  completion(event: TEvent, snapshot: unknown): { output: unknown } | undefined;
+}
+
+function assertSupported(
+  node: AnyStateNode,
+  remote?: { id: string; source: string }
+) {
+  for (const invoke of node.invoke) {
+    if (!remote || invoke.id !== remote.id || invoke.src !== remote.source)
+      unsupported();
+  }
+  for (const child of Object.values(node.states))
+    assertSupported(child, remote);
 }
 
 const errorText = (error: unknown) =>
@@ -84,6 +100,7 @@ export function createClusterHost<M extends AnyStateMachine>({
   input,
   event,
   output,
+  invocation,
   shardGroup = 'default'
 }: {
   type: string;
@@ -92,9 +109,20 @@ export function createClusterHost<M extends AnyStateMachine>({
   event: Schema.Codec<EventFromLogic<M>, Schema.Json>;
   output: Schema.ConstraintDecoder<OutputFrom<M>>;
   shardGroup?: string;
+  invocation?: RemoteInvocation<EventFromLogic<M>>;
 }) {
   const version = JSON.stringify([machine.id, machine.version]);
-  assertRootOnly(machine.root);
+  assertSupported(machine.root, invocation);
+  const remoteFor = (actor: unknown) =>
+    invocation &&
+    actor !== null &&
+    typeof actor === 'object' &&
+    'id' in actor &&
+    'src' in actor &&
+    actor.id === invocation.id &&
+    actor.src === invocation.source
+      ? invocation
+      : undefined;
   const decodeInput = Schema.decodeUnknownEffect(input);
   const decodeEvent = Schema.decodeUnknownEffect(event);
   const commitRpc = {
@@ -196,6 +224,20 @@ export function createClusterHost<M extends AnyStateMachine>({
                   const outgoing: Array<
                     typeof clusterSend.Type & { messageId: string }
                   > = [];
+                  let completedChild: AnyActor | undefined;
+                  const enqueue = (
+                    message: typeof clusterSend.Type,
+                    effectId: string
+                  ) => {
+                    outgoing.push({
+                      ...message,
+                      messageId: JSON.stringify([
+                        address.entityType,
+                        address.entityId,
+                        effectId
+                      ])
+                    });
+                  };
                   const execution = createDurable<AnyStateMachine>(machine, {
                     executeAction: (action, metadata) => {
                       if (
@@ -203,19 +245,39 @@ export function createClusterHost<M extends AnyStateMachine>({
                         action.action !== sendClusterMessage
                       )
                         unsupported();
-                      outgoing.push({
-                        ...decodeClusterSend(action.args[0]),
-                        messageId: JSON.stringify([
-                          address.entityType,
-                          address.entityId,
-                          metadata.id
-                        ])
-                      });
+                      enqueue(decodeClusterSend(action.args[0]), metadata.id);
                     },
                     waitForEvent: unsupported,
                     enqueueRootEvent: unsupported,
                     sendEvent: unsupported,
                     runLogic: unsupported,
+                    startActor: (actor) => {
+                      if (!remoteFor(actor)) unsupported();
+                    },
+                    runtime: (metadata, effect) => {
+                      if (effect.kind !== 'builtin') return {};
+                      if (effect.type === '@xstate.spawn') {
+                        const remote = remoteFor(effect.actor) ?? unsupported();
+                        return {
+                          spawnActor: () =>
+                            enqueue(remote.start(effect.input), metadata.id)
+                        };
+                      }
+                      if (effect.type === '@xstate.stop') {
+                        const remote = remoteFor(effect.actor) ?? unsupported();
+                        return {
+                          stopActor: () => {
+                            if (effect.actor !== completedChild) {
+                              enqueue(
+                                remote.cancel(effect.actor.getSnapshot()),
+                                metadata.id
+                              );
+                            }
+                          }
+                        };
+                      }
+                      return {};
+                    },
                     scheduleTimer: () => {},
                     cancelTimer: () => {}
                   });
@@ -223,8 +285,9 @@ export function createClusterHost<M extends AnyStateMachine>({
                     transition: ReturnType<typeof execution.initialTransition>
                   ) => {
                     const [snapshot, effects] = transition;
-                    if (Object.keys(snapshot.children).length > 0)
-                      unsupported();
+                    for (const child of Object.values(snapshot.children)) {
+                      if (!remoteFor(child)) unsupported();
+                    }
                     for (const { descriptor } of effects) {
                       if (
                         !(
@@ -235,7 +298,10 @@ export function createClusterHost<M extends AnyStateMachine>({
                           ![
                             '@xstate.raise',
                             '@xstate.cancel',
-                            '@xstate.terminate'
+                            '@xstate.terminate',
+                            '@xstate.spawn',
+                            '@xstate.start',
+                            '@xstate.stop'
                           ].includes(descriptor.type))
                       )
                         unsupported();
@@ -266,11 +332,31 @@ export function createClusterHost<M extends AnyStateMachine>({
                           'Internal events cannot be sent by clients.'
                         );
                       }
-                      const { status } = current.check(command.event);
-                      if (status === 'rejected' || status === 'unhandled') {
-                        throw new Error('The workflow rejected the event.');
+                      const child =
+                        invocation && current.children[invocation.id];
+                      const completion =
+                        command.type === 'deliver' &&
+                        child &&
+                        remoteFor(child)?.completion(
+                          command.event,
+                          child.getSnapshot()
+                        );
+                      if (completion && child) {
+                        // Use the incarnation of the child in this restored execution.
+                        completedChild = child;
+                        result = execution.transition(current, {
+                          type: 'xstate.done.actor',
+                          actorId: child.id,
+                          sessionId: child.sessionId,
+                          output: completion.output
+                        });
+                      } else {
+                        const { status } = current.check(command.event);
+                        if (status === 'rejected' || status === 'unhandled') {
+                          throw new Error('The workflow rejected the event.');
+                        }
+                        result = execution.transition(current, command.event);
                       }
-                      result = execution.transition(current, command.event);
                     } else {
                       if (!due) throw new Error('Missing timer.');
                       const key =

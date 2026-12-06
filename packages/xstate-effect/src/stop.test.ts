@@ -1,6 +1,14 @@
 import { vi } from 'vitest';
-import { Cause, Effect, Exit, Scope } from 'effect';
-import { type AnyActorRef, createCallbackLogic, setup, types } from 'xstate';
+import { Cause, Clock, Effect, Exit, Scope } from 'effect';
+import { TestClock } from 'effect/testing';
+import {
+  type AnyActorRef,
+  createActor,
+  createCallbackLogic,
+  setup,
+  SimulatedClock,
+  types
+} from 'xstate';
 import {
   ActorStoppedError,
   createEffectActor,
@@ -249,3 +257,101 @@ it('resolves the final receipt when an observer closes the scope on the final sn
 
   expect(snapshot.status).toBe('done');
 });
+
+it('stops grandchildren at once when an external caller stops it during a pending runtime operation', async () => {
+  const leaf = createCallbackLogic(() => () => {
+    trace.push('leaf stopped');
+  });
+  const middle = setup({ actors: { leaf } }).createMachine({
+    invoke: { src: 'leaf', id: 'leaf' }
+  });
+  const machine = setup({
+    schemas: { events: { GO: types<{}>() } },
+    actors: { middle, slow: createCallbackLogic(() => {}) }
+  }).createMachine({
+    invoke: { src: 'middle', id: 'middle' },
+    initial: 'idle',
+    states: {
+      idle: { on: { GO: { target: 'working' } } },
+      working: { invoke: { src: 'slow', id: 'slow' } }
+    }
+  });
+  const { actor, scope } = await open(createEffectActor(machine));
+  const middleRef = actor.getSnapshot().children.middle!;
+  observe(middleRef, 'middle');
+  actor.send({ type: 'GO' });
+  await gate.state.reached;
+
+  actor.stop();
+
+  expect(trace).toContain('leaf stopped');
+  await close(scope);
+  gate.state.release();
+});
+
+it.each(['fresh', 'restored'])(
+  'stops a %s grandchild whose stop is still queued',
+  async (mode) => {
+    const leaf = createCallbackLogic(() => () => {
+      trace.push('leaf stopped');
+    });
+    const middle = setup({ actors: { leaf } }).createMachine({
+      initial: 'running',
+      states: {
+        running: {
+          invoke: { src: 'leaf', id: 'leaf' },
+          after: { 20: { target: 'idle' } }
+        },
+        idle: {}
+      }
+    });
+    const machine = setup({
+      schemas: { events: { GO: types<{}>() } },
+      actors: { middle, slow: createCallbackLogic(() => {}) }
+    }).createMachine({
+      invoke: { src: 'middle', id: 'middle' },
+      initial: 'idle',
+      states: {
+        idle: { on: { GO: { target: 'working' } } },
+        working: { invoke: { src: 'slow', id: 'slow' } }
+      }
+    });
+    const seed =
+      mode === 'restored'
+        ? createActor(machine, { clock: new SimulatedClock() }).start()
+        : undefined;
+    const snapshot = seed?.getPersistedSnapshot();
+    seed?.stop();
+    trace = [];
+
+    const {
+      actor: { actor, clock },
+      scope
+    } = await open(
+      Effect.gen(function* () {
+        const clock = yield* TestClock.make();
+        const actor = yield* createEffectActor(machine, { snapshot }).pipe(
+          Effect.provideService(Clock.Clock, clock)
+        );
+        return { actor, clock };
+      })
+    );
+    try {
+      const middleRef = actor.getSnapshot().children.middle!;
+      actor.send({ type: 'GO' });
+      await gate.state.reached;
+      await Effect.runPromise(clock.adjust(20));
+      await vi.waitFor(() =>
+        expect(middleRef.getSnapshot().value).toBe('idle')
+      );
+      expect(trace).toEqual([]);
+
+      actor.stop();
+
+      expect(trace).toEqual(['leaf stopped']);
+    } finally {
+      gate.state.release();
+      await close(scope);
+    }
+  }
+);
