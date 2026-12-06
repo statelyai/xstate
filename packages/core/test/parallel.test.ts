@@ -1093,6 +1093,45 @@ describe('parallel states', () => {
       });
     });
 
+    it('drops an ancestor transition without blocking unrelated regions', () => {
+      const calls: string[] = [];
+      const go = (name: string, target: string) => ({
+        to: () => (calls.push(name), { target })
+      });
+      const machine = createMachine({
+        type: 'parallel',
+        states: {
+          P: {
+            type: 'parallel',
+            on: { go: go('P', '#out') },
+            states: {
+              a: { initial: 'a1', states: { a1: {} } },
+              b: {
+                initial: 'b1',
+                states: { b1: { on: { go: go('b', 'b2') } }, b2: {} }
+              }
+            }
+          },
+          Q: {
+            initial: 'q1',
+            states: {
+              q1: { on: { go: go('q', 'q2') } },
+              q2: {},
+              out: { id: 'out' }
+            }
+          }
+        }
+      } as any);
+      const actor = createActor(machine).start();
+      actor.send({ type: 'go' });
+
+      expect(actor.getSnapshot().value).toEqual({
+        P: { a: 'a1', b: 'b2' },
+        Q: 'q2'
+      });
+      expect(calls).toEqual(['P', 'b', 'q']);
+    });
+
     it('takes the transitions of all regions that do not conflict', () => {
       const machine = createMachine({
         type: 'parallel',
