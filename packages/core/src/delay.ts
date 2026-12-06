@@ -15,7 +15,11 @@ const ISO_MULTS = [6048e5, 864e5, 36e5, 6e4, 1e3];
  */
 function toMilliseconds(value: string, unit: number): number {
   const [whole, fraction = ''] = value.split('.');
-  const digits = fraction.replace(/0+$/, '');
+  let end = fraction.length;
+  while (end > 0 && fraction[end - 1] === '0') {
+    end--;
+  }
+  const digits = fraction.slice(0, end);
   if (!digits) {
     return Number(whole) * unit;
   }
