@@ -87,6 +87,8 @@ const actor = createActor(checkout, {
 });
 ```
 
+The event can also be a reserved machine event: `xstate.done.actor` when an invoke's `onDone` rejects, or the delayed `xstate.after` event when an `after` handler rejects, so narrow by `event.type` before reading payload fields. Events raised with `enq.raise(...)` without a delay are not reported.
+
 `onRejection` applies to the actor it is passed to, including a child actor. `check` and `can` never call it. A rejection does not error the actor, and an error thrown by the callback is reported as an unhandled error without affecting the actor.
 
 [Inspectors](inspection.md) receive the same groups in the `rejections` field of the event's `@xstate.transition` inspection event, so a tool can show why an event was refused without the app calling `check`.

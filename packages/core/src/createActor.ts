@@ -203,6 +203,7 @@ function clearCollected(a: any): void {
     a._collectedActions =
     a._collectedSent =
     a._collectedRejections =
+    a._rejectedEvent =
       undefined;
 }
 
@@ -327,6 +328,16 @@ function recoverOrError(
   }
   failActor(a, recovery || err, snapshot, previousSnapshot);
   return false;
+}
+
+function reportRejections(
+  a: any,
+  event: EventObject,
+  rejections: TransitionRejection<EventObject>[] | undefined
+): void {
+  if (rejections?.length && a.options.onRejection) {
+    safeCall(() => a.options.onRejection(event, rejections, a._snapshot));
+  }
 }
 
 function updateActor(a: any, snapshot: any, event: EventObject): void {
@@ -557,6 +568,8 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
   const prev = a._snapshot;
   let snap = prev;
   let computed = false;
+  let rejections: TransitionRejection<EventObject>[] | undefined;
+  let rejectedEvent: EventObject | undefined;
   try {
     const res = finalizeTransitionResult(
       a,
@@ -598,11 +611,11 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
       }
     }
     snap = next;
-    const rejections = a._collectedRejections;
+    rejections = a._collectedRejections;
+    const reported: EventObject = a._rejectedEvent ?? event;
+    rejectedEvent = reported;
     commitTransition(a, snap, effects, event);
-    if (rejections?.length && a.options.onRejection) {
-      safeCall(() => a.options.onRejection(event, rejections, a._snapshot));
-    }
+    reportRejections(a, reported, rejections);
   } catch (err) {
     if (!computed) {
       clearCollected(a);
@@ -610,6 +623,9 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
         simulatedCompletion.failure = { error: err };
         return;
       }
+    } else {
+      // The recovery transition records its own rejections.
+      a._collectedRejections = a._rejectedEvent = undefined;
     }
     if (
       !recoverOrError(
@@ -620,6 +636,8 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
       )
     ) {
       a._inspectTransition(a._snapshot, event);
+    } else if (rejectedEvent) {
+      reportRejections(a, rejectedEvent, rejections);
     }
     return;
   }
@@ -980,6 +998,8 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   public _collectedSent: SentRecord[] | undefined;
   /** @internal Transition rejections of the in-flight event. */
   public _collectedRejections: TransitionRejection<EventObject>[] | undefined;
+  /** @internal The delayed event whose rejections were collected, if any. */
+  public _rejectedEvent: EventObject | undefined;
   /**
    * @internal Whether a transition is in flight: while the actor starts,
    * processes an event, or recovers from an execution error. Sends are recorded

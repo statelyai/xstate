@@ -2281,6 +2281,34 @@ export class InfiniteTransitionError extends Error {
   }
 }
 
+/**
+ * Records rejections for the actor's `onRejection` hook and the
+ * `@xstate.transition` inspection event's `rejections` field. Returns whether
+ * any selected transition rejected.
+ */
+function collectRejections(
+  actorScope: AnyActorScope,
+  selectionResults: TransitionSelectionResults,
+  event?: EventObject
+): boolean {
+  let rejected = false;
+  for (const [transition, selection] of selectionResults) {
+    if (!isRejection(selection.result)) continue;
+    rejected = true;
+    if (!isInertActorScope(actorScope)) {
+      const self = actorScope.self as any;
+      (self._collectedRejections ??= []).push({
+        source: transition.source.id,
+        reasons: selection.result.reject
+      });
+      if (event) {
+        self._rejectedEvent = event;
+      }
+    }
+  }
+  return rejected;
+}
+
 export function macrostep(
   snapshot: AnyMachineSnapshot,
   event: EventObject,
@@ -2410,6 +2438,9 @@ export function macrostep(
   }
 
   let nextEvent = event;
+  // A delayed raise delivered by this timer. Its rejections are reported
+  // against the delayed event; ordinary raised events are not reported.
+  let delayedEvent: EventObject | undefined;
 
   if (event.type === XSTATE_TIMER) {
     const key = readTimerKey(event);
@@ -2428,6 +2459,7 @@ export function macrostep(
     const timers = nextSnapshot.timers.filter((_, i) => i !== index);
     nextSnapshot = cloneMachineSnapshot(nextSnapshot, { timers });
     if (timer.type === '@xstate.raise') {
+      delayedEvent = timer.event;
       internalQueue.push(timer.event);
       addMicrostep([nextSnapshot, []], []);
     } else {
@@ -2453,19 +2485,7 @@ export function macrostep(
       selectionResults
     );
 
-    let rejected = false;
-    for (const [transition, selection] of selectionResults) {
-      if (!isRejection(selection.result)) continue;
-      rejected = true;
-      // Recorded for the actor's `onRejection` hook and the
-      // `@xstate.transition` inspection event's `rejections` field.
-      if (!isInertActorScope(actorScope)) {
-        ((actorScope.self as any)._collectedRejections ??= []).push({
-          source: transition.source.id,
-          reasons: selection.result.reject
-        });
-      }
-    }
+    const rejected = collectRejections(actorScope, selectionResults);
     if (isErr && !transitions.length && !rejected) {
       if (
         currentEvent.type === 'xstate.error.actor' &&
@@ -2584,6 +2604,10 @@ export function macrostep(
         actorScope,
         selectionResults
       );
+      if (nextEvent === delayedEvent) {
+        delayedEvent = undefined;
+        collectRejections(actorScope, selectionResults, nextEvent);
+      }
     }
 
     const step = microstep(

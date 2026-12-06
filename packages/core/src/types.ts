@@ -2191,12 +2191,14 @@ export interface ActorOptions<TLogic extends AnyActorLogic> {
    * });
    * ```
    *
-   * @param event The rejected event.
+   * @param event The rejected event. This can also be a reserved machine event,
+   *   such as `xstate.done.actor` when an `onDone` handler rejects, or a
+   *   delayed event when an `after` handler rejects, so narrow by `type`.
    * @param rejections The rejection groups, in selection order.
    * @param snapshot The actor's snapshot after processing the event.
    */
   onRejection?: (
-    event: EventFromLogic<TLogic>,
+    event: EventFromLogic<TLogic> | ReservedMachineEvent,
     rejections: readonly [
       TransitionRejection<RejectionFrom<TLogic>>,
       ...TransitionRejection<RejectionFrom<TLogic>>[]
