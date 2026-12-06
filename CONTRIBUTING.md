@@ -14,9 +14,10 @@ Please read [our code of conduct](https://github.com/statelyai/xstate/blob/main/
 
 ## Environment
 
-- Use Node 22.18 or newer (CI uses Node 24).
-- Run `corepack enable` once so the pnpm version pinned in `packageManager` is used automatically.
-- Run `pnpm i` to install all needed dev dependencies.
+<!-- runtime and package manager versions matching .node-version and package.json#packageManager -->
+
+- Use the Node.js version pinned in [`.node-version`](./.node-version).
+- Enable Corepack and run `pnpm install`. The repository pins pnpm 11.8.0.
 
 ## Making changes
 
