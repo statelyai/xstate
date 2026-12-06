@@ -248,6 +248,19 @@ it.each([
 });
 
 it.each([
+  ['PT1.', 'S', 1111.111111111111],
+  ['0m1.', 's', 1111.111111111111],
+  ['P1.', 'W', 672000000]
+] as const)(
+  'still parses %s<306 digits>%s, which is too long to scale',
+  (prefix, suffix, expected) => {
+    expect(
+      parseDurationToMilliseconds(`${prefix}${'1'.repeat(306)}${suffix}`)
+    ).toBeCloseTo(expected, 6);
+  }
+);
+
+it.each([
   ['seconds', `PT${'9'.repeat(309)}S`],
   ['hours', `PT${'9'.repeat(309)}H`],
   ['days', `P${'9'.repeat(309)}D`],

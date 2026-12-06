@@ -2,7 +2,7 @@
 "xstate": patch
 ---
 
-Fractions in ISO 8601 and compound shorthand durations now convert exactly, so equivalent spellings schedule the same delay:
+Fractions in ISO 8601 and compound shorthand durations now convert exactly:
 
 ```ts
 after: { 'PT1.001S': { target: 'done' } }; // was 1000.9999999999999 ms, now 1001

@@ -19,7 +19,7 @@ function toMilliseconds(value: string, unit: number): number {
   const scaled = (Number(whole + fraction) * unit) / 10 ** fraction.length;
   // More digits than a double can hold overflow the scaling; those keep the
   // plain conversion, which is approximate either way.
-  return Number.isNaN(scaled) ? Number(value) * unit : scaled;
+  return Number.isFinite(scaled) ? scaled : Number(value) * unit;
 }
 
 function parseShorthandDuration(duration: string): number | undefined {
