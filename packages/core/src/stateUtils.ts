@@ -927,14 +927,6 @@ function hasDescendantState(
   return false;
 }
 
-function hasIntersection<T>(s1: Iterable<T>, s2: Iterable<T>): boolean {
-  const set1 = s1 instanceof Set ? s1 : new Set(s1);
-  for (const item of s2) {
-    if (set1.has(item)) return true;
-  }
-  return false;
-}
-
 export function selectNonConflictingTransitions(
   transitions: AnyTransitionDefinition[],
   snapshot: AnyMachineSnapshot,
@@ -980,24 +972,52 @@ function removeConflictingTransitions(
     return exitSet;
   };
 
+  // The exit sets of the kept transitions are pairwise disjoint, so each state
+  // node is owned by at most one of them and a conflict is a single lookup.
+  const owners = new Map<AnyStateNode, AnyTransitionDefinition>();
+  // The first kept transition has nothing to conflict with, so its exit set
+  // (which can evaluate a `to` function) is only computed once another
+  // transition needs to be compared with it.
+  let unclaimed: AnyTransitionDefinition | undefined;
+
   for (const t1 of enabledTransitions) {
+    if (!filteredTransitions.size) {
+      filteredTransitions.add(t1);
+      unclaimed = t1;
+      continue;
+    }
+    const exitSet1 = getExitSet(t1);
+    if (unclaimed) {
+      for (const stateNode of getExitSet(unclaimed)) {
+        owners.set(stateNode, unclaimed);
+      }
+      unclaimed = undefined;
+    }
     let t1Preempted = false;
     const transitionsToRemove = new Set<AnyTransitionDefinition>();
-    for (const t2 of filteredTransitions) {
-      if (hasIntersection(getExitSet(t1), getExitSet(t2))) {
-        if (isDescendant(t1.source, t2.source)) {
-          transitionsToRemove.add(t2);
-        } else {
-          t1Preempted = true;
-          break;
-        }
+    for (const stateNode of exitSet1) {
+      const t2 = owners.get(stateNode);
+      if (!t2 || transitionsToRemove.has(t2)) {
+        continue;
+      }
+      if (isDescendant(t1.source, t2.source)) {
+        transitionsToRemove.add(t2);
+      } else {
+        t1Preempted = true;
+        break;
       }
     }
     if (!t1Preempted) {
       for (const t3 of transitionsToRemove) {
         filteredTransitions.delete(t3);
+        for (const stateNode of getExitSet(t3)) {
+          owners.delete(stateNode);
+        }
       }
       filteredTransitions.add(t1);
+      for (const stateNode of exitSet1) {
+        owners.set(stateNode, t1);
+      }
     }
   }
 
@@ -1185,6 +1205,24 @@ function getTransitionDomain(
   return narrowParallelDomain(transition.source.machine.root, targetStates);
 }
 
+/**
+ * Adds the active descendants of `stateNode` to `result`, visiting only the
+ * active part of its subtree rather than the whole configuration.
+ */
+function addActiveDescendants(
+  stateNode: AnyStateNode,
+  activeNodes: Set<AnyStateNode>,
+  result: Set<AnyStateNode>
+): void {
+  for (const key in stateNode.states) {
+    const child = stateNode.states[key];
+    if (activeNodes.has(child)) {
+      result.add(child);
+      addActiveDescendants(child, activeNodes, result);
+    }
+  }
+}
+
 function computeExitSet(
   transitions: Array<AnyTransitionDefinition>,
   stateNodeSet: Set<AnyStateNode>,
@@ -1206,8 +1244,11 @@ function computeExitSet(
         statesToExit.add(domain);
       }
 
-      for (const stateNode of stateNodeSet) {
-        if (!domain || isDescendant(stateNode, domain)) {
+      if (domain) {
+        addActiveDescendants(domain, stateNodeSet, statesToExit);
+      } else {
+        // A root transition with no domain exits the whole configuration
+        for (const stateNode of stateNodeSet) {
           statesToExit.add(stateNode);
         }
       }
