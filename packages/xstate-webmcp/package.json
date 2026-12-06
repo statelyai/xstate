@@ -34,6 +34,7 @@
   },
   "devDependencies": {
     "@xstate/store": "workspace:^",
+    "typescript-5.6": "npm:typescript@5.6.3",
     "xstate": "workspace:^",
     "zod": "^4.4.3"
   }
