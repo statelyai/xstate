@@ -956,13 +956,16 @@ function removeConflictingTransitions(
 ): Array<AnyTransitionDefinition> {
   const filteredTransitions = new Set<AnyTransitionDefinition>();
   const exitSets = new Map<AnyTransitionDefinition, Array<AnyStateNode>>();
+  let activeChildren: Map<AnyStateNode, AnyStateNode[]> | undefined;
 
   const getExitSet = (transition: AnyTransitionDefinition) => {
     let exitSet = exitSets.get(transition);
     if (!exitSet) {
+      activeChildren ??= indexActiveChildren(stateNodeSet);
       exitSet = computeExitSet(
         [transition],
         stateNodeSet,
+        activeChildren,
         snapshot,
         resolveTransition
       );
@@ -1206,26 +1209,41 @@ function getTransitionDomain(
 }
 
 /**
- * Adds the active descendants of `stateNode` to `result`, visiting only the
- * active part of its subtree rather than the whole configuration.
+ * Maps each state node to its active children, so that walking the active part
+ * of a subtree never enumerates inactive siblings. Costs O(active nodes).
  */
+function indexActiveChildren(
+  stateNodeSet: Set<AnyStateNode>
+): Map<AnyStateNode, AnyStateNode[]> {
+  const activeChildren = new Map<AnyStateNode, AnyStateNode[]>();
+  for (const stateNode of stateNodeSet) {
+    const parent = stateNode.parent;
+    if (!parent) continue;
+    const siblings = activeChildren.get(parent);
+    if (siblings) {
+      siblings.push(stateNode);
+    } else {
+      activeChildren.set(parent, [stateNode]);
+    }
+  }
+  return activeChildren;
+}
+
 function addActiveDescendants(
   stateNode: AnyStateNode,
-  activeNodes: Set<AnyStateNode>,
+  activeChildren: Map<AnyStateNode, AnyStateNode[]>,
   result: Set<AnyStateNode>
 ): void {
-  for (const key in stateNode.states) {
-    const child = stateNode.states[key];
-    if (activeNodes.has(child)) {
-      result.add(child);
-      addActiveDescendants(child, activeNodes, result);
-    }
+  for (const child of activeChildren.get(stateNode) ?? []) {
+    result.add(child);
+    addActiveDescendants(child, activeChildren, result);
   }
 }
 
 function computeExitSet(
   transitions: Array<AnyTransitionDefinition>,
   stateNodeSet: Set<AnyStateNode>,
+  activeChildren: Map<AnyStateNode, AnyStateNode[]>,
   snapshot: AnyMachineSnapshot,
   resolveTransition: TransitionResultResolver
 ): Array<AnyStateNode> {
@@ -1245,7 +1263,7 @@ function computeExitSet(
       }
 
       if (domain) {
-        addActiveDescendants(domain, stateNodeSet, statesToExit);
+        addActiveDescendants(domain, activeChildren, statesToExit);
       } else {
         // A root transition with no domain exits the whole configuration
         for (const stateNode of stateNodeSet) {
@@ -1630,6 +1648,7 @@ function microstep(
       const statesToExit = computeExitSet(
         filteredTransitions,
         mutStateNodeSet,
+        indexActiveChildren(mutStateNodeSet),
         currentSnapshot,
         getCurrentTransitionResult
       );
