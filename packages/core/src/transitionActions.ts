@@ -340,7 +340,13 @@ function applyChildUpdate(
 ): AnyMachineSnapshot {
   if (update[0]) {
     const [, actor, id, counters] = update;
-    snapshot.children[id] = actor;
+    // defineProperty keeps ids like `__proto__` as own data properties.
+    Object.defineProperty(snapshot.children, id, {
+      value: actor,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
     return {
       ...snapshot,
       ...(counters && {
