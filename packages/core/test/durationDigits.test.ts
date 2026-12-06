@@ -261,6 +261,25 @@ it.each([
 );
 
 it.each([
+  [`PT1.${'0'.repeat(306)}S`, 1000],
+  [`PT0.${'0'.repeat(20)}S`, 0],
+  ['PT0.2630000000000000H', 946800],
+  ['PT0.50000000000000000000S', 500],
+  ['0m1.0250000000000000000s', 1025]
+] as const)(
+  'ignores the trailing zeros of a fraction: %s',
+  (duration, expected) => {
+    expect(parseDurationToMilliseconds(duration)).toBe(expected);
+  }
+);
+
+it('keeps a fraction too small to scale', () => {
+  expect(parseDurationToMilliseconds(`PT0.${'0'.repeat(308)}1S`)).toBeGreaterThan(
+    0
+  );
+});
+
+it.each([
   ['seconds', `PT${'9'.repeat(309)}S`],
   ['hours', `PT${'9'.repeat(309)}H`],
   ['days', `P${'9'.repeat(309)}D`],

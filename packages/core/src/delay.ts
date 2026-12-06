@@ -13,13 +13,17 @@ const ISO_MULTS = [6048e5, 864e5, 36e5, 6e4, 1e3];
  */
 function toMilliseconds(value: string, unit: number): number {
   const [whole, fraction = ''] = value.split('.');
-  if (!fraction) {
+  const digits = fraction.replace(/0+$/, '');
+  if (!digits) {
     return Number(whole) * unit;
   }
-  const scaled = (Number(whole + fraction) * unit) / 10 ** fraction.length;
+  const divisor = 10 ** digits.length;
+  const scaled = (Number(whole + digits) * unit) / divisor;
   // More digits than a double can hold overflow the scaling; those keep the
   // plain conversion, which is approximate either way.
-  return Number.isFinite(scaled) ? scaled : Number(value) * unit;
+  return Number.isFinite(divisor) && Number.isFinite(scaled)
+    ? scaled
+    : Number(value) * unit;
 }
 
 function parseShorthandDuration(duration: string): number | undefined {
