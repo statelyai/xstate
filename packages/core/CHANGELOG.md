@@ -1,5 +1,11 @@
 # xstate
 
+## 6.0.0-beta.12
+
+### Patch Changes
+
+- 0887b81: The development error for persisting an inline spawned actor now explains how to register its logic in `createMachine({ actors: { player: playerMachine } })` and spawn it through that registered source.
+
 ## 6.0.0-beta.11
 
 ### Patch Changes
