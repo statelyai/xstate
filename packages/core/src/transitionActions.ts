@@ -332,6 +332,7 @@ export function mergeActorIdCounters(
   return merged;
 }
 
+/** Mutates `snapshot.children`, so the caller must own that object. */
 function applyChildUpdate(
   snapshot: AnyMachineSnapshot,
   update: ChildUpdate,
@@ -339,16 +340,16 @@ function applyChildUpdate(
 ): AnyMachineSnapshot {
   if (update[0]) {
     const [, actor, id, counters] = update;
+    snapshot.children[id] = actor;
     return {
       ...snapshot,
-      children: { ...snapshot.children, [id]: actor },
       ...(counters && {
         _nextActorIds: mergeActorIdCounters(snapshot._nextActorIds, counters)
       })
     };
   }
   const actor = update[1];
-  const children = { ...snapshot.children };
+  const children = snapshot.children;
   let owned = actor._parent === actorScope.self;
   for (const key of Object.keys(children)) {
     if (children[key] === actor) {
@@ -364,7 +365,7 @@ function applyChildUpdate(
     );
   }
   actorScope.system._unregister(actor);
-  return { ...snapshot, children };
+  return snapshot;
 }
 
 type SpawnAllocation = [
@@ -982,6 +983,8 @@ export function resolveActionsWithContext(
 ): [AnyMachineSnapshot, ExecutableEffect[]] {
   let snap = currentSnapshot;
   const effects: ExecutableEffect[] = [];
+  // copy `children` once so each spawn/stop doesn't copy it again (quadratic)
+  let ownsChildren = false;
 
   for (const raw of actions) {
     let effect: any = raw;
@@ -1063,6 +1066,10 @@ export function resolveActionsWithContext(
 
     const childUpdate = childUpdates.get(raw as object);
     if (childUpdate) {
+      if (!ownsChildren) {
+        snap = { ...snap, children: { ...snap.children } };
+        ownsChildren = true;
+      }
       snap = applyChildUpdate(snap, childUpdate, actorScope);
     }
 
