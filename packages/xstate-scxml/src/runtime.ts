@@ -898,10 +898,11 @@ function getFunctionDeclarations(code: string): string[] {
 }
 
 /** Evaluates an SCXML expression with context variables available via `with`. */
-function evaluateExpr(
+function evaluateScxmlExpression(
   context: MachineContext,
   expr: string,
   event: AnyEventObject | null,
+  stateNodes: AnyStateMachine['idMap'],
   self?: AnyActorRef
 ): unknown {
   const normalizedExpr = expr.replace(/;+\s*$/, '');
@@ -962,8 +963,7 @@ with (context) {
   // Per SCXML spec, _event has these fields. Fields that don't apply to a
   // particular event are present with value `undefined` (so `'name' in _event`
   // is true but `typeof _event.name === 'undefined'` for unset fields).
-  // For xstate.done.* events, _event.data is the `output` payload (matches
-  // SCXML's done event semantics where data is the donedata).
+  // Done events carry <donedata>. SCXML parallel completion has no data.
   const isDoneEvent =
     event &&
     typeof event.type === 'string' &&
@@ -974,6 +974,9 @@ with (context) {
   if (event && !isInitEvent) {
     scxmlEvent = scxmlEvents.get(event);
     if (!scxmlEvent) {
+      const isParallelDoneState =
+        event.type === 'xstate.done.state' &&
+        stateNodes.get(event.stateId)?.type === 'parallel';
       scxmlEvent = {
         name:
           ((event as any)._scxmlEventName as string | undefined) ??
@@ -986,7 +989,9 @@ with (context) {
           ((event as any)._scxmlInvokeId as string | undefined) ??
           ((event as any).actorId as string | undefined),
         data: isDoneEvent
-          ? (event as any).output
+          ? isParallelDoneState
+            ? undefined
+            : event.output
           : (event as any)._scxmlEventData !== undefined
             ? (event as any)._scxmlEventData
             : event
@@ -2473,6 +2478,15 @@ export function createMachineFromSCXMLConfig(
     ...contextConfig,
     version: json.version
   }) as unknown as AnyStateMachine;
+
+  function evaluateExpr(
+    context: MachineContext,
+    expr: string,
+    event: AnyEventObject | null,
+    self?: AnyActorRef
+  ): unknown {
+    return evaluateScxmlExpression(context, expr, event, machine.idMap, self);
+  }
 
   // Register SCXML guard sources
   const providedGuards: Record<string, (args: any, params: any) => boolean> = {
