@@ -222,3 +222,51 @@ it('still rejects an empty JSON delay descriptor', () => {
     })
   ).toThrow();
 });
+
+it.each([
+  ['1.001s', 1001],
+  ['PT1.001S', 1001],
+  ['0m1.001s', 1001],
+  ['1.025m', 61500],
+  ['PT1.025M', 61500],
+  ['1.08h', 3888000],
+  ['PT1.08H', 3888000]
+] as const)('converts the fraction of %s exactly', (duration, expected) => {
+  expect(parseDurationToMilliseconds(duration)).toBe(expected);
+
+  const [, effects] = initialTransition(
+    createMachine({
+      initial: 'waiting',
+      states: {
+        waiting: { after: { [duration]: { target: 'done' } } },
+        done: {}
+      }
+    })
+  );
+
+  expect(effects[0]).toMatchObject({ type: '@xstate.raise', delay: expected });
+});
+
+it.each([
+  ['seconds', `PT${'9'.repeat(309)}S`],
+  ['hours', `PT${'9'.repeat(309)}H`],
+  ['days', `P${'9'.repeat(309)}D`],
+  ['weeks', `P${'9'.repeat(309)}W`]
+] as const)(
+  'rejects an ISO 8601 duration that overflows to Infinity: %s',
+  (_unit, duration) => {
+    expect(parseDurationToMilliseconds(duration)).toBeUndefined();
+
+    expect(() =>
+      initialTransition(
+        createMachine({
+          initial: 'waiting',
+          states: {
+            waiting: { after: { [duration]: { target: 'done' } } },
+            done: {}
+          }
+        })
+      )
+    ).toThrow();
+  }
+);

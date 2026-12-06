@@ -6,6 +6,22 @@ const UNITS: Record<string, number> = {
 };
 const ISO_MULTS = [6048e5, 864e5, 36e5, 6e4, 1e3];
 
+/**
+ * Milliseconds for a decimal `value` of a unit that lasts `unit` milliseconds.
+ * The digits are scaled instead of multiplying the parsed fraction, so that
+ * e.g. `1.001` seconds is 1001 ms and not 1000.9999999999999.
+ */
+function toMilliseconds(value: string, unit: number): number {
+  const [whole, fraction = ''] = value.split('.');
+  if (!fraction) {
+    return Number(whole) * unit;
+  }
+  const scaled = (Number(whole + fraction) * unit) / 10 ** fraction.length;
+  // More digits than a double can hold overflow the scaling; those keep the
+  // plain conversion, which is approximate either way.
+  return Number.isNaN(scaled) ? Number(value) * unit : scaled;
+}
+
 function parseShorthandDuration(duration: string): number | undefined {
   const re = /([0-9]+(?:\.[0-9]+)?|\.[0-9]+)(ms|h|m|s)/y;
   let prev = Infinity;
@@ -21,7 +37,7 @@ function parseShorthandDuration(duration: string): number | undefined {
     ) {
       return;
     }
-    ms += Number(m[1]) * mult;
+    ms += toMilliseconds(m[1], mult);
     prev = mult;
   }
   return prev < Infinity && Number.isFinite(ms) ? ms : undefined;
@@ -58,10 +74,10 @@ export function parseDurationToMilliseconds(
   for (let i = 0; i < 5; i++) {
     if (iso[i + 1]) {
       any = true;
-      total += Number(iso[i + 1].replace(',', '.')) * ISO_MULTS[i];
+      total += toMilliseconds(iso[i + 1].replace(',', '.'), ISO_MULTS[i]);
     }
   }
-  return any ? total : undefined;
+  return any && Number.isFinite(total) ? total : undefined;
 }
 
 /**
