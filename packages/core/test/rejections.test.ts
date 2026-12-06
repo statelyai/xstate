@@ -980,4 +980,74 @@ describe('onRejection', () => {
     expect(recovery.rejections).toEqual([]);
     actor.stop();
   });
+
+  it('keeps rejections on the original event when recovery is unavailable', () => {
+    const transitions: any[] = [];
+    const machine = createMachine({
+      id: 'norecover',
+      schemas: {
+        events: { submit: types<void>() },
+        rejections: { blocked: types<void>() }
+      },
+      type: 'parallel',
+      states: {
+        payment: {
+          on: { submit: ({ reject }) => reject([{ type: 'blocked' }]) }
+        },
+        status: {
+          on: {
+            submit: (_, enq) => {
+              enq(() => {
+                throw new Error('effect failed');
+              });
+            }
+          }
+        }
+      }
+    });
+    const actor = createActor(machine, {
+      inspect: (ev) => {
+        if (ev.type === '@xstate.transition') transitions.push(ev);
+      }
+    });
+    actor.subscribe({ error: () => {} });
+    actor.start();
+
+    actor.send({ type: 'submit' });
+
+    expect(actor.getSnapshot().status).toBe('error');
+    const submit = transitions.findLast((t) => t.event.type === 'submit');
+    expect(submit.rejections).toEqual([
+      { source: 'norecover.payment', reasons: [{ type: 'blocked' }] }
+    ]);
+  });
+
+  it('reports rejections from the recovery transition itself', () => {
+    const onRejection = vi.fn();
+    const machine = createMachine({
+      id: 'recovery',
+      schemas: {
+        events: { go: types<void>() },
+        rejections: { 'cannot.recover': types<void>() }
+      },
+      onError: ({ reject }) => reject([{ type: 'cannot.recover' }]),
+      on: {
+        go: (_, enq) => {
+          enq(() => {
+            throw new Error('effect failed');
+          });
+        }
+      }
+    });
+    const actor = createActor(machine, { onRejection }).start();
+
+    actor.send({ type: 'go' });
+
+    expect(onRejection).toHaveBeenCalledTimes(1);
+    expect(onRejection.mock.calls[0][0].type).toBe('xstate.error.execution');
+    expect(onRejection.mock.calls[0][1]).toEqual([
+      { source: 'recovery', reasons: [{ type: 'cannot.recover' }] }
+    ]);
+    actor.stop();
+  });
 });

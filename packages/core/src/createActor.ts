@@ -307,7 +307,10 @@ function tryRecover(
         a.logic.transition(snapshot, errorEvent, a)
       )
     );
+    const rejections = a._collectedRejections;
+    const rejectedEvent: EventObject = a._rejectedEvent ?? errorEvent;
     commitTransition(a, nextSnapshot, effects, errorEvent);
+    reportRejections(a, rejectedEvent, rejections);
     return true;
   } catch (error) {
     return error instanceof ContractViolationError ? error : false;
@@ -635,6 +638,8 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
         computed ? prev : undefined
       )
     ) {
+      // Recovery failed: the original event's inspection keeps its reasons.
+      a._collectedRejections = rejections;
       a._inspectTransition(a._snapshot, event);
     } else if (rejectedEvent) {
       reportRejections(a, rejectedEvent, rejections);
