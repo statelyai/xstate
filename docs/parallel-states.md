@@ -79,7 +79,9 @@ When a leaf selects an ancestor transition and another leaf selects a region tra
 
 A region can transition between its child states while the other regions stay active.
 
-A transition that targets an active region by id without `reenter: true`, from inside that region or from its parallel state, keeps the region active. Its entry and exit handlers do not run and its invoked actors keep running. Its descendants restart through the region's initial transition, which still supplies `initial.input`, and the other regions keep their current states. With `reenter: true`, the region exits and reenters, and the other regions restart as well.
+A transition from a descendant or the enclosing parallel state can target an active region by id. With the default `reenter: false`, the region stays active. Its entry and exit handlers do not run, and its invoked actors keep running. Its descendants restart through the region's initial transition, which still supplies `initial.input`. Sibling regions keep their current states.
+
+With `reenter: true`, a transition from a descendant or the enclosing parallel state exits and reenters the target region and restarts its siblings. When a region targets itself with `reenter: true`, it exits and reenters while its sibling regions stay active.
 
 ## Transitions between regions
 
