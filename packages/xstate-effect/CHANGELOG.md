@@ -1,5 +1,11 @@
 # @xstate/effect
 
+## 1.0.0-beta.5
+
+### Patch Changes
+
+- 08398a9: An external `stop()` on an actor created with `createEffectActor` now stops all local descendants at once, even while a durable operation is pending. This includes descendants restored from a snapshot.
+
 ## 1.0.0-beta.4
 
 ### Patch Changes
