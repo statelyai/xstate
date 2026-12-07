@@ -277,6 +277,17 @@ it('keeps a fraction smaller than a millisecond', () => {
   expect(parseDurationToMilliseconds(`PT0.${'0'.repeat(308)}1S`)).toBe(1e-306);
 });
 
+it('parses a long fraction without BigInt', () => {
+  const bigInt = vi.spyOn(globalThis, 'BigInt').mockImplementation(() => {
+    throw new Error('BigInt must not parse duration fractions');
+  });
+
+  expect(parseDurationToMilliseconds(`PT0.${'1'.repeat(1_000_000)}S`)).toBe(
+    111.11111111111111
+  );
+  expect(bigInt).not.toHaveBeenCalled();
+});
+
 it.each([
   ['PT0.263H', 'PT0.2630000000000000H', 946800],
   ['1.313h', '1.313000000000000h', 4726800],
