@@ -31,6 +31,14 @@ Each order id maps to its own Durable Object, so `order-2` starts from scratch. 
 
 `pnpm deploy` publishes it (`wrangler deploy`); the Durable Object migration in `wrangler.jsonc` runs on first deploy.
 
+## Test concurrent requests
+
+<!-- test command from package.json#scripts.test -->
+
+Run `pnpm test` from this example. The local workerd test holds a shipment request open while a cancellation completes. The shipment then returns `409` and the order stays cancelled.
+
+The Worker reads the request body before loading the snapshot. It applies the event synchronously between the storage read and write, so another request cannot overwrite the result using a stale snapshot.
+
 ## Inspect it
 
 Not wired up: each request restores, advances, and persists the actor inside a Workers isolate, so there is no long-lived actor to stream. Every response reports the order's current state, context, and the events it will accept next. To inspect the same machine live, run it under Node with [`@statelyai/sdk`](https://stately.ai/docs/inspector).

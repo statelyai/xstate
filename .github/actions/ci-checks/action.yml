@@ -56,6 +56,10 @@ runs:
       run: pnpm test --silent
       shell: bash
 
+    - name: Test Cloudflare Worker example
+      run: pnpm --filter @xstate/example-cloudflare-worker-actor test
+      shell: bash
+
     - name: Test tooling
       run: pnpm test:tooling
       shell: bash
