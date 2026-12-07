@@ -243,7 +243,7 @@ const REMOVED_ACTOR_OPTIONS: Record<string, string> = {
 };
 
 const ACTOR_OPTIONS = new Set(
-  'clock logger syncSnapshot id registryKey input simulate src inspect onRejectedEvent onUnhandledEvent _systemRef _sessionId _inert _restore'.split(
+  'clock logger syncSnapshot id registryKey input simulate src inspect onRejectedEvent onRejection onUnhandledEvent _systemRef _sessionId _inert _restore'.split(
     ' '
   )
 );

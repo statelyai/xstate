@@ -1,5 +1,11 @@
 import type { TransitionEnsures } from './contracts.ts';
-import type { Reject, RejectionResult, TransitionCheck } from './rejections.ts';
+import type {
+  Reject,
+  RejectionFrom,
+  RejectionResult,
+  TransitionCheck,
+  TransitionRejection
+} from './rejections.ts';
 import type { SendableEventFromMachine } from './eventTypes.ts';
 import type {
   MachineSnapshot,
@@ -2163,6 +2169,40 @@ export interface ActorOptions<TLogic extends AnyActorLogic> {
    */
   onUnhandledEvent?: (
     event: EventFromLogic<TLogic>,
+    snapshot: SnapshotFrom<TLogic>
+  ) => void;
+
+  /**
+   * Called when this state machine actor processes an event that a transition
+   * rejected with `reject(...)`. Receives the same rejection groups as
+   * `snapshot.check(event)`: one `{ source, reasons }` entry per rejecting
+   * state. Also called for a partially accepted event, after the accepting
+   * transitions are taken.
+   *
+   * @example
+   *
+   * ```ts
+   * const actor = createActor(checkout, {
+   *   onRejection: (event, rejections) => {
+   *     for (const { reasons } of rejections) {
+   *       for (const reason of reasons) showError(reason.type);
+   *     }
+   *   }
+   * });
+   * ```
+   *
+   * @param event The rejected event. This can also be a reserved machine event,
+   *   such as `xstate.done.actor` when an `onDone` handler rejects, or a
+   *   delayed event when an `after` handler rejects, so narrow by `type`.
+   * @param rejections The rejection groups, in selection order.
+   * @param snapshot The actor's snapshot after processing the event.
+   */
+  onRejection?: (
+    event: EventFromLogic<TLogic> | ReservedMachineEvent,
+    rejections: readonly [
+      TransitionRejection<RejectionFrom<TLogic>>,
+      ...TransitionRejection<RejectionFrom<TLogic>>[]
+    ],
     snapshot: SnapshotFrom<TLogic>
   ) => void;
 }

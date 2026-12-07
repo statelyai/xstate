@@ -5,8 +5,10 @@ import {
   machineFromJSON,
   machineToJSON,
   setup,
+  SimulatedClock,
   types,
-  type RejectionFrom
+  type RejectionFrom,
+  type ReservedMachineEvent
 } from '../src/index.ts';
 import { z } from 'zod';
 import { standardSchemaValidator } from '../src/validation/index.ts';
@@ -673,6 +675,379 @@ describe('transition rejection', () => {
         { type: 'blocked', setup: 1 },
         { type: 'quota', limit: 2 }
       ]);
+    actor.stop();
+  });
+});
+
+describe('onRejection', () => {
+  const checkout = createMachine({
+    id: 'checkout',
+    schemas: {
+      events: { submit: types<void>(), edit: types<void>() },
+      rejections: {
+        'email.required': types<void>(),
+        'balance.insufficient': types<{
+          available: number;
+          required: number;
+        }>()
+      }
+    },
+    initial: 'editing',
+    states: {
+      editing: {
+        on: {
+          submit: ({ reject }) =>
+            reject([
+              { type: 'balance.insufficient', available: 20, required: 50 }
+            ]),
+          edit: {}
+        }
+      }
+    }
+  });
+
+  it('reports typed rejections for a sent event', () => {
+    const onRejection = vi.fn();
+    const actor = createActor(checkout, {
+      onRejection: (event, rejections, snapshot) => {
+        expectTypeOf(event.type).toEqualTypeOf<
+          'submit' | 'edit' | ReservedMachineEvent['type']
+        >();
+        const reason = rejections[0].reasons[0];
+        if (reason.type === 'balance.insufficient') {
+          expectTypeOf(reason.available).toEqualTypeOf<number>();
+        }
+        onRejection(event, rejections, snapshot.value);
+      }
+    }).start();
+
+    actor.send({ type: 'submit' });
+
+    expect(onRejection).toHaveBeenCalledTimes(1);
+    expect(onRejection).toHaveBeenCalledWith(
+      { type: 'submit' },
+      [
+        {
+          source: 'checkout.editing',
+          reasons: [
+            { type: 'balance.insufficient', available: 20, required: 50 }
+          ]
+        }
+      ],
+      'editing'
+    );
+    const check = actor.getSnapshot().check({ type: 'submit' });
+    expect(check.status).toBe('rejected');
+    expect(onRejection.mock.calls[0][1]).toEqual(
+      check.status === 'rejected' ? check.rejections : undefined
+    );
+    actor.stop();
+  });
+
+  it('is not called for accepted or unhandled events', () => {
+    const onRejection = vi.fn();
+    const actor = createActor(checkout, {
+      onRejection,
+      onUnhandledEvent: () => {}
+    }).start();
+
+    actor.send({ type: 'edit' });
+    actor.send({ type: 'unknown' } as any);
+
+    expect(onRejection).not.toHaveBeenCalled();
+    actor.stop();
+  });
+
+  it('reports the rejecting region of a partially accepted event', () => {
+    const onRejection = vi.fn();
+    const machine = createMachine({
+      id: 'parallel',
+      schemas: { rejections: { blocked: types<void>() } },
+      type: 'parallel',
+      states: {
+        payment: {
+          on: { submit: ({ reject }) => reject([{ type: 'blocked' }]) }
+        },
+        activity: {
+          initial: 'idle',
+          states: {
+            idle: { on: { submit: { target: 'recorded' } } },
+            recorded: {}
+          }
+        }
+      }
+    });
+    const actor = createActor(machine, { onRejection }).start();
+
+    actor.send({ type: 'submit' });
+
+    expect(actor.getSnapshot().matches({ activity: 'recorded' })).toBe(true);
+    expect(onRejection).toHaveBeenCalledTimes(1);
+    expect(onRejection.mock.calls[0][1]).toEqual([
+      { source: 'parallel.payment', reasons: [{ type: 'blocked' }] }
+    ]);
+    actor.stop();
+  });
+
+  it('adds rejections to the transition inspection event', () => {
+    const transitions: any[] = [];
+    const actor = createActor(checkout, {
+      inspect: (ev) => {
+        if (ev.type === '@xstate.transition') transitions.push(ev);
+      }
+    }).start();
+
+    actor.send({ type: 'submit' });
+    actor.send({ type: 'edit' });
+
+    const submit = transitions.find((t) => t.event.type === 'submit');
+    const edit = transitions.find((t) => t.event.type === 'edit');
+    expect(submit.rejections).toEqual([
+      {
+        source: 'checkout.editing',
+        reasons: [{ type: 'balance.insufficient', available: 20, required: 50 }]
+      }
+    ]);
+    expect(edit.rejections).toEqual([]);
+    expect(transitions[0].rejections).toEqual([]);
+    actor.stop();
+  });
+
+  it('does not report rejections from snapshot.check', () => {
+    const onRejection = vi.fn();
+    const actor = createActor(checkout, { onRejection }).start();
+    actor.getSnapshot().check({ type: 'submit' });
+    actor.getSnapshot().can({ type: 'submit' });
+    expect(onRejection).not.toHaveBeenCalled();
+    actor.stop();
+  });
+
+  it('reports rejections from a delayed transition with the delayed event', () => {
+    const clock = new SimulatedClock();
+    const onRejection = vi.fn();
+    const transitions: any[] = [];
+    const machine = createMachine({
+      id: 'delayed',
+      schemas: { rejections: { blocked: types<void>() } },
+      initial: 'waiting',
+      states: {
+        waiting: {
+          after: { 10: ({ reject }) => reject([{ type: 'blocked' }]) }
+        }
+      }
+    });
+    const actor = createActor(machine, {
+      clock,
+      onRejection,
+      inspect: (ev) => {
+        if (ev.type === '@xstate.transition') transitions.push(ev);
+      }
+    }).start();
+
+    clock.increment(10);
+
+    expect(onRejection).toHaveBeenCalledTimes(1);
+    expect(onRejection.mock.calls[0][0]).toMatchObject({
+      type: 'xstate.after',
+      delay: 10
+    });
+    expect(onRejection.mock.calls[0][1]).toEqual([
+      { source: 'delayed.waiting', reasons: [{ type: 'blocked' }] }
+    ]);
+    expect(transitions.at(-1).rejections).toEqual([
+      { source: 'delayed.waiting', reasons: [{ type: 'blocked' }] }
+    ]);
+    actor.stop();
+  });
+
+  it('does not report rejections from ordinary raised events', () => {
+    const onRejection = vi.fn();
+    const machine = createMachine({
+      schemas: {
+        events: { go: types<void>() },
+        internalEvents: { inner: types<void>() },
+        rejections: { blocked: types<void>() }
+      },
+      initial: 'idle',
+      states: {
+        idle: {
+          on: {
+            go: (_, enq) => {
+              enq.raise({ type: 'inner' });
+            },
+            inner: ({ reject }) => reject([{ type: 'blocked' }])
+          }
+        }
+      }
+    });
+    const actor = createActor(machine, { onRejection }).start();
+    actor.send({ type: 'go' });
+    expect(onRejection).not.toHaveBeenCalled();
+    actor.stop();
+  });
+
+  it('reports a rejected child completion as a lifecycle event', () => {
+    const onRejection = vi.fn();
+    const child = createMachine({
+      initial: 'done',
+      states: { done: { type: 'final' } }
+    });
+    const machine = createMachine({
+      id: 'parent',
+      schemas: {
+        events: { go: types<{ email: string }>() },
+        rejections: { blocked: types<void>() }
+      },
+      initial: 'running',
+      states: {
+        running: {
+          invoke: {
+            src: child,
+            onDone: ({ reject }) => reject([{ type: 'blocked' }])
+          }
+        }
+      }
+    });
+    const actor = createActor(machine, {
+      onRejection: (event, rejections) => {
+        const type: (typeof event)['type'] = 'xstate.done.actor';
+        void type;
+        if (event.type === 'go') {
+          expectTypeOf(event.email).toEqualTypeOf<string>();
+        }
+        onRejection(event.type, rejections);
+      }
+    }).start();
+
+    expect(onRejection).toHaveBeenCalledExactlyOnceWith('xstate.done.actor', [
+      { source: 'parent.running', reasons: [{ type: 'blocked' }] }
+    ]);
+    actor.stop();
+  });
+
+  it('keeps rejections with their event through execution-error recovery', () => {
+    const onRejection = vi.fn();
+    const transitions: any[] = [];
+    const machine = createMachine({
+      id: 'recover',
+      schemas: {
+        events: { submit: types<void>() },
+        rejections: { blocked: types<void>() }
+      },
+      type: 'parallel',
+      onError: { target: '.status.failed' },
+      states: {
+        payment: {
+          on: { submit: ({ reject }) => reject([{ type: 'blocked' }]) }
+        },
+        status: {
+          initial: 'idle',
+          states: {
+            idle: {
+              on: {
+                submit: (_, enq) => {
+                  enq(() => {
+                    throw new Error('effect failed');
+                  });
+                  return { target: 'sent' };
+                }
+              }
+            },
+            sent: {},
+            failed: {}
+          }
+        }
+      }
+    });
+    const actor = createActor(machine, {
+      onRejection,
+      inspect: (ev) => {
+        if (ev.type === '@xstate.transition') transitions.push(ev);
+      }
+    }).start();
+
+    actor.send({ type: 'submit' });
+
+    expect(actor.getSnapshot().matches({ status: 'failed' })).toBe(true);
+    expect(onRejection).toHaveBeenCalledExactlyOnceWith(
+      { type: 'submit' },
+      [{ source: 'recover.payment', reasons: [{ type: 'blocked' }] }],
+      expect.anything()
+    );
+    const recovery = transitions.find(
+      (t) => t.event.type === 'xstate.error.execution'
+    );
+    expect(recovery.rejections).toEqual([]);
+    actor.stop();
+  });
+
+  it('keeps rejections on the original event when recovery is unavailable', () => {
+    const transitions: any[] = [];
+    const machine = createMachine({
+      id: 'norecover',
+      schemas: {
+        events: { submit: types<void>() },
+        rejections: { blocked: types<void>() }
+      },
+      type: 'parallel',
+      states: {
+        payment: {
+          on: { submit: ({ reject }) => reject([{ type: 'blocked' }]) }
+        },
+        status: {
+          on: {
+            submit: (_, enq) => {
+              enq(() => {
+                throw new Error('effect failed');
+              });
+            }
+          }
+        }
+      }
+    });
+    const actor = createActor(machine, {
+      inspect: (ev) => {
+        if (ev.type === '@xstate.transition') transitions.push(ev);
+      }
+    });
+    actor.subscribe({ error: () => {} });
+    actor.start();
+
+    actor.send({ type: 'submit' });
+
+    expect(actor.getSnapshot().status).toBe('error');
+    const submit = transitions.findLast((t) => t.event.type === 'submit');
+    expect(submit.rejections).toEqual([
+      { source: 'norecover.payment', reasons: [{ type: 'blocked' }] }
+    ]);
+  });
+
+  it('reports rejections from the recovery transition itself', () => {
+    const onRejection = vi.fn();
+    const machine = createMachine({
+      id: 'recovery',
+      schemas: {
+        events: { go: types<void>() },
+        rejections: { 'cannot.recover': types<void>() }
+      },
+      onError: ({ reject }) => reject([{ type: 'cannot.recover' }]),
+      on: {
+        go: (_, enq) => {
+          enq(() => {
+            throw new Error('effect failed');
+          });
+        }
+      }
+    });
+    const actor = createActor(machine, { onRejection }).start();
+
+    actor.send({ type: 'go' });
+
+    expect(onRejection).toHaveBeenCalledTimes(1);
+    expect(onRejection.mock.calls[0][0].type).toBe('xstate.error.execution');
+    expect(onRejection.mock.calls[0][1]).toEqual([
+      { source: 'recovery', reasons: [{ type: 'cannot.recover' }] }
+    ]);
     actor.stop();
   });
 });

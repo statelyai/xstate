@@ -67,7 +67,31 @@ With `@xstate/effect`, `sendAndAwait(actor, event)` resolves to the resulting sn
 
 The `rejected` and `partial` results include `rejections`, an array of `{ source, reasons }` groups. `source` is the rejecting state's ID. Each reason retains its declared payload type.
 
-`can(event)` returns `true` for `accepted` and `partial`. Rejected events do not trigger `onUnhandledEvent`. Rejection details are returned by `check`; they are not stored on the snapshot or automatically emitted by `send`.
+`can(event)` returns `true` for `accepted` and `partial`. Rejected events do not trigger `onUnhandledEvent`. Rejection details are not stored on the snapshot.
+
+## Reporting rejections
+
+`check(event)` asks before sending. To learn why an event that was already sent was rejected, pass `onRejection` to `createActor(...)`. It is called after the actor processes a `rejected` or `partial` event, with the event, the same typed `{ source, reasons }` groups that `check` returns, and the resulting snapshot.
+
+```ts
+const actor = createActor(checkout, {
+  onRejection: (event, rejections) => {
+    for (const { reasons } of rejections) {
+      for (const reason of reasons) {
+        if (reason.type === 'balance.insufficient') {
+          showError(`Add ${reason.required - reason.available} to continue`);
+        }
+      }
+    }
+  }
+});
+```
+
+The event can also be a reserved machine event: `xstate.done.actor` when an invoke's `onDone` rejects, or the delayed `xstate.after` event when an `after` handler rejects, so narrow by `event.type` before reading payload fields. Events raised with `enq.raise(...)` without a delay are not reported.
+
+`onRejection` applies only to the actor it is passed to. Invoked and spawned children don't receive it, and a child's rejection is not forwarded to its parent. To observe rejections across a whole actor system, use the `rejections` field of `@xstate.transition` inspection events. `check` and `can` never call it. A rejection does not error the actor, and an error thrown by the callback is reported as an unhandled error without affecting the actor.
+
+[Inspectors](inspection.md) receive the same groups in the `rejections` field of the event's `@xstate.transition` inspection event, so a tool can show why an event was refused without the app calling `check`.
 
 ## Parallel states
 

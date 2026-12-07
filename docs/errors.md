@@ -112,7 +112,7 @@ A state's `entry` or `exit` is an array, a string, or another non-function value
 
 ```text
 The "{key}" actor option was removed. ...
-Unknown actor option "{key}". Supported options: clock, logger, syncSnapshot, id, registryKey, input, simulate, src, inspect, onRejectedEvent, onUnhandledEvent.
+Unknown actor option "{key}". Supported options: clock, logger, syncSnapshot, id, registryKey, input, simulate, src, inspect, onRejectedEvent, onRejection, onUnhandledEvent.
 ```
 
 Values: the option name.

@@ -7,6 +7,7 @@ import {
   relayChildLifecycleEvent
 } from './runtimeHelpers.ts';
 import type { ActionRecord, SentRecord } from './inspection.ts';
+import type { TransitionRejection } from './rejections.ts';
 import { Mailbox } from './Mailbox.ts';
 import { isMachineSnapshot } from './State.ts';
 import { XSTATE_SPAWN, XSTATE_STOP, XSTATE_TIMER } from './constants.ts';
@@ -198,7 +199,12 @@ function memoProp<T>(target: object, key: string, value: T): T {
 }
 
 function clearCollected(a: any): void {
-  a._collectedMicrosteps = a._collectedActions = a._collectedSent = undefined;
+  a._collectedMicrosteps =
+    a._collectedActions =
+    a._collectedSent =
+    a._collectedRejections =
+    a._rejectedEvent =
+      undefined;
 }
 
 function hasInspector(a: any): boolean {
@@ -301,7 +307,10 @@ function tryRecover(
         a.logic.transition(snapshot, errorEvent, a)
       )
     );
+    const rejections = a._collectedRejections;
+    const rejectedEvent: EventObject = a._rejectedEvent ?? errorEvent;
     commitTransition(a, nextSnapshot, effects, errorEvent);
+    reportRejections(a, rejectedEvent, rejections);
     return true;
   } catch (error) {
     return error instanceof ContractViolationError ? error : false;
@@ -322,6 +331,16 @@ function recoverOrError(
   }
   failActor(a, recovery || err, snapshot, previousSnapshot);
   return false;
+}
+
+function reportRejections(
+  a: any,
+  event: EventObject,
+  rejections: TransitionRejection<EventObject>[] | undefined
+): void {
+  if (rejections?.length && a.options.onRejection) {
+    safeCall(() => a.options.onRejection(event, rejections, a._snapshot));
+  }
 }
 
 function updateActor(a: any, snapshot: any, event: EventObject): void {
@@ -552,6 +571,8 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
   const prev = a._snapshot;
   let snap = prev;
   let computed = false;
+  let rejections: TransitionRejection<EventObject>[] | undefined;
+  let rejectedEvent: EventObject | undefined;
   try {
     const res = finalizeTransitionResult(
       a,
@@ -593,7 +614,11 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
       }
     }
     snap = next;
+    rejections = a._collectedRejections;
+    const reported: EventObject = a._rejectedEvent ?? event;
+    rejectedEvent = reported;
     commitTransition(a, snap, effects, event);
+    reportRejections(a, reported, rejections);
   } catch (err) {
     if (!computed) {
       clearCollected(a);
@@ -601,6 +626,9 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
         simulatedCompletion.failure = { error: err };
         return;
       }
+    } else {
+      // The recovery transition records its own rejections.
+      a._collectedRejections = a._rejectedEvent = undefined;
     }
     if (
       !recoverOrError(
@@ -610,7 +638,11 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
         computed ? prev : undefined
       )
     ) {
+      // Recovery failed: the original event's inspection keeps its reasons.
+      a._collectedRejections = rejections;
       a._inspectTransition(a._snapshot, event);
+    } else if (rejectedEvent) {
+      reportRejections(a, rejectedEvent, rejections);
     }
     return;
   }
@@ -969,6 +1001,10 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   public _collectedActions: ActionRecord[] | undefined;
   /** @internal Events relayed to other actors during the in-flight transition. */
   public _collectedSent: SentRecord[] | undefined;
+  /** @internal Transition rejections of the in-flight event. */
+  public _collectedRejections: TransitionRejection<EventObject>[] | undefined;
+  /** @internal The delayed event whose rejections were collected, if any. */
+  public _rejectedEvent: EventObject | undefined;
   /**
    * @internal Whether a transition is in flight: while the actor starts,
    * processes an event, or recovers from an execution error. Sends are recorded
@@ -1152,6 +1188,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
         microsteps: this._collectedMicrosteps ?? emptyInspectionRecords,
         actions: this._collectedActions ?? emptyInspectionRecords,
         sent: this._collectedSent ?? emptyInspectionRecords,
+        rejections: this._collectedRejections ?? emptyInspectionRecords,
         eventType: event.type
       });
     }
