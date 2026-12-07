@@ -8,22 +8,40 @@ const ISO_MULTS = [6048e5, 864e5, 36e5, 6e4, 1e3];
 
 /**
  * Milliseconds for a decimal `value` of a unit that lasts `unit` milliseconds.
- * The digits are scaled as an exact integer and read back as a number once, so
- * that the conversion rounds only at the end: `1.001` seconds is 1001 ms and
- * not 1000.9999999999999, and equivalent spellings such as `PT0.263H` and
- * `PT0.2630000000000000H` agree.
+ * The decimal digits are multiplied by the integer unit before one conversion
+ * to a number. This prevents intermediate rounding without requiring `BigInt`.
  */
 function toMilliseconds(value: string, unit: number): number {
   const [whole, fraction = ''] = value.split('.');
-  let end = fraction.length;
-  while (end > 0 && fraction[end - 1] === '0') {
+  const digits = whole + fraction;
+  let start = 0;
+  while (start < digits.length && digits[start] === '0') {
+    start++;
+  }
+  if (start === digits.length) {
+    return 0;
+  }
+
+  let end = digits.length;
+  while (end > start && digits[end - 1] === '0') {
     end--;
   }
-  const digits = fraction.slice(0, end);
-  if (!digits) {
-    return Number(whole) * unit;
+
+  const product = new Array<string>(end - start + String(unit).length);
+  let write = product.length;
+  let carry = 0;
+  for (let index = end - 1; index >= start; index--) {
+    const scaled = (digits.charCodeAt(index) - 48) * unit + carry;
+    product[--write] = String(scaled % 10);
+    carry = Math.floor(scaled / 10);
   }
-  return Number(`${BigInt(whole + digits) * BigInt(unit)}e-${digits.length}`);
+  while (carry > 0) {
+    product[--write] = String(carry % 10);
+    carry = Math.floor(carry / 10);
+  }
+
+  const scale = fraction.length - (digits.length - end);
+  return Number(`${product.slice(write).join('')}e${-scale}`);
 }
 
 function parseShorthandDuration(duration: string): number | undefined {

@@ -282,10 +282,14 @@ it('parses a long fraction without BigInt', () => {
     throw new Error('BigInt must not parse duration fractions');
   });
 
-  expect(parseDurationToMilliseconds(`PT0.${'1'.repeat(1_000_000)}S`)).toBe(
-    111.11111111111111
-  );
-  expect(bigInt).not.toHaveBeenCalled();
+  try {
+    expect(parseDurationToMilliseconds(`PT0.${'1'.repeat(1_000_000)}S`)).toBe(
+      111.11111111111111
+    );
+    expect(bigInt).not.toHaveBeenCalled();
+  } finally {
+    bigInt.mockRestore();
+  }
 });
 
 it.each([
