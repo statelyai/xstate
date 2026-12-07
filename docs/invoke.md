@@ -40,7 +40,7 @@ Invoking and [spawning](spawn.md) both create a child actor. They differ in who 
 | Lifetime | The invoking state: started on entry, stopped on exit | Until it completes, `enq.stop(ref)`, or the parent stops |
 | Declared in | `invoke` on a state node or the machine root | `enq.spawn(...)` in a transition function, or `spawn` in a context initializer |
 | How many | Fixed by the config | Any number, decided at runtime |
-| Completion handling | `onDone`, `onError`, `onSnapshot` transitions | `enq.subscribeTo(...)`, `enq.listen(...)` |
+| Completion handling | `onDone`, `onError`, `onSnapshot`, `onRejection` transitions | `enq.subscribeTo(...)`, `enq.listen(...)` |
 | Persistence | Restored with the parent, including inline logic | Restored with the parent when the source is registered in `actors`; inline logic cannot be persisted |
 
 Invoke a payment actor for the `authorizing` state. Spawn one upload actor per selected file, one participant actor per person in a call, or one track actor per queued item in a media player.
@@ -58,6 +58,7 @@ Invoke a payment actor for the `authorizing` state. Spawn one upload actor per s
 | `onDone` | Transition taken when the child completes. `event.output` holds its output. |
 | `onError` | Transition taken when the child errors. `event.error` holds the error. |
 | `onSnapshot` | Transition taken on each child snapshot. `event.snapshot` holds the snapshot. |
+| `onRejection` | Transition taken when the child rejects an event with `reject(...)`. `event.rejections` holds the child's [rejection](rejections.md) groups and `event.event` the rejected event. |
 
 Only `src` is required. A state node accepts a single invoke config or an array of them.
 
@@ -237,7 +238,24 @@ resolver function as `src` (`src: ({ actors }) => actors.watchItems`) does not
 correlate the snapshot type; use `s.createInvoke({ src, onSnapshot })` for a
 typed snapshot there, or annotate the callback's `event` parameter.
 
-These are conveniences over lifecycle events. The child sends `xstate.done.actor`, `xstate.error.actor` and `xstate.snapshot.actor` events with an `actorId` payload; `onDone`, `onError` and `onSnapshot` set `matches: { actorId }` for you so each one only handles its own child. Handle the event directly when the transition belongs on an ancestor state:
+`onRejection` runs when the child refuses an event with `reject(...)`. It only fires for an invoke that declares it:
+
+```ts
+invoke: {
+  src: 'checkoutForm',
+  id: 'form',
+  onRejection: ({ context, event }) => ({
+    context: {
+      ...context,
+      errors: event.rejections.flatMap((group) => group.reasons)
+    }
+  })
+}
+```
+
+With `src` naming a registered actor, `event.rejections` is typed from that machine's `schemas.rejections` and `event.event` from its events.
+
+These are conveniences over lifecycle events. The child sends `xstate.done.actor`, `xstate.error.actor`, `xstate.snapshot.actor` and `xstate.rejection.actor` events with an `actorId` payload; `onDone`, `onError`, `onSnapshot` and `onRejection` set `matches: { actorId }` for you so each one only handles its own child. Handle the event directly when the transition belongs on an ancestor state:
 
 ```ts
 on: {

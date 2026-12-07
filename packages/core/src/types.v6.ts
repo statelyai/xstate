@@ -3,7 +3,7 @@ export declare const createdInvokeConfig: unique symbol;
 
 import { SetupStateSchemas, StandardSchemaV1 } from './schema.types.ts';
 import type { MachineInvariants } from './contracts.ts';
-import type { RejectionsFromConfig } from './rejections.ts';
+import type { RejectionFromLogic, RejectionsFromConfig } from './rejections.ts';
 import type {
   ActionSchemas,
   GuardSchemas,
@@ -27,6 +27,7 @@ import {
   DoneActorEvent,
   ErrorFrom,
   ErrorActorEvent,
+  EventFromLogic,
   EnqueueObject,
   EventDescriptor,
   ReservedEventDescriptor,
@@ -41,6 +42,7 @@ import {
   MetaObject,
   OutputFrom,
   SnapshotEvent,
+  RejectionActorEvent,
   StateValue,
   TransitionContextMapper,
   TransitionContextPatch,
@@ -979,7 +981,11 @@ export type Next_InvokeConfig<
             TSystemRegistry,
             DoneActorEvent<OutputFrom<TActorMap[K]>>,
             ErrorActorEvent<ErrorFrom<TActorMap[K]>>,
-            TRejection
+            TRejection,
+            RejectionActorEvent<
+              RejectionFromLogic<TActorMap[K]>,
+              EventFromLogic<TActorMap[K]>
+            >
           > & {
             id?: ChildIdForLogic<TActorMap[K], TChildren>;
             input?:
@@ -1041,7 +1047,8 @@ export interface Next_InvokeConfigBase<
   TErrorEvent extends EventObject = [keyof TActorMap & string] extends [never]
     ? ErrorActorEvent<any>
     : ErrorActorEvent<ErrorFrom<TActorMap[keyof TActorMap & string]>>,
-  TRejection extends EventObject = EventObject
+  TRejection extends EventObject = EventObject,
+  TRejectionEvent extends EventObject = RejectionActorEvent
 > {
   id?: string;
   registryKey?: keyof TSystemRegistry & string;
@@ -1076,6 +1083,25 @@ export interface Next_InvokeConfigBase<
   onSnapshot?: Next_TransitionConfigOrTarget<
     TContext,
     SnapshotEvent<any>,
+    TEvent,
+    TEmitted,
+    TActionMap,
+    TActorMap,
+    TGuardMap,
+    TDelayMap,
+    TMeta,
+    undefined,
+    TChildren,
+    TRejection
+  >;
+  /**
+   * Transition taken when the invoked actor rejects an event with
+   * `reject(...)`. The event carries the child's `rejections` and the
+   * rejected `event`.
+   */
+  onRejection?: Next_TransitionConfigOrTarget<
+    TContext,
+    TRejectionEvent,
     TEvent,
     TEmitted,
     TActionMap,
@@ -2717,6 +2743,13 @@ type InvalidInvokeTargets<
                 : never)
             | (TInvoke extends { onSnapshot: infer TOnSnapshot }
                 ? InvalidTransitionTarget<TRootConfig, TSourcePath, TOnSnapshot>
+                : never)
+            | (TInvoke extends { onRejection: infer TOnRejection }
+                ? InvalidTransitionTarget<
+                    TRootConfig,
+                    TSourcePath,
+                    TOnRejection
+                  >
                 : never)
             | (TInvoke extends { onTimeout: infer TOnTimeout }
                 ? InvalidTransitionTarget<TRootConfig, TSourcePath, TOnTimeout>

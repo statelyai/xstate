@@ -61,6 +61,7 @@ import type {
   Readable,
   ActorLogicTransitionResult,
   LogicalTimer,
+  RejectionActorEvent,
   SerializedActorRef
 } from './types.ts';
 import { getTimerKey } from './timerKey.ts';
@@ -134,7 +135,7 @@ export interface ActorSimulation<TLogic extends AnyActorLogic> {
 const emptyInspectionRecords = Object.freeze([]) as unknown as never[];
 
 const reservedMachineEventTypes = new Set(
-  'xstate.done.actor xstate.error.actor xstate.error.execution xstate.snapshot.actor xstate.done.state xstate.after xstate.timeout.state xstate.timeout.actor'.split(
+  'xstate.done.actor xstate.error.actor xstate.error.execution xstate.snapshot.actor xstate.rejection.actor xstate.done.state xstate.after xstate.timeout.state xstate.timeout.actor'.split(
     ' '
   )
 );
@@ -338,9 +339,31 @@ function reportRejections(
   event: EventObject,
   rejections: TransitionRejection<EventObject>[] | undefined
 ): void {
-  if (rejections?.length && a.options.onRejection) {
+  if (!rejections?.length) return;
+  if (a.options.onRejection) {
     safeCall(() => a.options.onRejection(event, rejections, a._snapshot));
   }
+  for (const listener of a._rejectionListeners ?? []) {
+    safeCall(() => listener(event, rejections));
+  }
+}
+
+/**
+ * @internal Observes the rejections an actor reports, for parent `onRejection`
+ * relays and `enq.subscribeTo(actor, { rejected })`.
+ */
+export function addRejectionListener(
+  actor: AnyActorRef,
+  listener: (
+    event: EventObject,
+    rejections: TransitionRejection<EventObject>[]
+  ) => void
+): () => void {
+  const listeners: Set<typeof listener> = ((
+    actor as any
+  )._rejectionListeners ??= new Set());
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
 function updateActor(a: any, snapshot: any, event: EventObject): void {
@@ -802,6 +825,17 @@ function initActor(a: any, options?: ActorOptions<any>): void {
   a.clock = options?.clock ?? a.system._clock;
   a._parent = parent;
   a._syncSnapshot = syncSnapshot;
+  if (opts._relayRejections && parent) {
+    addRejectionListener(a, (event, rejections) => {
+      relayChildLifecycleEvent(a, parent, {
+        type: 'xstate.rejection.actor',
+        actorId: a.id,
+        sessionId: a.sessionId,
+        event,
+        rejections: rejections as unknown as RejectionActorEvent['rejections']
+      });
+    });
+  }
   a.options = opts;
   a.src = opts.src ?? a.logic;
   if (opts.simulate === true) {
@@ -902,6 +936,8 @@ export interface InternalActorOptions<
   parent?: AnyActor;
   /** Reserve an invoke reference before its parent entry computes input. */
   _deferInitialization?: boolean;
+  /** Relay this child's rejections to its parent's invoke `onRejection`. */
+  _relayRejections?: boolean;
 }
 
 function createActorRef(

@@ -575,7 +575,7 @@ function formatTransitions<
         ? { event: { type: 'xstate.timeout.actor', actorId } as EventObject }
         : undefined;
     const addInvoke = (
-      configKey: 'onDone' | 'onError' | 'onSnapshot',
+      configKey: 'onDone' | 'onError' | 'onSnapshot' | 'onRejection',
       descriptor: string,
       cancelTimeout: boolean
     ) => {
@@ -611,6 +611,7 @@ function formatTransitions<
     addInvoke('onDone', 'xstate.done.actor', true);
     addInvoke('onError', 'xstate.error.actor', true);
     addInvoke('onSnapshot', 'xstate.snapshot.actor', false);
+    addInvoke('onRejection', 'xstate.rejection.actor', false);
   }
 
   for (const delayed of stateNode.after) {

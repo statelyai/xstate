@@ -1843,7 +1843,11 @@ function microstep(
               input: undefined,
               _deferInitialization: true,
               parent: actorScope.self,
-              syncSnapshot: !!invokeDef.onSnapshot
+              syncSnapshot: !!invokeDef.onSnapshot,
+              // The invoke's `onRejection` is a parent transition, not the
+              // child's own callback option.
+              onRejection: undefined,
+              _relayRejections: !!invokeDef.onRejection
             });
             (actor as { _invoked?: boolean })._invoked = true;
 

@@ -170,6 +170,7 @@
         "onDone": { "$ref": "#/$defs/transitionOrArray" },
         "onError": { "$ref": "#/$defs/transitionOrArray" },
         "onSnapshot": { "$ref": "#/$defs/transitionOrArray" },
+        "onRejection": { "$ref": "#/$defs/transitionOrArray" },
         "onTimeout": { "$ref": "#/$defs/transitionOrArray" },
         "timeout": { "$ref": "#/$defs/duration" }
       },

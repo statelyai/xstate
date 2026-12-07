@@ -1051,3 +1051,144 @@ describe('onRejection', () => {
     actor.stop();
   });
 });
+
+describe('rejections across actors', () => {
+  const form = createMachine({
+    id: 'form',
+    schemas: {
+      events: { submit: types<{ email: string }>() },
+      rejections: {
+        'email.required': types<void>(),
+        'email.taken': types<{ email: string }>()
+      }
+    },
+    on: {
+      submit: ({ event, reject }) =>
+        event.email
+          ? reject([{ type: 'email.taken', email: event.email }])
+          : reject([{ type: 'email.required' }])
+    }
+  });
+
+  it('delivers a child rejection to the invoke onRejection', () => {
+    const received = vi.fn();
+    const parent = createMachine({
+      id: 'parent',
+      actors: { form },
+      invoke: {
+        src: 'form',
+        id: 'form',
+        onRejection: ({ event }, enq) => {
+          expectTypeOf(event.type).toEqualTypeOf<'xstate.rejection.actor'>();
+          const reason = event.rejections[0].reasons[0];
+          if (reason.type === 'email.taken') {
+            expectTypeOf(reason.email).toEqualTypeOf<string>();
+          }
+          enq(received, event.actorId, event.event, event.rejections);
+        }
+      }
+    });
+    const actor = createActor(parent).start();
+
+    actor.getSnapshot().children.form!.send({ type: 'submit', email: 'a@b.c' });
+
+    expect(received).toHaveBeenCalledExactlyOnceWith(
+      'form',
+      { type: 'submit', email: 'a@b.c' },
+      [
+        {
+          source: 'form',
+          reasons: [{ type: 'email.taken', email: 'a@b.c' }]
+        }
+      ]
+    );
+    actor.stop();
+  });
+
+  it('does not relay rejections without an invoke onRejection', () => {
+    const transitions: any[] = [];
+    const parent = createMachine({
+      actors: { form },
+      invoke: { src: 'form', id: 'form' }
+    });
+    const actor = createActor(parent, {
+      inspect: (ev) => {
+        if (ev.type === '@xstate.transition') transitions.push(ev);
+      }
+    }).start();
+
+    actor.getSnapshot().children.form!.send({ type: 'submit', email: '' });
+
+    expect(
+      transitions.some((t) => t.event.type === 'xstate.rejection.actor')
+    ).toBe(false);
+    // The child's own inspection still carries the reasons.
+    expect(transitions.at(-1).rejections).toEqual([
+      { source: 'form', reasons: [{ type: 'email.required' }] }
+    ]);
+    actor.stop();
+  });
+
+  it('maps a spawned child rejection with subscribeTo({ rejected })', () => {
+    const received = vi.fn();
+    const parent = createMachine({
+      schemas: {
+        events: {
+          formRejected: types<{ types: string[]; eventType: string }>()
+        }
+      },
+      entry: (_, enq) => {
+        const child = enq.spawn(form, { id: 'form' });
+        enq.subscribeTo(child, {
+          rejected: (rejections, event) => ({
+            type: 'formRejected',
+            types: rejections.flatMap((group) =>
+              group.reasons.map((reason) => reason.type)
+            ),
+            eventType: event.type
+          })
+        });
+      },
+      on: {
+        formRejected: ({ event }, enq) => {
+          enq(received, event.types, event.eventType);
+        }
+      }
+    });
+    const actor = createActor(parent).start();
+
+    actor.getSnapshot().children.form!.send({ type: 'submit', email: '' });
+
+    expect(received).toHaveBeenCalledExactlyOnceWith(
+      ['email.required'],
+      'submit'
+    );
+    actor.stop();
+  });
+
+  it('reads invoke onRejection from machine JSON', () => {
+    const parent = machineFromJSON(
+      {
+        id: 'parent',
+        initial: 'editing',
+        states: {
+          editing: {
+            invoke: {
+              src: 'form',
+              id: 'form',
+              onRejection: { target: 'blocked' }
+            }
+          },
+          blocked: {}
+        }
+      },
+      { actors: { form } }
+    );
+    const actor = createActor(parent).start();
+
+    actor.getSnapshot().children.form!.send({ type: 'submit', email: '' });
+
+    expect(actor.getSnapshot().value).toBe('blocked');
+    actor.stop();
+  });
+});

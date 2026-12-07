@@ -2,6 +2,7 @@ import type { TransitionEnsures } from './contracts.ts';
 import type {
   Reject,
   RejectionFrom,
+  RejectionFromLogic,
   RejectionResult,
   TransitionCheck,
   TransitionRejection
@@ -495,6 +496,22 @@ export interface InvokeDefinition<
         TransitionConfig<
           TContext,
           SnapshotEvent,
+          TEvent,
+          TEmitted,
+          TMeta,
+          TActionMap,
+          TActorMap,
+          TGuardMap,
+          TDelayMap
+        >
+      >;
+  /** The transition to take when the invoked actor rejects an event. */
+  onRejection?:
+    | string
+    | SingleOrArray<
+        TransitionConfig<
+          TContext,
+          RejectionActorEvent,
           TEvent,
           TEmitted,
           TMeta,
@@ -1592,6 +1609,39 @@ export interface SnapshotEvent<
   snapshot: TSnapshot;
 }
 
+/**
+ * The declared rejection union of a machine actor ref, or `EventObject` for
+ * other actors.
+ *
+ * @public
+ */
+export type RejectionFromActor<TActor> =
+  SnapshotFrom<TActor> extends { machine: infer TMachine }
+    ? RejectionFromLogic<TMachine>
+    : EventObject;
+
+/**
+ * Sent to a parent when an invoked child with `onRejection` rejects an event,
+ * and delivered to `enq.subscribeTo(child, { rejected })`.
+ *
+ * @public
+ */
+export interface RejectionActorEvent<
+  TRejection extends EventObject = EventObject,
+  TRejectedEvent extends EventObject = EventObject
+> extends EventObject {
+  type: 'xstate.rejection.actor';
+  actorId: string;
+  sessionId: string;
+  /** The event the child rejected. */
+  event: TRejectedEvent;
+  /** The child's rejection groups, as its `onRejection` option receives them. */
+  rejections: readonly [
+    TransitionRejection<TRejection>,
+    ...TransitionRejection<TRejection>[]
+  ];
+}
+
 /** @public */
 export interface DoneStateEvent<
   TOutput = unknown,
@@ -1628,6 +1678,7 @@ export type ReservedMachineEvent =
   | ErrorActorEvent
   | ErrorPlatformEvent<unknown, 'execution'>
   | SnapshotEvent
+  | RejectionActorEvent
   | DoneStateEvent
   | AfterEvent
   | TimeoutEvent
@@ -3533,11 +3584,21 @@ export type ActionExecutor = (actionToExecute: ExecutableEffect) => void;
 export interface SubscribeToMappers<
   TSnapshot extends Snapshot<unknown>,
   TOutput,
-  TMappedEvent extends EventObject
+  TMappedEvent extends EventObject,
+  TRejection extends EventObject = EventObject
 > {
   snapshot?: (snapshot: TSnapshot) => TMappedEvent;
   done?: (output: TOutput) => TMappedEvent;
   error?: (error: unknown) => TMappedEvent;
+  /**
+   * Called when the subscribed machine actor rejects an event with
+   * `reject(...)`. Receives the same rejection groups as that actor's
+   * `onRejection` option.
+   */
+  rejected?: (
+    rejections: RejectionActorEvent<TRejection>['rejections'],
+    event: EventObject
+  ) => TMappedEvent;
 }
 
 type EnqueueSpawnOptions<
@@ -3661,7 +3722,8 @@ export type EnqueueObject<
       | SubscribeToMappers<
           SnapshotFrom<TActor>,
           OutputFrom<TActor>,
-          TMappedEvent
+          TMappedEvent,
+          RejectionFromActor<TActor>
         >
       | ((snapshot: SnapshotFrom<TActor>) => TMappedEvent)
   ) => AnyActor;

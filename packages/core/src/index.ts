@@ -229,6 +229,7 @@ export type {
   Reject,
   RejectionResult,
   RejectionFrom,
+  RejectionFromLogic,
   TransitionCheck,
   TransitionRejection
 } from './rejections.ts';

@@ -89,7 +89,16 @@ const actor = createActor(checkout, {
 
 The event can also be a reserved machine event: `xstate.done.actor` when an invoke's `onDone` rejects, or the delayed `xstate.after` event when an `after` handler rejects, so narrow by `event.type` before reading payload fields. Events raised with `enq.raise(...)` without a delay are not reported.
 
-`onRejection` applies only to the actor it is passed to. Invoked and spawned children don't receive it, and a child's rejection is not forwarded to its parent. To observe rejections across a whole actor system, use the `rejections` field of `@xstate.transition` inspection events. `check` and `can` never call it. A rejection does not error the actor, and an error thrown by the callback is reported as an unhandled error without affecting the actor.
+`onRejection` applies only to the actor it is passed to. Invoked and spawned children don't receive it. To observe rejections across a whole actor system, use the `rejections` field of `@xstate.transition` inspection events.
+
+### Rejections across actors
+
+A child's rejection consumes the event inside the child. To react in the parent, declare it explicitly:
+
+- An invoke's `onRejection` transition receives an `xstate.rejection.actor` event with `actorId`, `event` (the rejected event) and `rejections`. With a registered `src`, both are typed from the child machine.
+- For spawned children, `enq.subscribeTo(child, { rejected: (rejections, event) => ... })` maps each rejection to a parent event.
+
+Without one of these, the parent receives nothing. `RejectionFrom<typeof childMachine>` gives the child's rejection union for annotations. `check` and `can` never call it. A rejection does not error the actor, and an error thrown by the callback is reported as an unhandled error without affecting the actor.
 
 [Inspectors](inspection.md) receive the same groups in the `rejections` field of the event's `@xstate.transition` inspection event, so a tool can show why an event was refused without the app calling `check`.
 

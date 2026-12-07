@@ -13,7 +13,7 @@ With experimental [pure system transitions](system-transitions.md), register
 the mapper functions in `systemLogic.mappers` so system snapshots store stable
 definition keys and can replay without live subscriptions.
 
-Use them for actors this machine does not [invoke](invoke.md): [spawned](spawn.md) children, children passed in through input, or long-lived actors from a [system](systems.md). Invoked actors already have `onDone`, `onError` and `onSnapshot`.
+Use them for actors this machine does not [invoke](invoke.md): [spawned](spawn.md) children, children passed in through input, or long-lived actors from a [system](systems.md). Invoked actors already have `onDone`, `onError`, `onSnapshot` and `onRejection`.
 
 ## Listening to emitted events
 
@@ -54,7 +54,7 @@ entry: ({ children }, enq) => {
 
 ## Subscribing to snapshots and lifecycle
 
-`enq.subscribeTo(ref, mappers)` subscribes to the other actor's snapshot stream. The mappers object accepts `done`, `error` and `snapshot`:
+`enq.subscribeTo(ref, mappers)` subscribes to the other actor's snapshot stream. The mappers object accepts `done`, `error`, `snapshot` and `rejected`:
 
 ```ts
 entry: (_, enq) => {
@@ -67,7 +67,17 @@ entry: (_, enq) => {
 };
 ```
 
-`done` receives the child's output when it reaches `done`. `error` receives the error when it reaches `error`. `snapshot` receives each `active` snapshot, so use it for progress rather than completion.
+`done` receives the child's output when it reaches `done`. `error` receives the error when it reaches `error`. `snapshot` receives each `active` snapshot, so use it for progress rather than completion. `rejected` receives the child's [rejection](rejections.md) groups and the rejected event each time a machine child refuses an event with `reject(...)`:
+
+```ts
+enq.subscribeTo(form, {
+  rejected: (rejections, event) => ({
+    type: 'formRejected',
+    reasons: rejections.flatMap((group) => group.reasons),
+    eventType: event.type
+  })
+});
+```
 
 Pass a single function as shorthand for `{ snapshot }`:
 
@@ -115,7 +125,8 @@ const listener = enq.listen(ref, 'data.*', (event) => ({
 const subscription = enq.subscribeTo(ref, {
   done: (output) => ({ type: 'finished', output }),
   error: (error) => ({ type: 'failed', error }),
-  snapshot: (snapshot) => ({ type: 'progress', snapshot })
+  snapshot: (snapshot) => ({ type: 'progress', snapshot }),
+  rejected: (rejections) => ({ type: 'refused', rejections })
 });
 
 // snapshot-only shorthand
