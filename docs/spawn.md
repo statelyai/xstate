@@ -166,7 +166,7 @@ const machine = createMachine({
 
 Each child records `src: 'connection'`, which `restoreActor(machine, persisted)` resolves back to the currently registered logic. `provide(...)` may replace that implementation under the same source key. Restoring a snapshot whose child source is not registered fails instead of silently dropping the child.
 
-Register persistent child logic in `actors`. Spawning inline logic that is not registered works while the parent is running, but `getPersistedSnapshot()` throws `An inline child actor cannot be persisted.` while that child exists.
+Register persistent child logic in `actors`. Spawning inline logic that is not registered works while the parent is running, but `getPersistedSnapshot()` rejects the snapshot while that child exists and explains how to spawn a registered source.
 
 Several source keys may share one logic object. `enq.spawn('second')` records exactly `src: 'second'`, so implementations under those names may diverge through `provide(...)`, `extend(...)` or a later machine version. Passing the shared logic value instead uses the first registered key as its canonical source identity.
 
