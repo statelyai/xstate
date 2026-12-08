@@ -1616,8 +1616,17 @@ export interface SnapshotEvent<
  * @public
  */
 export type RejectionFromActor<TActor> =
-  SnapshotFrom<TActor> extends { machine: infer TMachine }
-    ? RejectionFromLogic<TMachine>
+  SnapshotFrom<TActor> extends MachineSnapshot<
+    any,
+    any,
+    any,
+    any,
+    any,
+    any,
+    any,
+    infer TConfig
+  >
+    ? RejectionFromLogic<{ _stateSchema: TConfig }>
     : EventObject;
 
 /**

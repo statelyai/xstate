@@ -1141,13 +1141,19 @@ describe('rejections across actors', () => {
       entry: (_, enq) => {
         const child = enq.spawn(form, { id: 'form' });
         enq.subscribeTo(child, {
-          rejected: (rejections, event) => ({
-            type: 'formRejected',
-            types: rejections.flatMap((group) =>
-              group.reasons.map((reason) => reason.type)
-            ),
-            eventType: event.type
-          })
+          rejected: (rejections, event) => {
+            const reason = rejections[0]!.reasons[0];
+            if (reason.type === 'email.taken') {
+              expectTypeOf(reason.email).toEqualTypeOf<string>();
+            }
+            return {
+              type: 'formRejected',
+              types: rejections.flatMap((group) =>
+                group.reasons.map((reason) => reason.type)
+              ),
+              eventType: event.type
+            };
+          }
         });
       },
       on: {
