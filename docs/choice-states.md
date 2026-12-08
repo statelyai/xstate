@@ -33,7 +33,7 @@ Sending `checkout` enters `routing`, and the machine transitions to the target t
 
 ## What the choice function returns
 
-`choice` returns a target config: `{ target }`, plus optional `description`, `reenter`, `meta` and `input`. The target may be a single state key or an array of keys for parallel regions.
+`choice` returns a target config: `{ target }`, plus optional `context`, `description`, `reenter`, `meta` and `input`. The target may be a single state key or an array of keys for parallel regions.
 
 ```ts
 choice: ({ context, event }) => ({
@@ -44,7 +44,7 @@ choice: ({ context, event }) => ({
 
 The function must resolve to a target. Returning `undefined`, or an object without `target`, throws `Choice state "routing" must resolve to a target.` at the moment the state is entered, not at machine creation. Always end the function with a fallback branch.
 
-A choice cannot enqueue effects or update context: `actions` and `to` on the returned object are rejected. Do the context update on the transition that leads into the choice state.
+A choice cannot enqueue effects: `actions` and `to` on the returned object are rejected. A `context` patch on the returned object is applied like on any other transition, which is how a choice enters a state that requires context the machine does not have yet.
 
 ## Named guards
 
@@ -90,7 +90,7 @@ Choice states replace v5 chains of transient `always` transitions, keeping the b
 
 ## TypeScript
 
-`context`, `event` and `guards` in the choice function are inferred from the machine's [schemas](typescript.md) and named guards. Target strings are checked against sibling state keys, so a typo is a type error. The return type accepts only `{ target, description?, reenter?, meta?, input? }`. It does not include `actions` or context updates.
+`context`, `event` and `guards` in the choice function are inferred from the machine's [schemas](typescript.md) and named guards. Target strings are checked against sibling state keys, so a typo is a type error. The return type accepts only `{ target, context?, description?, reenter?, meta?, input? }`. It does not include `actions`. With `setup()` state schemas, a choice target that requires `input` or `context` is a type error until the returned object provides it, like any other transition.
 
 ## Choice states cheatsheet
 
