@@ -1,5 +1,47 @@
 # xstate
 
+## 6.0.0-beta.12
+
+### Minor Changes
+
+- 54002ab: Rejections are now emitted events, and parents can react when a child actor rejects an event with `reject(...)`.
+  
+  - A machine emits the built-in `xstate.rejection` event (`{ event, rejections }`) each time it refuses an event. Observe it with `actor.on('xstate.rejection', ...)`, or map a child's rejections to a parent event with `enq.listen(child, 'xstate.rejection', mapper)`. `'*'` listeners do not receive it.
+  - Pure `transition(...)` now returns the rejection as an emit effect (`{ kind: 'emit', type: 'xstate.rejection' }`), and `systemTransition(...)` delivers it to listeners and invoke `onRejection` like live actors do.
+  - An invoke's `onRejection` transition receives an `xstate.rejection.actor` event with the child's `rejections` and the rejected `event`, typed from the child machine when `src` names a registered actor.
+  
+  ```ts
+  invoke: {
+    src: 'checkoutForm',
+    id: 'form',
+    onRejection: ({ context, event }) => ({
+      context: {
+        ...context,
+        errors: event.rejections.flatMap((group) => group.reasons)
+      }
+    })
+  }
+  
+  actor.on('xstate.rejection', ({ event, rejections }) => {
+    console.log(`${event.type} was refused`, rejections);
+  });
+  ```
+- 3473a5d: Report transition rejections after an event is sent. The new `onRejection` actor option is called when a transition rejects the event with `reject(...)`, including partially accepted events, with the same typed `{ source, reasons }` groups that `snapshot.check(event)` returns. The `@xstate.transition` inspection event has a new `rejections` field with the same groups (empty when nothing rejected the event).
+  
+  ```ts
+  const actor = createActor(checkout, {
+    onRejection: (event, rejections, snapshot) => {
+      for (const { source, reasons } of rejections) {
+        console.log(source, reasons.map((reason) => reason.type));
+      }
+    }
+  });
+  ```
+
+### Patch Changes
+
+- 0887b81: The development error for persisting an inline spawned actor now explains how to register its logic in `createMachine({ actors: { player: playerMachine } })` and spawn it through that registered source.
+
 ## 6.0.0-beta.11
 
 ### Patch Changes
