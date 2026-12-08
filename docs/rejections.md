@@ -95,7 +95,7 @@ The event can also be a reserved machine event: `xstate.done.actor` when an invo
 
 A child's rejection consumes the event inside the child. To react in the parent, declare it explicitly:
 
-- An invoke's `onRejection` transition receives an `xstate.rejection.actor` event with `actorId`, `event` (the rejected event) and `rejections`. With a registered `src`, both are typed from the child machine.
+- An invoke's `onRejection` transition receives an `xstate.rejection.actor` event with `actorId`, `event` (the rejected event) and `rejections`. With a registered `src`, both are typed from the child machine; `event` can also be a built-in event such as a delayed (`after`) event, so check its `type` first.
 - For spawned children, `enq.subscribeTo(child, { rejected: (rejections, event) => ... })` maps each rejection to a parent event.
 
 Without one of these, the parent receives nothing. `RejectionFrom<typeof childMachine>` gives the child's rejection union for annotations. `check` and `can` never call it. A rejection does not error the actor, and an error thrown by the callback is reported as an unhandled error without affecting the actor.

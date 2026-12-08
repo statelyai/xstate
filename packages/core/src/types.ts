@@ -1633,8 +1633,11 @@ export interface RejectionActorEvent<
   type: 'xstate.rejection.actor';
   actorId: string;
   sessionId: string;
-  /** The event the child rejected. */
-  event: TRejectedEvent;
+  /**
+   * The event the child rejected. This can be one of the child's own events or
+   * a built-in event it received, such as a delayed (`after`) timer event.
+   */
+  event: TRejectedEvent | ReservedMachineEvent;
   /** The child's rejection groups, as its `onRejection` option receives them. */
   rejections: readonly [
     TransitionRejection<TRejection>,

@@ -151,7 +151,9 @@ export function hotSwapActorLogic(
       syncSnapshot: (child as { _syncSnapshot?: boolean })._syncSnapshot,
       src: typeof child.src === 'string' ? child.src : undefined,
       registryKey: child.registryKey,
-      input: (child as { options?: { input?: unknown } }).options?.input
+      input: (child as { options?: { input?: unknown } }).options?.input,
+      _relayRejections: (child as { options?: { _relayRejections?: boolean } })
+        .options?._relayRejections
     });
     (children[childId] as { _invoked?: boolean })._invoked = (
       child as { _invoked?: boolean }

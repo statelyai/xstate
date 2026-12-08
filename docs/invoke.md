@@ -253,7 +253,7 @@ invoke: {
 }
 ```
 
-With `src` naming a registered actor, `event.rejections` is typed from that machine's `schemas.rejections` and `event.event` from its events.
+With `src` naming a registered actor, `event.rejections` is typed from that machine's `schemas.rejections` and `event.event` from its events plus built-in events, because a child can also reject a delayed (`after`) event. Check `event.event.type` before reading its payload. A child restored with `restoreActor` keeps relaying to `onRejection`.
 
 These are conveniences over lifecycle events. The child sends `xstate.done.actor`, `xstate.error.actor`, `xstate.snapshot.actor` and `xstate.rejection.actor` events with an `actorId` payload; `onDone`, `onError`, `onSnapshot` and `onRejection` set `matches: { actorId }` for you so each one only handles its own child. Handle the event directly when the transition belongs on an ancestor state:
 

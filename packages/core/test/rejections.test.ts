@@ -11,6 +11,7 @@ import {
   type ReservedMachineEvent
 } from '../src/index.ts';
 import { z } from 'zod';
+import { restoreActor } from '../src/persist/index.ts';
 import { standardSchemaValidator } from '../src/validation/index.ts';
 
 describe('transition rejection', () => {
@@ -1164,6 +1165,47 @@ describe('rejections across actors', () => {
       'submit'
     );
     actor.stop();
+  });
+
+  it('types the rejected event to include built-in events', () => {
+    createMachine({
+      actors: { form },
+      invoke: {
+        src: 'form',
+        onRejection: ({ event }) => {
+          expectTypeOf(event.event.type).toEqualTypeOf<
+            'submit' | ReservedMachineEvent['type']
+          >();
+          if (event.event.type === 'submit') {
+            expectTypeOf(event.event.email).toEqualTypeOf<string>();
+          }
+        }
+      }
+    });
+  });
+
+  it('relays rejections from an invoked child restored from a snapshot', () => {
+    const received = vi.fn();
+    const parent = createMachine({
+      id: 'parent',
+      actors: { form },
+      invoke: {
+        src: 'form',
+        id: 'form',
+        onRejection: ({ event }, enq) => {
+          enq(received, event.rejections[0].reasons[0].type);
+        }
+      }
+    });
+    const first = createActor(parent).start();
+    const persisted = first.getPersistedSnapshot();
+    first.stop();
+
+    const restored = restoreActor(parent, persisted).start();
+    restored.getSnapshot().children.form!.send({ type: 'submit', email: '' });
+
+    expect(received).toHaveBeenCalledExactlyOnceWith('email.required');
+    restored.stop();
   });
 
   it('reads invoke onRejection from machine JSON', () => {
