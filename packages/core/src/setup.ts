@@ -2043,6 +2043,19 @@ type SetupStateInputConfig<
           | ((args: TInputArgs) => Record<string, unknown>);
       };
 
+type SetupChoiceTargetContextConfig<
+  TStateSchemas extends Record<string, SetupStateSchema>,
+  TTarget extends string,
+  TContext extends MachineContext,
+  TTargetContext extends MachineContext = SetupStateContextAtTarget<
+    TStateSchemas,
+    TTarget,
+    TContext
+  >
+> = [TContext] extends [TTargetContext]
+  ? { context?: ContextPatch<TContext, TTargetContext, TTargetContext> }
+  : { context: ContextPatch<TContext, TTargetContext, TTargetContext> };
+
 type SetupChoiceTargetConfig<
   TStateSchemas extends Record<string, SetupStateSchema>,
   TContext extends MachineContext,
@@ -2055,7 +2068,8 @@ type SetupChoiceTargetConfig<
         SetupStateSchemaAtTarget<TStateSchemas, K>,
         TContext,
         TEvent
-      >;
+      > &
+        SetupChoiceTargetContextConfig<TStateSchemas, K, TContext>;
     }[KnownSetupStateTarget<TStateSchemas>]
   | (TStateSchemas extends StrictSetupStateTargetsMarker
       ? {
@@ -2077,7 +2091,7 @@ type SetupChoiceFunction<
       ...args: TArgs
     ) =>
       | (TResult extends { target: unknown }
-          ? Omit<TResult, 'target' | 'input'> &
+          ? Omit<TResult, 'target' | 'input' | 'context'> &
               SetupChoiceTargetConfig<TStateSchemas, TContext, TEvent>
           : TResult)
       | void
