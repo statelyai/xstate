@@ -1214,6 +1214,25 @@ describe('rejections across actors', () => {
     restored.stop();
   });
 
+  it('types subscribeTo rejected reasons for registered spawns', () => {
+    createMachine({
+      actors: { form },
+      entry: ({ actors }, enq) => {
+        for (const child of [enq.spawn('form'), enq.spawn(actors.form)]) {
+          enq.subscribeTo(child, {
+            rejected: (rejections) => {
+              const reason = rejections[0]!.reasons[0];
+              if (reason.type === 'email.taken') {
+                expectTypeOf(reason.email).toEqualTypeOf<string>();
+              }
+              return { type: 'formRejected' };
+            }
+          });
+        }
+      }
+    });
+  });
+
   it('reads invoke onRejection from machine JSON', () => {
     const parent = machineFromJSON(
       {
