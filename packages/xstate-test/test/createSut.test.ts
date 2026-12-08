@@ -84,3 +84,38 @@ it('requires a handler for each declared event', () => {
     });
   }
 });
+
+it('compares observations from class adapters with their original receivers', async () => {
+  class CounterSession {
+    #count = 0;
+    readonly events = {
+      ADD: () => {},
+      RESET: () => {}
+    };
+
+    read() {
+      return this.#count;
+    }
+  }
+
+  class CounterConfig {
+    #offset = 0;
+
+    create() {
+      return new CounterSession();
+    }
+
+    projectModel(snapshot: { context: { count: number } }) {
+      return snapshot.context.count + this.#offset;
+    }
+  }
+
+  const sut = createSut(counter, new CounterConfig());
+  await expect(
+    testPaths(counter, { fromEvents: [{ type: 'ADD', amount: 1 }], sut })
+  ).rejects.toMatchObject({
+    cause: expect.objectContaining({
+      sut: { model: 1, observed: 0 }
+    })
+  });
+});

@@ -52,17 +52,26 @@ type SutConfig<
  */
 export function createSut<TLogic extends AnyActorLogic>(
   _logic: TLogic,
-  {
-    create,
-    ...options
-  }: SutConfig<SnapshotFrom<TLogic>, EventFromLogic<TLogic>>
+  config: SutConfig<SnapshotFrom<TLogic>, EventFromLogic<TLogic>>
 ): TestSut<SnapshotFrom<TLogic>, EventFromLogic<TLogic>> {
   return {
-    ...options,
+    projectModel: config.projectModel?.bind(config),
+    projectSut: config.projectSut?.bind(config),
+    equivalent: config.equivalent?.bind(config),
+    complete: config.complete?.bind(config),
     create: async (context) => {
-      const { events, ...session } = await create(context);
+      const session = await config.create(context);
+      const { events } = session;
       return {
-        ...session,
+        read: session.read?.bind(session),
+        states: session.states,
+        receive: session.receive?.bind(session),
+        settle: session.settle?.bind(session),
+        advance: session.advance?.bind(session),
+        checkpoint: session.checkpoint?.bind(session),
+        stop: session.stop?.bind(session),
+        check: session.check?.bind(session),
+        dispose: session.dispose?.bind(session),
         send: (event, context) => {
           const type: EventFromLogic<TLogic>['type'] = event.type;
           // The key comes from the same event passed to the narrowed handler.
