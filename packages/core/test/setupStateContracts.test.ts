@@ -966,6 +966,60 @@ describe('setup state contracts', () => {
     expect(true).toBe(true);
   });
 
+  it('requires choice targets to provide required target context', () => {
+    const s = setup({
+      schemas: { context: types<{ value: number }>() },
+      states: {
+        route: { type: 'choice' },
+        done: { schemas: { context: types<{ token: string }>() } }
+      }
+    });
+
+    s.createMachine({
+      context: { value: 1 },
+      initial: 'route',
+      states: {
+        route: {
+          choice: () => ({ target: 'done', context: { token: 'ok' } })
+        },
+        done: {}
+      }
+    });
+
+    if (false) {
+      s.createMachine({
+        context: { value: 1 },
+        initial: 'route',
+        states: {
+          route: {
+            // @ts-expect-error - the choice target requires its context
+            choice: () => ({
+              target: 'done'
+            })
+          },
+          done: {}
+        }
+      });
+
+      s.createMachine({
+        context: { value: 1 },
+        initial: 'route',
+        states: {
+          route: {
+            choice: () => ({
+              target: 'done',
+              // @ts-expect-error - choice target context must match the schema
+              context: { token: 123 }
+            })
+          },
+          done: {}
+        }
+      });
+    }
+
+    expect(true).toBe(true);
+  });
+
   it('requires self-reentry transitions to provide current state input', () => {
     const s = setup({
       schemas: { events: { GO: types<{}>() } },
