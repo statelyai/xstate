@@ -8,8 +8,11 @@ import {
   setup,
   SimulatedClock,
   types,
+  initialTransition,
+  transition,
+  type EventFrom,
+  type RejectionEmittedEvent,
   type RejectionFrom,
-  type TransitionRejection,
   type ReservedMachineEvent
 } from '../src/index.ts';
 import { z } from 'zod';
@@ -1132,7 +1135,60 @@ describe('rejections across actors', () => {
     actor.stop();
   });
 
-  it('maps a spawned child rejection with subscribeTo({ rejected })', () => {
+  it('emits xstate.rejection to actor.on listeners', () => {
+    const actor = createActor(form).start();
+    const rejected = vi.fn();
+    const wildcard = vi.fn();
+    actor.on('xstate.rejection', (emitted) => {
+      expectTypeOf(emitted.rejections[0].reasons[0]).toEqualTypeOf<
+        RejectionFrom<typeof form>
+      >();
+      expectTypeOf(emitted.event.type).toEqualTypeOf<
+        'submit' | ReservedMachineEvent['type']
+      >();
+      rejected(emitted);
+    });
+    actor.on('*', wildcard);
+
+    actor.send({ type: 'submit', email: 'a@b.c' });
+
+    expect(rejected).toHaveBeenCalledExactlyOnceWith({
+      type: 'xstate.rejection',
+      event: { type: 'submit', email: 'a@b.c' },
+      rejections: [
+        {
+          source: 'form',
+          reasons: [{ type: 'email.taken', email: 'a@b.c' }]
+        }
+      ]
+    });
+    // Wildcard listeners only see the machine's own emitted events.
+    expect(wildcard).not.toHaveBeenCalled();
+    actor.stop();
+  });
+
+  it('returns the rejection as an emit effect from transition()', () => {
+    const [, effects] = transition(form, initialTransition(form)[0], {
+      type: 'submit',
+      email: ''
+    });
+
+    expect(effects).toContainEqual(
+      expect.objectContaining({
+        kind: 'emit',
+        type: 'xstate.rejection',
+        event: {
+          type: 'xstate.rejection',
+          event: { type: 'submit', email: '' },
+          rejections: [
+            { source: 'form', reasons: [{ type: 'email.required' }] }
+          ]
+        }
+      })
+    );
+  });
+
+  it('maps a spawned child rejection with listen', () => {
     const received = vi.fn();
     const parent = createMachine({
       schemas: {
@@ -1142,21 +1198,22 @@ describe('rejections across actors', () => {
       },
       entry: (_, enq) => {
         const child = enq.spawn(form, { id: 'form' });
-        enq.subscribeTo(child, {
-          rejected: (rejections, event) => {
-            const reason = rejections[0]!.reasons[0];
-            if (reason.type === 'email.taken') {
-              expectTypeOf(reason.email).toEqualTypeOf<string>();
-            }
-            return {
-              type: 'formRejected',
-              types: rejections.flatMap((group) =>
-                group.reasons.map((reason) => reason.type)
-              ),
-              eventType: event.type
-            };
-          }
-        });
+        enq.listen(
+          child,
+          'xstate.rejection',
+          (
+            emitted: RejectionEmittedEvent<
+              RejectionFrom<typeof form>,
+              EventFrom<typeof form>
+            >
+          ) => ({
+            type: 'formRejected',
+            types: emitted.rejections.flatMap((group) =>
+              group.reasons.map((reason) => reason.type)
+            ),
+            eventType: emitted.event.type
+          })
+        );
       },
       on: {
         formRejected: ({ event }, enq) => {
@@ -1214,45 +1271,6 @@ describe('rejections across actors', () => {
 
     expect(received).toHaveBeenCalledExactlyOnceWith('email.required');
     restored.stop();
-  });
-
-  it('types subscribeTo rejected reasons for registered spawns', () => {
-    const expectTyped = (
-      rejections: readonly TransitionRejection<RejectionFrom<typeof form>>[]
-    ) => rejections;
-    createMachine({
-      actors: { form },
-      entry: ({ actors }, enq) => {
-        enq.subscribeTo(enq.spawn('form'), {
-          rejected: (rejections) => (expectTyped(rejections), { type: 'x' })
-        });
-        enq.subscribeTo(enq.spawn(actors.form), {
-          rejected: (rejections) => (expectTyped(rejections), { type: 'x' })
-        });
-      },
-      on: {
-        go: ({ actors }, enq) => {
-          enq.subscribeTo(enq.spawn('form'), {
-            rejected: (rejections) => {
-              const reason = rejections[0]!.reasons[0];
-              if (reason.type === 'email.taken') {
-                expectTypeOf(reason.email).toEqualTypeOf<string>();
-              }
-              return { type: 'x' };
-            }
-          });
-          enq.subscribeTo(enq.spawn(actors.form), {
-            rejected: (rejections) => {
-              const reason = rejections[0]!.reasons[0];
-              if (reason.type === 'email.taken') {
-                expectTypeOf(reason.email).toEqualTypeOf<string>();
-              }
-              return { type: 'x' };
-            }
-          });
-        }
-      }
-    });
   });
 
   it('does not relay from a restored spawned child that reused the invoke id', () => {

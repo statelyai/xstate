@@ -85,6 +85,8 @@ actor.on('*', (event) => analytics.track(event.type, event));
 
 > **Warning:** `actor.on(...)` matches an exact event type or `'*'`. Prefix wildcards such as `'upload.*'` do not match anything here. Use [`enq.listen(...)`](listen-and-subscribe.md) when a parent machine needs prefix matching.
 
+A machine also emits the built-in `xstate.rejection` event when it refuses an event with `reject(...)`. `'*'` handlers don't receive it; subscribe with `actor.on('xstate.rejection', ...)`. See [rejections](rejections.md#the-xstaterejection-emitted-event).
+
 An error thrown inside a handler is reported but does not stop the actor. Handlers are removed when the actor stops.
 
 ## Observe a whole system

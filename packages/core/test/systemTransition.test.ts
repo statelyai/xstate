@@ -1407,3 +1407,58 @@ it.each([undefined, 0, 20])(
     expect(completed.actors.root.snapshot.value).toBe('done');
   }
 );
+
+it('relays child rejections to invoke onRejection and listeners like live actors', () => {
+  const child = createMachine({
+    id: 'child',
+    on: {
+      submit: ({ reject }) => reject([{ type: 'email.required' }])
+    }
+  });
+  const rejected = (event: any) => ({
+    type: 'LISTENED' as const,
+    reason: event.rejections[0].reasons[0].type
+  });
+  const root = createMachine({
+    id: 'root',
+    actors: { child },
+    context: { invoked: [] as string[], listened: [] as string[] },
+    invoke: {
+      src: 'child',
+      id: 'child',
+      onRejection: ({ context, event }) => ({
+        context: {
+          ...context,
+          invoked: [...context.invoked, event.rejections[0].reasons[0].type]
+        }
+      })
+    },
+    entry: ({ children }, enq) => {
+      enq.listen(children.child!, 'xstate.rejection', rejected);
+    },
+    on: {
+      LISTENED: ({ context, event }: any) => ({
+        context: { ...context, listened: [...context.listened, event.reason] }
+      }),
+      SUBMIT: ({ children }, enq) =>
+        enq.sendTo(children.child!, { type: 'submit' })
+    }
+  });
+  const logic = { mappers: { rejected }, actors: { child }, root };
+
+  const [initial] = initialSystemTransition(logic);
+  const restored = JSON.parse(JSON.stringify(initial));
+  const [next] = systemTransition(logic, freeze(restored), 'root', {
+    type: 'SUBMIT'
+  });
+
+  const live = createActor(root).start();
+  live.send({ type: 'SUBMIT' });
+
+  expect(next.actors.root.snapshot.context).toEqual({
+    invoked: ['email.required'],
+    listened: ['email.required']
+  });
+  expect(live.getSnapshot().context).toEqual(next.actors.root.snapshot.context);
+  live.stop();
+});

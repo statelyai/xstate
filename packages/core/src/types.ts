@@ -2,9 +2,7 @@ import type { TransitionEnsures } from './contracts.ts';
 import type {
   Reject,
   RejectionFrom,
-  RejectionFromLogic,
   RejectionResult,
-  RejectionsFromConfig,
   TransitionCheck,
   TransitionRejection
 } from './rejections.ts';
@@ -1611,33 +1609,31 @@ export interface SnapshotEvent<
 }
 
 /**
- * The declared rejection union of a machine actor ref, or `EventObject` for
- * other actors.
+ * The built-in `xstate.rejection` event a machine emits when it refuses an
+ * event with `reject(...)`. Observe it with `actor.on('xstate.rejection', …)`
+ * or `enq.listen(child, 'xstate.rejection', …)`.
  *
  * @public
  */
-export type RejectionFromActor<TActor> =
-  '~rejections' extends keyof SnapshotFrom<TActor>
-    ? Exclude<
-        SnapshotFrom<TActor>['~rejections' & keyof SnapshotFrom<TActor>],
-        undefined
-      >
-    : SnapshotFrom<TActor> extends MachineSnapshot<
-          any,
-          any,
-          any,
-          any,
-          any,
-          any,
-          any,
-          infer TConfig
-        >
-      ? RejectionFromLogic<{ _stateSchema: TConfig }>
-      : EventObject;
+export interface RejectionEmittedEvent<
+  TRejection extends EventObject = EventObject,
+  TRejectedEvent extends EventObject = EventObject
+> extends EventObject {
+  type: 'xstate.rejection';
+  /**
+   * The event the machine refused. This can be one of its own events or a
+   * built-in event it received, such as a delayed (`after`) timer event.
+   */
+  event: TRejectedEvent | ReservedMachineEvent;
+  /** The rejection groups, as the actor's `onRejection` option receives them. */
+  rejections: readonly [
+    TransitionRejection<TRejection>,
+    ...TransitionRejection<TRejection>[]
+  ];
+}
 
 /**
- * Sent to a parent when an invoked child with `onRejection` rejects an event,
- * and delivered to `enq.subscribeTo(child, { rejected })`.
+ * Sent to a parent when an invoked child with `onRejection` rejects an event.
  *
  * @public
  */
@@ -2584,7 +2580,7 @@ type OpaqueMachineSnapshot<TSnapshot extends Snapshot<unknown>> =
     infer TTag,
     infer TOutput,
     infer TMeta,
-    infer TStateSchema
+    infer _TStateSchema
   >
     ? MachineSnapshot<
         TContext,
@@ -2595,17 +2591,8 @@ type OpaqueMachineSnapshot<TSnapshot extends Snapshot<unknown>> =
         TOutput,
         TMeta,
         any
-      > &
-        RejectionCarrier<RejectionsFromConfig<TStateSchema>>
+      >
     : TSnapshot;
-
-// Keeps a machine's declared rejections on the compact callback projection, so
-// `subscribeTo(child, { rejected })` stays typed in transition callbacks while
-// the rest of the state schema stays opaque. Same string-key reasoning as
-// `SendableEventCarrier`.
-type RejectionCarrier<TRejection> = [TRejection] extends [never]
-  ? unknown
-  : { readonly '~rejections'?: TRejection };
 
 /**
  * The actor ref type for the given actor logic.
@@ -3611,21 +3598,11 @@ export type ActionExecutor = (actionToExecute: ExecutableEffect) => void;
 export interface SubscribeToMappers<
   TSnapshot extends Snapshot<unknown>,
   TOutput,
-  TMappedEvent extends EventObject,
-  TRejection extends EventObject = EventObject
+  TMappedEvent extends EventObject
 > {
   snapshot?: (snapshot: TSnapshot) => TMappedEvent;
   done?: (output: TOutput) => TMappedEvent;
   error?: (error: unknown) => TMappedEvent;
-  /**
-   * Called when the subscribed machine actor rejects an event with
-   * `reject(...)`. Receives the same rejection groups as that actor's
-   * `onRejection` option.
-   */
-  rejected?: (
-    rejections: RejectionActorEvent<TRejection>['rejections'],
-    event: EventObject
-  ) => TMappedEvent;
 }
 
 type EnqueueSpawnOptions<
@@ -3749,8 +3726,7 @@ export type EnqueueObject<
       | SubscribeToMappers<
           SnapshotFrom<TActor>,
           OutputFrom<TActor>,
-          TMappedEvent,
-          RejectionFromActor<TActor>
+          TMappedEvent
         >
       | ((snapshot: SnapshotFrom<TActor>) => TMappedEvent)
   ) => AnyActor;

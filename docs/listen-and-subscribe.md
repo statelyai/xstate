@@ -44,6 +44,20 @@ const uploadsMachine = createMachine({
 
 `eventType` accepts an exact type, a prefix wildcard such as `'upload.*'`, or `'*'` for every emitted event. Prefix wildcards work here even though [`actor.on(...)`](emitted-events.md) does not support them.
 
+A machine also emits the built-in `xstate.rejection` event each time it refuses an event with `reject(...)`. Wildcards never match it, so listen for it by name to map a child's [rejections](rejections.md) to a parent event:
+
+```ts
+enq.listen(
+  form,
+  'xstate.rejection',
+  (emitted: RejectionEmittedEvent<RejectionFrom<typeof formMachine>>) => ({
+    type: 'formRejected',
+    reasons: emitted.rejections.flatMap((group) => group.reasons),
+    eventType: emitted.event.type
+  })
+);
+```
+
 The listened-to actor does not have to be spawned here. It can be an invoked child read from `children`, or an actor received through input:
 
 ```ts
@@ -54,7 +68,7 @@ entry: ({ children }, enq) => {
 
 ## Subscribing to snapshots and lifecycle
 
-`enq.subscribeTo(ref, mappers)` subscribes to the other actor's snapshot stream. The mappers object accepts `done`, `error`, `snapshot` and `rejected`:
+`enq.subscribeTo(ref, mappers)` subscribes to the other actor's snapshot stream. The mappers object accepts `done`, `error` and `snapshot`:
 
 ```ts
 entry: (_, enq) => {
@@ -67,17 +81,7 @@ entry: (_, enq) => {
 };
 ```
 
-`done` receives the child's output when it reaches `done`. `error` receives the error when it reaches `error`. `snapshot` receives each `active` snapshot, so use it for progress rather than completion. `rejected` receives the child's [rejection](rejections.md) groups and the rejected event each time a machine child refuses an event with `reject(...)`:
-
-```ts
-enq.subscribeTo(form, {
-  rejected: (rejections, event) => ({
-    type: 'formRejected',
-    reasons: rejections.flatMap((group) => group.reasons),
-    eventType: event.type
-  })
-});
-```
+`done` receives the child's output when it reaches `done`. `error` receives the error when it reaches `error`. `snapshot` receives each `active` snapshot, so use it for progress rather than completion.
 
 Pass a single function as shorthand for `{ snapshot }`:
 
@@ -125,9 +129,14 @@ const listener = enq.listen(ref, 'data.*', (event) => ({
 const subscription = enq.subscribeTo(ref, {
   done: (output) => ({ type: 'finished', output }),
   error: (error) => ({ type: 'failed', error }),
-  snapshot: (snapshot) => ({ type: 'progress', snapshot }),
-  rejected: (rejections) => ({ type: 'refused', rejections })
+  snapshot: (snapshot) => ({ type: 'progress', snapshot })
 });
+
+// rejections → machine event
+enq.listen(ref, 'xstate.rejection', (emitted) => ({
+  type: 'refused',
+  rejections: emitted.rejections
+}));
 
 // snapshot-only shorthand
 enq.subscribeTo(ref, (snapshot) => ({ type: 'progress', snapshot }));

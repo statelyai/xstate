@@ -6,8 +6,6 @@ import {
   EventObject,
   Snapshot
 } from '../types';
-import type { TransitionRejection } from '../rejections.ts';
-import { addRejectionListener } from '../createActor.ts';
 import { createAttachedLogic } from './attached.ts';
 
 /** @public */
@@ -24,10 +22,6 @@ export interface SubscriptionMappers<
   snapshot?: (snapshot: TSnapshot) => TMappedEvent;
   done?: (output: TOutput) => TMappedEvent;
   error?: (error: unknown) => TMappedEvent;
-  rejected?: (
-    rejections: readonly TransitionRejection<EventObject>[],
-    event: EventObject
-  ) => TMappedEvent;
 }
 
 /** @public */
@@ -78,13 +72,8 @@ export function createSubscriptionLogic<
   TMappedEvent extends EventObject = EventObject
 >(): SubscriptionActorLogic<TSnapshot, TOutput, TMappedEvent> {
   return createAttachedLogic(({ actor, mappers }, relay) => {
-    const { done, error, snapshot: onSnapshot, rejected } = mappers;
-    const stopRejections = rejected
-      ? addRejectionListener(actor, (event, rejections) =>
-          relay(() => rejected(rejections, event))
-        )
-      : undefined;
-    const subscription = actor.subscribe({
+    const { done, error, snapshot: onSnapshot } = mappers;
+    return actor.subscribe({
       next: (s: TSnapshot) => {
         if (s.status === 'done') {
           if (done) relay(() => done(s.output as TOutput));
@@ -98,14 +87,6 @@ export function createSubscriptionLogic<
         if (error) relay(() => error(err));
       }
     });
-    return stopRejections
-      ? {
-          unsubscribe: () => {
-            stopRejections();
-            subscription.unsubscribe();
-          }
-        }
-      : subscription;
   }, '@xstate.subscription');
 }
 

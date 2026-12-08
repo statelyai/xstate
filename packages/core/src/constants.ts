@@ -16,3 +16,6 @@ export const XSTATE_TIMER = 'xstate.timer';
 export const XSTATE_LOGIC_EFFECT_RESOLVE = 'xstate.logic.effect.resolve';
 export const XSTATE_LOGIC_EFFECT_REJECT = 'xstate.logic.effect.reject';
 export const XSTATE_LOGIC_EFFECT_START = 'xstate.logic.effect.start';
+
+/** The built-in emitted event that reports a refused event. */
+export const XSTATE_REJECTION = 'xstate.rejection';

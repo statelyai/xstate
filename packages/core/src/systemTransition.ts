@@ -11,7 +11,11 @@ import { subscriptionLogic } from './actors/subscription.ts';
 import { XSTATE_ATTACHED_FORWARD } from './actors/attached.ts';
 import { matchesEventDescriptor } from './utils.ts';
 import { IndexedHeap } from './IndexedHeap.ts';
-import { XSTATE_STOP, XSTATE_STOP_EFFECT } from './constants.ts';
+import {
+  XSTATE_REJECTION,
+  XSTATE_STOP,
+  XSTATE_STOP_EFFECT
+} from './constants.ts';
 import { isSerializedActorRef } from './remoteActorRef.ts';
 import {
   getTimerKey,
@@ -59,6 +63,8 @@ export interface SystemActorState {
   readonly parent?: SystemActorReference;
   readonly registryKey?: string;
   readonly syncSnapshot?: boolean;
+  /** Set when the parent's invoke `onRejection` observes this actor. */
+  readonly relayRejections?: true;
   readonly started: boolean;
   readonly input: unknown;
   readonly snapshot: Readonly<Record<string, any>>;
@@ -494,7 +500,12 @@ class SystemReduction {
       const input = this.decode(actor.input);
       let event: AnyEventObject | undefined;
       if (kind === '@xstate.listener') {
-        if (emitted && matchesEventDescriptor(emitted.type, input.eventType))
+        if (
+          emitted &&
+          (emitted.type === XSTATE_REJECTION
+            ? input.eventType === XSTATE_REJECTION
+            : matchesEventDescriptor(emitted.type, input.eventType))
+        )
           event = input.mapper(this.decode(this.encode(emitted)));
       } else if (!emitted) {
         const snapshot = this.hydrate(source);
@@ -768,6 +779,7 @@ class SystemReduction {
       parent,
       registryKey: options.registryKey,
       syncSnapshot: options.syncSnapshot,
+      ...(options._relayRejections && parent && { relayRejections: true }),
       started: false,
       input: this.encode(options.input),
       snapshot: { status: 'active', output: undefined, error: undefined }
@@ -887,7 +899,23 @@ class SystemReduction {
     };
     this.effects.push(result);
     this.snapshot.externalEffects[id] = result;
-    if (value.kind === 'emit') this.relayAttachments(ref, value.event);
+    if (value.kind !== 'emit') return;
+    this.relayAttachments(ref, value.event);
+    const actor = this.current(ref);
+    if (
+      value.event.type === XSTATE_REJECTION &&
+      actor?.relayRejections &&
+      actor.parent &&
+      this.current(actor.parent)?.snapshot.status === 'active'
+    ) {
+      this.enqueue(ref, actor.parent, {
+        type: 'xstate.rejection.actor',
+        actorId: actor.id,
+        sessionId: actor.incarnation,
+        event: value.event.event,
+        rejections: value.event.rejections
+      });
+    }
   }
 
   private enqueue(

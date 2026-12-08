@@ -7,10 +7,15 @@ import {
   relayChildLifecycleEvent
 } from './runtimeHelpers.ts';
 import type { ActionRecord, SentRecord } from './inspection.ts';
-import type { TransitionRejection } from './rejections.ts';
+import type { RejectionFromLogic, TransitionRejection } from './rejections.ts';
 import { Mailbox } from './Mailbox.ts';
 import { isMachineSnapshot } from './State.ts';
-import { XSTATE_SPAWN, XSTATE_STOP, XSTATE_TIMER } from './constants.ts';
+import {
+  XSTATE_REJECTION,
+  XSTATE_SPAWN,
+  XSTATE_STOP,
+  XSTATE_TIMER
+} from './constants.ts';
 import {
   createDoneActorEvent,
   createErrorActorEvent,
@@ -50,6 +55,7 @@ import type {
   AnyActorLogic,
   EmittedFrom,
   EventFromLogic,
+  RejectionEmittedEvent,
   SendableEventFromLogic,
   InputFrom,
   OutputFrom,
@@ -204,7 +210,6 @@ function clearCollected(a: any): void {
     a._collectedActions =
     a._collectedSent =
     a._collectedRejections =
-    a._rejectedEvent =
       undefined;
 }
 
@@ -308,8 +313,7 @@ function tryRecover(
         a.logic.transition(snapshot, errorEvent, a)
       )
     );
-    const rejections = a._collectedRejections;
-    const rejectedEvent: EventObject = a._rejectedEvent ?? errorEvent;
+    const [rejectedEvent, rejections] = takeRejection(a, effects, errorEvent);
     commitTransition(a, nextSnapshot, effects, errorEvent);
     reportRejections(a, rejectedEvent, rejections);
     return true;
@@ -332,6 +336,24 @@ function recoverOrError(
   }
   failActor(a, recovery || err, snapshot, previousSnapshot);
   return false;
+}
+
+/**
+ * Reads the built-in `xstate.rejection` emitted effect of a transition, and
+ * records its groups for the `@xstate.transition` inspection event.
+ */
+function takeRejection(
+  a: any,
+  effects: readonly unknown[],
+  fallback: EventObject
+): [EventObject, TransitionRejection<EventObject>[] | undefined] {
+  const effect = (effects as ExecutableEffect[]).find(
+    (fx) => fx.kind === 'emit' && fx.type === XSTATE_REJECTION
+  ) as { event: { event: EventObject; rejections: any[] } } | undefined;
+  a._collectedRejections = effect?.event.rejections;
+  return effect
+    ? [effect.event.event, effect.event.rejections]
+    : [fallback, undefined];
 }
 
 function reportRejections(
@@ -660,8 +682,8 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
       }
     }
     snap = next;
-    rejections = a._collectedRejections;
-    const reported: EventObject = a._rejectedEvent ?? event;
+    const [reported, taken] = takeRejection(a, effects, event);
+    rejections = taken;
     rejectedEvent = reported;
     commitTransition(a, snap, effects, event);
     reportRejections(a, reported, rejections);
@@ -674,7 +696,7 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
       }
     } else {
       // The recovery transition records its own rejections.
-      a._collectedRejections = a._rejectedEvent = undefined;
+      a._collectedRejections = undefined;
     }
     if (
       !recoverOrError(
@@ -1055,7 +1077,6 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   /** @internal Transition rejections of the in-flight event. */
   public _collectedRejections: TransitionRejection<EventObject>[] | undefined;
   /** @internal The delayed event whose rejections were collected, if any. */
-  public _rejectedEvent: EventObject | undefined;
   /**
    * @internal Whether a transition is in flight: while the actor starts,
    * processes an event, or recovers from an execution error. Sends are recorded
@@ -1279,13 +1300,27 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     return { unsubscribe: noop };
   }
 
+  /**
+   * Listen to the built-in `xstate.rejection` event, emitted when this actor
+   * refuses an event with `reject(...)`.
+   */
+  public on(
+    type: 'xstate.rejection',
+    handler: (
+      emitted: RejectionEmittedEvent<
+        RejectionFromLogic<TLogic>,
+        EventFromLogic<TLogic>
+      >
+    ) => void
+  ): Subscription;
   public on<TType extends EmittedFrom<TLogic>['type'] | '*'>(
     type: TType,
     handler: (
       emitted: EmittedFrom<TLogic> &
         (TType extends '*' ? unknown : { type: TType })
     ) => void
-  ): Subscription {
+  ): Subscription;
+  public on(type: string, handler: (emitted: any) => void): Subscription {
     const map = (this.eventListeners ??= new Map());
     let listeners = map.get(type);
     if (!listeners) {
@@ -1347,7 +1382,10 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     if (!map) {
       return;
     }
-    for (const listeners of [map.get(event.type), map.get('*')]) {
+    // Wildcard listeners only see the actor's own emitted events; the built-in
+    // `xstate.rejection` event must be listened to by name.
+    const wildcard = event.type === XSTATE_REJECTION ? undefined : map.get('*');
+    for (const listeners of [map.get(event.type), wildcard]) {
       if (listeners) {
         for (const handler of listeners) {
           safeCall(handler, event);
