@@ -1,6 +1,7 @@
 import type { TransitionEnsures } from './contracts.ts';
 import type {
   Reject,
+  RejectionFromLogic,
   RejectionResult,
   RejectionsFromConfig
 } from './rejections.ts';
@@ -59,6 +60,8 @@ import {
   Subscription,
   OutputArg,
   SnapshotEvent,
+  RejectionActorEvent,
+  EventFromLogic,
   AfterEvent,
   TimeoutEvent,
   ErrorEvent,
@@ -1461,6 +1464,16 @@ type SetupInvokeTargetSetLegality<
                   >;
               }
             : unknown) &
+          (TInvoke extends { onRejection: infer TOnRejection }
+            ? {
+                onRejection?: TInvoke['onRejection'] &
+                  SetupTargetSetLegality<
+                    TOnRejection,
+                    TRootStateSchemas,
+                    TSourcePath
+                  >;
+              }
+            : unknown) &
           (TInvoke extends { onTimeout: infer TOnTimeout }
             ? {
                 onTimeout?: TInvoke['onTimeout'] &
@@ -2313,6 +2326,13 @@ type SetupInvokeTargetArrayInputConstraint<
           SetupTransitionPropertyTargetArrayInputConstraint<
             TInvoke,
             'onSnapshot',
+            TStateSchemas,
+            false,
+            TContext
+          > &
+          SetupTransitionPropertyTargetArrayInputConstraint<
+            TInvoke,
+            'onRejection',
             TStateSchemas,
             false,
             TContext
@@ -3947,7 +3967,7 @@ type PlainSetupInvokeConfig<
     ? TInvoke extends any
       ? DistributiveOmit<
           TInvoke,
-          'onDone' | 'onError' | 'onSnapshot' | 'onTimeout'
+          'onDone' | 'onError' | 'onSnapshot' | 'onRejection' | 'onTimeout'
         > & {
           // Inline (unregistered-logic) invoke branches have no function-form
           // `onDone` when actors are registered (see InlineInvokeOnDone), and
@@ -4041,6 +4061,26 @@ type PlainSetupInvokeConfig<
             OutputArg<SnapshotEvent<any>>['output'],
             TRejection
           >;
+          onRejection?: StateTransitionConfigOrTarget<
+            TStateSchemas,
+            TContext,
+            TContextShape,
+            InvokeRejectionEvent<TInvoke, TActorMap>,
+            TEvent,
+            TEmitted,
+            TChildren,
+            TMeta,
+            TActionMap,
+            TActorMap,
+            TGuardMap,
+            TDelayMap,
+            TSystemRegistry,
+            undefined,
+            SetupStateTarget<TStateSchemas>,
+            KnownSetupStateTarget<TStateSchemas>,
+            OutputArg<InvokeRejectionEvent<TInvoke, TActorMap>>['output'],
+            TRejection
+          >;
           onTimeout?: StateTransitionConfigOrTarget<
             TStateSchemas,
             TContext,
@@ -4126,6 +4166,7 @@ type CreatedInvokeValidationConfig<TConfig> = TConfig extends unknown
         | 'onDone'
         | 'onError'
         | 'onSnapshot'
+        | 'onRejection'
         | 'onTimeout'
         ? K
         : never]: K extends 'id'
@@ -4238,7 +4279,7 @@ export type CreateInvokeConfig<
       ErrorActorEvent<ErrorFrom<NoInfer<TLogic>>>,
       TRejection
     >,
-    'id' | 'onDone' | 'onError' | 'onSnapshot' | 'onTimeout'
+    'id' | 'onDone' | 'onError' | 'onSnapshot' | 'onRejection' | 'onTimeout'
   > & {
     src: TLogic;
     schemas?: never;
@@ -4300,6 +4341,34 @@ export type CreateInvokeConfig<
       SetupStateTarget<TStateSchemas>,
       KnownSetupStateTarget<TStateSchemas>,
       OutputArg<SnapshotEvent<SnapshotFrom<NoInfer<TLogic>>>>['output'],
+      TRejection
+    >;
+    onRejection?: StateTransitionConfigOrTarget<
+      TStateSchemas,
+      TContext,
+      TContextShape,
+      RejectionActorEvent<
+        RejectionFromLogic<NoInfer<TLogic>>,
+        EventFromLogic<NoInfer<TLogic>>
+      >,
+      TEvent,
+      TEmitted,
+      TChildren,
+      TMeta,
+      TActionMap,
+      TActorMap,
+      TGuardMap,
+      TDelayMap,
+      TSystemRegistry,
+      undefined,
+      SetupStateTarget<TStateSchemas>,
+      KnownSetupStateTarget<TStateSchemas>,
+      OutputArg<
+        RejectionActorEvent<
+          RejectionFromLogic<NoInfer<TLogic>>,
+          EventFromLogic<NoInfer<TLogic>>
+        >
+      >['output'],
       TRejection
     >;
     onTimeout?: StateTransitionConfigOrTarget<
@@ -4387,7 +4456,7 @@ export type CreateAsyncInvokeConfig<
         : ErrorActorEvent<ErrorFrom<TActorMap[keyof TActorMap & string]>>,
       TRejection
     >,
-    'id' | 'onDone' | 'onError' | 'onSnapshot' | 'onTimeout'
+    'id' | 'onDone' | 'onError' | 'onSnapshot' | 'onRejection' | 'onTimeout'
   > & {
     schemas?: {
       input?: TInputSchema;
@@ -4565,6 +4634,20 @@ type InvokeErrorEvent<
       ? ErrorActorEvent<ErrorFrom<TSrc>>
       : ErrorActorEvent
   : ErrorActorEvent;
+
+type InvokeRejectionEvent<
+  TInvoke,
+  TActorMap extends Sources['actors']
+> = TInvoke extends { src: infer TSrc }
+  ? TSrc extends keyof TActorMap & string
+    ? RejectionActorEvent<
+        RejectionFromLogic<TActorMap[TSrc]>,
+        EventFromLogic<TActorMap[TSrc]>
+      >
+    : TSrc extends AnyActorLogic
+      ? RejectionActorEvent<RejectionFromLogic<TSrc>, EventFromLogic<TSrc>>
+      : RejectionActorEvent
+  : RejectionActorEvent;
 
 type StateTransitionConfigOrTarget<
   TStateSchemas extends Record<string, SetupStateSchema>,

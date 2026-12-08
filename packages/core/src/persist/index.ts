@@ -265,6 +265,7 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
       incarnation?: string;
       invoked?: true;
       syncSnapshot?: boolean;
+      relayRejections?: true;
       registryKey?: string;
     }
   > = snapshotData.children;
@@ -336,7 +337,9 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
           }
         : {}),
       src,
-      registryKey: actorData.registryKey
+      registryKey: actorData.registryKey,
+      // Rewire the invoke's `onRejection` relay for a restored child.
+      _relayRejections: actorData.relayRejections === true
     });
     // Mark so `start()` knows to start this child (freshly invoked/spawned
     // children are started via deferred `@xstate.start` actions instead).

@@ -13,7 +13,7 @@ With experimental [pure system transitions](system-transitions.md), register
 the mapper functions in `systemLogic.mappers` so system snapshots store stable
 definition keys and can replay without live subscriptions.
 
-Use them for actors this machine does not [invoke](invoke.md): [spawned](spawn.md) children, children passed in through input, or long-lived actors from a [system](systems.md). Invoked actors already have `onDone`, `onError` and `onSnapshot`.
+Use them for actors this machine does not [invoke](invoke.md): [spawned](spawn.md) children, children passed in through input, or long-lived actors from a [system](systems.md). Invoked actors already have `onDone`, `onError`, `onSnapshot` and `onRejection`.
 
 ## Listening to emitted events
 
@@ -43,6 +43,20 @@ const uploadsMachine = createMachine({
 ```
 
 `eventType` accepts an exact type, a prefix wildcard such as `'upload.*'`, or `'*'` for every emitted event. Prefix wildcards work here even though [`actor.on(...)`](emitted-events.md) does not support them.
+
+A machine also emits the built-in `xstate.rejection` event each time it refuses an event with `reject(...)`. Wildcards never match it, so listen for it by name to map a child's [rejections](rejections.md) to a parent event:
+
+```ts
+enq.listen(
+  form,
+  'xstate.rejection',
+  (emitted: RejectionEmittedEvent<RejectionFrom<typeof formMachine>>) => ({
+    type: 'formRejected',
+    reasons: emitted.rejections.flatMap((group) => group.reasons),
+    eventType: emitted.event.type
+  })
+);
+```
 
 The listened-to actor does not have to be spawned here. It can be an invoked child read from `children`, or an actor received through input:
 
@@ -117,6 +131,12 @@ const subscription = enq.subscribeTo(ref, {
   error: (error) => ({ type: 'failed', error }),
   snapshot: (snapshot) => ({ type: 'progress', snapshot })
 });
+
+// rejections → machine event
+enq.listen(ref, 'xstate.rejection', (emitted) => ({
+  type: 'refused',
+  rejections: emitted.rejections
+}));
 
 // snapshot-only shorthand
 enq.subscribeTo(ref, (snapshot) => ({ type: 'progress', snapshot }));

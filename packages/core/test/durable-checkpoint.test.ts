@@ -3,6 +3,7 @@ import {
   createMachine,
   createStepLogic,
   stopActor,
+  types,
   type AnyActorLogic
 } from '../src/index.ts';
 import {
@@ -246,4 +247,53 @@ it('still restores a bare persisted snapshot', async () => {
   );
   expect(restored.value).toBe('working');
   expect(resumed.nextTransitionIndex).toBe(2);
+});
+
+it('resumes a child rejection captured before the checkpoint', async () => {
+  const picky = createMachine({
+    schemas: { rejections: { 'not.ready': types<void>() } },
+    on: { WORK: ({ reject }) => reject([{ type: 'not.ready' }]) }
+  });
+  const host = createMachine({
+    id: 'host',
+    actors: { picky },
+    initial: 'working',
+    states: {
+      working: {
+        invoke: {
+          id: 'picky',
+          src: 'picky',
+          onRejection: { target: 'blocked' }
+        },
+        on: {
+          GO: ({ children }, enq) =>
+            enq.sendTo(children.picky, { type: 'WORK' })
+        }
+      },
+      blocked: {}
+    }
+  });
+  const execution = createDurable(host, adapter());
+  let [snapshot, effects] = execution.initialTransition();
+  await execution.executeEffects(effects);
+  [snapshot, effects] = execution.transition(snapshot, { type: 'GO' });
+  await execution.executeEffects(effects);
+  const checkpoint = roundTrip(execution.checkpoint(snapshot));
+  expect(checkpoint.inbox).toEqual([
+    expect.objectContaining({
+      event: expect.objectContaining({
+        type: 'xstate.rejection.actor',
+        actorId: 'picky'
+      })
+    })
+  ]);
+  checkpoint.inbox[0]!.event.sessionId = 'from-an-earlier-session';
+
+  const resumed = createDurable(host, adapter());
+  let [restored, restoreEffects] = resumed.restore(checkpoint);
+  await resumed.executeEffects(restoreEffects);
+  const event = await resumed.waitForEvent();
+  expect(event.type).toBe('xstate.rejection.actor');
+  [restored] = resumed.transition(restored, event);
+  expect(restored.value).toBe('blocked');
 });

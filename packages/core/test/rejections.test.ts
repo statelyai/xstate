@@ -2,15 +2,21 @@ import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
   createActor,
   createMachine,
+  _hotSwapActorLogic,
   machineFromJSON,
   machineToJSON,
   setup,
   SimulatedClock,
   types,
+  initialTransition,
+  transition,
+  type EventFrom,
+  type RejectionEmittedEvent,
   type RejectionFrom,
   type ReservedMachineEvent
 } from '../src/index.ts';
 import { z } from 'zod';
+import { restoreActor } from '../src/persist/index.ts';
 import { standardSchemaValidator } from '../src/validation/index.ts';
 
 describe('transition rejection', () => {
@@ -1048,6 +1054,347 @@ describe('onRejection', () => {
     expect(onRejection.mock.calls[0][1]).toEqual([
       { source: 'recovery', reasons: [{ type: 'cannot.recover' }] }
     ]);
+    actor.stop();
+  });
+});
+
+describe('rejections across actors', () => {
+  const form = createMachine({
+    id: 'form',
+    schemas: {
+      events: { submit: types<{ email: string }>() },
+      rejections: {
+        'email.required': types<void>(),
+        'email.taken': types<{ email: string }>()
+      }
+    },
+    on: {
+      submit: ({ event, reject }) =>
+        event.email
+          ? reject([{ type: 'email.taken', email: event.email }])
+          : reject([{ type: 'email.required' }])
+    }
+  });
+
+  it('delivers a child rejection to the invoke onRejection', () => {
+    const received = vi.fn();
+    const parent = createMachine({
+      id: 'parent',
+      actors: { form },
+      invoke: {
+        src: 'form',
+        id: 'form',
+        onRejection: ({ event }, enq) => {
+          expectTypeOf(event.type).toEqualTypeOf<'xstate.rejection.actor'>();
+          const reason = event.rejections[0].reasons[0];
+          if (reason.type === 'email.taken') {
+            expectTypeOf(reason.email).toEqualTypeOf<string>();
+          }
+          enq(received, event.actorId, event.event, event.rejections);
+        }
+      }
+    });
+    const actor = createActor(parent).start();
+
+    actor.getSnapshot().children.form!.send({ type: 'submit', email: 'a@b.c' });
+
+    expect(received).toHaveBeenCalledExactlyOnceWith(
+      'form',
+      { type: 'submit', email: 'a@b.c' },
+      [
+        {
+          source: 'form',
+          reasons: [{ type: 'email.taken', email: 'a@b.c' }]
+        }
+      ]
+    );
+    actor.stop();
+  });
+
+  it('does not relay rejections without an invoke onRejection', () => {
+    const transitions: any[] = [];
+    const parent = createMachine({
+      actors: { form },
+      invoke: { src: 'form', id: 'form' }
+    });
+    const actor = createActor(parent, {
+      inspect: (ev) => {
+        if (ev.type === '@xstate.transition') transitions.push(ev);
+      }
+    }).start();
+
+    actor.getSnapshot().children.form!.send({ type: 'submit', email: '' });
+
+    expect(
+      transitions.some((t) => t.event.type === 'xstate.rejection.actor')
+    ).toBe(false);
+    // The child's own inspection still carries the reasons.
+    expect(transitions.at(-1).rejections).toEqual([
+      { source: 'form', reasons: [{ type: 'email.required' }] }
+    ]);
+    actor.stop();
+  });
+
+  it('emits xstate.rejection to actor.on listeners', () => {
+    const actor = createActor(form).start();
+    const rejected = vi.fn();
+    const wildcard = vi.fn();
+    actor.on('xstate.rejection', (emitted) => {
+      expectTypeOf(emitted.rejections[0].reasons[0]).toEqualTypeOf<
+        RejectionFrom<typeof form>
+      >();
+      expectTypeOf(emitted.event.type).toEqualTypeOf<
+        'submit' | ReservedMachineEvent['type']
+      >();
+      rejected(emitted);
+    });
+    actor.on('*', wildcard);
+
+    actor.send({ type: 'submit', email: 'a@b.c' });
+
+    expect(rejected).toHaveBeenCalledExactlyOnceWith({
+      type: 'xstate.rejection',
+      event: { type: 'submit', email: 'a@b.c' },
+      rejections: [
+        {
+          source: 'form',
+          reasons: [{ type: 'email.taken', email: 'a@b.c' }]
+        }
+      ]
+    });
+    // Wildcard listeners only see the machine's own emitted events.
+    expect(wildcard).not.toHaveBeenCalled();
+    actor.stop();
+  });
+
+  it('returns the rejection as an emit effect from transition()', () => {
+    const [, effects] = transition(form, initialTransition(form)[0], {
+      type: 'submit',
+      email: ''
+    });
+
+    expect(effects).toContainEqual(
+      expect.objectContaining({
+        kind: 'emit',
+        type: 'xstate.rejection',
+        event: {
+          type: 'xstate.rejection',
+          event: { type: 'submit', email: '' },
+          rejections: [
+            { source: 'form', reasons: [{ type: 'email.required' }] }
+          ]
+        }
+      })
+    );
+  });
+
+  it('maps a spawned child rejection with listen', () => {
+    const received = vi.fn();
+    const parent = createMachine({
+      schemas: {
+        events: {
+          formRejected: types<{ types: string[]; eventType: string }>()
+        }
+      },
+      entry: (_, enq) => {
+        const child = enq.spawn(form, { id: 'form' });
+        enq.listen(
+          child,
+          'xstate.rejection',
+          (
+            emitted: RejectionEmittedEvent<
+              RejectionFrom<typeof form>,
+              EventFrom<typeof form>
+            >
+          ) => ({
+            type: 'formRejected',
+            types: emitted.rejections.flatMap((group) =>
+              group.reasons.map((reason) => reason.type)
+            ),
+            eventType: emitted.event.type
+          })
+        );
+      },
+      on: {
+        formRejected: ({ event }, enq) => {
+          enq(received, event.types, event.eventType);
+        }
+      }
+    });
+    const actor = createActor(parent).start();
+
+    actor.getSnapshot().children.form!.send({ type: 'submit', email: '' });
+
+    expect(received).toHaveBeenCalledExactlyOnceWith(
+      ['email.required'],
+      'submit'
+    );
+    actor.stop();
+  });
+
+  it('types the rejected event to include built-in events', () => {
+    createMachine({
+      actors: { form },
+      invoke: {
+        src: 'form',
+        onRejection: ({ event }) => {
+          expectTypeOf(event.event.type).toEqualTypeOf<
+            'submit' | ReservedMachineEvent['type']
+          >();
+          if (event.event.type === 'submit') {
+            expectTypeOf(event.event.email).toEqualTypeOf<string>();
+          }
+        }
+      }
+    });
+  });
+
+  it('relays rejections from an invoked child restored from a snapshot', () => {
+    const received = vi.fn();
+    const parent = createMachine({
+      id: 'parent',
+      actors: { form },
+      invoke: {
+        src: 'form',
+        id: 'form',
+        onRejection: ({ event }, enq) => {
+          enq(received, event.rejections[0].reasons[0].type);
+        }
+      }
+    });
+    const first = createActor(parent).start();
+    const persisted = first.getPersistedSnapshot();
+    first.stop();
+
+    const restored = restoreActor(parent, persisted).start();
+    restored.getSnapshot().children.form!.send({ type: 'submit', email: '' });
+
+    expect(received).toHaveBeenCalledExactlyOnceWith('email.required');
+    restored.stop();
+  });
+
+  it('does not relay from a restored spawned child that reused the invoke id', () => {
+    const received = vi.fn();
+    const parent = createMachine({
+      actors: { form },
+      invoke: {
+        src: 'form',
+        id: 'form',
+        onRejection: (_, enq) => enq(received)
+      },
+      on: {
+        replace: ({ children }, enq) => {
+          enq.stop(children.form);
+          enq.spawn('form', { id: 'form' });
+        }
+      }
+    });
+    const first = createActor(parent).start();
+    first.send({ type: 'replace' });
+    const persisted = first.getPersistedSnapshot();
+    first.stop();
+
+    const restored = restoreActor(parent, persisted).start();
+    restored.getSnapshot().children.form!.send({ type: 'submit', email: '' });
+
+    expect(received).not.toHaveBeenCalled();
+    restored.stop();
+  });
+
+  it('follows onRejection added or removed by a hot swap', () => {
+    const received = vi.fn();
+    const withRelay = createMachine({
+      id: 'parent',
+      actors: { form },
+      invoke: {
+        src: 'form',
+        id: 'form',
+        onRejection: (_, enq) => enq(received)
+      }
+    });
+    const withoutRelay = createMachine({
+      id: 'parent',
+      actors: { form },
+      invoke: { src: 'form', id: 'form' }
+    });
+    const actor = createActor(withoutRelay).start();
+    const child = actor.getSnapshot().children.form!;
+
+    expect(_hotSwapActorLogic(actor, withRelay)).toBe(true);
+    expect(actor.getSnapshot().children.form).toBe(child);
+    child.send({ type: 'submit', email: '' });
+    expect(received).toHaveBeenCalledOnce();
+
+    expect(_hotSwapActorLogic(actor, withoutRelay)).toBe(true);
+    child.send({ type: 'submit', email: '' });
+    expect(received).toHaveBeenCalledOnce();
+    actor.stop();
+  });
+
+  it('keeps relaying from a restored invoke after an unchanged hot swap', () => {
+    const received = vi.fn();
+    const parent = createMachine({
+      id: 'parent',
+      actors: { form },
+      invoke: {
+        src: 'form',
+        id: 'form',
+        onRejection: (_, enq) => enq(received)
+      }
+    });
+    const first = createActor(parent).start();
+    const persisted = first.getPersistedSnapshot();
+    first.stop();
+    const restored = restoreActor(parent, persisted).start();
+
+    expect(_hotSwapActorLogic(restored, parent)).toBe(true);
+    restored.getSnapshot().children.form!.send({ type: 'submit', email: '' });
+
+    expect(received).toHaveBeenCalledOnce();
+    restored.stop();
+  });
+
+  it('keeps state inputs on callback-spawned children with rejections', () => {
+    const child = createMachine({
+      id: 'child',
+      schemas: { rejections: { nope: types<void>() } },
+      initial: 'ready',
+      states: { ready: { id: 'ready' } }
+    });
+    createMachine({
+      actors: { child },
+      on: {
+        go: (_, enq) => {
+          const ref = enq.spawn('child');
+          expectTypeOf(ref.getSnapshot().getInputs()).toHaveProperty('ready');
+        }
+      }
+    });
+  });
+
+  it('reads invoke onRejection from machine JSON', () => {
+    const parent = machineFromJSON(
+      {
+        id: 'parent',
+        initial: 'editing',
+        states: {
+          editing: {
+            invoke: {
+              src: 'form',
+              id: 'form',
+              onRejection: { target: 'blocked' }
+            }
+          },
+          blocked: {}
+        }
+      },
+      { actors: { form } }
+    );
+    const actor = createActor(parent).start();
+
+    actor.getSnapshot().children.form!.send({ type: 'submit', email: '' });
+
+    expect(actor.getSnapshot().value).toBe('blocked');
     actor.stop();
   });
 });

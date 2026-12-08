@@ -814,7 +814,10 @@ export function getPersistedSnapshot<
           ? { invoked: true }
           : {}),
         registryKey: child.registryKey,
-        syncSnapshot: child._syncSnapshot
+        syncSnapshot: child._syncSnapshot,
+        ...(child.options?._relayRejections === true
+          ? { relayRejections: true }
+          : {})
       },
       writable: true,
       enumerable: true,

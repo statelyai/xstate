@@ -117,7 +117,7 @@ const uploadMachine = createMachine({
 });
 ```
 
-Spawned children have no `onDone` or `onError`. Subscribe to their outcome instead:
+Spawned children have no `onDone`, `onError` or `onRejection`. Subscribe to their outcome instead, and listen for `xstate.rejection` to react to their [rejections](rejections.md) (see [listen and subscribe](listen-and-subscribe.md)):
 
 ```ts
 entry: (_, enq) => {

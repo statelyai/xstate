@@ -504,6 +504,22 @@ export interface InvokeDefinition<
           TDelayMap
         >
       >;
+  /** The transition to take when the invoked actor rejects an event. */
+  onRejection?:
+    | string
+    | SingleOrArray<
+        TransitionConfig<
+          TContext,
+          RejectionActorEvent,
+          TEvent,
+          TEmitted,
+          TMeta,
+          TActionMap,
+          TActorMap,
+          TGuardMap,
+          TDelayMap
+        >
+      >;
   /**
    * The duration (in ms) after which this invocation times out if it has not
    * completed.
@@ -1592,6 +1608,54 @@ export interface SnapshotEvent<
   snapshot: TSnapshot;
 }
 
+/**
+ * The built-in `xstate.rejection` event a machine emits when it refuses an
+ * event with `reject(...)`. Observe it with `actor.on('xstate.rejection', …)`
+ * or `enq.listen(child, 'xstate.rejection', …)`.
+ *
+ * @public
+ */
+export interface RejectionEmittedEvent<
+  TRejection extends EventObject = EventObject,
+  TRejectedEvent extends EventObject = EventObject
+> extends EventObject {
+  type: 'xstate.rejection';
+  /**
+   * The event the machine refused. This can be one of its own events or a
+   * built-in event it received, such as a delayed (`after`) timer event.
+   */
+  event: TRejectedEvent | ReservedMachineEvent;
+  /** The rejection groups, as the actor's `onRejection` option receives them. */
+  rejections: readonly [
+    TransitionRejection<TRejection>,
+    ...TransitionRejection<TRejection>[]
+  ];
+}
+
+/**
+ * Sent to a parent when an invoked child with `onRejection` rejects an event.
+ *
+ * @public
+ */
+export interface RejectionActorEvent<
+  TRejection extends EventObject = EventObject,
+  TRejectedEvent extends EventObject = EventObject
+> extends EventObject {
+  type: 'xstate.rejection.actor';
+  actorId: string;
+  sessionId: string;
+  /**
+   * The event the child rejected. This can be one of the child's own events or
+   * a built-in event it received, such as a delayed (`after`) timer event.
+   */
+  event: TRejectedEvent | ReservedMachineEvent;
+  /** The child's rejection groups, as its `onRejection` option receives them. */
+  rejections: readonly [
+    TransitionRejection<TRejection>,
+    ...TransitionRejection<TRejection>[]
+  ];
+}
+
 /** @public */
 export interface DoneStateEvent<
   TOutput = unknown,
@@ -1628,6 +1692,7 @@ export type ReservedMachineEvent =
   | ErrorActorEvent
   | ErrorPlatformEvent<unknown, 'execution'>
   | SnapshotEvent
+  | RejectionActorEvent
   | DoneStateEvent
   | AfterEvent
   | TimeoutEvent

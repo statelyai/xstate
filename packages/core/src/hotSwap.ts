@@ -1,4 +1,4 @@
-import { ProcessingStatus } from './createActor.ts';
+import { ProcessingStatus, setRejectionRelay } from './createActor.ts';
 import { createMachineSnapshot } from './State.ts';
 import { getAllStateNodes, getStateNodes } from './stateUtils.ts';
 import type {
@@ -66,6 +66,7 @@ export function hotSwapActorLogic(
   }
   const children: Record<string, AnyActor | undefined> = {};
   const restarts: Array<[string, AnyActor, AnyActorLogic]> = [];
+  const relayRejections = new Map<string, boolean>();
   for (const [childId, child] of Object.entries(
     snapshot.children as Record<string, AnyActor | undefined>
   )) {
@@ -96,6 +97,20 @@ export function hotSwapActorLogic(
     if (!logic || typeof logic === 'function') {
       return false;
     }
+    // An invoked child relays rejections when the replacement invoke declares
+    // `onRejection`.
+    // A restored registered invoke may lack `_invoked`, but keeps its relay
+    // flag; a spawned child with the same id has neither.
+    const relays =
+      ((child as { _invoked?: boolean })._invoked === true ||
+        (child as { options?: { _relayRejections?: boolean } }).options
+          ?._relayRejections === true) &&
+      nodes.some((node) =>
+        node.invoke.some(
+          (definition) => definition.id === childId && !!definition.onRejection
+        )
+      );
+    relayRejections.set(childId, relays);
     if (logic === (child as { logic?: unknown }).logic) {
       children[childId] = child;
     } else {
@@ -151,7 +166,8 @@ export function hotSwapActorLogic(
       syncSnapshot: (child as { _syncSnapshot?: boolean })._syncSnapshot,
       src: typeof child.src === 'string' ? child.src : undefined,
       registryKey: child.registryKey,
-      input: (child as { options?: { input?: unknown } }).options?.input
+      input: (child as { options?: { input?: unknown } }).options?.input,
+      _relayRejections: relayRejections.get(childId)
     });
     (children[childId] as { _invoked?: boolean })._invoked = (
       child as { _invoked?: boolean }
@@ -162,6 +178,19 @@ export function hotSwapActorLogic(
     actor.src = machine;
   }
   actor.logic = machine;
+  const restarted = new Set(restarts.map(([childId]) => childId));
+  for (const [childId, relays] of relayRejections) {
+    const child = children[childId] as
+      | { options?: { _relayRejections?: boolean } }
+      | undefined;
+    if (
+      child &&
+      !restarted.has(childId) &&
+      (child.options?._relayRejections === true) !== relays
+    ) {
+      setRejectionRelay(child, relays);
+    }
+  }
   const next = buildSnapshot();
   actor._setSnapshot(next);
   actor._next(next);

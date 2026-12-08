@@ -106,6 +106,7 @@ export interface InvokeJSON {
   onDone?: TransitionConfigJSON | TransitionConfigJSON[];
   onError?: TransitionConfigJSON | TransitionConfigJSON[];
   onSnapshot?: TransitionConfigJSON | TransitionConfigJSON[];
+  onRejection?: TransitionConfigJSON | TransitionConfigJSON[];
   timeout?: number | string | ResolvableJSON;
   onTimeout?: TransitionConfigJSON | TransitionConfigJSON[];
 }
@@ -770,6 +771,7 @@ function assertMachineJSON(
         assertTransition(invoke.onDone, `${invokePath}.onDone`);
         assertTransition(invoke.onError, `${invokePath}.onError`);
         assertTransition(invoke.onSnapshot, `${invokePath}.onSnapshot`);
+        assertTransition(invoke.onRejection, `${invokePath}.onRejection`);
         assertTransition(invoke.onTimeout, `${invokePath}.onTimeout`);
       });
     }
@@ -1230,6 +1232,9 @@ export function machineFromJSON(
           : undefined,
         onSnapshot: inv.onSnapshot
           ? getTransitionConfig(inv.onSnapshot, `${invokePath}.onSnapshot`)
+          : undefined,
+        onRejection: inv.onRejection
+          ? getTransitionConfig(inv.onRejection, `${invokePath}.onRejection`)
           : undefined,
         timeout: getDurationConfig(inv.timeout, `${invokePath}.timeout`),
         onTimeout: inv.onTimeout

@@ -740,7 +740,11 @@ describe('machine contracts', () => {
     expect(snapshot.check(declined).status).toBe('partial');
     const [audited, effects] = transition(machine, snapshot, declined);
     expect(audited.context).toEqual({ balance: 100, attempts: 1 });
-    expect(effects).toHaveLength(1);
+    // The audit action, then the refused region's `xstate.rejection` effect.
+    expect(effects.map((effect) => effect.type)).toEqual([
+      effects[0]!.type,
+      'xstate.rejection'
+    ]);
     expect(auditEffect).not.toHaveBeenCalled();
 
     actor.send(declined);

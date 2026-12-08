@@ -46,6 +46,16 @@ export type RejectionFrom<T> = T extends { _stateSchema: infer TConfig }
   ? RejectionsFromConfig<TConfig>
   : never;
 
+/**
+ * The declared rejection union of actor logic, or `EventObject` when the
+ * logic declares none.
+ *
+ * @public
+ */
+export type RejectionFromLogic<T> = [RejectionFrom<T>] extends [never]
+  ? EventObject
+  : RejectionFrom<T>;
+
 /** @public */
 export type TransitionRejection<TRejection extends EventObject> = {
   source: string;

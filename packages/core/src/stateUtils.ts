@@ -4,6 +4,7 @@ import {
   type TransitionEnsures
 } from './contracts.ts';
 import { reject, isRejection, assertRejectionResult } from './rejections.ts';
+import type { TransitionRejection } from './rejections.ts';
 import isDevelopment from '#is-development';
 import { xstateError } from './xstateError.ts';
 import { cloneMachineSnapshot } from './State.ts';
@@ -24,6 +25,7 @@ import {
   XSTATE_INIT,
   STATE_DELIMITER,
   STATE_IDENTIFIER,
+  XSTATE_REJECTION,
   XSTATE_STOP,
   XSTATE_TIMER
 } from './constants.ts';
@@ -73,6 +75,7 @@ import {
   createTerminationEffect,
   closeTransitionEnqueue,
   createTransitionEnqueue,
+  createEmitEffect,
   createSendToEffect,
   deriveDeferredStarts,
   discardSpawnedActors,
@@ -1843,7 +1846,11 @@ function microstep(
               input: undefined,
               _deferInitialization: true,
               parent: actorScope.self,
-              syncSnapshot: !!invokeDef.onSnapshot
+              syncSnapshot: !!invokeDef.onSnapshot,
+              // The invoke's `onRejection` is a parent transition, not the
+              // child's own callback option.
+              onRejection: undefined,
+              _relayRejections: !!invokeDef.onRejection
             });
             (actor as { _invoked?: boolean })._invoked = true;
 
@@ -2282,31 +2289,33 @@ export class InfiniteTransitionError extends Error {
 }
 
 /**
- * Records rejections for the actor's `onRejection` hook and the
- * `@xstate.transition` inspection event's `rejections` field. Returns whether
- * any selected transition rejected.
+ * The rejection groups of the selected transitions that refused the event.
+ * They are reported as a built-in `xstate.rejection` emitted effect.
  */
 function collectRejections(
-  actorScope: AnyActorScope,
-  selectionResults: TransitionSelectionResults,
-  event?: EventObject
-): boolean {
-  let rejected = false;
+  selectionResults: TransitionSelectionResults
+): TransitionRejection<EventObject>[] {
+  const rejections: TransitionRejection<EventObject>[] = [];
   for (const [transition, selection] of selectionResults) {
     if (!isRejection(selection.result)) continue;
-    rejected = true;
-    if (!isInertActorScope(actorScope)) {
-      const self = actorScope.self as any;
-      (self._collectedRejections ??= []).push({
-        source: transition.source.id,
-        reasons: selection.result.reject
-      });
-      if (event) {
-        self._rejectedEvent = event;
-      }
-    }
+    rejections.push({
+      source: transition.source.id,
+      reasons: selection.result.reject
+    });
   }
-  return rejected;
+  return rejections;
+}
+
+function createRejectionEffect(
+  actorScope: AnyActorScope,
+  event: EventObject,
+  rejections: TransitionRejection<EventObject>[]
+): ExecutableEffect {
+  return createEmitEffect(actorScope, {
+    type: XSTATE_REJECTION,
+    event,
+    rejections
+  } as EventObject);
 }
 
 export function macrostep(
@@ -2441,6 +2450,7 @@ export function macrostep(
   // A delayed raise delivered by this timer. Its rejections are reported
   // against the delayed event; ordinary raised events are not reported.
   let delayedEvent: EventObject | undefined;
+  let delayedRejections: TransitionRejection<EventObject>[] | undefined;
 
   if (event.type === XSTATE_TIMER) {
     const key = readTimerKey(event);
@@ -2485,7 +2495,8 @@ export function macrostep(
       selectionResults
     );
 
-    const rejected = collectRejections(actorScope, selectionResults);
+    const rejections = collectRejections(selectionResults);
+    const rejected = rejections.length > 0;
     if (isErr && !transitions.length && !rejected) {
       if (
         currentEvent.type === 'xstate.error.actor' &&
@@ -2519,6 +2530,11 @@ export function macrostep(
     );
     nextSnapshot = step[0];
     addMicrostep(step, transitions);
+    if (rejected) {
+      patchLastMicrostep(nextSnapshot, [
+        createRejectionEffect(actorScope, currentEvent, rejections)
+      ]);
+    }
     removeTerminatedChild(currentEvent);
   }
 
@@ -2606,7 +2622,7 @@ export function macrostep(
       );
       if (nextEvent === delayedEvent) {
         delayedEvent = undefined;
-        collectRejections(actorScope, selectionResults, nextEvent);
+        delayedRejections = collectRejections(selectionResults);
       }
     }
 
@@ -2622,6 +2638,12 @@ export function macrostep(
     nextSnapshot = step[0];
     shouldSelectEventlessTransitions = nextSnapshot !== previousState;
     addMicrostep(step, enabledTransitions);
+    if (delayedRejections?.length) {
+      patchLastMicrostep(nextSnapshot, [
+        createRejectionEffect(actorScope, nextEvent, delayedRejections)
+      ]);
+    }
+    delayedRejections = undefined;
     removeTerminatedChild(nextEvent);
   }
 
