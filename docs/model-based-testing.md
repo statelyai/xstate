@@ -86,12 +86,11 @@ export function createCart() {
 
 `events` says how to generate each event's payload. The key is the event type, and the value is a fast-check arbitrary for the rest of the event.
 
-`sut` connects the implementation. `create()` makes a fresh cart for every run. `send` performs each event on it, and `read()` returns what to compare. `projectModel` selects the matching part of the machine's snapshot.
+`createSut()` connects the implementation. `create()` makes a fresh cart for every run and returns an `events` map with one handler per model event type. Each handler receives that event's payload. `read()` returns what to compare, and `projectModel` selects the matching part of the machine's snapshot.
 
 ```ts
 import * as fc from 'fast-check';
-import type { EventFrom, SnapshotFrom } from 'xstate';
-import type { TestSut } from '@xstate/test';
+import { createSut } from '@xstate/test';
 
 const sku = fc.constantFrom('apple', 'pear');
 const events = {
@@ -100,26 +99,20 @@ const events = {
   CHECKOUT: fc.constant({})
 };
 
-const cartSut: TestSut<
-  SnapshotFrom<typeof cartMachine>,
-  EventFrom<typeof cartMachine>
-> = {
+const cartSut = createSut(cartMachine, {
   create: () => {
     const cart = createCart();
     return {
-      send: (event) => {
-        if (event.type === 'ADD') {
-          cart.add(event.sku);
-        }
-        if (event.type === 'REMOVE') {
-          cart.remove(event.sku);
-        }
+      events: {
+        ADD: ({ sku }) => cart.add(sku),
+        REMOVE: ({ sku }) => cart.remove(sku),
+        CHECKOUT: () => {} // Checkout leaves the cart's items unchanged.
       },
       read: () => cart.items()
     };
   },
   projectModel: (snapshot) => snapshot.context.items
-};
+});
 ```
 
 ## Generate random sequences

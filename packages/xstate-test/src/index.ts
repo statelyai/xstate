@@ -126,3 +126,5 @@ export {
   type TestModel,
   type TestModelDriver
 } from './model.ts';
+
+export { createSut } from './createSut.ts';
