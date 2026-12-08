@@ -1313,6 +1313,29 @@ describe('rejections across actors', () => {
     actor.stop();
   });
 
+  it('keeps relaying from a restored invoke after an unchanged hot swap', () => {
+    const received = vi.fn();
+    const parent = createMachine({
+      id: 'parent',
+      actors: { form },
+      invoke: {
+        src: 'form',
+        id: 'form',
+        onRejection: (_, enq) => enq(received)
+      }
+    });
+    const first = createActor(parent).start();
+    const persisted = first.getPersistedSnapshot();
+    first.stop();
+    const restored = restoreActor(parent, persisted).start();
+
+    expect(_hotSwapActorLogic(restored, parent)).toBe(true);
+    restored.getSnapshot().children.form!.send({ type: 'submit', email: '' });
+
+    expect(received).toHaveBeenCalledOnce();
+    restored.stop();
+  });
+
   it('keeps state inputs on callback-spawned children with rejections', () => {
     const child = createMachine({
       id: 'child',

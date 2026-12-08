@@ -99,8 +99,12 @@ export function hotSwapActorLogic(
     }
     // An invoked child relays rejections when the replacement invoke declares
     // `onRejection`.
+    // A restored registered invoke may lack `_invoked`, but keeps its relay
+    // flag; a spawned child with the same id has neither.
     const relays =
-      (child as { _invoked?: boolean })._invoked === true &&
+      ((child as { _invoked?: boolean })._invoked === true ||
+        (child as { options?: { _relayRejections?: boolean } }).options
+          ?._relayRejections === true) &&
       nodes.some((node) =>
         node.invoke.some(
           (definition) => definition.id === childId && !!definition.onRejection
