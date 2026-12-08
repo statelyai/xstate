@@ -1197,8 +1197,12 @@ type StateAction<
   >
 >;
 
-type Next_ChoiceTarget<TMeta extends MetaObject> = {
+type Next_ChoiceTarget<
+  TContext extends MachineContext,
+  TMeta extends MetaObject
+> = {
   target: TransitionTargetString | TransitionTargetString[];
+  context?: TransitionContextPatch<TContext>;
   description?: string;
   reenter?: boolean;
   meta?: TMeta;
@@ -1309,7 +1313,7 @@ type Next_ChoiceConfigFunction<
     TDelayMap,
     _TCtx
   >
-) => Next_ChoiceTarget<TMeta>;
+) => Next_ChoiceTarget<TContext, TMeta>;
 
 /** @public */
 export type Next_StateNodeConfig<
