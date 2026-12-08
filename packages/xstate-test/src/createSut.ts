@@ -84,7 +84,7 @@ export function createSut<TLogic extends AnyActorLogic>(
           if (!handler) {
             throw new Error(`No SUT handler configured for event "${type}"`);
           }
-          return handler(event, context);
+          return handler.call(events, event, context);
         }
       };
     }

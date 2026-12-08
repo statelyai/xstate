@@ -34,8 +34,8 @@ it('drives a fresh session per path and forwards the step context', async () => 
             snapshots.push(snapshot.context.count);
             pendingAmount = amount;
           },
-          RESET: () => {
-            count = 0;
+          RESET(_event, context) {
+            this.ADD({ type: 'ADD', amount: -count }, context);
           }
         },
         settle: () => {
@@ -56,7 +56,7 @@ it('drives a fresh session per path and forwards the step context', async () => 
     });
     expect(coverage.sutComparisons).toBe(3);
   }
-  expect(snapshots).toEqual([2, 4]);
+  expect(snapshots).toEqual([2, 0, 4, 0]);
   expect(cleanups).toHaveBeenCalledTimes(2);
 });
 
