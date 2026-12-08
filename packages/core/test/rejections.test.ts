@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
   createActor,
   createMachine,
+  _hotSwapActorLogic,
   machineFromJSON,
   machineToJSON,
   setup,
@@ -1249,6 +1250,82 @@ describe('rejections across actors', () => {
               return { type: 'x' };
             }
           });
+        }
+      }
+    });
+  });
+
+  it('does not relay from a restored spawned child that reused the invoke id', () => {
+    const received = vi.fn();
+    const parent = createMachine({
+      actors: { form },
+      invoke: {
+        src: 'form',
+        id: 'form',
+        onRejection: (_, enq) => enq(received)
+      },
+      on: {
+        replace: ({ children }, enq) => {
+          enq.stop(children.form);
+          enq.spawn('form', { id: 'form' });
+        }
+      }
+    });
+    const first = createActor(parent).start();
+    first.send({ type: 'replace' });
+    const persisted = first.getPersistedSnapshot();
+    first.stop();
+
+    const restored = restoreActor(parent, persisted).start();
+    restored.getSnapshot().children.form!.send({ type: 'submit', email: '' });
+
+    expect(received).not.toHaveBeenCalled();
+    restored.stop();
+  });
+
+  it('follows onRejection added or removed by a hot swap', () => {
+    const received = vi.fn();
+    const withRelay = createMachine({
+      id: 'parent',
+      actors: { form },
+      invoke: {
+        src: 'form',
+        id: 'form',
+        onRejection: (_, enq) => enq(received)
+      }
+    });
+    const withoutRelay = createMachine({
+      id: 'parent',
+      actors: { form },
+      invoke: { src: 'form', id: 'form' }
+    });
+    const actor = createActor(withoutRelay).start();
+    const child = actor.getSnapshot().children.form!;
+
+    expect(_hotSwapActorLogic(actor, withRelay)).toBe(true);
+    expect(actor.getSnapshot().children.form).toBe(child);
+    child.send({ type: 'submit', email: '' });
+    expect(received).toHaveBeenCalledOnce();
+
+    expect(_hotSwapActorLogic(actor, withoutRelay)).toBe(true);
+    child.send({ type: 'submit', email: '' });
+    expect(received).toHaveBeenCalledOnce();
+    actor.stop();
+  });
+
+  it('keeps state inputs on callback-spawned children with rejections', () => {
+    const child = createMachine({
+      id: 'child',
+      schemas: { rejections: { nope: types<void>() } },
+      initial: 'ready',
+      states: { ready: { id: 'ready' } }
+    });
+    createMachine({
+      actors: { child },
+      on: {
+        go: (_, enq) => {
+          const ref = enq.spawn('child');
+          expectTypeOf(ref.getSnapshot().getInputs()).toHaveProperty('ready');
         }
       }
     });

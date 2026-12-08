@@ -366,6 +366,29 @@ export function addRejectionListener(
   return () => listeners.delete(listener);
 }
 
+/**
+ * Turns an invoked child's relay of its rejections to the parent's invoke
+ * `onRejection` on or off.
+ *
+ * @internal
+ */
+export function setRejectionRelay(a: any, enabled: boolean): void {
+  a.options = { ...a.options, _relayRejections: enabled };
+  a._unrelayRejections?.();
+  a._unrelayRejections = undefined;
+  const parent = a._parent;
+  if (!enabled || !parent) return;
+  a._unrelayRejections = addRejectionListener(a, (event, rejections) => {
+    relayChildLifecycleEvent(a, parent, {
+      type: 'xstate.rejection.actor',
+      actorId: a.id,
+      sessionId: a.sessionId,
+      event,
+      rejections: rejections as unknown as RejectionActorEvent['rejections']
+    });
+  });
+}
+
 function updateActor(a: any, snapshot: any, event: EventObject): void {
   a._setSnapshot(snapshot);
   const deferred = a._deferred;
@@ -825,18 +848,10 @@ function initActor(a: any, options?: ActorOptions<any>): void {
   a.clock = options?.clock ?? a.system._clock;
   a._parent = parent;
   a._syncSnapshot = syncSnapshot;
-  if (opts._relayRejections && parent) {
-    addRejectionListener(a, (event, rejections) => {
-      relayChildLifecycleEvent(a, parent, {
-        type: 'xstate.rejection.actor',
-        actorId: a.id,
-        sessionId: a.sessionId,
-        event,
-        rejections: rejections as unknown as RejectionActorEvent['rejections']
-      });
-    });
-  }
   a.options = opts;
+  if (opts._relayRejections && parent) {
+    setRejectionRelay(a, true);
+  }
   a.src = opts.src ?? a.logic;
   if (opts.simulate === true) {
     a.simulate = {

@@ -4,6 +4,7 @@ import type {
   RejectionFrom,
   RejectionFromLogic,
   RejectionResult,
+  RejectionsFromConfig,
   TransitionCheck,
   TransitionRejection
 } from './rejections.ts';
@@ -1616,18 +1617,23 @@ export interface SnapshotEvent<
  * @public
  */
 export type RejectionFromActor<TActor> =
-  SnapshotFrom<TActor> extends MachineSnapshot<
-    any,
-    any,
-    any,
-    any,
-    any,
-    any,
-    any,
-    infer TConfig
-  >
-    ? RejectionFromLogic<{ _stateSchema: TConfig }>
-    : EventObject;
+  '~rejections' extends keyof SnapshotFrom<TActor>
+    ? Exclude<
+        SnapshotFrom<TActor>['~rejections' & keyof SnapshotFrom<TActor>],
+        undefined
+      >
+    : SnapshotFrom<TActor> extends MachineSnapshot<
+          any,
+          any,
+          any,
+          any,
+          any,
+          any,
+          any,
+          infer TConfig
+        >
+      ? RejectionFromLogic<{ _stateSchema: TConfig }>
+      : EventObject;
 
 /**
  * Sent to a parent when an invoked child with `onRejection` rejects an event,
@@ -2588,17 +2594,18 @@ type OpaqueMachineSnapshot<TSnapshot extends Snapshot<unknown>> =
         TTag,
         TOutput,
         TMeta,
-        OpaqueStateSchema<TStateSchema>
-      >
+        any
+      > &
+        RejectionCarrier<RejectionsFromConfig<TStateSchema>>
     : TSnapshot;
 
-// Keeps only the declared rejection schemas, so `subscribeTo(child, { rejected })`
-// stays typed in transition callbacks without carrying the whole config.
-type OpaqueStateSchema<TStateSchema> = TStateSchema extends {
-  schemas: { rejections: infer TRejections };
-}
-  ? { schemas: { rejections: TRejections } }
-  : any;
+// Keeps a machine's declared rejections on the compact callback projection, so
+// `subscribeTo(child, { rejected })` stays typed in transition callbacks while
+// the rest of the state schema stays opaque. Same string-key reasoning as
+// `SendableEventCarrier`.
+type RejectionCarrier<TRejection> = [TRejection] extends [never]
+  ? unknown
+  : { readonly '~rejections'?: TRejection };
 
 /**
  * The actor ref type for the given actor logic.
