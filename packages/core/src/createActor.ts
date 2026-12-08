@@ -370,11 +370,8 @@ function reportRejections(
   }
 }
 
-/**
- * @internal Observes the rejections an actor reports, for parent `onRejection`
- * relays and `enq.subscribeTo(actor, { rejected })`.
- */
-export function addRejectionListener(
+/** Observes the rejections an actor reports, for parent `onRejection` relays. */
+function addRejectionListener(
   actor: AnyActorRef,
   listener: (
     event: EventObject,
