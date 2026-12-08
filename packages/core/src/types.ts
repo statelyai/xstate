@@ -2578,7 +2578,7 @@ type OpaqueMachineSnapshot<TSnapshot extends Snapshot<unknown>> =
     infer TTag,
     infer TOutput,
     infer TMeta,
-    infer _TStateSchema
+    infer TStateSchema
   >
     ? MachineSnapshot<
         TContext,
@@ -2588,9 +2588,17 @@ type OpaqueMachineSnapshot<TSnapshot extends Snapshot<unknown>> =
         TTag,
         TOutput,
         TMeta,
-        any
+        OpaqueStateSchema<TStateSchema>
       >
     : TSnapshot;
+
+// Keeps only the declared rejection schemas, so `subscribeTo(child, { rejected })`
+// stays typed in transition callbacks without carrying the whole config.
+type OpaqueStateSchema<TStateSchema> = TStateSchema extends {
+  schemas: { rejections: infer TRejections };
+}
+  ? { schemas: { rejections: TRejections } }
+  : any;
 
 /**
  * The actor ref type for the given actor logic.

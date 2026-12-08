@@ -8,6 +8,7 @@ import {
   SimulatedClock,
   types,
   type RejectionFrom,
+  type TransitionRejection,
   type ReservedMachineEvent
 } from '../src/index.ts';
 import { z } from 'zod';
@@ -1215,17 +1216,37 @@ describe('rejections across actors', () => {
   });
 
   it('types subscribeTo rejected reasons for registered spawns', () => {
+    const expectTyped = (
+      rejections: readonly TransitionRejection<RejectionFrom<typeof form>>[]
+    ) => rejections;
     createMachine({
       actors: { form },
       entry: ({ actors }, enq) => {
-        for (const child of [enq.spawn('form'), enq.spawn(actors.form)]) {
-          enq.subscribeTo(child, {
+        enq.subscribeTo(enq.spawn('form'), {
+          rejected: (rejections) => (expectTyped(rejections), { type: 'x' })
+        });
+        enq.subscribeTo(enq.spawn(actors.form), {
+          rejected: (rejections) => (expectTyped(rejections), { type: 'x' })
+        });
+      },
+      on: {
+        go: ({ actors }, enq) => {
+          enq.subscribeTo(enq.spawn('form'), {
             rejected: (rejections) => {
               const reason = rejections[0]!.reasons[0];
               if (reason.type === 'email.taken') {
                 expectTypeOf(reason.email).toEqualTypeOf<string>();
               }
-              return { type: 'formRejected' };
+              return { type: 'x' };
+            }
+          });
+          enq.subscribeTo(enq.spawn(actors.form), {
+            rejected: (rejections) => {
+              const reason = rejections[0]!.reasons[0];
+              if (reason.type === 'email.taken') {
+                expectTypeOf(reason.email).toEqualTypeOf<string>();
+              }
+              return { type: 'x' };
             }
           });
         }
