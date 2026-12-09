@@ -1086,7 +1086,9 @@ export function subscribeToBroadcastStorage(store: {
       data.type === 'xstate-store-update' &&
       data.name === storeName
     ) {
-      void rehydrateStore(store);
+      rehydrateStore(store).catch((error) => {
+        internals.options.onError?.(error);
+      });
     }
   };
 

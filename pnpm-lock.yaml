@@ -142,6 +142,10 @@ importers:
       vitest:
         specifier: ^3.2.7
         version: 3.2.7(@types/debug@4.1.13)(@types/node@25.2.1)(happy-dom@20.14.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(sass@1.97.3)(supports-color@5.5.0)(terser@5.49.0)(tsx@4.23.13)(yaml@2.9.0)
+    devDependencies:
+      eslint-plugin-reliability:
+        specifier: 5.4.0
+        version: 5.4.0(@typescript/typescript6@6.0.2)(eslint@10.8.0(jiti@2.7.0))
 
   examples/7guis-cells-react:
     dependencies:
@@ -5631,6 +5635,21 @@ packages:
       '@types/node':
         optional: true
 
+  '@interlace/eslint-devkit@2.5.3':
+    resolution: {integrity: sha512-4Pnf7PxZSve3Gc1tD8E9KKzTrZ07TgjZM/jmjMJwDJTYVZ5FUW1pYxYqMOQeDbH0Ruuga/aZFMvz3kI7P/LICg==}
+    engines: {node: ^20.19.0 || ^22.13.0 || >=24}
+    peerDependencies:
+      eslint: ^8.40.0 || ^9.0.0 || ^10.0.0
+      oxc-resolver: ^11.24.2
+      typescript: '>=4.8.4'
+    peerDependenciesMeta:
+      eslint:
+        optional: true
+      oxc-resolver:
+        optional: true
+      typescript:
+        optional: true
+
   '@internationalized/date@3.12.4':
     resolution: {integrity: sha512-M1dEn4c1U1HsSlaVR8upZtSqvXrTkHDfv18H01uCSJyjVLDxnBR38v/fMxecmlwXKR4i9HeZcmgQAPE6A+aGJQ==, tarball: https://registry.npmjs.org/@internationalized/date/-/date-3.12.4.tgz}
 
@@ -8619,6 +8638,15 @@ packages:
     resolution: {integrity: sha512-1RETEylht2O6FM/MvgnyvT+8K21wLqDNg4qD51Zj3guhjt433XbnnkVttHMyaVyAFD03QSV4LPS5iE3VQmO7XQ==, tarball: https://registry.npmjs.org/eslint-plugin-react-refresh/-/eslint-plugin-react-refresh-0.4.26.tgz}
     peerDependencies:
       eslint: '>=8.40'
+
+  eslint-plugin-reliability@5.4.0:
+    resolution: {integrity: sha512-Seg+kXhzciQR9uAFKDKmgnaJrd9ddDN2F1Shxuc9Js83FJrfOJ3uPxA8WaoU1N1xsPpgPIl2JF8hdvOvCrbUPA==}
+    engines: {node: '>=22.13.0'}
+    peerDependencies:
+      eslint: ^8.40.0 || ^9.0.0 || ^10.0.0
+    peerDependenciesMeta:
+      eslint:
+        optional: true
 
   eslint-scope@8.4.0:
     resolution: {integrity: sha512-sNXOfKCn74rt8RICKMvJS7XKV/Xk9kA7DyJr8mJik3S7Cwgy3qlkkmyS2uQB3jiJg6VNdZd/pDBJu0nvG2NlTg==, tarball: https://registry.npmjs.org/eslint-scope/-/eslint-scope-8.4.0.tgz}
@@ -13584,6 +13612,11 @@ snapshots:
     optionalDependencies:
       '@types/node': 25.2.1
 
+  '@interlace/eslint-devkit@2.5.3(@typescript/typescript6@6.0.2)(eslint@10.8.0(jiti@2.7.0))':
+    optionalDependencies:
+      eslint: 10.8.0(jiti@2.7.0)
+      typescript: '@typescript/typescript6@6.0.2'
+
   '@internationalized/date@3.12.4':
     dependencies:
       '@swc/helpers': 0.5.23
@@ -16465,6 +16498,15 @@ snapshots:
   eslint-plugin-react-refresh@0.4.26(eslint@9.39.5(jiti@2.7.0)):
     dependencies:
       eslint: 9.39.5(jiti@2.7.0)
+
+  eslint-plugin-reliability@5.4.0(@typescript/typescript6@6.0.2)(eslint@10.8.0(jiti@2.7.0)):
+    dependencies:
+      '@interlace/eslint-devkit': 2.5.3(@typescript/typescript6@6.0.2)(eslint@10.8.0(jiti@2.7.0))
+    optionalDependencies:
+      eslint: 10.8.0(jiti@2.7.0)
+    transitivePeerDependencies:
+      - oxc-resolver
+      - typescript
 
   eslint-scope@8.4.0:
     dependencies:
