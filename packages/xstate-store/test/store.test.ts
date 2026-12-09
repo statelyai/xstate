@@ -1559,8 +1559,10 @@ it('supports spreading the enqueue object in transitions', () => {
   const effectSpy = vi.fn();
   const store = createStore({
     context: { count: 0 },
-    emits: {
-      notified: (_payload: { value: number }) => {}
+    schemas: {
+      emitted: {
+        notified: z.object({ value: z.number() })
+      }
     },
     on: {
       inc: (ctx, _, enqueue) => {
