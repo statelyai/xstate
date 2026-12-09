@@ -109,6 +109,9 @@ importers:
       eslint-plugin-jsdoc:
         specifier: ^63.3.2
         version: 63.3.2(eslint@10.8.0(jiti@2.7.0))(supports-color@5.5.0)
+      eslint-plugin-reliability:
+        specifier: 5.4.0
+        version: 5.4.0(@typescript/typescript6@6.0.2)(eslint@10.8.0(jiti@2.7.0))
       happy-dom:
         specifier: ^20.14.0
         version: 20.14.5
@@ -142,10 +145,6 @@ importers:
       vitest:
         specifier: ^3.2.7
         version: 3.2.7(@types/debug@4.1.13)(@types/node@25.2.1)(happy-dom@20.14.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(sass@1.97.3)(supports-color@5.5.0)(terser@5.49.0)(tsx@4.23.13)(yaml@2.9.0)
-    devDependencies:
-      eslint-plugin-reliability:
-        specifier: 5.4.0
-        version: 5.4.0(@typescript/typescript6@6.0.2)(eslint@10.8.0(jiti@2.7.0))
 
   examples/7guis-cells-react:
     dependencies:
