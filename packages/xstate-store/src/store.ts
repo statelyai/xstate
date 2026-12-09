@@ -239,12 +239,9 @@ function createStoreCore<
 
   const send: Store<TContext, TEventPayloadMap, TEmitted>['send'] = (event) => {
     const storeEvent = event as unknown as StoreEvent;
-    const prevSnapshot = currentSnapshot;
-    const [nextSnapshot, effects] = transition(prevSnapshot, storeEvent);
-    if (nextSnapshot !== prevSnapshot) {
-      currentSnapshot = nextSnapshot;
-      atom.set(nextSnapshot);
-    }
+    const [nextSnapshot, effects] = transition(currentSnapshot, storeEvent);
+    currentSnapshot = nextSnapshot;
+    atom.set(nextSnapshot);
 
     if (inspectionObservers?.size) {
       for (const observer of inspectionObservers) {

@@ -448,8 +448,12 @@ export function createAtom<T>(
       valueOrFn: T | ((prev: T) => T)
     ): void {
       const oldValue = atom._snapshot;
-      if (typeof valueOrFn !== 'function' && activeSub === undefined) {
-        if (oldValue === undefined || !compare(oldValue, valueOrFn)) {
+      if (
+        typeof valueOrFn !== 'function' &&
+        activeSub === undefined &&
+        compare === Object.is
+      ) {
+        if (oldValue === undefined || !Object.is(oldValue, valueOrFn)) {
           atom._snapshot = valueOrFn;
           notifySubscribers(atom);
         }
