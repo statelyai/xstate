@@ -154,31 +154,17 @@ function isEventStrategy(
   return options.strategy === 'event';
 }
 
-function serializeSnapshotValue<TContext>(
-  options: PersistSnapshotOptions<TContext, any>,
-  value: PersistStorageValue<TContext>
+function serializeValue<T>(
+  options: { serialize?: (value: T) => string },
+  value: T
 ): string {
   return options.serialize ? options.serialize(value) : JSON.stringify(value);
 }
 
-function deserializeSnapshotValue<TContext>(
-  options: PersistSnapshotOptions<TContext, any>,
+function deserializeValue<T>(
+  options: { deserialize?: (str: string) => T },
   str: string
-): PersistStorageValue<TContext> {
-  return options.deserialize ? options.deserialize(str) : JSON.parse(str);
-}
-
-function serializeEventValue<TEvent extends EventObject>(
-  options: PersistEventOptions<any, TEvent>,
-  value: PersistEventStorageValue<TEvent>
-): string {
-  return options.serialize ? options.serialize(value) : JSON.stringify(value);
-}
-
-function deserializeEventValue<TEvent extends EventObject>(
-  options: PersistEventOptions<any, TEvent>,
-  str: string
-): PersistEventStorageValue<TEvent> {
+): T {
   return options.deserialize ? options.deserialize(str) : JSON.parse(str);
 }
 
@@ -192,26 +178,19 @@ function mergeContext<TContext>(
     : { ...currentContext, ...persistedContext };
 }
 
-function migrateSnapshotIfNeeded<TContext>(
-  options: PersistSnapshotOptions<TContext, any>,
-  stored: PersistStorageValue<TContext>
-): Partial<TContext> {
+function migrateIfNeeded<T>(
+  options: {
+    version?: string | number;
+    migrate?: (persisted: any, version: string | number) => any;
+  },
+  data: T,
+  storedVersion: string | number
+): T {
   const currentVersion = options.version ?? 0;
-  if (stored.version !== currentVersion && options.migrate) {
-    return options.migrate(stored.context, stored.version) as Partial<TContext>;
+  if (storedVersion !== currentVersion && options.migrate) {
+    return options.migrate(data, storedVersion) as T;
   }
-  return stored.context;
-}
-
-function migrateEventsIfNeeded<TEvent extends EventObject>(
-  options: PersistEventOptions<any, TEvent>,
-  stored: PersistEventStorageValue<TEvent>
-): TEvent[] {
-  const currentVersion = options.version ?? 0;
-  if (stored.version !== currentVersion && options.migrate) {
-    return options.migrate(stored.events, stored.version) as TEvent[];
-  }
-  return stored.events;
+  return data;
 }
 
 function enqueueWrite(
@@ -232,34 +211,45 @@ function enqueueWrite(
   }
 }
 
+function writeToStorage<T>(
+  internals: PersistInternals<any, any>,
+  value: T,
+  donePayload: unknown
+): void | Promise<void> {
+  const { options, storage } = internals;
+
+  return enqueueWrite(internals, () => {
+    try {
+      const serialized = serializeValue(options as any, value);
+      const result = storage.setItem(options.name, serialized);
+      if (result instanceof Promise) {
+        return result
+          .then(() => options.onDone?.(donePayload))
+          .catch((err) => options.onError?.(err));
+      }
+
+      options.onDone?.(donePayload);
+    } catch (err) {
+      options.onError?.(err);
+    }
+  });
+}
+
 function writeSnapshotToStorage<TContext>(
   internals: PersistInternals<TContext>,
   context: TContext
 ): void | Promise<void> {
   const options = internals.options as PersistSnapshotOptions<TContext, any>;
-  const { storage } = internals;
   const contextToPersist = options.pick ? options.pick(context) : context;
 
-  const value: PersistStorageValue<TContext> = {
-    context: contextToPersist,
-    version: options.version ?? 0
-  };
-
-  return enqueueWrite(internals, () => {
-    try {
-      const serialized = serializeSnapshotValue(options, value);
-      const result = storage.setItem(options.name, serialized);
-      if (result instanceof Promise) {
-        return result
-          .then(() => options.onDone?.(contextToPersist))
-          .catch((err) => options.onError?.(err));
-      }
-
-      options.onDone?.(contextToPersist);
-    } catch (err) {
-      options.onError?.(err);
-    }
-  });
+  return writeToStorage(
+    internals,
+    {
+      context: contextToPersist,
+      version: options.version ?? 0
+    },
+    contextToPersist
+  );
 }
 
 function writeEventsToStorage<TEvent extends EventObject>(
@@ -267,32 +257,15 @@ function writeEventsToStorage<TEvent extends EventObject>(
   events: TEvent[],
   checkpoint?: unknown
 ): void | Promise<void> {
-  const options = internals.options as PersistEventOptions<any, TEvent>;
-  const { storage } = internals;
-
   const value: PersistEventStorageValue<TEvent> = {
     events,
-    version: options.version ?? 0
+    version: internals.options.version ?? 0
   };
   if (checkpoint !== undefined) {
     value.checkpoint = checkpoint;
   }
 
-  return enqueueWrite(internals, () => {
-    try {
-      const serialized = serializeEventValue(options, value);
-      const result = storage.setItem(options.name, serialized);
-      if (result instanceof Promise) {
-        return result
-          .then(() => options.onDone?.(events))
-          .catch((err) => options.onError?.(err));
-      }
-
-      options.onDone?.(events);
-    } catch (err) {
-      options.onError?.(err);
-    }
-  });
+  return writeToStorage(internals, value, events);
 }
 
 function createInternals<TContext, TEvent extends EventObject>(
@@ -393,8 +366,12 @@ function persistSnapshotFromLogic<
           };
         }
 
-        const parsed = deserializeSnapshotValue(options, storedValue);
-        const persistedContext = migrateSnapshotIfNeeded(options, parsed);
+        const parsed = deserializeValue(options, storedValue);
+        const persistedContext = migrateIfNeeded(
+          options,
+          parsed.context,
+          parsed.version
+        );
         const mergedContext = mergeContext(
           options,
           persistedContext,
@@ -430,8 +407,12 @@ function persistSnapshotFromLogic<
         }
 
         try {
-          const parsed = deserializeSnapshotValue(options, rawState);
-          const persistedContext = migrateSnapshotIfNeeded(options, parsed);
+          const parsed = deserializeValue(options, rawState);
+          const persistedContext = migrateIfNeeded(
+            options,
+            parsed.context,
+            parsed.version
+          );
           const mergedContext = mergeContext(
             options,
             persistedContext,
@@ -575,8 +556,8 @@ function persistEventFromLogic<
           };
         }
 
-        const parsed = deserializeEventValue(options, storedValue);
-        const events = migrateEventsIfNeeded(options, parsed);
+        const parsed = deserializeValue(options, storedValue);
+        const events = migrateIfNeeded(options, parsed.events, parsed.version);
         const checkpointSnapshot = parsed.checkpoint
           ? { ...baseSnapshot, context: parsed.checkpoint }
           : baseSnapshot;
@@ -619,8 +600,12 @@ function persistEventFromLogic<
         }
 
         try {
-          const parsed = deserializeEventValue(options, rawState);
-          const events = migrateEventsIfNeeded(options, parsed);
+          const parsed = deserializeValue(options, rawState);
+          const events = migrateIfNeeded(
+            options,
+            parsed.events,
+            parsed.version
+          );
           const baseSnapshot = logic.getInitialSnapshot();
           const checkpointSnapshot = parsed.checkpoint
             ? { ...baseSnapshot, context: parsed.checkpoint }
@@ -669,23 +654,22 @@ function persistEventFromLogic<
       }
 
       const revision = (snapshot[PERSIST_REVISION] ?? 0) + 1;
-
-      // Preserve metadata
-      const snapshotWithMeta = {
-        ...nextSnapshot,
-        [PERSIST_REVISION]: revision,
-        [PERSIST_HISTORY_VERSION]: hydrated
-          ? historyVersion
-          : snapshotHistoryVersion,
-        _persistEvents: prevEvents,
-        _persistCheckpoint: prevCheckpoint,
-        _persist: snapshot._persist ?? { hydrated: false },
-        [PERSIST_INTERNALS]: internals
-      };
+      const persistMeta = snapshot._persist ?? { hydrated: false };
 
       // Don't write to storage until hydrated
-      if (!snapshotWithMeta._persist?.hydrated) {
-        return [snapshotWithMeta, effects];
+      if (!persistMeta.hydrated) {
+        return [
+          {
+            ...nextSnapshot,
+            [PERSIST_REVISION]: revision,
+            [PERSIST_HISTORY_VERSION]: snapshotHistoryVersion,
+            _persistEvents: prevEvents,
+            _persistCheckpoint: prevCheckpoint,
+            _persist: persistMeta,
+            [PERSIST_INTERNALS]: internals
+          },
+          effects
+        ];
       }
 
       // Append event to persisted list
@@ -705,9 +689,13 @@ function persistEventFromLogic<
       }
 
       const snapshotWithEvents = {
-        ...snapshotWithMeta,
+        ...nextSnapshot,
+        [PERSIST_REVISION]: revision,
+        [PERSIST_HISTORY_VERSION]: historyVersion,
         _persistEvents: nextEvents,
-        _persistCheckpoint: nextCheckpoint
+        _persistCheckpoint: nextCheckpoint,
+        _persist: persistMeta,
+        [PERSIST_INTERNALS]: internals
       };
 
       const persistEffect = () => {
@@ -905,15 +893,23 @@ export function createJSONStorage(
  * clearStorage(store);
  * ```
  */
-export function clearStorage(store: {
-  getSnapshot: () => any;
-}): void | Promise<void> {
+function getPersistInternals(
+  store: { getSnapshot: () => any },
+  fnName: string
+): PersistInternals<any> {
   const internals = store.getSnapshot()?.[PERSIST_INTERNALS] as
     | PersistInternals<any>
     | undefined;
   if (!internals) {
-    throw new Error('clearStorage: store does not have a persist extension');
+    throw new Error(`${fnName}: store does not have a persist extension`);
   }
+  return internals;
+}
+
+export function clearStorage(store: {
+  getSnapshot: () => any;
+}): void | Promise<void> {
+  const internals = getPersistInternals(store, 'clearStorage');
   if (internals.flushTimeoutId !== null) {
     clearTimeout(internals.flushTimeoutId);
     internals.flushTimeoutId = null;
@@ -948,13 +944,7 @@ export function clearStorage(store: {
 export function flushStorage(store: {
   getSnapshot: () => any;
 }): void | Promise<void> {
-  const internals = store.getSnapshot()?.[PERSIST_INTERNALS] as
-    | PersistInternals<any>
-    | undefined;
-  if (!internals) {
-    throw new Error('flushStorage: store does not have a persist extension');
-  }
-  return drain(internals);
+  return drain(getPersistInternals(store, 'flushStorage'));
 }
 
 // Callbacks such as `onDone` may send events that queue more writes; wait
@@ -1006,12 +996,7 @@ export async function rehydrateStore(store: {
   getSnapshot: () => any;
   send: (event: any) => void;
 }): Promise<void> {
-  const internals = store.getSnapshot()?.[PERSIST_INTERNALS] as
-    | PersistInternals<any>
-    | undefined;
-  if (!internals) {
-    throw new Error('rehydrateStore: store does not have a persist extension');
-  }
+  const internals = getPersistInternals(store, 'rehydrateStore');
   const data = await internals.storage.getItem(internals.options.name);
   store.send({ type: PERSIST_REHYDRATE_EVENT_TYPE, state: data });
 }
@@ -1079,15 +1064,7 @@ export function subscribeToBroadcastStorage(store: {
   getSnapshot: () => any;
   send: (event: any) => void;
 }): () => void {
-  const internals = store.getSnapshot()?.[PERSIST_INTERNALS] as
-    | PersistInternals<any>
-    | undefined;
-
-  if (!internals) {
-    throw new Error(
-      'subscribeToBroadcastStorage: store does not have a persist extension'
-    );
-  }
+  const internals = getPersistInternals(store, 'subscribeToBroadcastStorage');
 
   const channel = (internals.storage as Partial<BroadcastStorage>).channel;
 

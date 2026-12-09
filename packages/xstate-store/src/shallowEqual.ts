@@ -1,14 +1,8 @@
 // From https://github.com/reduxjs/react-redux/blob/720f0ba79236cdc3e1115f4ef9a7760a21784b48/src/utils/shallowEqual.ts
-function is(x: unknown, y: unknown) {
-  if (x === y) {
-    return x !== 0 || y !== 0 || 1 / x === 1 / y;
-  } else {
-    return x !== x && y !== y;
-  }
-}
+const hasOwn = Object.prototype.hasOwnProperty;
 
 export function shallowEqual(objA: any, objB: any) {
-  if (is(objA, objB)) return true;
+  if (Object.is(objA, objB)) return true;
 
   if (
     typeof objA !== 'object' ||
@@ -25,10 +19,8 @@ export function shallowEqual(objA: any, objB: any) {
   if (keysA.length !== keysB.length) return false;
 
   for (let i = 0; i < keysA.length; i++) {
-    if (
-      !Object.prototype.hasOwnProperty.call(objB, keysA[i]) ||
-      !is(objA[keysA[i]], objB[keysA[i]])
-    ) {
+    const key = keysA[i];
+    if (!hasOwn.call(objB, key) || !Object.is(objA[key], objB[key])) {
       return false;
     }
   }

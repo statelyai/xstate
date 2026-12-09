@@ -53,17 +53,6 @@ interface ValidateSchemasOptions {
   unknownEmitted?: 'throw' | 'ignore';
 }
 
-const isDevelopment =
-  (
-    globalThis as {
-      process?: {
-        env?: {
-          NODE_ENV?: string;
-        };
-      };
-    }
-  ).process?.env?.NODE_ENV !== 'production';
-
 function getStoreValidationErrorMessage(options: StoreValidationErrorOptions) {
   switch (options.reason) {
     case 'invalidContext':
@@ -121,7 +110,7 @@ function validateSchema(
 function validateEvent(
   event: EventObject,
   schemas: any,
-  eventTypes: readonly string[] | undefined,
+  eventTypesSet: ReadonlySet<string> | undefined,
   unknownEvents: 'throw' | 'ignore'
 ): void {
   const eventSchemas = schemas.events;
@@ -129,24 +118,21 @@ function validateEvent(
     return;
   }
 
-  const payload = getPayload(event);
   const schema = eventSchemas[event.type];
 
   if (!schema) {
-    if (eventTypes?.includes(event.type)) {
+    if (eventTypesSet?.has(event.type) || unknownEvents !== 'throw') {
       return;
     }
 
-    if (unknownEvents === 'throw') {
-      throw new StoreValidationError({
-        reason: 'unknownEvent',
-        eventType: event.type,
-        payload
-      });
-    }
-    return;
+    throw new StoreValidationError({
+      reason: 'unknownEvent',
+      eventType: event.type,
+      payload: getPayload(event)
+    });
   }
 
+  const payload = getPayload(event);
   validateSchema(schema, payload, {
     reason: 'invalidEvent',
     eventType: event.type,
@@ -176,7 +162,6 @@ function validateEmitted(
     return;
   }
 
-  const payload = getPayload(effect);
   const schema = emittedSchemas[effect.type];
 
   if (!schema) {
@@ -184,12 +169,13 @@ function validateEmitted(
       throw new StoreValidationError({
         reason: 'unknownEmitted',
         eventType: effect.type,
-        payload
+        payload: getPayload(effect)
       });
     }
     return;
   }
 
+  const payload = getPayload(effect);
   validateSchema(schema, payload, {
     reason: 'invalidEmitted',
     eventType: effect.type,
@@ -214,7 +200,10 @@ export function validateSchemas<
     const schemas = logic.schemas;
 
     if (!hasAnySchemas(schemas)) {
-      if (isDevelopment) {
+      if (
+        typeof process !== 'undefined' &&
+        process.env.NODE_ENV !== 'production'
+      ) {
         console.warn(
           'The "validateSchemas" store extension was used, but the store has no schemas to validate.'
         );
@@ -227,6 +216,9 @@ export function validateSchemas<
     const validateEmittedEnabled = options.emitted ?? true;
     const unknownEvents = options.unknownEvents ?? 'throw';
     const unknownEmitted = options.unknownEmitted ?? 'throw';
+    const eventTypesSet = logic.eventTypes
+      ? new Set(logic.eventTypes)
+      : undefined;
 
     return {
       ...logic,
@@ -241,7 +233,7 @@ export function validateSchemas<
       },
       transition(snapshot: StoreSnapshot<TContext>, event) {
         if (validateEventsEnabled) {
-          validateEvent(event, schemas, logic.eventTypes, unknownEvents);
+          validateEvent(event, schemas, eventTypesSet, unknownEvents);
         }
 
         const result = logic.transition(snapshot, event);

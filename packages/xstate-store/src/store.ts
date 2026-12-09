@@ -34,20 +34,6 @@ import {
 import type { StandardSchemaV1 } from './schema.ts';
 import { isStoreValidationError } from './validationError.ts';
 
-const symbolObservable: typeof Symbol.observable = (() =>
-  (typeof Symbol === 'function' && Symbol.observable) ||
-  '@@observable')() as any;
-const isDevelopment =
-  (
-    globalThis as {
-      process?: {
-        env?: {
-          NODE_ENV?: string;
-        };
-      };
-    }
-  ).process?.env?.NODE_ENV !== 'production';
-
 const UNSUPPORTED_ASYNC_TRANSITION_ERROR = 'Async transition unsupported here';
 
 function isPromiseLike<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
@@ -87,29 +73,58 @@ function toEvent(eventType: string, payload: any) {
       };
 }
 
+function createEventProxy(fn: (event: any) => any): any {
+  return new Proxy(
+    {},
+    {
+      get: (_, eventType: string) => (payload: any) =>
+        fn(toEvent(eventType, payload))
+    }
+  );
+}
+
+class Enqueue<TEmitted extends EventObject> {
+  _e: StoreEffect<TEmitted>[];
+  _t?: (event: EventObject) => void;
+  _ep?: any;
+  _tp?: any;
+
+  constructor(
+    effects: StoreEffect<TEmitted>[],
+    trigger?: (event: EventObject) => void
+  ) {
+    this._e = effects;
+    this._t = trigger;
+  }
+
+  get emit() {
+    return (this._ep ??= createEventProxy((ev) => {
+      this._e.push(ev);
+    }));
+  }
+
+  get trigger() {
+    return (this._tp ??= createEventProxy((ev) => {
+      this._t?.(ev);
+    }));
+  }
+
+  get effect() {
+    return (fn: StoreEffect<TEmitted>) => {
+      this._e.push(fn);
+    };
+  }
+}
+
 export function createEnqueueObject<TEmitted extends EventObject>(
   effects: StoreEffect<TEmitted>[],
   trigger?: (event: EventObject) => void
 ): EnqueueObject<any, TEmitted, any> {
-  return {
-    emit: new Proxy({} as any, {
-      get: (_, eventType: string) => {
-        return (payload: any) => {
-          effects.push(toEvent(eventType, payload) as TEmitted);
-        };
-      }
-    }),
-    trigger: new Proxy({} as any, {
-      get: (_, eventType: string) => {
-        return (payload: any) => {
-          trigger?.(toEvent(eventType, payload));
-        };
-      }
-    }),
-    effect: (fn) => {
-      effects.push(fn as StoreEffect<TEmitted>);
-    }
-  };
+  return new Enqueue(effects, trigger) as unknown as EnqueueObject<
+    any,
+    TEmitted,
+    any
+  >;
 }
 function getDistinctEventTypes(eventTypes: readonly string[]): string[] {
   return [...new Set(eventTypes)];
@@ -120,7 +135,12 @@ export function assertNoInternalEventTypeCollisions(
   internalEventTypes: readonly string[],
   extensionName: string
 ): void {
-  if (!isDevelopment || !existingEventTypes?.length) {
+  if (
+    !(
+      typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'
+    ) ||
+    !existingEventTypes?.length
+  ) {
     return;
   }
 
@@ -161,44 +181,21 @@ export function appendInternalEventTypes(
   ]);
 }
 
-function createConcreteTrigger<
-  TContext extends StoreContext,
-  TEventPayloadMap extends EventPayloadMap,
-  TEmitted extends EventObject
->(
-  eventTypes: readonly string[],
-  send: Store<TContext, TEventPayloadMap, TEmitted>['send']
-): Store<TContext, TEventPayloadMap, TEmitted>['trigger'] {
-  const trigger = {} as Store<TContext, TEventPayloadMap, TEmitted>['trigger'];
-
-  for (const eventType of eventTypes) {
-    trigger[eventType as keyof typeof trigger] = ((payload?: unknown) => {
-      send(toEvent(eventType, payload) as ExtractEvents<TEventPayloadMap>);
-    }) as (typeof trigger)[keyof typeof trigger];
+function createEventMethods<T>(
+  eventTypes: readonly string[] | undefined,
+  fn: (event: any) => any
+): T {
+  if (eventTypes && eventTypes.length > 0) {
+    const methods = {} as any;
+    for (let i = 0; i < eventTypes.length; i++) {
+      const eventType = eventTypes[i];
+      methods[eventType] = (payload?: unknown) =>
+        fn(toEvent(eventType, payload));
+    }
+    return methods;
   }
 
-  return trigger;
-}
-
-function createConcreteCan<
-  TContext extends StoreContext,
-  TEventPayloadMap extends EventPayloadMap,
-  TEmitted extends EventObject
->(
-  eventTypes: readonly string[],
-  can: (event: ExtractEvents<TEventPayloadMap>) => boolean
-): Store<TContext, TEventPayloadMap, TEmitted>['can'] {
-  const canObject = {} as Store<TContext, TEventPayloadMap, TEmitted>['can'];
-
-  for (const eventType of eventTypes) {
-    canObject[eventType as keyof typeof canObject] = ((payload?: unknown) => {
-      return can(
-        toEvent(eventType, payload) as ExtractEvents<TEventPayloadMap>
-      );
-    }) as (typeof canObject)[keyof typeof canObject];
-  }
-
-  return canObject;
+  return createEventProxy(fn);
 }
 
 function attachSelectors<
@@ -250,91 +247,71 @@ function createStoreCore<
   const schemas = logic.schemas;
 
   const emit = (ev: TEmitted) => {
-    listeners?.get(ev.type)?.forEach((listener) => listener(ev));
-    listeners
-      ?.get('*' as TEmitted['type'])
-      ?.forEach((listener) => listener(ev));
+    if (!listeners) return;
+    const notify = (set: Set<any> | undefined) => {
+      if (set) {
+        for (const listener of set) {
+          listener(ev);
+        }
+      }
+    };
+    notify(listeners.get(ev.type));
+    notify(listeners.get('*' as TEmitted['type']));
   };
 
   const transition = logic.transition;
-  const notifyInspection = (
-    event: EventObject,
-    snapshot: StoreSnapshot<TContext>
-  ) => {
-    inspectionObservers?.forEach((observer) => {
-      observer.next?.({
-        type: '@xstate.transition',
-        event,
-        snapshot,
-        actorRef: store,
-        rootId: store.sessionId
-      });
-    });
-  };
 
   const send: Store<TContext, TEventPayloadMap, TEmitted>['send'] = (event) => {
-    receive(event as unknown as StoreEvent);
-  };
+    const storeEvent = event as unknown as StoreEvent;
+    const prevSnapshot = currentSnapshot;
+    const [nextSnapshot, effects] = transition(prevSnapshot, storeEvent);
+    if (nextSnapshot !== prevSnapshot) {
+      currentSnapshot = nextSnapshot;
+      atom.set(nextSnapshot);
+    }
 
-  function receive(event: StoreEvent) {
-    const [nextSnapshot, effects] = transition(currentSnapshot, event);
-    currentSnapshot = nextSnapshot;
-
-    atom.set(nextSnapshot);
-    notifyInspection(event, nextSnapshot);
-
-    let committed = false;
-    const effectEnqueue = {
-      trigger,
-      send,
-      getSnapshot: () => (committed ? currentSnapshot : nextSnapshot)
-    } as StoreEffectEnqueue<any, any>;
-
-    for (const effect of effects) {
-      if (typeof effect === 'function') {
-        effect(effectEnqueue);
-      } else {
-        emit(effect);
+    if (inspectionObservers?.size) {
+      for (const observer of inspectionObservers) {
+        observer.next?.({
+          type: '@xstate.transition',
+          event: storeEvent,
+          snapshot: nextSnapshot,
+          actorRef: store,
+          rootId: store.sessionId
+        });
       }
     }
 
-    committed = true;
-  }
+    if (effects.length > 0) {
+      let committed = false;
+      let effectEnqueue: StoreEffectEnqueue<any, any> | undefined;
 
-  const trigger =
-    eventTypes && eventTypes.length > 0
-      ? createConcreteTrigger<TContext, TEventPayloadMap, TEmitted>(
-          eventTypes,
-          (event) => store.send(event)
-        )
-      : new Proxy(
-          {} as Store<TContext, TEventPayloadMap, TEmitted>['trigger'],
-          {
-            get: (_, eventType: string) => {
-              return (payload: any) => {
-                send(
-                  toEvent(eventType, payload) as ExtractEvents<TEventPayloadMap>
-                );
-              };
-            }
-          }
-        );
+      for (let i = 0; i < effects.length; i++) {
+        const effect = effects[i];
+        if (typeof effect === 'function') {
+          effect(
+            (effectEnqueue ??= {
+              trigger,
+              send,
+              getSnapshot: () => (committed ? currentSnapshot : nextSnapshot)
+            } as StoreEffectEnqueue<any, any>)
+          );
+        } else {
+          emit(effect);
+        }
+      }
 
-  const can =
-    eventTypes && eventTypes.length > 0
-      ? createConcreteCan<TContext, TEventPayloadMap, TEmitted>(
-          eventTypes,
-          (event) => canTransition(event)
-        )
-      : new Proxy({} as Store<TContext, TEventPayloadMap, TEmitted>['can'], {
-          get: (_, eventType: string) => {
-            return (payload: any) => {
-              return canTransition(
-                toEvent(eventType, payload) as ExtractEvents<TEventPayloadMap>
-              );
-            };
-          }
-        });
+      committed = true;
+    }
+  };
+
+  const trigger = createEventMethods<
+    Store<TContext, TEventPayloadMap, TEmitted>['trigger']
+  >(eventTypes, (event) => store.send(event));
+
+  const can = createEventMethods<
+    Store<TContext, TEventPayloadMap, TEmitted>['can']
+  >(eventTypes, canTransition);
 
   function canTransition(event: StoreEvent) {
     const snapshot = currentSnapshot;
@@ -349,6 +326,11 @@ function createStoreCore<
       throw error;
     }
   }
+
+  const symbolObservable: typeof Symbol.observable = ((typeof Symbol ===
+    'function' &&
+    Symbol.observable) ||
+    '@@observable') as any;
 
   const store: Store<TContext, TEventPayloadMap, TEmitted> = {
     on(emittedEventType, handler) {
@@ -383,7 +365,7 @@ function createStoreCore<
     getInitialSnapshot() {
       return initialSnapshot;
     },
-    subscribe: atom.subscribe.bind(atom),
+    subscribe: atom.subscribe,
     [symbolObservable](): InteropSubscribable<StoreSnapshot<TContext>> {
       return this;
     },
@@ -414,7 +396,7 @@ function createStoreCore<
       selector: Selector<TContext, TSelected>,
       equalityFn: (a: TSelected, b: TSelected) => boolean = Object.is
     ): Selection<TSelected> {
-      return createAtom(() => selector(store.get().context), {
+      return createAtom(() => selector(atom.get().context), {
         compare: equalityFn
       });
     },
@@ -784,66 +766,66 @@ export function createStoreTransition<
   ): StoreTransitionResult<StoreSnapshot<TContext>, TEmitted> => {
     let currentSnapshot = snapshot;
     const effects: StoreEffect<TEmitted>[] = [];
-    const pendingEvents: StoreEvent[] = [event];
+    let currentEvent: StoreEvent | undefined = event;
+    let pendingEvents: StoreEvent[] | undefined;
+    let index = 0;
     let allowed = false;
 
-    for (let index = 0; index < pendingEvents.length; index++) {
-      const currentEvent = pendingEvents[index];
+    const onTrigger = (triggeredEvent: EventObject) => {
+      allowed = true;
+      (pendingEvents ??= []).push(triggeredEvent as StoreEvent);
+    };
+    const enqueue = createEnqueueObject<TEmitted>(effects, onTrigger);
+
+    while (currentEvent !== undefined) {
       const currentContext = currentSnapshot.context;
       const assigner = transitions?.[currentEvent.type as StoreEvent['type']];
-      let producerAssignerResult: unknown;
-      let assignerResult: TContext | void = undefined;
-      const effectsLength = effects.length;
 
-      if (!assigner) {
-        continue;
-      }
+      if (assigner) {
+        let producerAssignerResult: unknown;
+        let assignerResult: TContext | void = undefined;
+        const effectsLength = effects.length;
 
-      const enqueue = createEnqueueObject<TEmitted>(
-        effects,
-        (triggeredEvent) => {
-          allowed = true;
-          pendingEvents.push(triggeredEvent as StoreEvent);
-        }
-      );
-
-      const nextContext = producer
-        ? producer(
-            currentContext,
-            (draftContext) =>
-              (producerAssignerResult = (
-                assigner as StoreProducerAssigner<
-                  TContext,
-                  StoreEvent,
-                  TEmitted,
-                  TEventPayloadMap
-                >
-              )(draftContext, currentEvent, enqueue))
-          )
-        : (assignerResult = assigner(
+        const nextContext = producer
+          ? producer(
               currentContext,
-              currentEvent as any,
-              enqueue
-            )) === undefined
-          ? currentContext
-          : assignerResult;
+              (draftContext) =>
+                (producerAssignerResult = (
+                  assigner as StoreProducerAssigner<
+                    TContext,
+                    StoreEvent,
+                    TEmitted,
+                    TEventPayloadMap
+                  >
+                )(draftContext, currentEvent!, enqueue))
+            )
+          : (assignerResult = assigner(
+                currentContext,
+                currentEvent as any,
+                enqueue
+              )) === undefined
+            ? currentContext
+            : assignerResult;
 
-      if (isPromiseLike(producer ? producerAssignerResult : nextContext)) {
-        ignorePromiseRejection(
-          (producer
-            ? producerAssignerResult
-            : nextContext) as PromiseLike<unknown>
-        );
-        throw new Error(UNSUPPORTED_ASYNC_TRANSITION_ERROR);
+        if (isPromiseLike(producer ? producerAssignerResult : nextContext)) {
+          ignorePromiseRejection(
+            (producer
+              ? producerAssignerResult
+              : nextContext) as PromiseLike<unknown>
+          );
+          throw new Error(UNSUPPORTED_ASYNC_TRANSITION_ERROR);
+        }
+
+        allowed ||= producer
+          ? nextContext !== currentContext || effects.length > effectsLength
+          : assignerResult !== undefined || effects.length > effectsLength;
+
+        if (nextContext !== currentContext) {
+          currentSnapshot = { ...currentSnapshot, context: nextContext };
+        }
       }
 
-      allowed ||= producer
-        ? nextContext !== currentContext || effects.length > effectsLength
-        : assignerResult !== undefined || effects.length > effectsLength;
-
-      if (nextContext !== currentContext) {
-        currentSnapshot = { ...currentSnapshot, context: nextContext };
-      }
+      currentEvent = pendingEvents?.[index++];
     }
 
     return createTransitionResult(currentSnapshot, effects, allowed);
