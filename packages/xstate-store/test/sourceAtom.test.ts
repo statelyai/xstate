@@ -481,6 +481,49 @@ it.each(['registration', 'refresh'] as const)(
   }
 );
 
+it.each(['cachedRead', 'unsubscribedWrite'] as const)(
+  'retries failed source activation on a %s',
+  (trigger) => {
+    const enabled = createAtom(false);
+    const unrelated = createAtom(0);
+    const error = new Error('activation failed');
+    let fail = true;
+    let value = 1;
+    let notify = () => {};
+    const subscribe = vi.fn((listener: () => void) => {
+      if (fail) {
+        throw error;
+      }
+      notify = listener;
+      return () => {};
+    });
+    const source = createSourceAtom({
+      getSnapshot: () => value,
+      subscribe
+    });
+    const derived = createAtom(() => (enabled.get() ? source.get() : 0));
+    const observer = vi.fn();
+    const consumer = derived.subscribe(observer);
+    try {
+      expect(() => enabled.set(true)).toThrow(error);
+      expect(subscribe).toHaveBeenCalledTimes(1);
+      fail = false;
+      if (trigger === 'cachedRead') {
+        expect(derived.get()).toBe(1);
+      } else {
+        unrelated.set(1);
+      }
+      expect(subscribe).toHaveBeenCalledTimes(2);
+      value = 2;
+      notify();
+      expect(observer).toHaveBeenLastCalledWith(2);
+    } finally {
+      fail = false;
+      consumer.unsubscribe();
+    }
+  }
+);
+
 it('reports source activation errors after async fulfillment instead of rejecting the notification promise', async () => {
   let resolve!: (value: number) => void;
   const promise = new Promise<number>((done) => {

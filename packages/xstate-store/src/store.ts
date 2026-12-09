@@ -1,3 +1,4 @@
+import isDevelopment from '#is-development';
 import { createAtom } from './atom.ts';
 import {
   EnqueueObject,
@@ -83,48 +84,28 @@ function createEventProxy(fn: (event: any) => any): any {
   );
 }
 
-class Enqueue<TEmitted extends EventObject> {
-  _e: StoreEffect<TEmitted>[];
-  _t?: (event: EventObject) => void;
-  _ep?: any;
-  _tp?: any;
-
-  constructor(
-    effects: StoreEffect<TEmitted>[],
-    trigger?: (event: EventObject) => void
-  ) {
-    this._e = effects;
-    this._t = trigger;
-  }
-
-  get emit() {
-    return (this._ep ??= createEventProxy((ev) => {
-      this._e.push(ev);
-    }));
-  }
-
-  get trigger() {
-    return (this._tp ??= createEventProxy((ev) => {
-      this._t?.(ev);
-    }));
-  }
-
-  get effect() {
-    return (fn: StoreEffect<TEmitted>) => {
-      this._e.push(fn);
-    };
-  }
-}
-
 export function createEnqueueObject<TEmitted extends EventObject>(
   effects: StoreEffect<TEmitted>[],
   trigger?: (event: EventObject) => void
 ): EnqueueObject<any, TEmitted, any> {
-  return new Enqueue(effects, trigger) as unknown as EnqueueObject<
-    any,
-    TEmitted,
-    any
-  >;
+  let emitProxy: any;
+  let triggerProxy: any;
+
+  return {
+    get emit() {
+      return (emitProxy ??= createEventProxy((ev) => {
+        effects.push(ev);
+      }));
+    },
+    get trigger() {
+      return (triggerProxy ??= createEventProxy((ev) => {
+        trigger?.(ev);
+      }));
+    },
+    effect(fn) {
+      effects.push(fn as StoreEffect<TEmitted>);
+    }
+  };
 }
 function getDistinctEventTypes(eventTypes: readonly string[]): string[] {
   return [...new Set(eventTypes)];
@@ -135,12 +116,7 @@ export function assertNoInternalEventTypeCollisions(
   internalEventTypes: readonly string[],
   extensionName: string
 ): void {
-  if (
-    !(
-      typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'
-    ) ||
-    !existingEventTypes?.length
-  ) {
+  if (!isDevelopment || !existingEventTypes?.length) {
     return;
   }
 

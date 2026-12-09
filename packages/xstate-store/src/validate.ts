@@ -1,3 +1,4 @@
+import isDevelopment from '#is-development';
 import { StandardSchemaV1 } from './schema.ts';
 import {
   EventObject,
@@ -200,10 +201,7 @@ export function validateSchemas<
     const schemas = logic.schemas;
 
     if (!hasAnySchemas(schemas)) {
-      if (
-        typeof process !== 'undefined' &&
-        process.env.NODE_ENV !== 'production'
-      ) {
+      if (isDevelopment) {
         console.warn(
           'The "validateSchemas" store extension was used, but the store has no schemas to validate.'
         );

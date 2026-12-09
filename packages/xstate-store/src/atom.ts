@@ -42,6 +42,7 @@ interface InternalAtom<T> extends ObservedNode {
 // Observation follows live subscriptions, independently of cached dependency links.
 let pendingObservedNodes: Set<ObservedNode>;
 let pendingSources: Set<ObservedNode>;
+let hasPendingSources = false;
 let operationDepth = 0;
 let settlingSources = false;
 // Source-only hooks let applications using ordinary atoms tree-shake lifecycle
@@ -120,6 +121,8 @@ function settleSources(): void {
         pendingSources.add(node);
       }
     }
+    hasPendingSources =
+      pendingSources.size > 0 || pendingObservedNodes.size > 0;
     settlingSources = false;
   }
   if (didThrow) {
@@ -403,7 +406,11 @@ export function createAtom<T>(
           if (activeSub !== undefined) {
             link(atom, activeSub, cycle);
           }
-          return atom._snapshot;
+          const snapshot = atom._snapshot;
+          if (hasPendingSources && !operationDepth) {
+            settleObservedGraph!();
+          }
+          return snapshot;
         }
       : function (): T {
           if (activeSub !== undefined) {
@@ -445,6 +452,9 @@ export function createAtom<T>(
         if (oldValue === undefined || !compare(oldValue, valueOrFn)) {
           atom._snapshot = valueOrFn;
           notifySubscribers(atom);
+        }
+        if (hasPendingSources && !operationDepth) {
+          settleObservedGraph!();
         }
         return;
       }
