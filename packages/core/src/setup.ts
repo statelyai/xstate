@@ -2047,19 +2047,34 @@ type SetupChoiceTargetContextConfig<
   TStateSchemas extends Record<string, SetupStateSchema>,
   TTarget extends string,
   TContext extends MachineContext,
+  TContextShape = TContext,
+  TTargetContextShape = SetupStateContextAtTarget<
+    TStateSchemas,
+    TTarget,
+    TContextShape
+  >,
   TTargetContext extends MachineContext = SetupStateContextAtTarget<
     TStateSchemas,
     TTarget,
     TContext
   >
-> = [TContext] extends [TTargetContext]
-  ? { context?: ContextPatch<TContext, TTargetContext, TTargetContext> }
-  : { context: ContextPatch<TContext, TTargetContext, TTargetContext> };
+> = [TContextShape] extends [TTargetContextShape]
+  ? {
+      context?: ContextPatch<
+        TContextShape,
+        TTargetContextShape,
+        TTargetContext
+      >;
+    }
+  : {
+      context: ContextPatch<TContextShape, TTargetContextShape, TTargetContext>;
+    };
 
 type SetupChoiceTargetConfig<
   TStateSchemas extends Record<string, SetupStateSchema>,
   TContext extends MachineContext,
-  TEvent extends EventObject
+  TEvent extends EventObject,
+  TContextShape = TContext
 > =
   | {
       [K in KnownSetupStateTarget<TStateSchemas>]: {
@@ -2069,7 +2084,12 @@ type SetupChoiceTargetConfig<
         TContext,
         TEvent
       > &
-        SetupChoiceTargetContextConfig<TStateSchemas, K, TContext>;
+        SetupChoiceTargetContextConfig<
+          TStateSchemas,
+          K,
+          TContext,
+          TContextShape
+        >;
     }[KnownSetupStateTarget<TStateSchemas>]
   | (TStateSchemas extends StrictSetupStateTargetsMarker
       ? {
@@ -2085,14 +2105,20 @@ type SetupChoiceFunction<
   TChoice,
   TStateSchemas extends Record<string, SetupStateSchema>,
   TContext extends MachineContext,
-  TEvent extends EventObject
+  TEvent extends EventObject,
+  TContextShape = TContext
 > = TChoice extends (...args: infer TArgs) => infer TResult
   ? (
       ...args: TArgs
     ) =>
       | (TResult extends { target: unknown }
           ? Omit<TResult, 'target' | 'input' | 'context'> &
-              SetupChoiceTargetConfig<TStateSchemas, TContext, TEvent>
+              SetupChoiceTargetConfig<
+                TStateSchemas,
+                TContext,
+                TEvent,
+                TContextShape
+              >
           : TResult)
       | void
   : never;
@@ -2101,12 +2127,19 @@ type SetupChoiceTargetArrayInputConstraint<
   TChoice,
   TStateSchemas extends Record<string, SetupStateSchema>,
   TContext extends MachineContext,
-  TEvent extends EventObject
+  TEvent extends EventObject,
+  TContextShape = TContext
 > = TChoice extends (...args: infer TArgs) => infer TResult
   ? (
       ...args: TArgs
-    ) => TResult &
-      SetupTargetArrayInputConstraint<TResult, TStateSchemas, TContext, TEvent>
+    ) => Omit<TResult, 'context'> &
+      SetupTargetArrayInputConstraint<
+        TResult,
+        TStateSchemas,
+        TContext,
+        TEvent,
+        TContextShape
+      >
   : never;
 
 type SetupTargetInput<TStateSchema extends SetupStateSchema> =
@@ -2175,7 +2208,7 @@ type SetupTargetArrayInputConfig<
 type SetupTargetArrayContext<
   TStates extends Record<string, SetupStateSchema>,
   TTargets extends readonly string[],
-  TContext extends MachineContext
+  TContext
 > = Cast<
   SetupUnionToIntersection<
     {
@@ -2192,18 +2225,24 @@ type SetupTargetArrayContextConfig<
   TStates extends Record<string, SetupStateSchema>,
   TTargets extends readonly string[],
   TContext extends MachineContext,
+  TContextShape = TContext,
+  TTargetContextShape = SetupTargetArrayContext<
+    TStates,
+    TTargets,
+    TContextShape
+  >,
   TTargetContext extends MachineContext = SetupTargetArrayContext<
     TStates,
     TTargets,
     TContext
   >,
-  TPatch = ContextPatch<TContext, TTargetContext, TTargetContext>,
+  TPatch = ContextPatch<TContextShape, TTargetContextShape, TTargetContext>,
   TContextValue = TTransition extends {
     context: (...args: infer TArgs) => unknown;
   }
     ? (...args: TArgs) => TPatch
     : TPatch
-> = [TContext] extends [TTargetContext]
+> = [TContextShape] extends [TTargetContextShape]
   ? { context?: TContextValue }
   : { context: TContextValue };
 
@@ -2217,12 +2256,19 @@ type SetupTargetArrayInputConstraint<
   TTransition,
   TStateSchemas extends Record<string, SetupStateSchema>,
   TContext extends MachineContext = MachineContext,
-  TEvent extends EventObject = EventObject
+  TEvent extends EventObject = EventObject,
+  TContextShape = TContext
 > = TTransition extends (...args: infer TArgs) => infer TResult
   ? (
       ...args: TArgs
     ) => TResult &
-      SetupTargetArrayInputConstraint<TResult, TStateSchemas, TContext, TEvent>
+      SetupTargetArrayInputConstraint<
+        TResult,
+        TStateSchemas,
+        TContext,
+        TEvent,
+        TContextShape
+      >
   : [TTransition] extends [{ target: infer TTargets extends readonly string[] }]
     ? string extends TTargets[number]
       ? unknown
@@ -2244,7 +2290,8 @@ type SetupTargetArrayInputConstraint<
                   TTransition,
                   TStateSchemas,
                   TTargets,
-                  TContext
+                  TContext,
+                  TContextShape
                 >
             : never
     : unknown;
@@ -2649,7 +2696,8 @@ type SetupStateNodeContract<
   TSiblingStateSchemas extends Record<string, SetupStateSchema> = Record<
     string,
     SetupStateSchema
-  >
+  >,
+  TContextShape = TContext
 > = TStateSchema extends { type: infer TType }
   ? TType extends 'atomic'
     ? Omit<TConfig, 'type' | 'states' | 'initial' | 'history' | 'target'> & {
@@ -2715,6 +2763,7 @@ type SetupStateNodeContract<
               ? Omit<
                   TConfig,
                   | 'type'
+                  | 'choice'
                   | 'states'
                   | 'initial'
                   | 'history'
@@ -2742,7 +2791,8 @@ type SetupStateNodeContract<
                           TStateSchema
                         >,
                         TContext,
-                        TEvent
+                        TEvent,
+                        TContextShape
                       > &
                         SetupChoiceTargetArrayInputConstraint<
                           TChoice,
@@ -2751,7 +2801,8 @@ type SetupStateNodeContract<
                             TStateSchema
                           >,
                           TContext,
-                          TEvent
+                          TEvent,
+                          TContextShape
                         >
                     : (...args: any[]) => any;
                   states?: never;
@@ -3860,7 +3911,8 @@ type StateNodeConfigWithNestedInput<
   >,
   TContext,
   TEvent,
-  TSiblingStateSchemas
+  TSiblingStateSchemas,
+  ActiveStateContextShape<TStateSchema, TContextShape>
 >;
 
 type StateTransitions<
