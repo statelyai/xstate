@@ -19,6 +19,8 @@ Start Postgres:
 docker run --rm -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres --name xstate-postgres postgres:16
 ```
 
+Docker is optional: any PostgreSQL connection string works in `DATABASE_URL`, for example one from a hosted database.
+
 Then:
 
 ```bash
@@ -32,7 +34,7 @@ Writes go through `TaskQueue` so that snapshots are stored in transition order. 
 
 The `start` script passes `--conditions=module` so that Node resolves `xstate` to this repo's source.
 
-> Verified with `pnpm typecheck` only: no Postgres server was running when this example was written, so the SQL path has not been executed end to end.
+> Run end to end against PostgreSQL 17 with `pg` 8.23: the table is created on startup, a snapshot is stored after each transition, and a stopped process resumes from its row, including when stdin closes while writes are still queued. There is no automated test for the SQL path.
 
 > This example is a starting point, not production code. Credentials belong in the environment, and a real system would key snapshots by tenant and index `updated_at`.
 
