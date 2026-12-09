@@ -187,11 +187,9 @@ export function useSelector<TSnapshot, T>(
     compare
   );
 
-  return useSyncExternalStore(
-    subscribe,
-    () => selectorWithCompare(store.get()),
-    () => selectorWithCompare(store.get())
-  );
+  const getSnapshot = () => selectorWithCompare(store.get());
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /**
@@ -386,13 +384,7 @@ export function createStoreHook<TDefinition extends AnyStoreConfig>(
     selector?: (snapshot: TSnapshot) => T,
     compare: (a: T, b: T) => boolean = defaultCompare
   ) {
-    if (!selector) {
-      const snapshot = useSelector(store);
-      return [snapshot, store];
-    }
-
-    const selectedValue = useSelector(store, selector, compare);
-    return [selectedValue, store];
+    return [useSelector(store, selector as any, compare), store];
   }
 
   return useStoreHook;
