@@ -14,7 +14,8 @@
       "cache": true
     },
     "build:demo": {
-      "cache": true
+      "cache": true,
+      "outputs": ["{projectRoot}/demo/dist"]
     },
     "test": {
       "cache": true
