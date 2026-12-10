@@ -22,8 +22,8 @@ import type {
 export interface AskerInput {
   actor: AnyActor;
   event: AnyEventObject;
-  onReply: (reply: any) => EventObject;
-  onError?: (error: Error) => EventObject;
+  reply: (reply: any) => EventObject;
+  error?: (error: Error) => EventObject;
   timeout?: number;
 }
 
@@ -148,7 +148,7 @@ export const askerLogic: any = /* #__PURE__ */ (() => {
         return [{ ...state, sent: true }, []];
       }
       if (event.type === FAILED) {
-        return finish(scope, state, state.input.onError?.(event.error));
+        return finish(scope, state, state.input.error?.(event.error));
       }
       if (
         event.type === 'xstate.reply' &&
@@ -157,7 +157,7 @@ export const askerLogic: any = /* #__PURE__ */ (() => {
         return finish(
           scope,
           state,
-          state.input.onReply((event as ReplyEvent).value)
+          state.input.reply((event as ReplyEvent).value)
         );
       }
       return [state, []];

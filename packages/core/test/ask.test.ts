@@ -877,8 +877,8 @@ describe('enq.ask (Akka context.ask)', () => {
           children.prices,
           { type: 'getPrice', sku: event.sku },
           {
-            onReply: (reply) => ({ type: 'priced', price: reply.price }),
-            onError: (error) => ({ type: 'failed', message: error.name })
+            reply: (reply) => ({ type: 'priced', price: reply.price }),
+            error: (error) => ({ type: 'failed', message: error.name })
           }
         );
       },
@@ -887,8 +887,8 @@ describe('enq.ask (Akka context.ask)', () => {
           children.prices,
           { type: 'hang' },
           {
-            onReply: () => ({ type: 'priced', price: -1 }),
-            onError: (error) => ({ type: 'failed', message: error.name }),
+            reply: () => ({ type: 'priced', price: -1 }),
+            error: (error) => ({ type: 'failed', message: error.name }),
             timeout: event.timeout
           }
         );
@@ -917,13 +917,13 @@ describe('enq.ask (Akka context.ask)', () => {
             children.prices,
             // @ts-expect-error unknown request
             { type: 'nope' },
-            { onReply: () => ({ type: 'priced', price: 0 }) }
+            { reply: () => ({ type: 'priced', price: 0 }) }
           );
           enq.ask(
             children.prices,
             { type: 'getPrice', sku: 'x' },
             {
-              onReply: (reply) => {
+              reply: (reply) => {
                 reply.price satisfies number;
                 // @ts-expect-error
                 reply.price satisfies string;
@@ -936,7 +936,7 @@ describe('enq.ask (Akka context.ask)', () => {
     });
   });
 
-  it('maps a timeout through onError', async () => {
+  it('maps a timeout through error', async () => {
     const clock = new SimulatedClock();
     const actor = createActor(checkout, { clock }).start();
 
@@ -947,7 +947,7 @@ describe('enq.ask (Akka context.ask)', () => {
     expect(actor.getSnapshot().context.error).toBe('AskTimeoutError');
   });
 
-  it('maps a rejected request through onError', async () => {
+  it('maps a rejected request through error', async () => {
     const closed = createMachine({
       schemas: {
         events: { getPrice: z.object({ sku: z.string() }) },
@@ -983,8 +983,8 @@ describe('enq.ask (Akka context.ask)', () => {
             children.shop,
             { type: 'getPrice', sku: 'x' },
             {
-              onReply: (reply) => ({ type: 'priced', price: reply.price }),
-              onError: (error) => ({ type: 'failed', message: error.name })
+              reply: (reply) => ({ type: 'priced', price: reply.price }),
+              error: (error) => ({ type: 'failed', message: error.name })
             }
           );
         },
@@ -1021,7 +1021,7 @@ describe('enq.ask (Akka context.ask)', () => {
             enq.ask(
               children.prices,
               { type: 'getPrice', sku },
-              { onReply: (reply) => ({ type: 'priced', price: reply.price }) }
+              { reply: (reply) => ({ type: 'priced', price: reply.price }) }
             );
           }
         },

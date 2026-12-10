@@ -3718,7 +3718,7 @@ export type EnqueueObject<
    * Asks another actor and maps its reply into an event for this machine, like
    * Akka's `context.ask`. The target must declare the event in
    * `schemas.replies`. Returns the helper actor that waits for the reply; stop
-   * it with `enq.stop()` to stop waiting. `onError` receives an
+   * it with `enq.stop()` to stop waiting. `error` receives an
    * `EventRejectedError`, `ActorStoppedError` or `AskTimeoutError`.
    */
   ask: <
@@ -3728,8 +3728,8 @@ export type EnqueueObject<
     actor: TTarget,
     event: TRequest,
     options: {
-      onReply: (reply: ReplyFromActorRef<TTarget, TRequest['type']>) => TEvent;
-      onError?: (error: Error) => TEvent;
+      reply: (reply: ReplyFromActorRef<TTarget, TRequest['type']>) => TEvent;
+      error?: (error: Error) => TEvent;
       timeout?: number;
     }
   ) => AnyActor;

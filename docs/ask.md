@@ -159,7 +159,7 @@ A reply that arrives after the caller stopped waiting becomes a dead letter with
 
 ## Asking from a machine
 
-`enq.ask(ref, event, { onReply, onError, timeout })` asks another actor from a transition. It maps the reply, or a failure, into an event for the asking machine, so transitions stay pure. The request and reply types come from the target's `schemas.replies`.
+`enq.ask(ref, event, { reply, error, timeout })` asks another actor from a transition. It maps the reply, or a failure, into an event for the asking machine, so transitions stay pure. The request and reply types come from the target's `schemas.replies`.
 
 ```ts
 on: {
@@ -168,8 +168,8 @@ on: {
       children.prices,
       { type: 'getPrice', sku: event.sku },
       {
-        onReply: (reply) => ({ type: 'priced', price: reply.price }),
-        onError: (error) => ({ type: 'quoteFailed', reason: error.name }),
+        reply: (reply) => ({ type: 'priced', price: reply.price }),
+        error: (error) => ({ type: 'quoteFailed', reason: error.name }),
         timeout: 5000
       }
     );
@@ -178,7 +178,7 @@ on: {
 }
 ```
 
-`enq.ask` spawns a short-lived helper actor that owns the reply address. It returns that actor, so `enq.stop(...)` stops waiting. `onError` receives the same errors as `actor.ask`, except `RequestDroppedError`. Several `enq.ask` calls can run at once, for example to collect replies from several actors.
+`enq.ask` spawns a short-lived helper actor that owns the reply address. It returns that actor, so `enq.stop(...)` stops waiting. `error` receives the same errors as `actor.ask`, except `RequestDroppedError`. Several `enq.ask` calls can run at once, for example to collect replies from several actors.
 
 ## Validating replies
 
