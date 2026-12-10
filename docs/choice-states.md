@@ -92,6 +92,27 @@ Choice states replace v5 chains of transient `always` transitions, keeping the b
 
 `context`, `event` and `guards` in the choice function are inferred from the machine's [schemas](typescript.md) and named guards. Target strings are checked against sibling state keys, so a typo is a type error. The return type accepts only `{ target, context?, description?, reenter?, meta?, input? }`. It does not include `actions`. With `setup()` state schemas, a choice target that requires `input` or `context` is a type error until the returned object provides it, like any other transition.
 
+For that checking, declare `type: 'choice'` in the `setup()` state config, not only in `createMachine()`. The machine config then supplies the `choice` function:
+
+```ts
+const s = setup({
+  states: {
+    routing: { type: 'choice' },
+    done: { schemas: { input: types<{ token: string }>() } }
+  }
+});
+
+const machine = s.createMachine({
+  initial: 'routing',
+  states: {
+    routing: {
+      choice: () => ({ target: 'done', input: { token: 'ok' } })
+    },
+    done: {}
+  }
+});
+```
+
 ## Choice states cheatsheet
 
 ```ts
