@@ -41,9 +41,11 @@ The promise resolves after the transition is applied, so `actor.getSnapshot()` a
 
 `schemas.replies` maps an event type to the schema of its reply. An event listed there:
 
-- arrives in transitions with `event.replyTo`, a reply token;
+- arrives in transitions with `event.replyTo`, a reply token, or `undefined` when it was sent without one;
 - is accepted by `actor.ask(...)`, which resolves with the reply type;
-- must include `replyTo` when sent with `actor.send(...)`.
+- can still be sent with `actor.send(...)` as fire-and-forget, without `replyTo`.
+
+`enq.reply(undefined, value)` does nothing, so the same transition serves both `ask` and plain `send`. Make any schema that stores the token optional, such as `z.custom<ReplyToken<...>>().optional()`.
 
 `actor.ask(...)` only accepts events that have a reply schema. `schemas.replies` works the same way in `setup({ schemas })`.
 

@@ -2,7 +2,7 @@
 "xstate": minor
 ---
 
-Add `actor.ask(event)` for request and response. Declare a reply schema per event in `schemas.replies`. The event arrives with a `replyTo` token, which the machine answers with `enq.reply(...)`, right away or from a later transition after storing the token in `context`.
+Add `actor.ask(event)` for request and response. Declare a reply schema per event in `schemas.replies`. The event arrives with a `replyTo` token, which the machine answers with `enq.reply(...)`, right away or from a later transition after storing the token in `context`. Askable events can still be sent with plain `send(...)`; then `replyTo` is `undefined` and `enq.reply(...)` does nothing.
 
 ```ts
 const machine = createMachine({

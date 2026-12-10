@@ -158,7 +158,12 @@ function isReplyToken(value: unknown): value is AnyReplyToken {
 export function resolveReply(
   token: unknown,
   value: unknown
-): { target: SerializedActorRef; event: ReplyEvent } {
+): { target: SerializedActorRef; event: ReplyEvent } | undefined {
+  if (token === undefined) {
+    // The event was sent with plain `send` (fire-and-forget): nobody is
+    // waiting, so there is nobody to reply to.
+    return undefined;
+  }
   if (!isReplyToken(token)) {
     fail(
       isDevelopment
@@ -454,7 +459,7 @@ export type WithReplyTo<
   TReplySchemaMap extends Record<string, StandardSchemaV1>
 > = TEvent extends { type: keyof TReplySchemaMap & string }
   ? TEvent & {
-      replyTo: ReplyToken<
+      replyTo?: ReplyToken<
         StandardSchemaV1.InferOutput<TReplySchemaMap[TEvent['type']]>
       >;
     }
@@ -475,8 +480,10 @@ type SendEventOf<TActorRef> =
  */
 export type AskableEventFromActorRef<TActorRef> =
   SendEventOf<TActorRef> extends infer TEvent
-    ? TEvent extends { replyTo: AnyReplyToken }
-      ? Omit<TEvent, 'replyTo'>
+    ? TEvent extends { replyTo?: AnyReplyToken }
+      ? 'replyTo' extends keyof TEvent
+        ? Omit<TEvent, 'replyTo'>
+        : never
       : never
     : never;
 
@@ -487,7 +494,7 @@ export type AskableEventFromActorRef<TActorRef> =
  */
 export type ReplyFromActorRef<TActorRef, TType extends string> =
   Extract<SendEventOf<TActorRef>, { type: TType }> extends {
-    replyTo: ReplyToken<infer TReply>;
+    replyTo?: ReplyToken<infer TReply>;
   }
     ? TReply
     : never;

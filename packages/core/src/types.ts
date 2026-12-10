@@ -3706,9 +3706,13 @@ export type EnqueueObject<
    * Answers a request made with `actor.ask(...)`. Pass the `replyTo` token from
    * the askable event (directly, or after storing it in `context`) and a value
    * matching the event's `schemas.replies` schema. A reply to an asker that is
-   * gone becomes a dead letter.
+   * gone becomes a dead letter. When the token is `undefined` (the event was
+   * sent with plain `send`, so nobody is waiting), this does nothing.
    */
-  reply: <TReply>(token: ReplyToken<TReply>, value: NoInfer<TReply>) => void;
+  reply: <TReply>(
+    token: ReplyToken<TReply> | undefined,
+    value: NoInfer<TReply>
+  ) => void;
   stop: (actor?: AnyActorRef) => void;
   /**
    * Asks another actor and maps its reply into an event for this machine, like

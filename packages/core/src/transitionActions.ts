@@ -748,8 +748,9 @@ export function createTransitionEnqueue(
       return actor;
     },
     reply: (token, value) => {
-      if (!checkClosed()) {
-        const { target, event } = resolveReply(token, value);
+      const resolved = resolveReply(token, value);
+      if (resolved && !checkClosed()) {
+        const { target, event } = resolved;
         actions.push(
           makeBuiltIn(
             '@xstate.sendTo',

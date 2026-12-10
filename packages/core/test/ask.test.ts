@@ -56,6 +56,23 @@ describe('actor.ask', () => {
     expect(result).toEqual({ answer: 4 });
   });
 
+  it('accepts plain send without replyTo; enq.reply then does nothing', () => {
+    const deadLetters: unknown[] = [];
+    const errors: unknown[] = [];
+    const actor = createActor(answerMachine, {
+      onRejectedEvent: (r) => deadLetters.push(r)
+    });
+    actor.subscribe({ error: (e) => errors.push(e) });
+    actor.start();
+
+    // Fire-and-forget: `replyTo` is optional in `send`.
+    actor.send({ type: 'getAnswer', question: 'life' });
+
+    expect(errors).toEqual([]);
+    expect(deadLetters).toEqual([]);
+    expect(actor.getSnapshot().status).toBe('active');
+  });
+
   it('resolves with the reply', async () => {
     const actor = createActor(answerMachine).start();
 
@@ -551,7 +568,7 @@ describe('ask: use cases and prior art', () => {
           schemas: {
             input: z.object({
               code: z.string(),
-              replyTo: z.custom<ReplyToken<{ token: string }>>()
+              replyTo: z.custom<ReplyToken<{ token: string }>>().optional()
             })
           }
         }
@@ -573,11 +590,7 @@ describe('ask: use cases and prior art', () => {
             src: 'exchange',
             input: ({ input }) => ({ code: input.code }),
             onDone: ({ event, input }, enq) => {
-              // Invoke callbacks don't type the state input yet.
-              const { replyTo } = input as unknown as {
-                replyTo: ReplyToken<{ token: string }>;
-              };
-              enq.reply(replyTo, { token: event.output });
+              enq.reply(input.replyTo, { token: event.output });
               return { target: 'idle' };
             }
           }
@@ -596,11 +609,11 @@ describe('ask: use cases and prior art', () => {
       schemas: {
         input: z.object({
           n: z.number(),
-          replyTo: z.custom<ReplyToken<{ square: number }>>()
+          replyTo: z.custom<ReplyToken<{ square: number }>>().optional()
         }),
         context: z.object({
           n: z.number(),
-          replyTo: z.custom<ReplyToken<{ square: number }>>()
+          replyTo: z.custom<ReplyToken<{ square: number }>>().optional()
         })
       },
       context: ({ input }) => input,
