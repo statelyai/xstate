@@ -116,8 +116,7 @@ export class AskTimeoutError extends Error {
   }
 }
 
-/** @internal */
-export function isReplyToken(value: unknown): value is AnyReplyToken {
+function isReplyToken(value: unknown): value is AnyReplyToken {
   return (
     isObj(value) &&
     isStr((value as AnyReplyToken)['@actor']) &&
@@ -147,17 +146,6 @@ export function resolveReply(
       value
     }
   };
-}
-
-/** @internal Returns the reply schema a machine declares for `requestType`. */
-export function getReplySchema(
-  logic: unknown,
-  requestType: string
-): StandardSchemaV1 | undefined {
-  const replies = (
-    logic as { schemas?: { replies?: Record<string, StandardSchemaV1> } }
-  )?.schemas?.replies;
-  return replies?.[requestType];
 }
 
 type AskSystem = AnyActorSystem & {
