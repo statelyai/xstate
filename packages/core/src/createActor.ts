@@ -11,6 +11,7 @@ import type { RejectionFromLogic, TransitionRejection } from './rejections.ts';
 import { Mailbox } from './Mailbox.ts';
 import {
   ask,
+  notifyAskMacrostep,
   type AskableEventFromLogic,
   type AskOptions,
   type ReplyFromLogic
@@ -623,6 +624,7 @@ function enqueueMailbox(a: any, item: ActorMailboxEvent<any>): void {
       a._inTransition = true;
       try {
         processEvent(a, ev);
+        notifyAskMacrostep(a.system, ev.event);
       } finally {
         a._inTransition = prevIn;
         a._processingMailbox = prevBox;

@@ -5,6 +5,7 @@ import { publishEmittedEvent } from './runtimeHelpers.ts';
 import { assertSendToEvent } from './actions.ts';
 import { resolveReply } from './ask.ts';
 import { resolveRegisteredActorSource } from './actorSource.ts';
+import { askerLogic } from './actors/asker.ts';
 import { listenerLogic } from './actors/listener.ts';
 import { subscriptionLogic } from './actors/subscription.ts';
 import { XSTATE_SPAWN, XSTATE_START, XSTATE_TERMINATE } from './constants.ts';
@@ -793,6 +794,8 @@ export function createTransitionEnqueue(
   };
 
   if (actorSubscriptions) {
+    props.ask = (actor: any, event: any, options: any) =>
+      spawnAttached(askerLogic, { actor, event, ...options });
     props.listen = (actor: any, eventType: string, mapper: any) =>
       spawnAttached(listenerLogic, { actor, eventType, mapper });
     props.subscribeTo = (actor: any, mappers: any) =>
@@ -1106,6 +1109,7 @@ export function createEnqueueObject(
     spawn: emptyActor,
     sendTo: noop,
     reply: noop,
+    ask: emptyActor,
     stop: noop,
     listen: emptyActor,
     subscribeTo: emptyActor,

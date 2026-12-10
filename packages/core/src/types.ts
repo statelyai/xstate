@@ -1,4 +1,8 @@
-import type { ReplyToken } from './ask.ts';
+import type {
+  AskableEventFromActorRef,
+  ReplyFromActorRef,
+  ReplyToken
+} from './ask.ts';
 import type { TransitionEnsures } from './contracts.ts';
 import type {
   Reject,
@@ -3706,6 +3710,25 @@ export type EnqueueObject<
    */
   reply: <TReply>(token: ReplyToken<TReply>, value: NoInfer<TReply>) => void;
   stop: (actor?: AnyActorRef) => void;
+  /**
+   * Asks another actor and maps its reply into an event for this machine, like
+   * Akka's `context.ask`. The target must declare the event in
+   * `schemas.replies`. Returns the helper actor that waits for the reply; stop
+   * it with `enq.stop()` to stop waiting. `onError` receives an
+   * `EventRejectedError`, `ActorStoppedError` or `AskTimeoutError`.
+   */
+  ask: <
+    TTarget extends AnyActorRef | undefined,
+    TRequest extends AskableEventFromActorRef<TTarget>
+  >(
+    actor: TTarget,
+    event: TRequest,
+    options: {
+      onReply: (reply: ReplyFromActorRef<TTarget, TRequest['type']>) => TEvent;
+      onError?: (error: Error) => TEvent;
+      timeout?: number;
+    }
+  ) => AnyActor;
   /**
    * Listen to emitted events from an actor. Returns a listener actor that can
    * be stopped via `enq.stop()`.

@@ -1,15 +1,20 @@
 import { z } from 'zod';
 import {
+  ActorRefFrom,
   ActorStoppedError,
   AskTimeoutError,
   EventRejectedError,
   ReplyToken,
+  RequestDroppedError,
   SimulatedClock,
   createActor,
+  createAsyncLogic,
   createCallbackLogic,
   createMachine,
-  setup
+  setup,
+  waitFor
 } from '../src';
+import { restoreActor } from '../src/persist/index.ts';
 import { standardSchemaValidator } from '../src/validation/index.ts';
 
 const answerMachine = createMachine({
@@ -381,5 +386,642 @@ describe('actor.ask', () => {
       name: 'ActorValidationError',
       boundary: 'reply'
     });
+  });
+});
+
+// Each test names the issue, discussion or prior-art pattern it covers.
+// See docs/ask.md for the API and the PR description for the research notes.
+describe('ask: use cases and prior art', () => {
+  const pendingMachine = createMachine({
+    schemas: {
+      context: z.object({
+        pending: z.custom<ReplyToken<{ value: string }>>().optional()
+      }),
+      events: {
+        request: z.object({ value: z.string() }),
+        finish: z.object({})
+      },
+      replies: { request: z.object({ value: z.string() }) }
+    },
+    context: { pending: undefined },
+    on: {
+      // Overwrites any pending token without answering it.
+      request: ({ event }) => ({ context: { pending: event.replyTo } }),
+      finish: ({ context }, enq) => {
+        if (context.pending) enq.reply(context.pending, { value: 'done' });
+        return { context: { pending: undefined } };
+      }
+    }
+  });
+
+  it('rejects an overwritten request with RequestDroppedError (prototype "superseded" case)', async () => {
+    const actor = createActor(pendingMachine).start();
+
+    const first = actor.ask({ type: 'request', value: 'a' });
+    const second = actor.ask({ type: 'request', value: 'b' });
+    const firstError = first.catch((e) => e);
+    await Promise.resolve();
+    actor.send({ type: 'finish' });
+
+    expect(await firstError).toBeInstanceOf(RequestDroppedError);
+    expect(await second).toEqual({ value: 'done' });
+  });
+
+  it('rejects a request the machine handles without keeping or answering it', async () => {
+    const machine = createMachine({
+      schemas: {
+        events: { forget: z.object({}) },
+        replies: { forget: z.object({}) }
+      },
+      on: { forget: () => ({}) }
+    });
+    const actor = createActor(machine).start();
+
+    await expect(actor.ask({ type: 'forget' })).rejects.toBeInstanceOf(
+      RequestDroppedError
+    );
+  });
+
+  it('can turn drop detection off (Akka/Erlang: a dropped request only times out)', async () => {
+    const clock = new SimulatedClock();
+    const actor = createActor(pendingMachine, { clock }).start();
+
+    const first = actor
+      .ask(
+        { type: 'request', value: 'a' },
+        { detectDrop: false, timeout: 1000 }
+      )
+      .catch((e) => e);
+    actor.ask({ type: 'request', value: 'b' }).catch(() => {});
+    await Promise.resolve();
+    clock.increment(1000);
+
+    expect(await first).toBeInstanceOf(AskTimeoutError);
+  });
+
+  it('answers queued requests in order (Erlang gen_statem postpone)', async () => {
+    const machine = createMachine({
+      schemas: {
+        context: z.object({
+          queue: z.array(z.custom<ReplyToken<{ position: number }>>())
+        }),
+        events: {
+          enqueue: z.object({}),
+          drain: z.object({})
+        },
+        replies: { enqueue: z.object({ position: z.number() }) }
+      },
+      context: { queue: [] },
+      on: {
+        enqueue: ({ context, event }) => ({
+          context: { queue: [...context.queue, event.replyTo] }
+        }),
+        drain: ({ context }, enq) => {
+          context.queue.forEach((token, position) =>
+            enq.reply(token, { position })
+          );
+          return { context: { queue: [] } };
+        }
+      }
+    });
+    const actor = createActor(machine).start();
+
+    const asks = [
+      actor.ask({ type: 'enqueue' }),
+      actor.ask({ type: 'enqueue' }),
+      actor.ask({ type: 'enqueue' })
+    ];
+    await Promise.resolve();
+    actor.send({ type: 'drain' });
+
+    expect(await Promise.all(asks)).toEqual([
+      { position: 0 },
+      { position: 1 },
+      { position: 2 }
+    ]);
+  });
+
+  it('keeps the token across eventless transitions (#2861: respond lost after `always`)', async () => {
+    const machine = createMachine({
+      schemas: {
+        context: z.object({
+          pending: z.custom<ReplyToken<{ route: string }>>().optional()
+        }),
+        events: { go: z.object({}) },
+        replies: { go: z.object({ route: z.string() }) }
+      },
+      context: { pending: undefined },
+      initial: 'idle',
+      states: {
+        idle: {
+          on: {
+            go: ({ event }) => ({
+              target: 'routing',
+              context: { pending: event.replyTo }
+            })
+          }
+        },
+        routing: { always: { target: 'handled' } },
+        handled: {
+          entry: ({ context }, enq) => {
+            enq.reply(context.pending!, { route: 'handled' });
+          }
+        }
+      }
+    });
+    const actor = createActor(machine).start();
+
+    expect(await actor.ask({ type: 'go' })).toEqual({ route: 'handled' });
+  });
+
+  it('answers from invoke onDone with the token in state input (discussion #5461)', async () => {
+    const exchange = createAsyncLogic({
+      schemas: { input: z.object({ code: z.string() }) },
+      run: async ({ input }) => `token-for-${input.code}`
+    });
+    const s = setup({
+      actors: { exchange },
+      schemas: {
+        events: { login: z.object({ code: z.string() }) },
+        replies: { login: z.object({ token: z.string() }) }
+      },
+      states: {
+        idle: {},
+        exchanging: {
+          schemas: {
+            input: z.object({
+              code: z.string(),
+              replyTo: z.custom<ReplyToken<{ token: string }>>()
+            })
+          }
+        }
+      }
+    });
+    const machine = s.createMachine({
+      initial: 'idle',
+      states: {
+        idle: {
+          on: {
+            login: ({ event }) => ({
+              target: 'exchanging',
+              input: { code: event.code, replyTo: event.replyTo }
+            })
+          }
+        },
+        exchanging: {
+          invoke: {
+            src: 'exchange',
+            input: ({ input }) => ({ code: input.code }),
+            onDone: ({ event, input }, enq) => {
+              // Invoke callbacks don't type the state input yet.
+              const { replyTo } = input as unknown as {
+                replyTo: ReplyToken<{ token: string }>;
+              };
+              enq.reply(replyTo, { token: event.output });
+              return { target: 'idle' };
+            }
+          }
+        }
+      }
+    });
+    const actor = createActor(machine).start();
+
+    expect(await actor.ask({ type: 'login', code: 'abc' })).toEqual({
+      token: 'token-for-abc'
+    });
+  });
+
+  it('lets a per-request child answer (Akka per-session child actor)', async () => {
+    const worker = createMachine({
+      schemas: {
+        input: z.object({
+          n: z.number(),
+          replyTo: z.custom<ReplyToken<{ square: number }>>()
+        }),
+        context: z.object({
+          n: z.number(),
+          replyTo: z.custom<ReplyToken<{ square: number }>>()
+        })
+      },
+      context: ({ input }) => input,
+      initial: 'working',
+      states: {
+        working: {
+          after: {
+            10: ({ context }, enq) => {
+              enq.reply(context.replyTo, { square: context.n * context.n });
+              return { target: 'done' };
+            }
+          }
+        },
+        done: { type: 'final' }
+      }
+    });
+    const machine = createMachine({
+      schemas: {
+        events: { square: z.object({ n: z.number() }) },
+        replies: { square: z.object({ square: z.number() }) }
+      },
+      on: {
+        square: ({ event }, enq) => {
+          enq.spawn(worker, { input: { n: event.n, replyTo: event.replyTo } });
+        }
+      }
+    });
+    const actor = createActor(machine).start();
+
+    const results = await Promise.all([
+      actor.ask({ type: 'square', n: 3 }),
+      actor.ask({ type: 'square', n: 4 })
+    ]);
+
+    expect(results).toEqual([{ square: 9 }, { square: 16 }]);
+  });
+
+  it('lets a forwarded request be answered by another actor (Akka forward, Proto.Actor Respond)', async () => {
+    const backend = createMachine({
+      schemas: {
+        events: {
+          lookup: z.object({
+            key: z.string(),
+            replyTo: z.custom<ReplyToken<{ value: string }>>()
+          })
+        }
+      },
+      on: {
+        lookup: ({ event }, enq) => {
+          enq.reply(event.replyTo, { value: event.key.toUpperCase() });
+        }
+      }
+    });
+    const machine = createMachine({
+      schemas: {
+        events: { lookup: z.object({ key: z.string() }) },
+        replies: { lookup: z.object({ value: z.string() }) }
+      },
+      invoke: { id: 'backend', src: backend },
+      on: {
+        lookup: ({ event, children }, enq) => {
+          enq.sendTo(children.backend, event);
+        }
+      }
+    });
+    const actor = createActor(machine).start();
+
+    expect(await actor.ask({ type: 'lookup', key: 'milk' })).toEqual({
+      value: 'MILK'
+    });
+  });
+
+  it('sends a reply nobody waits for to dead letters (Akka ignoreRef)', () => {
+    const deadLetters: any[] = [];
+    const actor = createActor(answerMachine, {
+      onRejectedEvent: (r) => deadLetters.push(r)
+    }).start();
+
+    actor.send({
+      type: 'getAnswer',
+      question: 'anyone?',
+      replyTo: { '@actor': 'nobody', requestId: 'x', requestType: 'getAnswer' }
+    });
+
+    expect(deadLetters).toEqual([
+      expect.objectContaining({
+        reason: 'missingTarget',
+        event: expect.objectContaining({
+          type: 'xstate.reply',
+          value: { answer: 7 }
+        })
+      })
+    ]);
+  });
+
+  it('rejects before any state change (Temporal update validator)', async () => {
+    const machine = createMachine({
+      schemas: {
+        context: z.object({ count: z.number() }),
+        events: { add: z.object({ n: z.number() }) },
+        replies: { add: z.object({ count: z.number() }) },
+        rejections: { negative: z.object({}) }
+      },
+      context: { count: 0 },
+      on: {
+        add: ({ context, event, reject }, enq) => {
+          if (event.n < 0) return reject([{ type: 'negative' }]);
+          const count = context.count + event.n;
+          enq.reply(event.replyTo, { count });
+          return { context: { count } };
+        }
+      }
+    });
+    const actor = createActor(machine).start();
+    const before = actor.getSnapshot();
+
+    await expect(actor.ask({ type: 'add', n: -1 })).rejects.toBeInstanceOf(
+      EventRejectedError
+    );
+    expect(actor.getSnapshot()).toBe(before);
+  });
+
+  it('rejects an event refused at the delivery boundary', async () => {
+    const machine = setup({
+      validator: standardSchemaValidator(),
+      schemas: {
+        events: { getAnswer: z.object({ question: z.string() }) },
+        replies: { getAnswer: z.object({ answer: z.number() }) }
+      }
+    }).createMachine({
+      on: {
+        getAnswer: ({ event }, enq) => enq.reply(event.replyTo, { answer: 1 })
+      }
+    });
+    const actor = createActor(machine, { onRejectedEvent: () => {} }).start();
+
+    const error = await actor
+      .ask({ type: 'getAnswer', question: 42 as any })
+      .catch((e) => e);
+
+    expect(error).toBeInstanceOf(EventRejectedError);
+  });
+
+  it('serves a request handler (backend use case, #483 and #4504)', async () => {
+    const cart = createMachine({
+      schemas: {
+        context: z.object({ items: z.array(z.string()) }),
+        events: { addItem: z.object({ item: z.string() }) },
+        replies: {
+          addItem: z.discriminatedUnion('ok', [
+            z.object({ ok: z.literal(true), count: z.number() }),
+            z.object({ ok: z.literal(false), reason: z.string() })
+          ])
+        }
+      },
+      context: { items: [] },
+      on: {
+        addItem: ({ context, event }, enq) => {
+          if (context.items.includes(event.item)) {
+            enq.reply(event.replyTo, { ok: false, reason: 'duplicate' });
+            return {};
+          }
+          const items = [...context.items, event.item];
+          enq.reply(event.replyTo, { ok: true, count: items.length });
+          return { context: { items } };
+        }
+      }
+    });
+    const actor = createActor(cart).start();
+    const handle = async (body: { item: string }) => {
+      const result = await actor.ask(
+        { type: 'addItem', item: body.item },
+        { timeout: 5000 }
+      );
+      return result.ok
+        ? { status: 200, body: { count: result.count } }
+        : { status: 409, body: { error: result.reason } };
+    };
+
+    expect(await handle({ item: 'milk' })).toEqual({
+      status: 200,
+      body: { count: 1 }
+    });
+    expect(await handle({ item: 'milk' })).toEqual({
+      status: 409,
+      body: { error: 'duplicate' }
+    });
+  });
+
+  it('does not let a restored token answer a new ask (Erlang process aliases)', async () => {
+    const actor = createActor(pendingMachine).start();
+    actor.ask({ type: 'request', value: 'old' }).catch(() => {});
+    const persisted = JSON.parse(JSON.stringify(actor.getPersistedSnapshot()));
+    actor.stop();
+
+    const deadLetters: any[] = [];
+    const restored = restoreActor(pendingMachine, persisted, {
+      onRejectedEvent: (r) => deadLetters.push(r)
+    }).start();
+    expect(restored.getSnapshot().context.pending).toMatchObject({
+      requestType: 'request'
+    });
+
+    // The restored token answers nobody: its asker is gone.
+    restored.send({ type: 'finish' });
+    expect(deadLetters).toEqual([
+      expect.objectContaining({ reason: 'missingTarget' })
+    ]);
+  });
+});
+
+describe('enq.ask (Akka context.ask)', () => {
+  const priceService = createMachine({
+    schemas: {
+      events: {
+        getPrice: z.object({ sku: z.string() }),
+        hang: z.object({})
+      },
+      replies: {
+        getPrice: z.object({ price: z.number() }),
+        hang: z.object({})
+      },
+      context: z.object({
+        held: z.custom<ReplyToken<{}>>().optional()
+      })
+    },
+    context: { held: undefined },
+    on: {
+      getPrice: ({ event }, enq) => {
+        enq.reply(event.replyTo, { price: event.sku.length * 10 });
+      },
+      hang: ({ event }) => ({ context: { held: event.replyTo } })
+    }
+  });
+
+  const checkoutSetup = setup({
+    actors: { priceService },
+    schemas: {
+      children: {
+        prices: z.custom<ActorRefFrom<typeof priceService>>()
+      },
+      context: z.object({
+        price: z.number().optional(),
+        error: z.string().optional()
+      }),
+      events: {
+        quote: z.object({ sku: z.string() }),
+        wait: z.object({ timeout: z.number() }),
+        priced: z.object({ price: z.number() }),
+        failed: z.object({ message: z.string() })
+      }
+    }
+  });
+
+  const checkout = checkoutSetup.createMachine({
+    context: {},
+    invoke: { id: 'prices', src: 'priceService' },
+    on: {
+      quote: ({ event, children }, enq) => {
+        enq.ask(
+          children.prices,
+          { type: 'getPrice', sku: event.sku },
+          {
+            onReply: (reply) => ({ type: 'priced', price: reply.price }),
+            onError: (error) => ({ type: 'failed', message: error.name })
+          }
+        );
+      },
+      wait: ({ event, children }, enq) => {
+        enq.ask(
+          children.prices,
+          { type: 'hang' },
+          {
+            onReply: () => ({ type: 'priced', price: -1 }),
+            onError: (error) => ({ type: 'failed', message: error.name }),
+            timeout: event.timeout
+          }
+        );
+      },
+      priced: ({ event }) => ({ context: { price: event.price } }),
+      failed: ({ event }) => ({ context: { error: event.message } })
+    }
+  });
+
+  it('maps the reply into an event for the asking machine', async () => {
+    const actor = createActor(checkout).start();
+
+    actor.send({ type: 'quote', sku: 'milk' });
+
+    await waitFor(actor, (s) => s.context.price !== undefined);
+    expect(actor.getSnapshot().context.price).toBe(40);
+  });
+
+  it('types the request and reply from the target ref', () => {
+    checkoutSetup.createMachine({
+      context: {},
+      invoke: { id: 'prices', src: 'priceService' },
+      on: {
+        quote: ({ children }, enq) => {
+          enq.ask(
+            children.prices,
+            // @ts-expect-error unknown request
+            { type: 'nope' },
+            { onReply: () => ({ type: 'priced', price: 0 }) }
+          );
+          enq.ask(
+            children.prices,
+            { type: 'getPrice', sku: 'x' },
+            {
+              onReply: (reply) => {
+                reply.price satisfies number;
+                // @ts-expect-error
+                reply.price satisfies string;
+                return { type: 'priced', price: reply.price };
+              }
+            }
+          );
+        }
+      }
+    });
+  });
+
+  it('maps a timeout through onError', async () => {
+    const clock = new SimulatedClock();
+    const actor = createActor(checkout, { clock }).start();
+
+    actor.send({ type: 'wait', timeout: 100 });
+    clock.increment(100);
+
+    await waitFor(actor, (s) => s.context.error !== undefined);
+    expect(actor.getSnapshot().context.error).toBe('AskTimeoutError');
+  });
+
+  it('maps a rejected request through onError', async () => {
+    const closed = createMachine({
+      schemas: {
+        events: { getPrice: z.object({ sku: z.string() }) },
+        replies: { getPrice: z.object({ price: z.number() }) }
+      },
+      initial: 'closed',
+      states: {
+        closed: {},
+        open: {
+          on: {
+            getPrice: ({ event }, enq) => enq.reply(event.replyTo, { price: 1 })
+          }
+        }
+      }
+    });
+    const machine = setup({
+      actors: { closed },
+      schemas: {
+        children: { shop: z.custom<ActorRefFrom<typeof closed>>() },
+        context: z.object({ error: z.string().optional() }),
+        events: {
+          quote: z.object({}),
+          priced: z.object({ price: z.number() }),
+          failed: z.object({ message: z.string() })
+        }
+      }
+    }).createMachine({
+      context: {},
+      invoke: { id: 'shop', src: 'closed' },
+      on: {
+        quote: ({ children }, enq) => {
+          enq.ask(
+            children.shop,
+            { type: 'getPrice', sku: 'x' },
+            {
+              onReply: (reply) => ({ type: 'priced', price: reply.price }),
+              onError: (error) => ({ type: 'failed', message: error.name })
+            }
+          );
+        },
+        failed: ({ event }) => ({ context: { error: event.message } })
+      }
+    });
+    const actor = createActor(machine).start();
+
+    actor.send({ type: 'quote' });
+
+    await waitFor(actor, (s) => s.context.error !== undefined);
+    expect(actor.getSnapshot().context.error).toBe('EventRejectedError');
+  });
+
+  it('aggregates replies from several actors (Akka response aggregator)', async () => {
+    const machine = setup({
+      actors: { priceService },
+      schemas: {
+        children: {
+          prices: z.custom<ActorRefFrom<typeof priceService>>()
+        },
+        context: z.object({ prices: z.array(z.number()) }),
+        events: {
+          quoteAll: z.object({ skus: z.array(z.string()) }),
+          priced: z.object({ price: z.number() })
+        }
+      }
+    }).createMachine({
+      context: { prices: [] },
+      invoke: { id: 'prices', src: 'priceService' },
+      on: {
+        quoteAll: ({ event, children }, enq) => {
+          for (const sku of event.skus) {
+            enq.ask(
+              children.prices,
+              { type: 'getPrice', sku },
+              { onReply: (reply) => ({ type: 'priced', price: reply.price }) }
+            );
+          }
+        },
+        priced: ({ context, event }) => ({
+          context: { prices: [...context.prices, event.price] }
+        })
+      }
+    });
+    const actor = createActor(machine).start();
+
+    actor.send({ type: 'quoteAll', skus: ['a', 'bb', 'ccc'] });
+
+    await waitFor(actor, (s) => s.context.prices.length === 3);
+    expect(actor.getSnapshot().context.prices).toEqual([10, 20, 30]);
   });
 });

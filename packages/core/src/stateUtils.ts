@@ -2734,6 +2734,7 @@ function createTransitionSelection(parent: AnyActor | undefined) {
     },
     spawn: abortRefProducingCall,
     listen: abortRefProducingCall,
+    ask: abortRefProducingCall,
     subscribeTo: abortRefProducingCall
   };
   for (const name of RECORDED_ENQUEUE_METHODS) {

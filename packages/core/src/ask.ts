@@ -53,6 +53,13 @@ export interface AskOptions {
   timeout?: number;
   /** Rejects with the signal's reason when aborted. */
   signal?: AbortSignal;
+  /**
+   * Whether to reject with {@link RequestDroppedError} once the actor has
+   * processed the request but no live actor in the system holds its reply
+   * token anymore. Defaults to `true`. Turn it off when the token is kept
+   * somewhere the runtime cannot see, such as a closure or another system.
+   */
+  detectDrop?: boolean;
 }
 
 /**
@@ -66,12 +73,14 @@ export class EventRejectedError extends Error {
   constructor(
     public readonly event: EventObject,
     /** The `reject(...)` reasons, when the machine declared any. */
-    public readonly rejections?: readonly unknown[]
+    public readonly rejections?: readonly unknown[],
+    options?: { cause?: unknown }
   ) {
     super(
       isDevelopment
         ? `Actor did not accept the "${event.type}" request in its current state.`
-        : `Rejected: ${event.type}`
+        : `Rejected: ${event.type}`,
+      options
     );
   }
 }
@@ -116,6 +125,26 @@ export class AskTimeoutError extends Error {
   }
 }
 
+/**
+ * Thrown by `actor.ask(...)` when the actor processed the request but dropped
+ * its reply token: after a macrostep, no live actor in the system holds the
+ * token in its snapshot (for example in `context`) or has it queued, and the
+ * request was not answered. Overwriting a stored token with a newer one drops
+ * the older request.
+ *
+ * @public
+ */
+export class RequestDroppedError extends Error {
+  public override readonly name = 'RequestDroppedError';
+  constructor(public readonly event: EventObject) {
+    super(
+      isDevelopment
+        ? `The "${event.type}" request was dropped without a reply: no actor holds its replyTo token anymore.`
+        : `Dropped: ${event.type}`
+    );
+  }
+}
+
 function isReplyToken(value: unknown): value is AnyReplyToken {
   return (
     isObj(value) &&
@@ -148,10 +177,108 @@ export function resolveReply(
   };
 }
 
+interface PendingAsk {
+  /** Set once the asked actor has finished a macrostep for the request. */
+  processed: boolean;
+  drop: () => void;
+}
+
 type AskSystem = AnyActorSystem & {
   _askReceivers?: Map<string, AnyActor>;
   _nextAskId?: number;
+  _pendingAsks?: Map<string, PendingAsk>;
+  _askCheckScheduled?: boolean;
 };
+
+/**
+ * Called after an actor finishes a macrostep. While asks with drop detection
+ * are pending, marks the request processed and schedules a reachability
+ * check for their reply tokens once synchronous delivery has settled.
+ *
+ * @internal
+ */
+export function notifyAskMacrostep(
+  system: AnyActorSystem,
+  event: AnyEventObject
+): void {
+  const sys = system as AskSystem;
+  const pending = sys._pendingAsks;
+  if (!pending?.size) return;
+  const requestId = (event as { replyTo?: { requestId?: unknown } }).replyTo
+    ?.requestId;
+  const entry = isStr(requestId) ? pending.get(requestId) : undefined;
+  if (entry) entry.processed = true;
+  if (sys._askCheckScheduled) return;
+  sys._askCheckScheduled = true;
+  queueMicrotask(() => {
+    sys._askCheckScheduled = false;
+    checkDroppedAsks(sys);
+  });
+}
+
+function checkDroppedAsks(system: AskSystem): void {
+  const pending = system._pendingAsks;
+  if (!pending?.size) return;
+  let anyProcessed = false;
+  for (const entry of pending.values()) {
+    anyProcessed ||= entry.processed;
+  }
+  if (!anyProcessed) return;
+
+  const held = new Set<string>();
+  const seen = new WeakSet<object>();
+  const actors = new Set<AnyActor>(system._peekChildren?.()?.values() ?? []);
+  const root = (
+    system as { _getRootActor?: () => AnyActor | undefined }
+  )._getRootActor?.();
+  if (root) actors.add(root);
+  for (const actor of actors) {
+    collectTokens(actor.getSnapshot(), held, seen);
+    const mailbox = (actor as { mailbox?: { _q?: unknown[]; _i?: number } })
+      .mailbox;
+    if (mailbox?._q) {
+      for (let i = mailbox._i ?? 0; i < mailbox._q.length; i++) {
+        collectTokens(mailbox._q[i], held, seen);
+      }
+    }
+  }
+  for (const [requestId, entry] of pending) {
+    if (entry.processed && !held.has(requestId)) {
+      entry.drop();
+    }
+  }
+}
+
+// Keys of a machine snapshot that hold structure rather than data.
+const skippedSnapshotKeys = new Set(['machine', 'nodes', 'children']);
+
+function collectTokens(
+  value: unknown,
+  held: Set<string>,
+  seen: WeakSet<object>
+): void {
+  if (!isObj(value) || seen.has(value)) return;
+  seen.add(value);
+  if (isReplyToken(value)) {
+    held.add(value.requestId);
+    return;
+  }
+  // Actor refs are scanned as actors of the system, not through references.
+  if (typeof (value as { send?: unknown }).send === 'function') return;
+  if (Array.isArray(value) || value instanceof Set) {
+    for (const item of value) collectTokens(item, held, seen);
+    return;
+  }
+  if (value instanceof Map) {
+    for (const item of value.values()) collectTokens(item, held, seen);
+    return;
+  }
+  for (const key in value) {
+    if (!skippedSnapshotKeys.has(key)) {
+      collectTokens((value as Record<string, unknown>)[key], held, seen);
+    }
+  }
+}
 
 /**
  * Sends `event` to `actor` with a fresh `replyTo` token and resolves with the
@@ -165,7 +292,7 @@ export function ask(
   options: AskOptions = {}
 ): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const { signal, timeout } = options;
+    const { signal, timeout, detectDrop = true } = options;
     if (signal?.aborted) {
       // oxlint-disable-next-line typescript/prefer-promise-reject-errors
       reject(signal.reason);
@@ -184,9 +311,9 @@ export function ask(
     }
 
     const system = actor.system as AskSystem;
-    const requestId = String(
-      (system._nextAskId = (system._nextAskId ?? 0) + 1)
-    );
+    // The execution id keeps tokens restored from another system from
+    // addressing this system's asks.
+    const requestId = `${system._identity?.executionId ?? ''}:${(system._nextAskId = (system._nextAskId ?? 0) + 1)}`;
     const address = `xstate.ask.${requestId}`;
     const replyTo: AnyReplyToken = {
       '@actor': address,
@@ -212,6 +339,7 @@ export function ask(
     let timer: unknown;
     const onAbort = () => settle(reject, signal!.reason);
     const receivers = (system._askReceivers ??= new Map());
+    const pending = (system._pendingAsks ??= new Map());
 
     const receiver = createActor(
       createCallbackLogic<ReplyEvent>(({ receive }) => {
@@ -228,7 +356,9 @@ export function ask(
       if (settled) return;
       settled = true;
       receivers.delete(address);
+      pending.delete(requestId);
       statusSub.unsubscribe();
+      deadLetterSub.unsubscribe();
       signal?.removeEventListener('abort', onAbort);
       if (timer !== undefined) system._clock.clearTimeout(timer);
       receiver.stop();
@@ -242,6 +372,27 @@ export function ask(
         settle(reject, new ActorStoppedError(event, { cause: err })),
       complete: () => settle(reject, new ActorStoppedError(event))
     });
+    // An event refused at the delivery boundary (for example by event
+    // validation) never reaches a transition.
+    const deadLetterSub = system.onRejectedEvent((rejection) => {
+      if (
+        (rejection.event as { replyTo?: { requestId?: unknown } }).replyTo
+          ?.requestId === requestId
+      ) {
+        settle(
+          reject,
+          new EventRejectedError(event, undefined, {
+            cause: rejection.error
+          })
+        );
+      }
+    });
+    if (detectDrop) {
+      pending.set(requestId, {
+        processed: false,
+        drop: () => settle(reject, new RequestDroppedError(event))
+      });
+    }
     signal?.addEventListener('abort', onAbort, { once: true });
     if (timeout !== undefined) {
       timer = system._clock.setTimeout(
@@ -308,3 +459,35 @@ export type WithReplyTo<
       >;
     }
   : TEvent;
+
+type SendEventOf<TActorRef> =
+  NonNullable<TActorRef> extends {
+    send: (event: infer TEvent) => void;
+  }
+    ? TEvent
+    : never;
+
+/**
+ * The events an actor ref accepts with a `replyTo` token, without the token:
+ * what `enq.ask(ref, event, ...)` accepts.
+ *
+ * @public
+ */
+export type AskableEventFromActorRef<TActorRef> =
+  SendEventOf<TActorRef> extends infer TEvent
+    ? TEvent extends { replyTo: AnyReplyToken }
+      ? Omit<TEvent, 'replyTo'>
+      : never
+    : never;
+
+/**
+ * The reply type an actor ref declares for the request event `TType`.
+ *
+ * @public
+ */
+export type ReplyFromActorRef<TActorRef, TType extends string> =
+  Extract<SendEventOf<TActorRef>, { type: TType }> extends {
+    replyTo: ReplyToken<infer TReply>;
+  }
+    ? TReply
+    : never;

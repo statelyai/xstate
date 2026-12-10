@@ -1,0 +1,174 @@
+import {
+  ActorStoppedError,
+  AskTimeoutError,
+  EventRejectedError,
+  type AnyReplyToken,
+  type ReplyEvent
+} from '../ask.ts';
+import { XSTATE_STOP } from '../constants.ts';
+import {
+  createSendToEffect,
+  createTerminationEffect
+} from '../transitionActions.ts';
+import type {
+  AnyActor,
+  AnyEventObject,
+  EventObject,
+  Snapshot,
+  Subscription
+} from '../types.ts';
+
+/** @public */
+export interface AskerInput {
+  actor: AnyActor;
+  event: AnyEventObject;
+  onReply: (reply: any) => EventObject;
+  onError?: (error: Error) => EventObject;
+  timeout?: number;
+}
+
+/** @public */
+export type AskerSnapshot = Snapshot<undefined> & {
+  input: AskerInput;
+  /** Whether the request was sent; a restored asker does not send it again. */
+  sent: boolean;
+};
+
+const SENT = 'xstate.ask.sent';
+const FAILED = 'xstate.ask.failed';
+const cleanups = /* #__PURE__ */ new WeakMap<AnyActor, Subscription>();
+
+function finish(
+  scope: any,
+  state: AskerSnapshot,
+  event: EventObject | undefined
+) {
+  const self: AnyActor = scope.self;
+  cleanups.get(self)?.unsubscribe();
+  cleanups.delete(self);
+  const done = {
+    ...state,
+    status: 'done' as const,
+    error: undefined
+  };
+  return [
+    done,
+    [
+      ...(event && self._parent
+        ? [createSendToEffect(scope, self._parent, event)]
+        : []),
+      createTerminationEffect(scope, done)
+    ]
+  ] as const;
+}
+
+/**
+ * The logic of helper actors created by `enq.ask()`: sends one request with a
+ * reply token addressed to itself, then maps the reply (or a failure) into an
+ * event for its parent and finishes. Like Akka's `context.ask`, the temporary
+ * actor keeps the asker's own transitions pure.
+ *
+ * @internal
+ */
+export const askerLogic: any = /* #__PURE__ */ (() => {
+  const initialTransition = (input: AskerInput) =>
+    [
+      {
+        status: 'active',
+        output: undefined,
+        error: undefined,
+        input,
+        sent: false
+      } as AskerSnapshot,
+      []
+    ] as const;
+
+  const logic = {
+    id: '@xstate.asker',
+    start: (state: AskerSnapshot, { self, system }: any) => {
+      const { actor, event, timeout } = state.input;
+      const fail = (error: Error) =>
+        system._relay(self, self, { type: FAILED, error });
+      if (!actor) {
+        fail(new ActorStoppedError(event));
+        return;
+      }
+      const subs: Subscription[] = [];
+      cleanups.set(self, {
+        unsubscribe: () => subs.forEach((s) => s.unsubscribe())
+      });
+      subs.push(
+        actor.subscribe({
+          error: (err: unknown) =>
+            fail(new ActorStoppedError(event, { cause: err })),
+          complete: () => fail(new ActorStoppedError(event))
+        })
+      );
+      if (timeout !== undefined) {
+        const id = system._clock.setTimeout(
+          () => fail(new AskTimeoutError(event, timeout)),
+          timeout
+        );
+        subs.push({ unsubscribe: () => system._clock.clearTimeout(id) });
+      }
+      if (state.sent) {
+        return;
+      }
+      const replyTo: AnyReplyToken = {
+        '@actor': self.address,
+        requestId: self.address,
+        requestType: event.type
+      };
+      const request = { ...event, replyTo };
+      const check = actor.getSnapshot()?.check?.(request);
+      if (check && check.status !== 'accepted') {
+        fail(
+          new EventRejectedError(
+            event,
+            check.status === 'unhandled'
+              ? undefined
+              : check.rejections.flatMap((r: any) => r.reasons)
+          )
+        );
+        return;
+      }
+      system._relay(self, self, { type: SENT });
+      system._relay(self, actor, request);
+    },
+    transition: (state: AskerSnapshot, event: AnyEventObject, scope: any) => {
+      if (event.type === XSTATE_STOP) {
+        cleanups.get(scope.self)?.unsubscribe();
+        cleanups.delete(scope.self);
+        return [{ ...state, status: 'stopped', error: undefined }, []];
+      }
+      if (state.status !== 'active') {
+        return [state, []];
+      }
+      if (event.type === SENT) {
+        return [{ ...state, sent: true }, []];
+      }
+      if (event.type === FAILED) {
+        return finish(scope, state, state.input.onError?.(event.error));
+      }
+      if (
+        event.type === 'xstate.reply' &&
+        (event as ReplyEvent).requestId === scope.self.address
+      ) {
+        return finish(
+          scope,
+          state,
+          state.input.onReply((event as ReplyEvent).value)
+        );
+      }
+      return [state, []];
+    },
+    initialTransition,
+    getInitialSnapshot: (_: unknown, input: AskerInput) =>
+      initialTransition(input)[0],
+    getPersistedSnapshot: (snapshot: Snapshot<unknown>) => snapshot,
+    restoreSnapshot: (snapshot: Snapshot<unknown>) => snapshot,
+    isInternalEventType: (eventType: string) =>
+      eventType === SENT || eventType === FAILED
+  };
+  return logic;
+})();
