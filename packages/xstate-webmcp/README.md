@@ -123,6 +123,26 @@ An override `name` replaces the `toolName` result and is used as written. `prefi
 
 Event tools return `output(snapshot)` after the event is processed. The `get_state` tool returns the same value without sending anything.
 
+### Tools that wait for a reply
+
+When a machine declares a reply schema for an event in `schemas.replies`, its tool uses [`actor.ask(...)`](https://github.com/statelyai/xstate/blob/next/docs/ask.md) and returns the machine's reply. The machine decides when the work is done, for example after async loads finish, so the agent gets results for its own request. The tool call's `signal` cancels the wait. The tool still checks `snapshot.can(event)` before it asks.
+
+```ts
+const notesMachine = createMachine({
+  schemas: {
+    events: {
+      search: z.object({ keyword: z.string() }).describe('Search notes.')
+    },
+    replies: { search: z.object({ notes: z.array(z.string()) }) }
+  }
+  // ...store event.replyTo, then enq.reply(token, { notes }) when loaded
+});
+
+await createWebMCP(actor, { events: 'search' }).tools[0].execute({
+  keyword: 'milk'
+}); // { notes: [...] }
+```
+
 By default, `output` returns `{ status, state, output }` and leaves out `context`. Pass `output` to choose what agents can read:
 
 ```ts

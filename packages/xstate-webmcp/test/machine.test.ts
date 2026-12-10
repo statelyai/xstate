@@ -1,4 +1,9 @@
-import { createActor, createAsyncLogic, createMachine } from 'xstate';
+import {
+  createActor,
+  createAsyncLogic,
+  createMachine,
+  type ReplyToken
+} from 'xstate';
 import { z } from 'zod';
 import { createMockModelContext, createWebMCP } from '../src/index.ts';
 
@@ -301,5 +306,100 @@ describe('machine tools', () => {
       { name: 'pointer_move', description: 'Track the pointer.' },
       { name: 'pointer_up', description: 'Release the pointer.' }
     ]);
+  });
+});
+
+describe('event tools with reply schemas', () => {
+  const ALL = ['milk', 'eggs', 'milk tea'];
+  const search = createAsyncLogic({
+    run: async ({ input }: { input: { keyword: string } }) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return ALL.filter((note) => note.includes(input.keyword));
+    }
+  });
+
+  // The machine decides when a search is done, so the tool returns results
+  // for the requested keyword rather than whatever state it lands in first.
+  const notesMachine = createMachine({
+    schemas: {
+      context: z.object({
+        keyword: z.string(),
+        notes: z.array(z.string()),
+        pending: z.custom<ReplyToken<{ notes: string[] }>>().optional()
+      }),
+      events: {
+        search: z
+          .object({ keyword: z.string() })
+          .describe('Search notes by keyword.')
+      },
+      replies: {
+        search: z.object({ notes: z.array(z.string()) })
+      }
+    },
+    context: { keyword: '', notes: [], pending: undefined },
+    initial: 'idle',
+    states: {
+      idle: {
+        on: {
+          search: ({ context, event }) => ({
+            target: 'loading',
+            context: {
+              ...context,
+              keyword: event.keyword,
+              pending: event.replyTo
+            }
+          })
+        }
+      },
+      loading: {
+        invoke: {
+          src: search,
+          input: ({ context }) => ({ keyword: context.keyword }),
+          onDone: ({ context, event }, enq) => {
+            const notes = event.output as string[];
+            if (context.pending) enq.reply(context.pending, { notes });
+            return {
+              target: 'idle',
+              context: { ...context, notes, pending: undefined }
+            };
+          }
+        }
+      }
+    }
+  });
+
+  it('waits for the machine reply and returns it', async () => {
+    const actor = createActor(notesMachine).start();
+    const webMCP = createWebMCP(actor, { events: 'search' });
+
+    const result = await webMCP.tools[0].execute({ keyword: 'milk' });
+
+    expect(result).toEqual({ notes: ['milk', 'milk tea'] });
+    expect(actor.getSnapshot().value).toBe('idle');
+  });
+
+  it('keeps the state check for askable events', async () => {
+    const actor = createActor(notesMachine).start();
+    const webMCP = createWebMCP(actor, { events: 'search' });
+
+    const first = webMCP.tools[0].execute({ keyword: 'milk' });
+    await expect(webMCP.tools[0].execute({ keyword: 'eggs' })).rejects.toThrow(
+      'cannot run in the current state'
+    );
+    await first;
+  });
+
+  it('rejects when the tool call is aborted', async () => {
+    const actor = createActor(notesMachine).start();
+    const webMCP = createWebMCP(actor, { events: 'search' });
+    const controller = new AbortController();
+
+    const result = webMCP.tools[0].execute(
+      { keyword: 'milk' },
+      { signal: controller.signal }
+    );
+    controller.abort(new Error('cancelled by agent'));
+
+    await expect(result).rejects.toThrow('cancelled by agent');
   });
 });

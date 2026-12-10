@@ -284,6 +284,24 @@ function getEventSchemas(
   return source.schemas?.events ?? source.logic?.schemas?.events ?? {};
 }
 
+function getReplySchemas(
+  target: WebMCPTarget
+): Record<string, StandardSchemaV1> {
+  return (
+    (
+      target as {
+        logic?: { schemas?: { replies?: Record<string, StandardSchemaV1> } };
+      }
+    ).logic?.schemas?.replies ?? {}
+  );
+}
+
+function isAskable(target: WebMCPTarget): target is WebMCPTarget & {
+  ask: (event: unknown, options?: { signal?: AbortSignal }) => Promise<unknown>;
+} {
+  return typeof (target as { ask?: unknown }).ask === 'function';
+}
+
 function getTransitionDescription(
   target: WebMCPTarget,
   eventType: string
@@ -478,6 +496,7 @@ export function createWebMCP<TTarget extends WebMCPTarget>(
   options: WebMCPOptions<TTarget>
 ): WebMCP {
   const schemas = getEventSchemas(target);
+  const replySchemas = getReplySchemas(target);
   const descriptors: readonly string[] =
     typeof options.events === 'string' ? [options.events] : options.events;
   const eventTypes = resolveEventTypes(
@@ -593,6 +612,12 @@ export function createWebMCP<TTarget extends WebMCPTarget>(
                 available.length ? available.join(', ') : 'none'
               }.`
             );
+          }
+
+          // An event with a reply schema is asked: the tool waits for the
+          // machine's reply and returns it.
+          if (replySchemas[eventType] && isAskable(target)) {
+            return target.ask(event, { signal });
           }
 
           target.send(event);
