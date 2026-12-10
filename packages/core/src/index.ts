@@ -50,6 +50,18 @@ export {
   type SubscriptionMappers,
   type SubscriptionSnapshot
 } from './actors/index.ts';
+export {
+  ActorStoppedError,
+  AskTimeoutError,
+  EventRejectedError,
+  type AnyReplyToken,
+  type AskableEventFromLogic,
+  type AskOptions,
+  type ReplyEvent,
+  type ReplyFromLogic,
+  type ReplyToken,
+  type WithReplyTo
+} from './ask.ts';
 export { assertEvent } from './assert.ts';
 export {
   Actor,

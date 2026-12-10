@@ -1,3 +1,4 @@
+import type { ReplyToken } from './ask.ts';
 import type { TransitionEnsures } from './contracts.ts';
 import type {
   Reject,
@@ -3697,6 +3698,13 @@ export type EnqueueObject<
     >,
     options?: { id?: string; delay?: number }
   ) => void;
+  /**
+   * Answers a request made with `actor.ask(...)`. Pass the `replyTo` token from
+   * the askable event (directly, or after storing it in `context`) and a value
+   * matching the event's `schemas.replies` schema. A reply to an asker that is
+   * gone becomes a dead letter.
+   */
+  reply: <TReply>(token: ReplyToken<TReply>, value: NoInfer<TReply>) => void;
   stop: (actor?: AnyActorRef) => void;
   /**
    * Listen to emitted events from an actor. Returns a listener actor that can

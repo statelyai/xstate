@@ -1,3 +1,4 @@
+import type { WithReplyTo } from './ask.ts';
 import type { TransitionEnsures } from './contracts.ts';
 import type {
   Reject,
@@ -195,6 +196,7 @@ type MergedSetupSchemas<TBaseSchemas, TExtendSchemas> = {
     | 'events'
     | 'emitted'
     | 'rejections'
+    | 'replies'
     | 'children'
     | 'actions'
     | 'guards'
@@ -1611,12 +1613,24 @@ type SetupContextRequired<TSchemas, TContextSchema extends StandardSchemaV1> = [
     : true
   : true;
 
+type SetupReplies<TSchemas> = 'replies' extends keyof TSchemas
+  ? NonNullable<TSchemas['replies']> extends infer TReplies extends Record<
+      string,
+      StandardSchemaV1
+    >
+    ? TReplies
+    : {}
+  : {};
+
 type SetupPublicEvents<
   TSchemas,
   TEventSchemaMap extends Record<string, StandardSchemaV1>
-> = [SetupSchemaMap<TSchemas, 'events'>] extends [never]
-  ? InferEvents<TEventSchemaMap>
-  : InferEvents<SetupSchemaMap<TSchemas, 'events'>>;
+> = WithReplyTo<
+  [SetupSchemaMap<TSchemas, 'events'>] extends [never]
+    ? InferEvents<TEventSchemaMap>
+    : InferEvents<SetupSchemaMap<TSchemas, 'events'>>,
+  SetupReplies<TSchemas>
+>;
 
 type SetupInternalEvents<
   TSchemas,
@@ -6368,6 +6382,7 @@ function mergeSchemas(
     guards: mergeMaps(left?.guards, right?.guards),
     emitted: mergeMaps(left?.emitted, right?.emitted),
     rejections: mergeMaps(left?.rejections, right?.rejections),
+    replies: mergeMaps(left?.replies, right?.replies),
     children: mergeMaps(left?.children, right?.children)
   };
 }

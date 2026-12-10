@@ -341,6 +341,10 @@ type MachineSchemas<
   TRejectionSchemaMap extends Record<string, StandardSchemaV1> = Record<
     string,
     StandardSchemaV1
+  >,
+  TReplySchemaMap extends Record<string, StandardSchemaV1> = Record<
+    string,
+    StandardSchemaV1
   >
 > = {
   events?: TEventSchemaMap;
@@ -350,6 +354,12 @@ type MachineSchemas<
   context?: TContextSchema;
   emitted?: TEmittedSchemaMap;
   rejections?: TRejectionSchemaMap;
+  /**
+   * Reply schemas for askable events, keyed by event type. An event listed
+   * here arrives with a `replyTo` token and is answered with
+   * `enq.reply(event.replyTo, value)`; callers use `actor.ask(event)`.
+   */
+  replies?: TReplySchemaMap;
   input?: TInputSchema;
   output?: TOutputSchema;
   meta?: TMetaSchema;
@@ -409,6 +419,10 @@ export type Next_MachineConfig<
   TRejectionSchemaMap extends Record<string, StandardSchemaV1> = Record<
     string,
     StandardSchemaV1
+  >,
+  TReplySchemaMap extends Record<string, StandardSchemaV1> = Record<
+    string,
+    StandardSchemaV1
   >
 > = (DistributiveOmit<
   Next_StateNodeConfig<
@@ -461,7 +475,8 @@ export type Next_MachineConfig<
     TTransitionMetaSchema,
     TTagSchema,
     TChildrenSchemaMap,
-    TRejectionSchemaMap
+    TRejectionSchemaMap,
+    TReplySchemaMap
   >;
   actions?: TActionMap;
   guards?: TGuardMap & GuardSourceMap<TContext, TEvent>;

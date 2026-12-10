@@ -1,0 +1,26 @@
+---
+"xstate": minor
+---
+
+Add `actor.ask(event)` for request and response. Declare a reply schema per event in `schemas.replies`. The event arrives with a `replyTo` token, which the machine answers with `enq.reply(...)`, right away or from a later transition after storing the token in `context`.
+
+```ts
+const machine = createMachine({
+  schemas: {
+    events: { getTotal: z.object({ currency: z.string() }) },
+    replies: { getTotal: z.object({ total: z.number() }) },
+  },
+  on: {
+    getTotal: ({ event }, enq) => {
+      enq.reply(event.replyTo, { total: 42 });
+    },
+  },
+});
+
+const { total } = await createActor(machine).start().ask({
+  type: "getTotal",
+  currency: "USD",
+});
+```
+
+`actor.ask(...)` rejects with `EventRejectedError` when the actor would not accept the event, `ActorStoppedError` when it stops, finishes or fails first, `AskTimeoutError` after `timeout`, or the signal's reason on abort. With a validator, replies are checked against their schema.

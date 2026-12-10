@@ -13,6 +13,7 @@ export type ActorValidationBoundary =
   | 'state.input'
   | 'state.context'
   | 'emitted'
+  | 'reply'
   | 'output'
   | 'child';
 

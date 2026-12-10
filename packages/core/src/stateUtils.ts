@@ -2710,7 +2710,7 @@ function assertSyncTransitionResult(
 
 type RecordedEnqueue = (enqueue: EnqueueObject<any, any>) => void;
 
-const RECORDED_ENQUEUE_METHODS = 'cancel emit log sendTo stop'.split(' ');
+const RECORDED_ENQUEUE_METHODS = 'cancel emit log reply sendTo stop'.split(' ');
 
 function createTransitionSelection(parent: AnyActor | undefined) {
   const selection = beginTransitionSelection(parent);

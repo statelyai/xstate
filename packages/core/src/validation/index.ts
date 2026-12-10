@@ -102,6 +102,7 @@ interface ActorSchemas {
   events?: Record<string, StandardSchemaV1>;
   internalEvents?: Record<string, StandardSchemaV1>;
   emitted?: Record<string, StandardSchemaV1>;
+  replies?: Record<string, StandardSchemaV1>;
 }
 
 /**
@@ -220,6 +221,41 @@ export function standardSchemaValidator(
     return undefined;
   };
 
+  // `enq.reply(token, value)` is a send of `xstate.reply` to the asker; its
+  // value is checked against the reply schema declared for the request type.
+  const checkReplies = (
+    logic: AnyActorLogic,
+    effects: readonly ExecutableEffect[]
+  ) => {
+    const replies = getSchemas(logic)?.replies;
+    if (!replies) {
+      return undefined;
+    }
+    for (const effect of effects) {
+      const event = (effect as { event?: { type?: unknown } }).event as
+        | { type: string; requestType: string; value: unknown }
+        | undefined;
+      if (effect.type !== '@xstate.sendTo' || event?.type !== 'xstate.reply') {
+        continue;
+      }
+      const schema = replies[event.requestType];
+      if (!schema) {
+        continue;
+      }
+      const error = checkTarget({
+        schema,
+        value: event.value,
+        boundary: 'reply',
+        logicId: getLogicId(logic),
+        eventType: event.requestType
+      });
+      if (error) {
+        return error;
+      }
+    }
+    return undefined;
+  };
+
   const checkMachineResult = (
     machine: AnyStateMachine,
     snapshot: AnyMachineSnapshot
@@ -330,7 +366,7 @@ export function standardSchemaValidator(
         }
       }
 
-      return checkEmitted(logic, effects);
+      return checkEmitted(logic, effects) ?? checkReplies(logic, effects);
     }
   };
 }

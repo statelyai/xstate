@@ -58,6 +58,8 @@ export type SetupSchemas = {
   guards?: GuardSchemas | undefined;
   emitted?: Record<string, StandardSchemaV1> | undefined;
   rejections?: Record<string, StandardSchemaV1> | undefined;
+  /** Reply schemas for askable events, keyed by event type. */
+  replies?: Record<string, StandardSchemaV1> | undefined;
   input?: StandardSchemaV1 | undefined;
   output?: StandardSchemaV1 | undefined;
   meta?: StandardSchemaV1 | undefined;

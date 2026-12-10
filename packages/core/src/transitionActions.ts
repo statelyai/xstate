@@ -3,6 +3,7 @@ import type { InternalActorOptions } from './createActor.ts';
 import { xstateError } from './xstateError.ts';
 import { publishEmittedEvent } from './runtimeHelpers.ts';
 import { assertSendToEvent } from './actions.ts';
+import { resolveReply } from './ask.ts';
 import { resolveRegisteredActorSource } from './actorSource.ts';
 import { listenerLogic } from './actors/listener.ts';
 import { subscriptionLogic } from './actors/subscription.ts';
@@ -745,6 +746,19 @@ export function createTransitionEnqueue(
       actions.push(effect);
       return actor;
     },
+    reply: (token, value) => {
+      if (!checkClosed()) {
+        const { target, event } = resolveReply(token, value);
+        actions.push(
+          makeBuiltIn(
+            '@xstate.sendTo',
+            actorScope.self,
+            { target, event, id: undefined, delay: undefined },
+            [actorScope, target, event, undefined]
+          )
+        );
+      }
+    },
     sendTo: (actor, event, options) => {
       if (!checkClosed()) {
         actions.push(
@@ -1091,6 +1105,7 @@ export function createEnqueueObject(
     raise: noop,
     spawn: emptyActor,
     sendTo: noop,
+    reply: noop,
     stop: noop,
     listen: emptyActor,
     subscribeTo: emptyActor,
