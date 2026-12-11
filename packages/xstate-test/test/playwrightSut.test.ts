@@ -145,6 +145,7 @@ describe('createPlaywrightSut', () => {
       logic: counterMachine as never,
       input: undefined,
       snapshot: undefined,
+      seed: 0,
       label: () => {},
       classify: () => {},
       target: () => {}
@@ -172,6 +173,7 @@ describe('createPlaywrightSut', () => {
       logic: counterMachine as never,
       input: undefined,
       snapshot: undefined,
+      seed: 0,
       label: () => {},
       classify: () => {},
       target: () => {}
@@ -320,6 +322,7 @@ describe('per-case mocks', () => {
     logic: counterMachine as never,
     input: undefined,
     snapshot: undefined,
+    seed: 0,
     label: () => {},
     classify: () => {},
     target: () => {}

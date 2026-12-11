@@ -275,6 +275,11 @@ export interface TestFixture {
   readonly temporalFailure?: PortableTemporalFailure;
   /** Event case ids enabled for the run, when swarm testing was used. */
   readonly swarm?: readonly string[];
+  /**
+   * The run's seed, passed to `sut.create()` and `reference.create()` as
+   * `context.seed`. A replay passes the same value.
+   */
+  readonly seed?: number;
   /** Executed-mode runs only. See {@link TestOutcomeRecord}. */
   readonly mode?: TestMode;
   /** Actor outcomes observed during an executed-mode run, in resolution order. */
@@ -375,6 +380,14 @@ export interface TestSutContext<
   readonly logic: ActorLogic<TSnapshot, TEvent, unknown>;
   readonly input: unknown;
   readonly snapshot: TSnapshot | undefined;
+  /**
+   * A 32-bit seed for this run. Different runs get different seeds; shrink
+   * attempts of a failing run reuse its seed, and `replayTest()` passes the
+   * seed recorded in the fixture. Seed a deterministic simulation runtime with
+   * it (its random number generator, scheduler, or clock) so the run's
+   * nondeterminism replays with the fixture.
+   */
+  readonly seed: number;
 }
 
 /** @experimental */
@@ -839,6 +852,8 @@ export interface TestTrace<
   readonly finalObservation?: TestObservation;
   /** Event case ids enabled for the run, when swarm testing was used. */
   readonly swarm?: readonly string[];
+  /** The run's seed. See {@link TestSutContext.seed}. */
+  readonly seed?: number;
   /** The mode the run was recorded in. */
   readonly mode?: TestMode;
   /** Actor outcomes observed during an executed-mode run, in resolution order. */
@@ -1191,6 +1206,15 @@ const DRAIN_MICROTASKS = 8;
 const MAX_DRAIN_ROUNDS = 40;
 /** Consecutive rounds without new inspection events that settle a step. */
 const QUIET_DRAIN_ROUNDS = 2;
+/**
+ * The host's macrotask functions, captured when this module loads. Fake timers
+ * installed later (`vi.useFakeTimers()`, `@sinonjs/fake-timers`) replace the
+ * globals; draining through the captured ones keeps a SUT on fake timers from
+ * freezing the runner.
+ */
+const hostSetImmediate: typeof setImmediate | undefined =
+  typeof setImmediate === 'function' ? setImmediate : undefined;
+const hostSetTimeout: typeof setTimeout = setTimeout;
 
 interface DrainedTransition<TSnapshot extends Snapshot<unknown>> {
   readonly source: 'root' | 'child';
@@ -1285,10 +1309,10 @@ class PropertyExecutionEngine<
         await Promise.resolve();
       }
       await new Promise<void>((resolve) => {
-        if (round % 2 === 0 && typeof setImmediate === 'function') {
-          setImmediate(resolve);
+        if (round % 2 === 0 && hostSetImmediate) {
+          hostSetImmediate(resolve);
         } else {
-          setTimeout(resolve, 0);
+          hostSetTimeout(resolve, 0);
         }
       });
       quietRounds = this.buffer.length === seen ? quietRounds + 1 : 0;
@@ -1586,6 +1610,17 @@ export class PropertyScenarioRunner<
     this.swarmEnabled = new Set(caseIds);
   }
 
+  private runSeed = 0;
+
+  /** Sets the seed `sut.create()` and `reference.create()` receive. */
+  public setRunSeed(seed: number): void {
+    this.runSeed = seed >>> 0;
+  }
+
+  public getRunSeed(): number {
+    return this.runSeed;
+  }
+
   private formatOptions: TestFailureFormatOptions<TSnapshot> | undefined;
 
   /** Sets how failure messages render snapshots. See `formatSnapshot`. */
@@ -1697,6 +1732,7 @@ export class PropertyScenarioRunner<
       logic: this.logic,
       input: this.input,
       snapshot: this.startingSnapshot,
+      seed: this.runSeed,
       label: this.label,
       classify: this.classify,
       target: this.target
@@ -2157,6 +2193,11 @@ export class PropertyScenarioRunner<
     this.timeline.push(entry);
     this.markPendingActors(entry);
     this.pushActorEntries(previousSnapshot, drained);
+    // Move a SUT that owns a clock (fake timers or a deterministic simulation
+    // runtime) by the same amount before comparing. The model's own clock
+    // decides which delayed transitions fire, so events the SUT returns here
+    // are not applied to the model.
+    await this.sutSession?.advance?.(milliseconds);
     const observation = await this.checkStable(
       undefined,
       previousSnapshot,
@@ -2380,6 +2421,7 @@ export class PropertyScenarioRunner<
       finalSnapshot: this.snapshot,
       finalObservation: this.lastObservation,
       swarm: this.swarmCaseIds,
+      seed: this.runSeed,
       ...(this.receiver ? { receiveInputTypes: [...this.receiveInputs] } : {}),
       ...(this.execution || this.executionOutcomes
         ? {
@@ -2944,6 +2986,7 @@ export class PropertyScenarioRunner<
       temporalFailure,
       ...(this.receiver ? { receiveInputTypes: [...this.receiveInputs] } : {}),
       ...(this.swarmCaseIds ? { swarm: this.swarmCaseIds } : {}),
+      seed: this.runSeed,
       ...(this.execution
         ? {
             mode: 'executed' as const,
@@ -3867,6 +3910,11 @@ export async function propertyTest<
   // Shrinking re-runs the failing scenario, so the enabled subset is frozen to
   // the one the failing run used as soon as a run fails.
   let frozenSwarm: readonly string[] | undefined;
+  // Each run gets its own seed for `sut.create()`; shrinking reuses the
+  // failing run's seed so the counterexample keeps the same nondeterminism.
+  let frozenRunSeed: number | undefined;
+  const deriveRunSeed = (runIndex: number): number =>
+    Math.floor(createSeededRng(runIndex * 0x2545f491 + 0x632be5ab)() * 2 ** 32);
   const targetCandidates: PropertyTargetCandidate<
     SnapshotFromSource<TSource>,
     EventFromSource<TSource>
@@ -3949,6 +3997,9 @@ export async function propertyTest<
     }
     if (swarmOptions && !passed && !frozenSwarm) {
       frozenSwarm = enabled;
+    }
+    if (!passed && frozenRunSeed === undefined) {
+      frozenRunSeed = runner.getRunSeed();
     }
     let trace:
       | TestTrace<SnapshotFromSource<TSource>, EventFromSource<TSource>>
@@ -4076,6 +4127,7 @@ export async function propertyTest<
         }
         runner.setReceiveInputs(receiveInputs, derivedInputs);
         runner.setFormatSnapshot(options.formatSnapshot);
+        runner.setRunSeed(frozenRunSeed ?? deriveRunSeed(runIndex));
         if (failureSeen) {
           runner.markShrinkRun();
         }
@@ -4661,6 +4713,9 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
       : undefined
   );
   runner.setFormatSnapshot(options.formatSnapshot);
+  if (fixture.formatVersion === 2 && fixture.seed !== undefined) {
+    runner.setRunSeed(fixture.seed);
+  }
   const timeline = normalizeFixtureTimeline(fixture);
   const receivedInputs =
     fixture.formatVersion === 2 ? fixture.receiveInputTypes : undefined;

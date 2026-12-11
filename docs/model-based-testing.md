@@ -384,12 +384,15 @@ await propertyTest(orderMachine, {
 
 fast-check chooses whether each charge succeeds or fails, when the result arrives, and how far the clock moves, and shrinks all three. No real service is called.
 
+When the SUT has its own clock, such as fake timers or a deterministic simulation runtime, implement `advance(ms)` on its session. In executed mode the runner moves it by the same amount as the model's clock. See [Deterministic simulation testing](deterministic-simulation-testing.md).
+
 ## Next steps
 
 - [Work through the full cart example](https://github.com/statelyai/xstate/tree/next/examples/property-testing-cart), including invoked actors and a replayed failure.
 - [Test a web page with Playwright](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#test-a-web-page-with-playwright).
 - [Derive event generators from Zod or Effect schemas](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#derive-event-generators-from-schemas).
 - [Test transitions and actors directly](testing.md).
+- [Run the SUT on fake timers, Effect's `TestClock`, or a deterministic simulation runtime](deterministic-simulation-testing.md).
 - [Work through the checkout example](https://github.com/statelyai/xstate/tree/next/examples/model-based-testing), which runs every simple path and random sequences against a plain class.
 
 ## Source-backed transition coverage

@@ -26,6 +26,7 @@
     "webmcp",
     "testing",
     "model-based-testing",
+    "deterministic-simulation-testing",
     "inspect-actor-systems",
     "migrate-inspector",
     "troubleshooting",

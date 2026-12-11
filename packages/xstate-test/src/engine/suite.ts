@@ -126,6 +126,7 @@ function toSuiteFixture<
     // Carried through so the fixture replays under the same conditions the
     // campaign recorded it under.
     ...(trace.swarm ? { swarm: trace.swarm } : {}),
+    ...(trace.seed !== undefined ? { seed: trace.seed } : {}),
     ...(trace.receiveInputTypes
       ? { receiveInputTypes: trace.receiveInputTypes }
       : {}),
