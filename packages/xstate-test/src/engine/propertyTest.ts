@@ -1229,6 +1229,8 @@ interface DrainedTransition<TSnapshot extends Snapshot<unknown>> {
 class DueTrackingClock extends SimulatedClock {
   private readonly dueTimes = new Map<unknown, number>();
   private leadNow: number | undefined;
+  /** Timer callbacks run so far; a change means a timer fired. */
+  public fired = 0;
 
   public override now() {
     return this.leadNow ?? super.now();
@@ -1247,6 +1249,7 @@ class DueTrackingClock extends SimulatedClock {
     const dueAt = this.now() + timeout;
     const id: unknown = super.setTimeout((...args: any[]) => {
       this.dueTimes.delete(id);
+      this.fired++;
       fn(...args);
     }, timeout);
     this.dueTimes.set(id, dueAt);
@@ -2269,11 +2272,13 @@ export class PropertyScenarioRunner<
         } finally {
           execution.clock.unlead();
         }
-        // Only a model timer due now can start more work to settle.
-        const fires = execution.clock.nextDueIn() === step;
+        // Only a model timer that fired can start more work to settle.
+        const firedBefore = execution.clock.fired;
         execution.advance(step);
         remaining -= step;
-        if (remaining > 0 && fires) await execution.drain();
+        if (remaining > 0 && execution.clock.fired !== firedBefore) {
+          await execution.drain();
+        }
       } while (remaining > 0);
     }
     await this.execution!.drain();
