@@ -1,9 +1,41 @@
 import { render, fireEvent } from '@testing-library/svelte';
+import { createActor, createMachine } from 'xstate';
+import { useSelector } from '../src/useSelector.ts';
 import UseSelector from './UseSelector.svelte';
 import UseSelectorCustomFn from './UseSelectorCustomFn.svelte';
 import UseSelectorDeferredSubscription from './UseSelectorDeferredSubscription.svelte';
 
 describe('useSelector', () => {
+  it('updates selections when the actor fails without handling its error', () => {
+    vi.useFakeTimers();
+    try {
+      const actor = createActor(
+        createMachine({
+          on: {
+            FAIL: () => {
+              throw new Error('failed');
+            }
+          }
+        })
+      ).start();
+      const statuses: string[] = [];
+      const unsubscribe = useSelector(
+        actor,
+        (snapshot) => snapshot.status
+      ).subscribe((status) => statuses.push(status));
+
+      const priorTimerCount = vi.getTimerCount();
+      actor.send({ type: 'FAIL' });
+      unsubscribe();
+
+      expect(actor.getSnapshot().status).toBe('error');
+      expect(statuses).toEqual(['active', 'error']);
+      expect(vi.getTimerCount()).toBe(priorTimerCount + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('only reassigns when selected values change', async () => {
     const { getByTestId } = render(UseSelector);
     const countBtn = getByTestId('count');
