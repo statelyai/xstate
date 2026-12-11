@@ -529,6 +529,59 @@ describe('deterministic simulation runtimes', () => {
       ).rejects.toThrow(/SUT advance failed/);
     });
 
+    it('fails instead of losing clock sync when an advance needs too many segments', async () => {
+      const wait = createAsyncLogic({
+        run: async () => {
+          await new Promise<void>((resolve) => setTimeout(resolve, 20_000));
+          return 'loaded';
+        }
+      });
+      const loader = createMachine({
+        schemas: { events: { START: types<{}>() } },
+        initial: 'idle',
+        states: {
+          idle: { on: { START: { target: 'loading' } } },
+          loading: { invoke: { src: wait, onDone: { target: 'done' } } },
+          done: {}
+        }
+      });
+      const failure = await failureOf(
+        propertyTest(loader, {
+          mode: 'executed',
+          seed: 1,
+          numRuns: 5,
+          events: { START: fc.constant({}) },
+          commands: { advance: fc.constant(20_000) },
+          sut: {
+            create: () => {
+              vi.useFakeTimers();
+              let state = 'idle';
+              return {
+                send: () => {
+                  if (state !== 'idle') return;
+                  state = 'loading';
+                  setTimeout(() => {
+                    state = 'done';
+                  }, 20_000);
+                },
+                read: () => state,
+                advance: async (ms: number) => {
+                  await vi.advanceTimersByTimeAsync(ms);
+                  return [];
+                },
+                dispose: () => {
+                  vi.useRealTimers();
+                }
+              };
+            },
+            projectModel: (snapshot) => snapshot.value
+          }
+        })
+      );
+      expect(failure).toBeInstanceOf(ModelTestFailureError);
+      expect(failure.message).toMatch(/SUT advance failed/);
+    }, 60_000);
+
     it('restores the run seed when replaying with fast-check seed and path', async () => {
       const mulberry32 = (seed: number) => () => {
         seed = (seed + 0x6d2b79f5) >>> 0;

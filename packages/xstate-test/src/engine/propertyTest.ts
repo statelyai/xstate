@@ -2248,16 +2248,20 @@ export class PropertyScenarioRunner<
       let remaining = milliseconds;
       let segments = 0;
       do {
+        if (segments++ >= MAX_ADVANCE_SEGMENTS) {
+          // Forcing the rest into one segment would start model timers from
+          // the wrong time; report it instead of comparing out-of-step clocks.
+          advanceFailed = true;
+          advanceError ??= new Error(
+            `Advancing ${milliseconds}ms needed more than ${MAX_ADVANCE_SEGMENTS} clock segments (1ms each while a model actor has work in flight); use shorter advance commands`
+          );
+          break;
+        }
         const due = execution.clock.nextDueIn();
         let step = due === undefined || due > remaining ? remaining : due;
-        if (
-          step > 1 &&
-          segments < MAX_ADVANCE_SEGMENTS &&
-          execution.getPendingActors().length
-        ) {
+        if (step > 1 && execution.getPendingActors().length) {
           step = 1;
         }
-        if (segments++ >= MAX_ADVANCE_SEGMENTS) step = remaining;
         execution.clock.lead(execution.clock.now() + step);
         try {
           await advanceSut(step);
@@ -2265,9 +2269,11 @@ export class PropertyScenarioRunner<
         } finally {
           execution.clock.unlead();
         }
+        // Only a model timer due now can start more work to settle.
+        const fires = execution.clock.nextDueIn() === step;
         execution.advance(step);
         remaining -= step;
-        if (remaining > 0) await execution.drain();
+        if (remaining > 0 && fires) await execution.drain();
       } while (remaining > 0);
     }
     await this.execution!.drain();
