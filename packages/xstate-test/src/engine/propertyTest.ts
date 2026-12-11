@@ -52,6 +52,7 @@ import {
 } from './outcomes.ts';
 import { formatTestStatistics } from './report.ts';
 import { implicitInputTypes, SutReceiver } from './receive.ts';
+import { hostSetImmediate, hostSetTimeout } from './hostTimers.ts';
 import { createSeededRng, fnv1a, getAllOwnEvents } from './utils.ts';
 import type { StatePath } from 'xstate/graph';
 
@@ -1206,15 +1207,6 @@ const DRAIN_MICROTASKS = 8;
 const MAX_DRAIN_ROUNDS = 40;
 /** Consecutive rounds without new inspection events that settle a step. */
 const QUIET_DRAIN_ROUNDS = 2;
-/**
- * The host's macrotask functions, captured when this module loads. Fake timers
- * installed later (`vi.useFakeTimers()`, `@sinonjs/fake-timers`) replace the
- * globals; draining through the captured ones keeps a SUT on fake timers from
- * freezing the runner.
- */
-const hostSetImmediate: typeof setImmediate | undefined =
-  typeof setImmediate === 'function' ? setImmediate : undefined;
-const hostSetTimeout: typeof setTimeout = setTimeout;
 
 interface DrainedTransition<TSnapshot extends Snapshot<unknown>> {
   readonly source: 'root' | 'child';
@@ -2176,6 +2168,19 @@ export class PropertyScenarioRunner<
   private async advanceExecuted(milliseconds: number): Promise<void> {
     const previousSnapshot = this.snapshot;
     this.execution!.advance(milliseconds);
+    // Move a SUT that owns a clock (fake timers or a deterministic simulation
+    // runtime) by the same amount, before the model settles: work that clock
+    // releases, including model actors waiting on a global timer the SUT
+    // faked, lands in this step. The model's own clock decides which delayed
+    // transitions fire, so events the SUT returns here are not applied.
+    let advanceFailed = false;
+    let advanceError: unknown;
+    try {
+      await this.sutSession?.advance?.(milliseconds);
+    } catch (cause) {
+      advanceFailed = true;
+      advanceError = cause;
+    }
     await this.execution!.drain();
     const drained = this.execution!.consume(this.coverage);
     this.snapshot = this.execution!.getSnapshot();
@@ -2193,11 +2198,13 @@ export class PropertyScenarioRunner<
     this.timeline.push(entry);
     this.markPendingActors(entry);
     this.pushActorEntries(previousSnapshot, drained);
-    // Move a SUT that owns a clock (fake timers or a deterministic simulation
-    // runtime) by the same amount before comparing. The model's own clock
-    // decides which delayed transitions fire, so events the SUT returns here
-    // are not applied to the model.
-    await this.sutSession?.advance?.(milliseconds);
+    if (advanceFailed) {
+      this.fail(
+        `SUT advance failed after ${milliseconds}ms`,
+        advanceError,
+        this.stableStep
+      );
+    }
     const observation = await this.checkStable(
       undefined,
       previousSnapshot,

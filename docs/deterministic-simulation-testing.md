@@ -206,7 +206,7 @@ tear also runs tests of its own that drive real processes, a browser, or Workers
 
 ## Replay a failure
 
-The failure's `fixture` records the events, the clock advances, and the run's seed. Replaying it re-creates the session with the same `context.seed`:
+The failure's `fixture` records the events, the clock advances, and the run's seed. Replaying it re-creates the session with the same `context.seed`. Passing `failure.replay`'s `seed`, `path` and `replayPath` back to `propertyTest()` restores the seed as well:
 
 ```ts
 import { replayTest } from "@xstate/test";

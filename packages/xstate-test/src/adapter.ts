@@ -382,9 +382,12 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
           false
         >
       >,
-      scheduler: fc.Scheduler | undefined
+      scheduler: fc.Scheduler | undefined,
+      runSeed: number
     ) => {
       const runner = request.createRunner();
+      // Carried in the counterexample, so `seed`/`path` replay restores it.
+      runner.setRunSeed(runSeed);
       const scenario = async () => {
         try {
           await runner.start('live');
@@ -428,16 +431,23 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
       }
     };
     const schedulerOptions = normalizeSchedulerOptions(this.options.scheduler);
+    // The per-run seed for `sut.create()`. Generated last, so it doesn't change
+    // the commands or schedule a seed produces, and never shrunk, so a shrunk
+    // counterexample keeps the nondeterminism it failed with.
+    const runSeedArbitrary = fc.noShrink(
+      fc.integer({ min: 0, max: 0xffffffff })
+    );
     const property = schedulerOptions
       ? fc.asyncProperty(
           commandSequence,
           fc.scheduler(
             schedulerOptions.act ? { act: schedulerOptions.act } : undefined
           ),
-          async (generated, scheduler) =>
+          runSeedArbitrary,
+          async (generated, scheduler, runSeed) =>
             withCurrentScheduler(scheduler, async () => {
               try {
-                await runCommands(generated, scheduler);
+                await runCommands(generated, scheduler, runSeed);
               } catch (error) {
                 // Only a failing run's schedule is worth reporting; capturing
                 // in `finally` would overwrite it with the last run fast-check
@@ -447,8 +457,11 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
               }
             })
         )
-      : fc.asyncProperty(commandSequence, async (generated) =>
-          runCommands(generated, undefined)
+      : fc.asyncProperty(
+          commandSequence,
+          runSeedArbitrary,
+          async (generated, runSeed) =>
+            runCommands(generated, undefined, runSeed)
         );
     const {
       maxCommands: _,

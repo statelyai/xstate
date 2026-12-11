@@ -801,7 +801,8 @@ failing run replays with the same clock and random draws:
 
 - Reset the runtime in `create()`, and seed it with `context.seed`. Each run
   gets its own seed, shrink attempts reuse the failing run's seed, and the
-  failure's `fixture` records it for `replayTest()`.
+  failure's `fixture` records it for `replayTest()`. Replaying with
+  fast-check's `seed`, `path` and `replayPath` restores it too.
 - Move the runtime's clock in `advance(ms)` and return `[]`.
 - Restore real timers or dispose the runtime in `dispose()`.
 

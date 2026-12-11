@@ -2,7 +2,7 @@ import * as fc from 'fast-check';
 import { Effect, Fiber, ManagedRuntime } from 'effect';
 import * as TestClock from 'effect/testing/TestClock';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createMachine, types } from 'xstate';
+import { createAsyncLogic, createMachine, types } from 'xstate';
 import {
   getCurrentScheduler,
   ModelTestFailureError,
@@ -319,5 +319,204 @@ describe('deterministic simulation runtimes', () => {
         expect(seeds).toEqual([failingSeed]);
       }
     });
+  });
+
+  describe('review follow-ups', () => {
+    it('keeps model and SUT in step when the SUT clock releases model work', async () => {
+      // The model's invoked actor waits on the global timer, which the SUT
+      // fakes; advancing the SUT's clock releases it.
+      const wait = createAsyncLogic({
+        run: async () => {
+          await new Promise<void>((resolve) => setTimeout(resolve, 100));
+          return 'loaded';
+        }
+      });
+      const loader = createMachine({
+        schemas: { events: { START: types<{}>() } },
+        initial: 'idle',
+        states: {
+          idle: { on: { START: { target: 'loading' } } },
+          loading: { invoke: { src: wait, onDone: { target: 'done' } } },
+          done: {}
+        }
+      });
+      await propertyTest(loader, {
+        mode: 'executed',
+        seed: 1,
+        numRuns: 20,
+        events: { START: fc.constant({}) },
+        commands: { advance: fc.constant(100) },
+        sut: {
+          create: () => {
+            vi.useFakeTimers();
+            let state = 'idle';
+            return {
+              send: () => {
+                if (state !== 'idle') return;
+                state = 'loading';
+                setTimeout(() => {
+                  state = 'done';
+                }, 100);
+              },
+              read: () => state,
+              advance: async (ms: number) => {
+                await vi.advanceTimersByTimeAsync(ms);
+                return [];
+              },
+              dispose: () => {
+                vi.useRealTimers();
+              }
+            };
+          },
+          projectModel: (snapshot) => snapshot.value
+        }
+      });
+    });
+
+    it('reports an error thrown while advancing the SUT as a replayable failure', async () => {
+      const sut = {
+        create: () => {
+          vi.useFakeTimers();
+          const app = new Autosave();
+          const original = app.edit.bind(app);
+          app.edit = () => {
+            original();
+            setTimeout(() => {
+              throw new Error('save callback failed');
+            }, 1000);
+          };
+          return {
+            send: () => app.edit(),
+            read: () => app.read(),
+            advance: (ms: number) => {
+              vi.advanceTimersByTime(ms);
+              return [];
+            },
+            dispose: () => {
+              vi.useRealTimers();
+            }
+          };
+        },
+        projectModel
+      };
+      const failure = await failureOf(
+        propertyTest(autosaveMachine, {
+          mode: 'executed',
+          seed: 1,
+          numRuns: 50,
+          events: edits,
+          commands: { advance },
+          sut
+        })
+      );
+      expect(failure).toBeInstanceOf(ModelTestFailureError);
+      expect(failure.message).toMatch(/SUT advance failed/);
+      expect(failure.fixture).toBeDefined();
+      await expect(
+        replayTest(autosaveMachine, failure.fixture!, { sut })
+      ).rejects.toThrow(/SUT advance failed/);
+    });
+
+    it('restores the run seed when replaying with fast-check seed and path', async () => {
+      const mulberry32 = (seed: number) => () => {
+        seed = (seed + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+      const seeds: number[] = [];
+      const sut = {
+        create: ({ seed }: { seed: number }) => {
+          seeds.push(seed);
+          vi.useFakeTimers();
+          const random = mulberry32(seed);
+          let edits = 0;
+          let saved = 0;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          return {
+            send: () => {
+              edits++;
+              if (random() > 0.2) clearTimeout(timer);
+              timer = setTimeout(() => {
+                saved = edits;
+              }, 1000);
+            },
+            read: () => ({ edits, saved }),
+            advance: (ms: number) => {
+              vi.advanceTimersByTime(ms);
+              return [];
+            },
+            dispose: () => {
+              vi.useRealTimers();
+            }
+          };
+        },
+        projectModel
+      };
+      const options = {
+        mode: 'executed' as const,
+        numRuns: 300,
+        events: edits,
+        commands: { advance },
+        sut
+      };
+      const failure = await failureOf(
+        propertyTest(autosaveMachine, { ...options, seed: 5 })
+      );
+      expect(failure).toBeInstanceOf(ModelTestFailureError);
+      const failingSeed = failure.fixture!.seed;
+      seeds.length = 0;
+      const replayed = await failureOf(
+        propertyTest(autosaveMachine, {
+          ...options,
+          seed: failure.replay!.seed,
+          path: failure.replay!.path,
+          replayPath: failure.replay!.replayPath
+        })
+      );
+      expect(replayed).toBeInstanceOf(ModelTestFailureError);
+      expect(seeds[0]).toBe(failingSeed);
+    });
+
+    it('times out a pending output while the SUT is on fake timers', async () => {
+      const job = createMachine({
+        schemas: { events: { START: types<{}>(), DONE: types<{}>() } },
+        initial: 'idle',
+        states: {
+          idle: { on: { START: { target: 'running' } } },
+          running: { on: { DONE: { target: 'idle' } } }
+        }
+      });
+      const failure = await failureOf(
+        propertyTest(job, {
+          seed: 1,
+          numRuns: 5,
+          events: { START: fc.constant({}) },
+          sut: {
+            create: () => {
+              vi.useFakeTimers();
+              let resolve: ((event: { type: 'DONE' }) => void) | undefined;
+              return {
+                send: () => {
+                  // Due on the frozen application clock, which nothing advances.
+                  setTimeout(() => resolve?.({ type: 'DONE' }), 5000);
+                },
+                receive: () =>
+                  new Promise<{ type: 'DONE' }>((r) => {
+                    resolve = r;
+                  }),
+                dispose: () => {
+                  vi.useRealTimers();
+                }
+              };
+            }
+          }
+        })
+      );
+      expect(failure).toBeInstanceOf(ModelTestFailureError);
+      expect(String(failure.message) + String((failure as any).cause)).toMatch(
+        /Timed out/
+      );
+    }, 20_000);
   });
 });
