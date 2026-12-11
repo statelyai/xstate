@@ -1228,6 +1228,20 @@ interface DrainedTransition<TSnapshot extends Snapshot<unknown>> {
  */
 class DueTrackingClock extends SimulatedClock {
   private readonly dueTimes = new Map<unknown, number>();
+  private leadNow: number | undefined;
+
+  public override now() {
+    return this.leadNow ?? super.now();
+  }
+
+  /** Reads as `time` (timers start from it) until {@link unlead}. */
+  public lead(time: number) {
+    this.leadNow = time;
+  }
+
+  public unlead() {
+    this.leadNow = undefined;
+  }
 
   public override setTimeout(fn: (...args: any[]) => void, timeout: number) {
     const dueAt = this.now() + timeout;
@@ -2208,11 +2222,15 @@ export class PropertyScenarioRunner<
     const previousSnapshot = this.snapshot;
     const execution = this.execution!;
     // A SUT that owns a clock (fake timers or a deterministic simulation
-    // runtime) moves with the model, one model due time at a time: the SUT
-    // reaches each time before the model's callbacks for it run, so a timer
-    // that a model callback starts at time t on a global clock the SUT faked
-    // is due at t plus its delay. The model's own clock decides which delayed
-    // transitions fire, so events the SUT returns here are not applied.
+    // runtime) moves with the model in segments that end at each model due
+    // time, and at every millisecond while a model actor has work in flight
+    // (work the SUT's clock may release). In each segment the SUT reaches the
+    // segment's end first, with the model clock already reading that time, so
+    // a model timer started by work the SUT released is due from the right
+    // time; then the model's callbacks for that time run, so a timer they
+    // start on a global clock the SUT faked is due at that time plus its
+    // delay. The model's own clock decides which delayed transitions fire, so
+    // events the SUT returns here are not applied.
     let advanceFailed = false;
     let advanceError: unknown;
     const advanceSut = async (ms: number) => {
@@ -2224,19 +2242,34 @@ export class PropertyScenarioRunner<
         advanceError = cause;
       }
     };
-    let remaining = milliseconds;
-    if (this.sutSession?.advance) {
-      for (let segment = 0; segment < MAX_ADVANCE_SEGMENTS; segment++) {
+    if (!this.sutSession?.advance) {
+      execution.advance(milliseconds);
+    } else {
+      let remaining = milliseconds;
+      let segments = 0;
+      do {
         const due = execution.clock.nextDueIn();
-        if (due === undefined || due > remaining) break;
-        await advanceSut(due);
-        execution.advance(due);
-        remaining -= due;
-        await execution.drain();
-      }
+        let step = due === undefined || due > remaining ? remaining : due;
+        if (
+          step > 1 &&
+          segments < MAX_ADVANCE_SEGMENTS &&
+          execution.getPendingActors().length
+        ) {
+          step = 1;
+        }
+        if (segments++ >= MAX_ADVANCE_SEGMENTS) step = remaining;
+        execution.clock.lead(execution.clock.now() + step);
+        try {
+          await advanceSut(step);
+          await execution.drain();
+        } finally {
+          execution.clock.unlead();
+        }
+        execution.advance(step);
+        remaining -= step;
+        if (remaining > 0) await execution.drain();
+      } while (remaining > 0);
     }
-    await advanceSut(remaining);
-    execution.advance(remaining);
     await this.execution!.drain();
     const drained = this.execution!.consume(this.coverage);
     this.snapshot = this.execution!.getSnapshot();
