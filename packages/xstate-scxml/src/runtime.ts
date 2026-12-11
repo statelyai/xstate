@@ -902,7 +902,7 @@ function evaluateScxmlExpression(
   context: MachineContext,
   expr: string,
   event: AnyEventObject | null,
-  getStateNodeById: AnyStateMachine['getStateNodeById'],
+  parallelStateIds: ReadonlySet<string>,
   self?: AnyActorRef
 ): unknown {
   const normalizedExpr = expr.replace(/;+\s*$/, '');
@@ -976,7 +976,8 @@ with (context) {
     if (!scxmlEvent) {
       const isParallelDoneState =
         event.type === 'xstate.done.state' &&
-        getStateNodeById(event.stateId).type === 'parallel';
+        typeof event.stateId === 'string' &&
+        parallelStateIds.has(event.stateId);
       scxmlEvent = {
         name:
           ((event as any)._scxmlEventName as string | undefined) ??
@@ -2478,7 +2479,16 @@ export function createMachineFromSCXMLConfig(
     ...contextConfig,
     version: json.version
   }) as unknown as AnyStateMachine;
-  const getStateNodeById = machine.getStateNodeById.bind(machine);
+  const parallelStateIds = new Set<string>();
+  function collectParallelStateIds(node: AnyStateMachine['root']): void {
+    if (node.type === 'parallel') {
+      parallelStateIds.add(node.id);
+    }
+    for (const child of Object.values(node.states)) {
+      collectParallelStateIds(child);
+    }
+  }
+  collectParallelStateIds(machine.root);
 
   function evaluateExpr(
     context: MachineContext,
@@ -2490,7 +2500,7 @@ export function createMachineFromSCXMLConfig(
       context,
       expr,
       event,
-      getStateNodeById,
+      parallelStateIds,
       self
     );
   }
