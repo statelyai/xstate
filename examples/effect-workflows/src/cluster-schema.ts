@@ -1,4 +1,4 @@
-import { Context, DateTime, Effect, Option, PrimaryKey, Schema } from 'effect';
+import { DateTime, Effect, Option, PrimaryKey, Schema } from 'effect';
 import {
   ClusterSchema,
   DeliverAt,
@@ -42,31 +42,77 @@ export const wakeRpc = Rpc.make('Wake', {
   error: Schema.String
 }).annotate(ClusterSchema.Persisted, true);
 
+export function saveClusterRequest<R extends Rpc.Any>({
+  rpc,
+  tag,
+  payload,
+  address,
+  storage,
+  sharding
+}: {
+  rpc: R;
+  tag: Rpc.Tag<R>;
+  payload: Rpc.Payload<R>;
+  address: EntityAddress.EntityAddress;
+  storage: MessageStorage.MessageStorage['Service'];
+  sharding: Sharding.Sharding['Service'];
+}) {
+  return Effect.gen(function* () {
+    const requestId = yield* sharding.getSnowflake;
+    const context = yield* Effect.context<Rpc.Services<R>>();
+    yield* storage.saveRequest(
+      new Message.OutgoingRequest({
+        envelope: Envelope.makeRequest<R>({
+          requestId,
+          address,
+          tag,
+          payload,
+          headers: Headers.empty
+        }),
+        context,
+        lastReceivedReply: Option.none(),
+        rpc,
+        respond: () => Effect.void,
+        annotations: rpc.annotations
+      })
+    );
+  });
+}
+
 export function saveWakeEffect(
   wake: TimerWake,
   address: EntityAddress.EntityAddress,
   storage: MessageStorage.MessageStorage['Service'],
   sharding: Sharding.Sharding['Service']
 ) {
-  return Effect.flatMap(sharding.getSnowflake, (requestId) =>
-    storage.saveRequest(
-      new Message.OutgoingRequest({
-        envelope: Envelope.makeRequest<typeof wakeRpc>({
-          requestId,
-          address,
-          tag: wakeRpc._tag,
-          payload: wake,
-          headers: Headers.empty
-        }),
-        context: Context.empty(),
-        lastReceivedReply: Option.none(),
-        rpc: wakeRpc,
-        respond: () => Effect.void,
-        annotations: wakeRpc.annotations
-      })
-    )
-  ).pipe(Effect.asVoid);
+  return saveClusterRequest({
+    rpc: wakeRpc,
+    tag: wakeRpc._tag,
+    payload: wake,
+    address,
+    storage,
+    sharding
+  }).pipe(Effect.asVoid);
 }
+
+export class DurableDelivery extends Schema.Class<DurableDelivery>(
+  'DurableDelivery'
+)({
+  messageId: Schema.NonEmptyString,
+  event: Schema.Json,
+  start: Schema.optionalKey(Schema.Json)
+}) {
+  [PrimaryKey.symbol]() {
+    return this.messageId;
+  }
+}
+
+export const deliverRpc = Rpc.make('Deliver', {
+  payload: DurableDelivery,
+  success: Schema.Int,
+  error: Schema.String
+}).annotate(ClusterSchema.Persisted, true);
+
 export const changeTimerRpc = Rpc.make('ChangeTimer', {
   ...viewRpc,
   payload: { action: Schema.Literals(['cancel', 'replace']) }

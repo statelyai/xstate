@@ -14,9 +14,10 @@ Please read [our code of conduct](https://github.com/statelyai/xstate/blob/main/
 
 ## Environment
 
-- Use Node 22.18 or newer (CI uses Node 24).
-- Run `corepack enable` once so the pnpm version pinned in `packageManager` is used automatically.
-- Run `pnpm i` to install all needed dev dependencies.
+<!-- runtime and package manager versions matching .node-version and package.json#packageManager -->
+
+- Use the Node.js version pinned in [`.node-version`](./.node-version).
+- Enable Corepack and run `pnpm install`. The repository pins pnpm 11.8.0.
 
 ## Making changes
 
@@ -71,6 +72,8 @@ One check reads the built output on purpose: `pnpm typecheck:adapter-consumers` 
 ### Publishing
 
 We are using [changesets](https://github.com/atlassian/changesets) to create "release intents" for our packages. The Publish workflow handles release intents on `main` and `next`; changes for the v6 alpha belong on `next`.
+
+The workflow uses Changesets' release plan to decide whether to open a version pull request. Ignored changesets do not block versions already in the package manifests from publishing. To recover a missed publish, run Publish on the release branch and set `release-sha` to the full SHA of the merged version commit. The workflow builds from that commit and checks that it stamped every version it plans to publish.
 
 Before entering beta, run the built and packed consumer checks with both TypeScript compilers, including `exactOptionalPropertyTypes: true` and `skipLibCheck: false`. After publishing from `next` with the Changesets prerelease tag set to `beta`, the Publish workflow runs `pnpm check:release-tags --tag beta`. This read-only check requires the beta tag of every coordinated v6 package to resolve to its workspace version; it retries briefly for registry propagation and fails if a tag is missing or stale. Resolve any publication or tag mismatch before announcing the release. The check does not publish packages or change tags.
 

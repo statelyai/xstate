@@ -107,7 +107,8 @@ export interface DurableCheckpoint {
 const storedLifecycleEvents = new Set([
   'xstate.done.actor',
   'xstate.error.actor',
-  'xstate.timeout.actor'
+  'xstate.timeout.actor',
+  'xstate.rejection.actor'
 ]);
 
 function isCheckpoint(value: unknown): value is DurableCheckpoint {

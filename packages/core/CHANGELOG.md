@@ -1,5 +1,127 @@
 # xstate
 
+## 6.0.0-beta.12
+
+### Minor Changes
+
+- 54002ab: Rejections are now emitted events, and parents can react when a child actor rejects an event with `reject(...)`.
+  
+  - A machine emits the built-in `xstate.rejection` event (`{ event, rejections }`) each time it refuses an event. Observe it with `actor.on('xstate.rejection', ...)`, or map a child's rejections to a parent event with `enq.listen(child, 'xstate.rejection', mapper)`. `'*'` listeners do not receive it.
+  - Pure `transition(...)` now returns the rejection as an emit effect (`{ kind: 'emit', type: 'xstate.rejection' }`), and `systemTransition(...)` delivers it to listeners and invoke `onRejection` like live actors do.
+  - An invoke's `onRejection` transition receives an `xstate.rejection.actor` event with the child's `rejections` and the rejected `event`, typed from the child machine when `src` names a registered actor.
+  
+  ```ts
+  invoke: {
+    src: 'checkoutForm',
+    id: 'form',
+    onRejection: ({ context, event }) => ({
+      context: {
+        ...context,
+        errors: event.rejections.flatMap((group) => group.reasons)
+      }
+    })
+  }
+  
+  actor.on('xstate.rejection', ({ event, rejections }) => {
+    console.log(`${event.type} was refused`, rejections);
+  });
+  ```
+- 3473a5d: Report transition rejections after an event is sent. The new `onRejection` actor option is called when a transition rejects the event with `reject(...)`, including partially accepted events, with the same typed `{ source, reasons }` groups that `snapshot.check(event)` returns. The `@xstate.transition` inspection event has a new `rejections` field with the same groups (empty when nothing rejected the event).
+  
+  ```ts
+  const actor = createActor(checkout, {
+    onRejection: (event, rejections, snapshot) => {
+      for (const { source, reasons } of rejections) {
+        console.log(source, reasons.map((reason) => reason.type));
+      }
+    }
+  });
+  ```
+
+### Patch Changes
+
+- 0887b81: The development error for persisting an inline spawned actor now explains how to register its logic in `createMachine({ actors: { player: playerMachine } })` and spawn it through that registered source.
+
+## 6.0.0-beta.11
+
+### Patch Changes
+
+- ee72c1b: `assertEvent(event, 'greet')` now narrows generic event parameters, including members whose `type` is a union of literals. When a pattern might match multiple template-literal event types, check the payload before reading a property specific to one member.
+- 6cfa774: In `xstate/fsm`, a literal `always` transition with no target or with its own state as the target now throws a configuration error. Remove the transition or use an `always` function that returns `undefined` when it should stop.
+  
+  ```ts
+  createFSM({
+    context: { ready: false },
+    initial: 'idle',
+    states: {
+      idle: {
+        always: ({ context }) =>
+          context.ready ? undefined : { context: { ready: true } }
+      }
+    }
+  });
+  ```
+- fdcd5a6: `getPersistedSnapshot()` now keeps a child actor whose invoke id is `__proto__`, instead of dropping it from the persisted children. Restoring such a snapshot brings the child back as with any other id.
+
+## 6.0.0-beta.10
+
+### Patch Changes
+
+- 54e6679: `machineFromJSON()` now keeps object keys named `__proto__` (for example in `context` or an `@xstate.assign` action) as own keys, instead of dropping them or using their value as the object's prototype.
+
+## 6.0.0-beta.9
+
+### Minor Changes
+
+- 2d824e4: Add experimental machine invariants and transition postconditions. Declare named checks in `invariants` at the machine root and return `ensures` from a transition function to check its before and after snapshots.
+  
+  ```ts
+  const machine = createMachine({
+    context: { balance: 10 },
+    invariants: {
+      nonNegativeBalance: ({ snapshot }) => snapshot.context.balance >= 0
+    },
+    on: {
+      debit: ({ context }) => ({
+        context: { balance: context.balance - 1 },
+        ensures: {
+          debitsOne: ({ before, after }) =>
+            after.context.balance === before.context.balance - 1
+        }
+      })
+    }
+  });
+  ```
+
+### Patch Changes
+
+- bfbbc60: Preserve contextual return typing for `invoke.input` mappers when `invoke.src` is a registered actor logic value alongside `onDone`:
+  
+  ```ts
+  const validate = createAsyncLogic({
+    run: async ({ input }: { input: { type: 'VALIDATE'; id: string } }) => ({
+      ok: input.id.length > 0
+    })
+  });
+  
+  const s = setup({ actors: { validate } });
+  
+  s.createMachine({
+    initial: 'a',
+    states: {
+      a: {
+        invoke: {
+          src: validate,
+          input: () => ({ type: 'VALIDATE', id: 'x' }),
+          onDone: ({ event }) => ({ target: 'b' })
+        }
+      },
+      b: {}
+    }
+  });
+  ```
+- f228a72: Reduced the minified and gzipped bundle size of `xstate` (a minimal `createMachine` + `createActor` bundle drops from `29.88 kB` to `27.80 kB` gzip with esbuild, and `28.77 kB` to `26.83 kB` gzip with terser) with no public API or behavior changes.
+
 ## 6.0.0-beta.8
 
 ### Minor Changes

@@ -9,6 +9,8 @@ import {
 import { resolveFailuresOption, type FailuresOption } from './failures.ts';
 
 export {
+  TestContractViolationError,
+  type TestContractViolation,
   type TestCoverOptions,
   type TestCoverStep,
   type TestPathRunResult,
@@ -86,3 +88,5 @@ export {
   type TestModel,
   type TestModelDriver
 } from './model.ts';
+
+export { createSut } from './createSut.ts';

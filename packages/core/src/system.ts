@@ -434,6 +434,10 @@ export interface ActorSystem<
   initializeActorRef(actor: AnyActor, input: unknown): void;
   /** @internal Discards an allocation whose creation effects will not run. */
   discardActorRef(actor: AnyActor): void;
+  /** @internal Stages registry updates while calculating a candidate snapshot. */
+  _withRegistryTransaction?<T>(calculate: () => T): T;
+  /** @internal Exposes the committed registry to assertions and observers. */
+  _withCommittedRegistry?<T>(read: () => T): T;
   /** @internal */
   children: Map<string, AnyActor>;
   /** @internal Avoids materializing the registered-actor map. */
@@ -646,6 +650,24 @@ function notifySet<T>(
   }
 }
 
+type RegistryUpdate<TKey> =
+  | { type: 'set'; key: TKey; actor: AnyActor }
+  | { type: 'unregister'; key: TKey | undefined; actor: AnyActor };
+
+function assertRegistryKeyAvailable(
+  key: PropertyKey,
+  existing: AnyActor | undefined,
+  actor: AnyActor
+): void {
+  if (existing && existing !== actor) {
+    fail(
+      isDevelopment
+        ? `Actor with registry key '${String(key)}' already exists.`
+        : xstateError(45, String(key))
+    );
+  }
+}
+
 class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   public _identity = ambientExecutionIdentity ?? {
     executionId: createExecutionId(),
@@ -659,6 +681,61 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   public createActorRef: ActorSystem<T>['createActorRef'];
   public initializeActorRef: ActorSystem<T>['initializeActorRef'];
   public discardActorRef: ActorSystem<T>['discardActorRef'];
+
+  private registryUpdates?: RegistryUpdate<keyof T['actors']>[];
+  private registryAllocations?: AnyActor[];
+
+  public _withRegistryTransaction<TResult>(calculate: () => TResult): TResult {
+    const parentUpdates = this.registryUpdates;
+    const parentAllocations = this.registryAllocations;
+    const updates = (this.registryUpdates ??= []);
+    const allocations = (this.registryAllocations ??= []);
+    const savepoint = updates.length;
+    const allocationSavepoint = allocations.length;
+    const version = this._snapshotVersion;
+    try {
+      const result = calculate();
+      if (!parentUpdates) {
+        if (updates.length && version !== this._snapshotVersion) {
+          this.projectRegistry(updates, true);
+        }
+        this.registryUpdates = undefined;
+        for (const update of updates) {
+          if (update.type === 'set') {
+            this._set(update.key, update.actor);
+          } else {
+            this._unregister(update.actor);
+          }
+        }
+      }
+      return result;
+    } catch (error) {
+      updates.length = savepoint;
+      for (const actor of allocations.splice(allocationSavepoint)) {
+        this.discardActorRef(actor);
+      }
+      throw error;
+    } finally {
+      this.registryUpdates = parentUpdates;
+      this.registryAllocations = parentAllocations;
+    }
+  }
+
+  public _withCommittedRegistry<TResult>(read: () => TResult): TResult {
+    const updates = this.registryUpdates;
+    if (!updates) {
+      return read();
+    }
+    const allocations = this.registryAllocations;
+    this.registryUpdates = undefined;
+    this.registryAllocations = undefined;
+    try {
+      return read();
+    } finally {
+      this.registryUpdates = updates;
+      this.registryAllocations = allocations;
+    }
+  }
 
   public get children(): Map<string, AnyActor> {
     const children = (this._children ??= new Map());
@@ -677,7 +754,17 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   }
 
   public _peekChildren(): Map<string, AnyActor> | undefined {
-    return this._children;
+    let candidate: Map<string, AnyActor> | undefined;
+    for (const update of this.registryUpdates ?? []) {
+      if (
+        update.type === 'unregister' &&
+        update.actor.sessionId !== undefined &&
+        this._children?.has(update.actor.sessionId)
+      ) {
+        (candidate ??= new Map(this._children)).delete(update.actor.sessionId);
+      }
+    }
+    return candidate ?? this._children;
   }
 
   public get keyedActors(): Map<keyof T['actors'], AnyActor | undefined> {
@@ -700,7 +787,36 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   public _peekKeyedActors():
     | Map<keyof T['actors'], AnyActor | undefined>
     | undefined {
-    return this._keyedActors;
+    const updates = this.registryUpdates;
+    if (!updates?.length) {
+      return this._keyedActors;
+    }
+    return this.projectRegistry(updates);
+  }
+
+  private projectRegistry(
+    updates: RegistryUpdate<keyof T['actors']>[],
+    checkConflicts = false
+  ) {
+    const actors = new Map(this._keyedActors);
+    for (const update of updates) {
+      if (update.type === 'set') {
+        if (checkConflicts) {
+          assertRegistryKeyAvailable(
+            update.key,
+            actors.get(update.key),
+            update.actor
+          );
+        }
+        actors.set(update.key, update.actor);
+      } else if (
+        update.key !== undefined &&
+        actors.get(update.key) === update.actor
+      ) {
+        actors.delete(update.key);
+      }
+    }
+    return actors;
   }
 
   constructor(
@@ -715,7 +831,13 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   ) {
     this._clock = options.clock;
     this._logger = options.logger;
-    this.createActorRef = options.createActorRef;
+    this.createActorRef = (logic, actorOptions) => {
+      const actor = options.createActorRef(logic, actorOptions);
+      if (actor.system === this) {
+        this.registryAllocations?.push(actor);
+      }
+      return actor;
+    };
     this.initializeActorRef = options.initializeActorRef;
     this.discardActorRef = options.discardActorRef;
     attachAmbientInspector(this);
@@ -797,7 +919,7 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     if (root?.address === address) {
       return root;
     }
-    for (const actor of this._children?.values() ?? []) {
+    for (const actor of this._peekChildren()?.values() ?? []) {
       if (actor.address === address && actor._isRunning()) {
         return actor;
       }
@@ -805,6 +927,24 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   }
 
   public _unregister(actor: AnyActor): void {
+    if (this.registryUpdates) {
+      const previousUpdate = this.registryUpdates.findLast(
+        (update) => update.actor === actor
+      );
+      let key = this._reverseKeyedActors?.get(actor);
+      if (previousUpdate) {
+        key = previousUpdate.type === 'set' ? previousUpdate.key : undefined;
+      }
+      this.registryUpdates.push({
+        type: 'unregister',
+        key:
+          key !== undefined && this.getRegistryActor(key) === actor
+            ? key
+            : undefined,
+        actor
+      });
+      return;
+    }
     const removed =
       actor.sessionId !== undefined &&
       (this._children?.delete(actor.sessionId) ?? false);
@@ -824,28 +964,42 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     }
   }
 
+  private getRegistryActor(key: keyof T['actors']): AnyActor | undefined {
+    const update = this.registryUpdates?.findLast(
+      (candidate) => candidate.key === key
+    );
+    if (!update) {
+      return this._keyedActors?.get(key);
+    }
+    return update.type === 'set' ? update.actor : undefined;
+  }
+
   public get<K extends keyof T['actors']>(
     registryKey: K
   ): T['actors'][K] | undefined {
-    return this._keyedActors?.get(registryKey) as T['actors'][K] | undefined;
+    return this.getRegistryActor(registryKey) as T['actors'][K] | undefined;
   }
 
   public getAll(): Partial<T['actors']> {
-    return Object.fromEntries(this._keyedActors ?? []) as Partial<T['actors']>;
+    return Object.fromEntries(this._peekKeyedActors() ?? []) as Partial<
+      T['actors']
+    >;
   }
 
   public _set<K extends keyof T['actors']>(
     registryKey: K,
     actor: AnyActor
   ): void {
-    const existing = this._keyedActors?.get(registryKey);
-    if (existing && existing !== actor) {
-      fail(
-        isDevelopment
-          ? `Actor with registry key '${registryKey as string}' already exists.`
-          : xstateError(45, String(registryKey))
-      );
+    const existing = this.getRegistryActor(registryKey);
+    assertRegistryKeyAvailable(registryKey, existing, actor);
+
+    if (this.registryUpdates) {
+      if (existing !== actor) {
+        this.registryUpdates.push({ type: 'set', key: registryKey, actor });
+      }
+      return;
     }
+
     (this._keyedActors ??= new Map()).set(registryKey, actor);
     (this._reverseKeyedActors ??= new WeakMap()).set(actor, registryKey);
     if (existing !== actor) {
@@ -892,12 +1046,14 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
       ...event,
       rootId: this._rootActor.sessionId!
     };
-    this._inspectionObservers.forEach((observer) => {
-      try {
-        observer.next?.(resolved);
-      } catch (err) {
-        reportUnhandledError(err);
-      }
+    this._withCommittedRegistry(() => {
+      this._inspectionObservers?.forEach((observer) => {
+        try {
+          observer.next?.(resolved);
+        } catch (err) {
+          reportUnhandledError(err);
+        }
+      });
     });
   }
 

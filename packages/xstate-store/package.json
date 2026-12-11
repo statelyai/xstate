@@ -11,12 +11,43 @@
   "homepage": "https://github.com/statelyai/xstate/tree/main/packages/xstate-store#readme",
   "license": "MIT",
   "exports": {
-    "./undo": "./dist/xstate-store-undo.js",
-    ".": "./dist/xstate-store.js",
-    "./reset": "./dist/xstate-store-reset.js",
-    "./persist": "./dist/xstate-store-persist.js",
-    "./validate": "./dist/xstate-store-validate.js",
+    "./undo": {
+      "types": "./dist/xstate-store-undo.js",
+      "development": "./dist/xstate-store-undo.development.js",
+      "default": "./dist/xstate-store-undo.js"
+    },
+    ".": {
+      "types": "./dist/xstate-store.js",
+      "development": "./dist/xstate-store.development.js",
+      "default": "./dist/xstate-store.js"
+    },
+    "./reset": {
+      "types": "./dist/xstate-store-reset.js",
+      "development": "./dist/xstate-store-reset.development.js",
+      "default": "./dist/xstate-store-reset.js"
+    },
+    "./xstate": {
+      "types": "./dist/xstate-store-xstate.js",
+      "development": "./dist/xstate-store-xstate.development.js",
+      "default": "./dist/xstate-store-xstate.js"
+    },
+    "./persist": {
+      "types": "./dist/xstate-store-persist.js",
+      "development": "./dist/xstate-store-persist.development.js",
+      "default": "./dist/xstate-store-persist.js"
+    },
+    "./validate": {
+      "types": "./dist/xstate-store-validate.js",
+      "development": "./dist/xstate-store-validate.development.js",
+      "default": "./dist/xstate-store-validate.js"
+    },
     "./package.json": "./package.json"
+  },
+  "imports": {
+    "#is-development": {
+      "development": "./src/true.ts",
+      "default": "./src/false.ts"
+    }
   },
   "sideEffects": false,
   "files": [
@@ -58,7 +89,8 @@
       "./undo.ts",
       "./persist.ts",
       "./reset.ts",
-      "./validate.ts"
+      "./validate.ts",
+      "./xstate.ts"
     ]
   }
 }

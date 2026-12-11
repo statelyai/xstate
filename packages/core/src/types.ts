@@ -1,4 +1,11 @@
-import type { Reject, RejectionResult, TransitionCheck } from './rejections.ts';
+import type { TransitionEnsures } from './contracts.ts';
+import type {
+  Reject,
+  RejectionFrom,
+  RejectionResult,
+  TransitionCheck,
+  TransitionRejection
+} from './rejections.ts';
 import type { SendableEventFromMachine } from './eventTypes.ts';
 import type {
   MachineSnapshot,
@@ -497,6 +504,22 @@ export interface InvokeDefinition<
           TDelayMap
         >
       >;
+  /** The transition to take when the invoked actor rejects an event. */
+  onRejection?:
+    | string
+    | SingleOrArray<
+        TransitionConfig<
+          TContext,
+          RejectionActorEvent,
+          TEvent,
+          TEmitted,
+          TMeta,
+          TActionMap,
+          TActorMap,
+          TGuardMap,
+          TDelayMap
+        >
+      >;
   /**
    * The duration (in ms) after which this invocation times out if it has not
    * completed.
@@ -674,6 +697,7 @@ export type TransitionConfigFunction<
 ) =>
   | {
       reject?: never;
+      ensures?: TransitionEnsures<_TCtx, TCurrentEvent>;
       target?: TransitionTargetString | TransitionTargetString[];
       context?: TransitionContextPatch<_TCtx>;
       reenter?: boolean;
@@ -1584,6 +1608,54 @@ export interface SnapshotEvent<
   snapshot: TSnapshot;
 }
 
+/**
+ * The built-in `xstate.rejection` event a machine emits when it refuses an
+ * event with `reject(...)`. Observe it with `actor.on('xstate.rejection', …)`
+ * or `enq.listen(child, 'xstate.rejection', …)`.
+ *
+ * @public
+ */
+export interface RejectionEmittedEvent<
+  TRejection extends EventObject = EventObject,
+  TRejectedEvent extends EventObject = EventObject
+> extends EventObject {
+  type: 'xstate.rejection';
+  /**
+   * The event the machine refused. This can be one of its own events or a
+   * built-in event it received, such as a delayed (`after`) timer event.
+   */
+  event: TRejectedEvent | ReservedMachineEvent;
+  /** The rejection groups, as the actor's `onRejection` option receives them. */
+  rejections: readonly [
+    TransitionRejection<TRejection>,
+    ...TransitionRejection<TRejection>[]
+  ];
+}
+
+/**
+ * Sent to a parent when an invoked child with `onRejection` rejects an event.
+ *
+ * @public
+ */
+export interface RejectionActorEvent<
+  TRejection extends EventObject = EventObject,
+  TRejectedEvent extends EventObject = EventObject
+> extends EventObject {
+  type: 'xstate.rejection.actor';
+  actorId: string;
+  sessionId: string;
+  /**
+   * The event the child rejected. This can be one of the child's own events or
+   * a built-in event it received, such as a delayed (`after`) timer event.
+   */
+  event: TRejectedEvent | ReservedMachineEvent;
+  /** The child's rejection groups, as its `onRejection` option receives them. */
+  rejections: readonly [
+    TransitionRejection<TRejection>,
+    ...TransitionRejection<TRejection>[]
+  ];
+}
+
 /** @public */
 export interface DoneStateEvent<
   TOutput = unknown,
@@ -1620,6 +1692,7 @@ export type ReservedMachineEvent =
   | ErrorActorEvent
   | ErrorPlatformEvent<unknown, 'execution'>
   | SnapshotEvent
+  | RejectionActorEvent
   | DoneStateEvent
   | AfterEvent
   | TimeoutEvent
@@ -2163,6 +2236,40 @@ export interface ActorOptions<TLogic extends AnyActorLogic> {
    */
   onUnhandledEvent?: (
     event: EventFromLogic<TLogic>,
+    snapshot: SnapshotFrom<TLogic>
+  ) => void;
+
+  /**
+   * Called when this state machine actor processes an event that a transition
+   * rejected with `reject(...)`. Receives the same rejection groups as
+   * `snapshot.check(event)`: one `{ source, reasons }` entry per rejecting
+   * state. Also called for a partially accepted event, after the accepting
+   * transitions are taken.
+   *
+   * @example
+   *
+   * ```ts
+   * const actor = createActor(checkout, {
+   *   onRejection: (event, rejections) => {
+   *     for (const { reasons } of rejections) {
+   *       for (const reason of reasons) showError(reason.type);
+   *     }
+   *   }
+   * });
+   * ```
+   *
+   * @param event The rejected event. This can also be a reserved machine event,
+   *   such as `xstate.done.actor` when an `onDone` handler rejects, or a
+   *   delayed event when an `after` handler rejects, so narrow by `type`.
+   * @param rejections The rejection groups, in selection order.
+   * @param snapshot The actor's snapshot after processing the event.
+   */
+  onRejection?: (
+    event: EventFromLogic<TLogic> | ReservedMachineEvent,
+    rejections: readonly [
+      TransitionRejection<RejectionFrom<TLogic>>,
+      ...TransitionRejection<RejectionFrom<TLogic>>[]
+    ],
     snapshot: SnapshotFrom<TLogic>
   ) => void;
 }

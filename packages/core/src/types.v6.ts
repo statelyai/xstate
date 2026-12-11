@@ -2,7 +2,8 @@
 export declare const createdInvokeConfig: unique symbol;
 
 import { SetupStateSchemas, StandardSchemaV1 } from './schema.types.ts';
-import type { RejectionsFromConfig } from './rejections.ts';
+import type { MachineInvariants } from './contracts.ts';
+import type { RejectionFromLogic, RejectionsFromConfig } from './rejections.ts';
 import type {
   ActionSchemas,
   GuardSchemas,
@@ -26,6 +27,7 @@ import {
   DoneActorEvent,
   ErrorFrom,
   ErrorActorEvent,
+  EventFromLogic,
   EnqueueObject,
   EventDescriptor,
   ReservedEventDescriptor,
@@ -40,6 +42,7 @@ import {
   MetaObject,
   OutputFrom,
   SnapshotEvent,
+  RejectionActorEvent,
   StateValue,
   TransitionContextMapper,
   TransitionContextPatch,
@@ -443,6 +446,8 @@ export type Next_MachineConfig<
    * being accepted and silently ignored: nothing reads it in v6.
    */
   types?: RemovedTypesKey;
+  /** Named assertions checked on settled machine snapshots. */
+  invariants?: MachineInvariants<DoNotInfer<TContext>>;
   /** Declared only so that the removed top-level key is rejected. */
   internalEvents?: '`internalEvents` moved to `schemas.internalEvents` in v6.';
   schemas?: MachineSchemas<
@@ -703,6 +708,48 @@ type InlineInvokeOnDone<
                 }) => Record<string, unknown>);
           };
 
+/**
+ * The `input` config for inline (unregistered-logic) invoke branches.
+ *
+ * When the actor map has registered sources, the mapper branch returns `never`
+ * rather than `unknown`: passing a registered logic value as `src` makes
+ * TypeScript narrow the invoke union to the matching registered branch plus the
+ * inline branch, and a competing `(args) => unknown` (or
+ * `=> NonReducibleUnknown`) signature subtype-reduces the registered branch's
+ * `(args) => InputFrom<...>` out of the union, losing contextual return typing
+ * (so literal properties widen to `string`). Returning `never` lets the
+ * registered branch's signature win union reduction while still contextually
+ * typing `args` for unregistered inline logic (whose mapper function is
+ * accepted by `NonReducibleUnknown`).
+ *
+ * With no registered sources (empty or permissive maps) there is no competing
+ * branch, so `=> unknown` is kept.
+ */
+type InlineInvokeInput<
+  TContext extends MachineContext,
+  TEvent extends EventObject,
+  TEmitted extends EventObject,
+  TChildren extends Record<string, AnyActorRef | undefined>,
+  TActorMap extends Sources['actors'],
+  TInput = undefined
+> = [keyof TActorMap & string] extends [never]
+  ?
+      | ((
+          args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
+        ) => unknown)
+      | NonReducibleUnknown
+  : string extends keyof TActorMap
+    ?
+        | ((
+            args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
+          ) => unknown)
+        | NonReducibleUnknown
+    :
+        | ((
+            args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
+          ) => never)
+        | NonReducibleUnknown;
+
 type InlineChildInvokeConfig<
   TContext extends MachineContext,
   TEvent extends EventObject,
@@ -753,11 +800,14 @@ type InlineChildInvokeConfig<
     >;
     id: K;
     src: LogicForChildRef<TChildren[K]>;
-    input?:
-      | ((
-          args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
-        ) => unknown)
-      | NonReducibleUnknown;
+    input?: InlineInvokeInput<
+      TContext,
+      TEvent,
+      TEmitted,
+      TChildren,
+      TActorMap,
+      TInput
+    >;
   };
 }>;
 
@@ -825,17 +875,14 @@ type InlineInvokeConfig<
           TRejection
         >;
         src: AnyActorLogic;
-        input?:
-          | ((
-              args: InvokeInputArgs<
-                TContext,
-                TEvent,
-                TEmitted,
-                TChildren,
-                TInput
-              >
-            ) => unknown)
-          | NonReducibleUnknown;
+        input?: InlineInvokeInput<
+          TContext,
+          TEvent,
+          TEmitted,
+          TChildren,
+          TActorMap,
+          TInput
+        >;
       };
 
 /**
@@ -934,7 +981,11 @@ export type Next_InvokeConfig<
             TSystemRegistry,
             DoneActorEvent<OutputFrom<TActorMap[K]>>,
             ErrorActorEvent<ErrorFrom<TActorMap[K]>>,
-            TRejection
+            TRejection,
+            RejectionActorEvent<
+              RejectionFromLogic<TActorMap[K]>,
+              EventFromLogic<TActorMap[K]>
+            >
           > & {
             id?: ChildIdForLogic<TActorMap[K], TChildren>;
             input?:
@@ -996,7 +1047,8 @@ export interface Next_InvokeConfigBase<
   TErrorEvent extends EventObject = [keyof TActorMap & string] extends [never]
     ? ErrorActorEvent<any>
     : ErrorActorEvent<ErrorFrom<TActorMap[keyof TActorMap & string]>>,
-  TRejection extends EventObject = EventObject
+  TRejection extends EventObject = EventObject,
+  TRejectionEvent extends EventObject = RejectionActorEvent
 > {
   id?: string;
   registryKey?: keyof TSystemRegistry & string;
@@ -1031,6 +1083,25 @@ export interface Next_InvokeConfigBase<
   onSnapshot?: Next_TransitionConfigOrTarget<
     TContext,
     SnapshotEvent<any>,
+    TEvent,
+    TEmitted,
+    TActionMap,
+    TActorMap,
+    TGuardMap,
+    TDelayMap,
+    TMeta,
+    undefined,
+    TChildren,
+    TRejection
+  >;
+  /**
+   * Transition taken when the invoked actor rejects an event with
+   * `reject(...)`. The event carries the child's `rejections` and the
+   * rejected `event`.
+   */
+  onRejection?: Next_TransitionConfigOrTarget<
+    TContext,
+    TRejectionEvent,
     TEvent,
     TEmitted,
     TActionMap,
@@ -2621,7 +2692,28 @@ type InvalidTransitionTarget<
         ?
             | InvalidTargetValue<TRootConfig, TSourcePath, TTarget>
             | InvalidTargetSet<TRootConfig, TSourcePath, TTarget>
-        : never;
+            | InvalidTransitionFunctionTarget<
+                TRootConfig,
+                TSourcePath,
+                TTransition
+              >
+        : TTransition extends object
+          ? InvalidTransitionFunctionTarget<
+              TRootConfig,
+              TSourcePath,
+              TTransition
+            >
+          : never;
+
+type InvalidTransitionFunctionTarget<
+  TRootConfig,
+  TSourcePath extends StatePath,
+  TTransition
+> = TTransition extends { to: infer TTo }
+  ? TTo extends (...args: any[]) => any
+    ? InvalidTransitionTarget<TRootConfig, TSourcePath, TTo>
+    : never
+  : never;
 
 type InvalidTransitionMapTargets<
   TRootConfig,
@@ -2672,6 +2764,13 @@ type InvalidInvokeTargets<
                 : never)
             | (TInvoke extends { onSnapshot: infer TOnSnapshot }
                 ? InvalidTransitionTarget<TRootConfig, TSourcePath, TOnSnapshot>
+                : never)
+            | (TInvoke extends { onRejection: infer TOnRejection }
+                ? InvalidTransitionTarget<
+                    TRootConfig,
+                    TSourcePath,
+                    TOnRejection
+                  >
                 : never)
             | (TInvoke extends { onTimeout: infer TOnTimeout }
                 ? InvalidTransitionTarget<TRootConfig, TSourcePath, TOnTimeout>

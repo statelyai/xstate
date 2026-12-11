@@ -1,13 +1,12 @@
-import { Effect, Layer } from 'effect';
+import { Effect, Layer, Option } from 'effect';
 import { SqlClient } from 'effect/sql';
 import {
   ClusterCheckpointStore,
   type ClusterCheckpoint
 } from './cluster-host.ts';
 
-/** Use the same SqlClient layer for this store and Cluster message storage. */
-export const clusterCheckpointSqlLayer = Layer.effect(
-  ClusterCheckpointStore,
+/** Run this DDL at deployment time when workers use a restricted SQL role. */
+export const clusterCheckpointMigrations = Layer.effectDiscard(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`
@@ -19,6 +18,13 @@ export const clusterCheckpointSqlLayer = Layer.effect(
         PRIMARY KEY (entity_type, entity_id)
       )
     `;
+  })
+);
+
+export const clusterCheckpointStorage = Layer.effect(
+  ClusterCheckpointStore,
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
     return {
       load: (type, id) =>
         sql<{ record: string }>`
@@ -32,6 +38,15 @@ export const clusterCheckpointSqlLayer = Layer.effect(
         ),
       commit: (type, id, expected, next) =>
         Effect.gen(function* () {
+          if (
+            Option.isNone(yield* Effect.serviceOption(sql.transactionService))
+          ) {
+            return yield* Effect.fail(
+              new Error(
+                'Checkpoint writes require a transaction on the shared SQL client.'
+              )
+            );
+          }
           const revision = next.checkpoint.nextTransitionIndex;
           const record = JSON.stringify(next);
           const rows = yield* expected === undefined
@@ -52,4 +67,9 @@ export const clusterCheckpointSqlLayer = Layer.effect(
         })
     };
   })
+);
+
+/** Use the same SqlClient layer for this store and Cluster message storage. */
+export const clusterCheckpointSqlLayer = clusterCheckpointStorage.pipe(
+  Layer.provide(clusterCheckpointMigrations)
 );

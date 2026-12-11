@@ -22,6 +22,7 @@ idle: { on: { start: { target: 'active' } } }
 | `reenter` | Re-enter the source state when targeting it. |
 | `meta` | Per-transition metadata. |
 | `description` | Human-readable description. |
+| `to` | Transition function in an object, for example to attach a `description`. |
 
 Use `schemas.transitionMeta` to type transition metadata separately from state
 metadata. If omitted, transition metadata uses `schemas.meta`.
@@ -86,6 +87,25 @@ Only an id followed by a path fails. Any whole id is a valid target, including a
 
 See [transition functions and graph analysis](transition-functions.md) for why functions preserve type narrowing, how to keep destinations visible and the limits of static extraction.
 
+To attach a description or match event payload fields, put the transition
+function under `to`. The `matches` object is typed against the incoming event.
+The function receives the same typed arguments and its result follows the same
+context and target rules as a function written directly on the event. Put
+`target`, `context`, and `reenter` in the function result, not on the wrapper;
+the runtime does not apply those static wrapper settings. For a target state
+that takes input, the wrapper's `input` supplies a default when the function
+result omits `input`.
+
+```ts
+submit: {
+  description: 'Submit valid data',
+  to: ({ context }) => {
+    if (!context.valid) return;
+    return { target: 'submitting' };
+  }
+}
+```
+
 ```ts
 submit: ({ context, event }, enq) => {
   if (!context.valid) return;
@@ -119,6 +139,35 @@ on: {
   '*': { target: 'unexpectedEvent' }
 }
 ```
+
+### Postconditions
+
+Return an experimental `ensures` map alongside the context patch or target.
+Each named synchronous predicate receives `{ before, after, event }`. The
+snapshots expose `context`, `value`, and `status`. Use immutable context updates
+to preserve the values available through `before`.
+
+```ts
+withdraw: ({ context, event }) => ({
+  context: { balance: context.balance - event.amount },
+  ensures: {
+    debitsExactAmount: ({ before, after, event }) =>
+      after.context.balance === before.context.balance - event.amount
+  }
+})
+```
+
+XState checks these predicates only when it takes the transition. A rejected
+transition has no postconditions to evaluate, even if a parallel region accepts
+the event. Transitions taken together in a parallel microstep share its before
+and after snapshots. The after snapshot includes exit and entry updates. Later
+eventless or raised-event microsteps have their own snapshots.
+
+A failed postcondition raises `ContractViolationError` with the assertion name
+and source state ID. A pure transition throws. A live actor reports the error
+without committing the candidate snapshot or running that event's queued
+effects. Use [machine invariants](configuration.md#machine-invariants) for
+conditions that must hold after the machine settles.
 
 ## Match event payloads
 

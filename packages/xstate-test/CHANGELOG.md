@@ -1,5 +1,33 @@
 # @xstate/test
 
+## 2.0.0-beta.7
+
+### Minor Changes
+
+- b6b55c4: Define a typed handler for each model event with `createSut(logic, config)`. Return an `events` map alongside hooks such as `read` and `settle` from `create()`. Each handler gets its event's payload and the step context.
+  
+  ```ts
+  const sut = createSut(counterMachine, {
+    create: () => {
+      const counter = createCounter();
+      return {
+        events: {
+          ADD: ({ amount }) => counter.add(amount),
+          RESET: () => counter.reset()
+        },
+        read: () => counter.value
+      };
+    },
+    projectModel: (snapshot) => snapshot.context.count
+  });
+  ```
+
+## 2.0.0-beta.6
+
+### Minor Changes
+
+- 2d824e4: When `testPaths()` uses edge traversal, it collects named machine invariant and transition postcondition violations with their event traces while continuing to explore sibling branches.
+
 ## 2.0.0-beta.5
 
 ### Minor Changes

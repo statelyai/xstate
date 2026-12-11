@@ -13,6 +13,7 @@ export {
   ModelTestFailureError,
   PropertyScenarioRunner,
   ReplayNotReproducedError,
+  TestContractViolationError,
   TestCampaignError,
   assertTestCoverage,
   checkLinearizable,
@@ -44,6 +45,7 @@ export {
   type TestActorOutcome,
   type TestAdapter,
   type TestCommand,
+  type TestContractViolation,
   type TestCoverOptions,
   type TestCoverStep,
   type TestCoverage,
@@ -124,3 +126,5 @@ export {
   type TestModel,
   type TestModelDriver
 } from './model.ts';
+
+export { createSut } from './createSut.ts';

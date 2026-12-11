@@ -12,7 +12,6 @@ import {
   setup,
   transition,
   types,
-  type EventFrom,
   type SnapshotFrom
 } from 'xstate';
 import {
@@ -30,6 +29,7 @@ import {
   TestCampaignError,
   assertTestCoverage,
   checkLinearizable,
+  createSut,
   eventsFromSchemas,
   formatTestCoverage,
   formatTestCoverageHTML,
@@ -45,8 +45,7 @@ import {
   testCoverageToJSON,
   testPaths,
   withScheduledSut,
-  type TestFixture,
-  type TestSut
+  type TestFixture
 } from '../src/index.ts';
 import { getShortestPaths } from 'xstate/graph';
 import { fromEffectSchemas } from '../src/effect-schema.ts';
@@ -117,27 +116,21 @@ const events = {
   CHECKOUT: fc.constant({})
 };
 
-function createCartSut({ buggy = false } = {}): TestSut<
-  SnapshotFrom<typeof cartMachine>,
-  EventFrom<typeof cartMachine>
-> {
-  return {
+function createCartSut({ buggy = false } = {}) {
+  return createSut(cartMachine, {
     create: () => {
       const cart = createCart({ buggy });
       return {
-        send: (event) => {
-          if (event.type === 'ADD') {
-            cart.add(event.sku);
-          }
-          if (event.type === 'REMOVE') {
-            cart.remove(event.sku);
-          }
+        events: {
+          ADD: ({ sku }) => cart.add(sku),
+          REMOVE: ({ sku }) => cart.remove(sku),
+          CHECKOUT: () => {} // Checkout leaves the cart's items unchanged.
         },
         read: () => cart.items()
       };
     },
     projectModel: (snapshot) => snapshot.context.items
-  };
+  });
 }
 
 const cartSut = createCartSut();

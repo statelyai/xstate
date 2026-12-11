@@ -108,6 +108,10 @@
           "const": true
         },
         "syncSnapshot": { "type": "boolean" },
+        "relayRejections": {
+          "description": "Set when the child relays its rejections to the parent's invoke onRejection.",
+          "const": true
+        },
         "snapshot": {
           "description": "Embedded persisted snapshot of the child's logic. A machine child's snapshot is itself a persisted machine snapshot envelope."
         },

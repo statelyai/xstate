@@ -207,14 +207,13 @@ export function createCart() {
 
 ### Describe the events and the SUT
 
-`events` says how to generate each event's payload. `sut` says how to send an
-event to the cart and how to compare the cart with the machine:
+The runner's `events` map generates payloads. The SUT's `events` map
+performs the generated events against a fresh cart for each run.
 
 ```ts
 // cart.test.ts
 import * as fc from 'fast-check';
-import type { EventFrom, SnapshotFrom } from 'xstate';
-import { formatTestCoverage, propertyTest, type TestSut } from '@xstate/test';
+import { createSut, formatTestCoverage, propertyTest } from '@xstate/test';
 import { createCart } from './cart';
 import { cartMachine } from './cart.machine';
 
@@ -225,26 +224,20 @@ const events = {
   CHECKOUT: fc.constant({})
 };
 
-const cartSut: TestSut<
-  SnapshotFrom<typeof cartMachine>,
-  EventFrom<typeof cartMachine>
-> = {
+const cartSut = createSut(cartMachine, {
   create: () => {
     const cart = createCart();
     return {
-      send: (event) => {
-        if (event.type === 'ADD') {
-          cart.add(event.sku);
-        }
-        if (event.type === 'REMOVE') {
-          cart.remove(event.sku);
-        }
+      events: {
+        ADD: ({ sku }) => cart.add(sku),
+        REMOVE: ({ sku }) => cart.remove(sku),
+        CHECKOUT: () => {} // Checkout leaves the cart's items unchanged.
       },
       read: () => cart.items()
     };
   },
   projectModel: (snapshot) => snapshot.context.items
-};
+});
 ```
 
 ### Generate random sequences with `propertyTest()`
@@ -263,8 +256,8 @@ test('the cart matches the model', async () => {
 
 `propertyTest()` generates 100 sequences of `ADD`, `REMOVE`, and `CHECKOUT`.
 For every step, it applies the event to the machine, sends it to the cart
-through `send`, and compares `read()` with `projectModel(snapshot)`. The
-printed coverage starts with:
+through its event handler, and compares `read()` with `projectModel(snapshot)`.
+The printed coverage starts with:
 
 ```
 Test coverage
@@ -1531,6 +1524,7 @@ Other entry points and helpers include:
 | --- | --- |
 | `propertyTest(source, options)` | Runs a random-sequence campaign. Resolves with `{ coverage }`. |
 | `testPaths(source, options?)` | Runs generated paths. Resolves with `{ coverage, results }`. |
+| `createSut(logic, config)` | Creates a SUT with a typed event handler map. Also available from `@xstate/test/paths`. |
 | `createSourceCoverageSession(machine, control, options)` | Experimental execution sessions for instrumented source coverage. Requires the instrumented module's file-local `control` and an exact `options.runtimeId`. See [source-backed transition coverage](https://github.com/statelyai/xstate/blob/next/docs/model-based-testing.md#source-backed-transition-coverage). |
 | `generateTestSuite(source, options)` | Records an offline suite from a passing campaign. |
 | `pick(select, toPayload?)` | An event case that picks its payload from the current snapshot, with a fast-check index. |
@@ -1637,6 +1631,10 @@ concrete event names for wildcard handlers. Timers and invoke outcomes follow
 the same rules as other path strategies. Edge mode keeps each planned path
 and concrete event case, so `allowDuplicatePaths` and `serializeEvent` do not
 apply.
+
+Edge traversal collects machine invariant and transition `ensures` violations
+during planning. After exploring the remaining branches, it throws
+`TestContractViolationError` with the original errors and their event traces.
 
 `checkUnhandled` adds one path ending in a selected unhandled event. The
 event must leave the model snapshot unchanged, and when `sut.read()` and
@@ -1745,6 +1743,20 @@ options to fast-check:
 | `randomType`, `unbiased`, `skipEqualValues`, `ignoreEqualValues`, `plugins` | Generation. |
 
 ### `sut`
+
+<!-- createSut() and the session hooks from src/createSut.ts and src/engine/propertyTest.ts. -->
+
+`createSut(logic, config)` takes an actor logic such as the model machine
+and uses it to infer the event and snapshot types. Return an `events` map
+from `config.create()`, alongside hooks such as `read`, `settle`, and
+`dispose`. Each handler gets `(event, context)`, with the payload narrowed
+to its event type and the same step context as `send()`.
+
+With named event types, the map requires a handler for each declared event.
+Use an explicit no-op for events that intentionally have no effect. If the
+logic accepts arbitrary event types, a missing handler fails when the
+runner sends that event. Configure payload generation in the runner's
+`events` or `cases` options.
 
 `TestSut`:
 
@@ -2067,7 +2079,7 @@ Other changes:
 
 | 0.x | 2.0 |
 | --- | --- |
-| `createModel(machine).withEvents({ E: { exec, cases } })` | `events: { E: [...] }` for payloads, and `sut.create().send` for `exec`. |
+| `createModel(machine).withEvents({ E: { exec, cases } })` | `events: { E: [...] }` for payloads, and a `createSut()` handler for `exec`. |
 | `model.getShortestPathPlans()`, `plan.paths` | `testPaths(machine, options)`, or `getShortestPaths(machine)` from `xstate/graph`. |
 | `model.getSimplePathPlans()` | `testPaths(machine, { pathGenerator: 'simple' })`. |
 | `path.test(page)` | `testPaths(machine, { sut })`. The SUT session holds the page. |

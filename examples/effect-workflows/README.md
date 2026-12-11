@@ -152,10 +152,75 @@ the workflow output. Polling may skip intermediate revisions. These reads
 leave the entity idle. A persisted timer message wakes the current shard owner
 when the timer is due.
 
-This host supports root transitions and root timers. Store JSON-serializable
-context and output. Invoked and spawned actors, external sends, emits, and
-custom actions fall outside this host. The preceding example covers an
-interrupted invoked Effect.
+### Send between Cluster machines
+
+<!-- Host and dispatch examples from src/cluster-host.ts, src/cluster-host-sql.ts and src/cluster-dispatch.ts -->
+
+Register `sendClusterMessage` in the sender's setup. In a transition,
+enqueue it with the destination host's `target`. This example sends a typed
+`RECORD` event from the dispatch machine to a ledger on a separate shard group.
+
+```ts
+enqueue(
+  actions.sendClusterMessage,
+  ledgerHost.target(context.recipientId, { type: 'RECORD' })
+);
+```
+
+Register both hosts on runners that serve their configured shard groups.
+Start the recipient before sending to it. The sender's revision acknowledges
+the committed checkpoint and queued message. The recipient validates the
+event and commits its new checkpoint and delivery receipt before acknowledging.
+If a worker dies before acknowledgment, redelivery returns the saved revision
+without applying the transition again.
+
+A rejected delivery returns a terminal failed reply to Cluster. It is not
+retried, and the sender does not receive that failure. The recipient checkpoint
+and receipt remain unchanged. This example requires applications to start the
+recipient and validate accepted events before the sender enqueues them.
+
+For SQLite or PostgreSQL, provide `clusterCheckpointSqlLayer` with the same
+`SqlClient` instance as Cluster message storage. To run schema setup during
+deployment, use `clusterCheckpointMigrations` there and provide
+`clusterCheckpointStorage` to workers. The store requires an active
+transaction on that SQL client and rejects stale checkpoint revisions.
+
+This host supports root transitions, root timers, `sendClusterMessage`, and
+one configured remote invocation. Store JSON-serializable context and output.
+Other invoked or spawned actors, live actor sends, emits, and custom actions
+fall outside this host.
+The preceding example covers an interrupted invoked Effect.
+
+### Own a child workflow
+
+<!-- Order and reservation workflow from src/cluster-order.ts -->
+
+The order workflow in `cluster-order.ts` starts an inventory reservation on a
+separate shard. Use the same ID for the order entity and its `orderId` input.
+Each reservation has an entity ID derived from that order ID and the attempt
+number. The order stores its new attempt and queues the child start in the
+same transaction.
+
+Pass `{ start: input }` to a destination's `target` to initialize it when it
+has no checkpoint. The destination applies the first event in the same
+transaction as initialization. Later deliveries use the stored checkpoint.
+The reservation's cancel event also supplies startup input, so it can close
+the child even if it arrives first.
+
+An order in cancellation waits for the reservation's result. It can start
+another reservation once the child reports release. If inventory already
+confirmed, the committed confirmation completes the order.
+
+The order uses XState's `invoke` to own its reservation. The Cluster host
+persists the invocation input and queues the child start. The reservation
+returns its attempt number with its result. The host checks that number
+against the current invocation, then delivers the result to `onDone`.
+The order keeps the invocation active during cancellation until inventory
+reports its result. An exit that stops the invocation early queues cancellation.
+
+The order uses checkpoint version `2`. Start a new order entity when trying
+this version of the example. Tests kill workers after the child start and
+parent completion commits and before acknowledgment.
 
 ## Update an example
 

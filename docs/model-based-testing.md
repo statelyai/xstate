@@ -86,12 +86,11 @@ export function createCart() {
 
 `events` says how to generate each event's payload. The key is the event type, and the value is a fast-check arbitrary for the rest of the event.
 
-`sut` connects the implementation. `create()` makes a fresh cart for every run. `send` performs each event on it, and `read()` returns what to compare. `projectModel` selects the matching part of the machine's snapshot.
+`createSut()` connects the implementation. `create()` makes a fresh cart for every run and returns an `events` map with one handler per model event type. Each handler receives that event's payload. `read()` returns what to compare, and `projectModel` selects the matching part of the machine's snapshot.
 
 ```ts
 import * as fc from 'fast-check';
-import type { EventFrom, SnapshotFrom } from 'xstate';
-import type { TestSut } from '@xstate/test';
+import { createSut } from '@xstate/test';
 
 const sku = fc.constantFrom('apple', 'pear');
 const events = {
@@ -100,26 +99,20 @@ const events = {
   CHECKOUT: fc.constant({})
 };
 
-const cartSut: TestSut<
-  SnapshotFrom<typeof cartMachine>,
-  EventFrom<typeof cartMachine>
-> = {
+const cartSut = createSut(cartMachine, {
   create: () => {
     const cart = createCart();
     return {
-      send: (event) => {
-        if (event.type === 'ADD') {
-          cart.add(event.sku);
-        }
-        if (event.type === 'REMOVE') {
-          cart.remove(event.sku);
-        }
+      events: {
+        ADD: ({ sku }) => cart.add(sku),
+        REMOVE: ({ sku }) => cart.remove(sku),
+        CHECKOUT: () => {} // Checkout leaves the cart's items unchanged.
       },
       read: () => cart.items()
     };
   },
   projectModel: (snapshot) => snapshot.context.items
-};
+});
 ```
 
 ## Generate random sequences
@@ -176,6 +169,24 @@ test('every simple path matches the model', async () => {
 - `stopWhen` stops expanding a state once a quantity reaches 2. Quantities grow without bound, so the graph needs a bound.
 
 Use `testPaths()` when the reachable graph is finite and you want every path through it. Use `propertyTest()` when payloads, ordering, or timing matter.
+
+### Find machine contract violations
+
+Edge traversal automatically collects violations of the machine's
+[`invariants`](./configuration.md#machine-invariants) and transition
+`ensures`. Select it with `pathGenerator: 'edges'`, `cases`, or
+`checkUnhandled`. The default path generator is `'shortest'`.
+
+The planner ends each failing branch and keeps exploring from valid snapshots.
+If it finds violations, `testPaths()` throws `TestContractViolationError` before
+starting the system under test. Each entry in `error.violations` contains the
+named `ContractViolationError` and the traversal `events`, including the
+attempted event. Initialization failures have an empty trace. For a raised
+event, the contract error identifies that event while the trace shows the
+events sent by the planner. Each attempted step reports its first violation.
+Coverage depends on the event cases, state identity, and traversal limits.
+If traversal reaches its limit after finding violations, the report also includes
+the limit diagnostic.
 
 ### Cover named scenarios
 

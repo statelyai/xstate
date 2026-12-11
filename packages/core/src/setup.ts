@@ -1,5 +1,7 @@
+import type { TransitionEnsures } from './contracts.ts';
 import type {
   Reject,
+  RejectionFromLogic,
   RejectionResult,
   RejectionsFromConfig
 } from './rejections.ts';
@@ -34,6 +36,7 @@ import {
   EventObject,
   AnyEventObject,
   EventDescriptor,
+  EventPayloadPattern,
   ReservedMachineEvent,
   ReservedEventFromDescriptor,
   ExtractEvent,
@@ -58,6 +61,8 @@ import {
   Subscription,
   OutputArg,
   SnapshotEvent,
+  RejectionActorEvent,
+  EventFromLogic,
   AfterEvent,
   TimeoutEvent,
   ErrorEvent,
@@ -1460,6 +1465,16 @@ type SetupInvokeTargetSetLegality<
                   >;
               }
             : unknown) &
+          (TInvoke extends { onRejection: infer TOnRejection }
+            ? {
+                onRejection?: TInvoke['onRejection'] &
+                  SetupTargetSetLegality<
+                    TOnRejection,
+                    TRootStateSchemas,
+                    TSourcePath
+                  >;
+              }
+            : unknown) &
           (TInvoke extends { onTimeout: infer TOnTimeout }
             ? {
                 onTimeout?: TInvoke['onTimeout'] &
@@ -2009,7 +2024,8 @@ type SetupStateInputConfig<
   TInputArgs extends { context: TContext; event: TEvent } = {
     context: TContext;
     event: TEvent;
-  }
+  },
+  TAllowOmittedInput extends boolean = false
 > =
   HasStateInputSchema<TStateSchema> extends true
     ? undefined extends StateInput<TStateSchema>
@@ -2018,11 +2034,17 @@ type SetupStateInputConfig<
             | StateInput<TStateSchema>
             | ((args: TInputArgs) => StateInput<TStateSchema>);
         }
-      : {
-          input:
-            | StateInput<TStateSchema>
-            | ((args: TInputArgs) => StateInput<TStateSchema>);
-        }
+      : TAllowOmittedInput extends true
+        ? {
+            input?:
+              | StateInput<TStateSchema>
+              | ((args: TInputArgs) => StateInput<TStateSchema>);
+          }
+        : {
+            input:
+              | StateInput<TStateSchema>
+              | ((args: TInputArgs) => StateInput<TStateSchema>);
+          }
     : {
         input?:
           | Record<string, unknown>
@@ -2312,6 +2334,13 @@ type SetupInvokeTargetArrayInputConstraint<
           SetupTransitionPropertyTargetArrayInputConstraint<
             TInvoke,
             'onSnapshot',
+            TStateSchemas,
+            false,
+            TContext
+          > &
+          SetupTransitionPropertyTargetArrayInputConstraint<
+            TInvoke,
+            'onRejection',
             TStateSchemas,
             false,
             TContext
@@ -3946,7 +3975,7 @@ type PlainSetupInvokeConfig<
     ? TInvoke extends any
       ? DistributiveOmit<
           TInvoke,
-          'onDone' | 'onError' | 'onSnapshot' | 'onTimeout'
+          'onDone' | 'onError' | 'onSnapshot' | 'onRejection' | 'onTimeout'
         > & {
           // Inline (unregistered-logic) invoke branches have no function-form
           // `onDone` when actors are registered (see InlineInvokeOnDone), and
@@ -4040,6 +4069,26 @@ type PlainSetupInvokeConfig<
             OutputArg<SnapshotEvent<any>>['output'],
             TRejection
           >;
+          onRejection?: StateTransitionConfigOrTarget<
+            TStateSchemas,
+            TContext,
+            TContextShape,
+            InvokeRejectionEvent<TInvoke, TActorMap>,
+            TEvent,
+            TEmitted,
+            TChildren,
+            TMeta,
+            TActionMap,
+            TActorMap,
+            TGuardMap,
+            TDelayMap,
+            TSystemRegistry,
+            undefined,
+            SetupStateTarget<TStateSchemas>,
+            KnownSetupStateTarget<TStateSchemas>,
+            OutputArg<InvokeRejectionEvent<TInvoke, TActorMap>>['output'],
+            TRejection
+          >;
           onTimeout?: StateTransitionConfigOrTarget<
             TStateSchemas,
             TContext,
@@ -4097,26 +4146,35 @@ export interface CreatedInvoke<
 // Outer validators need authored targets and resolved input/context patches.
 // Retaining callback arguments here can expose private actor-ref markers in
 // consumer declarations, so keep their result data only.
-type CreatedInvokeTransitionData<TTransition> = TTransition extends (
-  ...args: any[]
-) => infer TResult
-  ? CreatedInvokeTransitionData<TResult>
-  : TTransition extends { target: infer TTarget }
-    ? { target: TTarget } & (TTransition extends { input: infer TInput }
-        ? {
-            input: TInput extends (...args: any[]) => infer TResult
-              ? TResult
-              : TInput;
-          }
-        : unknown) &
-        (TTransition extends { context: infer TContext }
-          ? {
-              context: TContext extends (...args: any[]) => infer TResult
-                ? TResult
-                : TContext;
-            }
-          : unknown)
-    : {};
+type CreatedInvokeTransitionData<
+  TTransition,
+  TFallbackTransition = TTransition
+> = TTransition extends (...args: any[]) => infer TResult
+  ? CreatedInvokeTransitionData<TResult, TFallbackTransition>
+  : TTransition extends { to: infer TTo }
+    ? CreatedInvokeTransitionData<TTo, TTransition>
+    : TTransition extends { target: infer TTarget }
+      ? { target: TTarget } & (TTransition extends { input: unknown }
+          ? CreatedInvokeTransitionInput<TTransition>
+          : CreatedInvokeTransitionInput<TFallbackTransition>) &
+          (TTransition extends { context: infer TContext }
+            ? {
+                context: TContext extends (...args: any[]) => infer TResult
+                  ? TResult
+                  : TContext;
+              }
+            : unknown)
+      : {};
+
+type CreatedInvokeTransitionInput<TTransition> = TTransition extends {
+  input: infer TInput;
+}
+  ? {
+      input: TInput extends (...args: any[]) => infer TResult
+        ? TResult
+        : TInput;
+    }
+  : unknown;
 
 type CreatedInvokeValidationConfig<TConfig> = TConfig extends unknown
   ? {
@@ -4125,6 +4183,7 @@ type CreatedInvokeValidationConfig<TConfig> = TConfig extends unknown
         | 'onDone'
         | 'onError'
         | 'onSnapshot'
+        | 'onRejection'
         | 'onTimeout'
         ? K
         : never]: K extends 'id'
@@ -4237,7 +4296,7 @@ export type CreateInvokeConfig<
       ErrorActorEvent<ErrorFrom<NoInfer<TLogic>>>,
       TRejection
     >,
-    'id' | 'onDone' | 'onError' | 'onSnapshot' | 'onTimeout'
+    'id' | 'onDone' | 'onError' | 'onSnapshot' | 'onRejection' | 'onTimeout'
   > & {
     src: TLogic;
     schemas?: never;
@@ -4299,6 +4358,34 @@ export type CreateInvokeConfig<
       SetupStateTarget<TStateSchemas>,
       KnownSetupStateTarget<TStateSchemas>,
       OutputArg<SnapshotEvent<SnapshotFrom<NoInfer<TLogic>>>>['output'],
+      TRejection
+    >;
+    onRejection?: StateTransitionConfigOrTarget<
+      TStateSchemas,
+      TContext,
+      TContextShape,
+      RejectionActorEvent<
+        RejectionFromLogic<NoInfer<TLogic>>,
+        EventFromLogic<NoInfer<TLogic>>
+      >,
+      TEvent,
+      TEmitted,
+      TChildren,
+      TMeta,
+      TActionMap,
+      TActorMap,
+      TGuardMap,
+      TDelayMap,
+      TSystemRegistry,
+      undefined,
+      SetupStateTarget<TStateSchemas>,
+      KnownSetupStateTarget<TStateSchemas>,
+      OutputArg<
+        RejectionActorEvent<
+          RejectionFromLogic<NoInfer<TLogic>>,
+          EventFromLogic<NoInfer<TLogic>>
+        >
+      >['output'],
       TRejection
     >;
     onTimeout?: StateTransitionConfigOrTarget<
@@ -4386,7 +4473,7 @@ export type CreateAsyncInvokeConfig<
         : ErrorActorEvent<ErrorFrom<TActorMap[keyof TActorMap & string]>>,
       TRejection
     >,
-    'id' | 'onDone' | 'onError' | 'onSnapshot' | 'onTimeout'
+    'id' | 'onDone' | 'onError' | 'onSnapshot' | 'onRejection' | 'onTimeout'
   > & {
     schemas?: {
       input?: TInputSchema;
@@ -4565,6 +4652,20 @@ type InvokeErrorEvent<
       : ErrorActorEvent
   : ErrorActorEvent;
 
+type InvokeRejectionEvent<
+  TInvoke,
+  TActorMap extends Sources['actors']
+> = TInvoke extends { src: infer TSrc }
+  ? TSrc extends keyof TActorMap & string
+    ? RejectionActorEvent<
+        RejectionFromLogic<TActorMap[TSrc]>,
+        EventFromLogic<TActorMap[TSrc]>
+      >
+    : TSrc extends AnyActorLogic
+      ? RejectionActorEvent<RejectionFromLogic<TSrc>, EventFromLogic<TSrc>>
+      : RejectionActorEvent
+  : RejectionActorEvent;
+
 type StateTransitionConfigOrTarget<
   TStateSchemas extends Record<string, SetupStateSchema>,
   TContext extends MachineContext,
@@ -4586,7 +4687,7 @@ type StateTransitionConfigOrTarget<
   TRejection extends EventObject = EventObject
 > =
   | undefined
-  | StateTransitionObjectConfig<
+  | (StateTransitionObjectConfig<
       TStateSchemas,
       TContext,
       TContextShape,
@@ -4602,7 +4703,44 @@ type StateTransitionConfigOrTarget<
       true,
       TTarget,
       TKnownTarget
-    >
+    > & { to?: never })
+  | ({
+      matches?: EventPayloadPattern<TExpressionEvent>;
+      to: StateTransitionFunction<
+        TStateSchemas,
+        TContext,
+        TContextShape,
+        TExpressionEvent,
+        TEvent,
+        TEmitted,
+        TChildren,
+        TMeta,
+        TActionMap,
+        TActorMap,
+        TGuardMap,
+        TDelayMap,
+        TSystemRegistry,
+        TInput,
+        TTarget,
+        TKnownTarget,
+        TOutput,
+        TRejection,
+        true
+      >;
+      target?: never;
+      context?: never;
+      reenter?: never;
+      description?: string;
+      meta?: TMeta;
+      input?:
+        | Record<string, unknown>
+        | ((
+            args: {
+              context: TContext;
+              event: TExpressionEvent;
+            } & OutputArg<TExpressionEvent>
+          ) => Record<string, unknown>);
+    } & RemovedTransitionKeys)
   | StateTransitionFunction<
       TStateSchemas,
       TContext,
@@ -4824,7 +4962,8 @@ type StateTransitionFunction<
   TTarget extends string = SetupStateTarget<TStateSchemas>,
   TKnownTarget extends string = KnownSetupStateTarget<TStateSchemas>,
   TOutput = OutputArg<TExpressionEvent>['output'],
-  TRejection extends EventObject = EventObject
+  TRejection extends EventObject = EventObject,
+  TAllowOmittedInput extends boolean = false
 > = (
   args: {
     context: TContext;
@@ -4878,8 +5017,15 @@ type StateTransitionFunction<
       TSystemRegistry,
       false,
       TTarget,
-      TKnownTarget
-    > & { reject?: never })
+      TKnownTarget,
+      TAllowOmittedInput
+    > & {
+      reject?: never;
+      ensures?: TransitionEnsures<
+        Cast<NonNullable<RootContext<TContext>>, MachineContext>,
+        TExpressionEvent
+      >;
+    })
   | void
   | RejectionResult<TRejection>;
 
@@ -4898,7 +5044,8 @@ type StateTransitionResult<
   TSystemRegistry extends SystemRegistry,
   TAllowContextMapper extends boolean,
   TTarget extends string = SetupStateTarget<TStateSchemas>,
-  TKnownTarget extends string = KnownSetupStateTarget<TStateSchemas>
+  TKnownTarget extends string = KnownSetupStateTarget<TStateSchemas>,
+  TAllowOmittedInput extends boolean = false
 > =
   | {
       target?: never;
@@ -4932,7 +5079,8 @@ type StateTransitionResult<
         {
           context: TContext;
           event: TExpressionEvent;
-        } & OutputArg<TExpressionEvent>
+        } & OutputArg<TExpressionEvent>,
+        TAllowOmittedInput
       > &
         ([TContextShape] extends [
           SetupStateContextAtTarget<TStateSchemas, K, TContextShape>

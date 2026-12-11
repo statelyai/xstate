@@ -1,4 +1,8 @@
-import type { EventObject, Snapshot } from 'xstate';
+import {
+  ContractViolationError,
+  type EventObject,
+  type Snapshot
+} from 'xstate';
 import type { StatePath } from 'xstate/graph';
 import { XSTATE_INIT } from './constants.ts';
 
@@ -21,10 +25,21 @@ export function planEdgePaths<
     ) => string;
     stopWhen?: ((snapshot: TSnapshot) => boolean) | undefined;
     toState?: ((snapshot: TSnapshot) => boolean) | undefined;
+    onContractViolation?: (
+      error: ContractViolationError,
+      events: readonly TEvent[]
+    ) => void;
   }
 ): StatePath<TSnapshot, TEvent>[] {
-  const { limit, events, resolveStep, serializeState, stopWhen, toState } =
-    options;
+  const {
+    limit,
+    events,
+    resolveStep,
+    serializeState,
+    stopWhen,
+    toState,
+    onContractViolation
+  } = options;
   if (!Number.isInteger(limit) || limit < 1) {
     throw new Error('Edge traversal limit must be a positive integer.');
   }
@@ -38,6 +53,11 @@ export function planEdgePaths<
   const prefixes = [start];
   const seen = new Set([serializeState(initial, undefined, undefined)]);
   let planned = 1;
+  const countStep = () => {
+    if (planned++ >= limit) {
+      throw new Error('Traversal limit exceeded');
+    }
+  };
 
   // Breadth-first discovery keeps one shortest prefix per state. Every
   // outgoing choice gets a run, including loops and shared destinations.
@@ -51,13 +71,27 @@ export function planEdgePaths<
           `"${XSTATE_INIT}" is reserved for test initialization.`
         );
       }
-      const step = resolveStep(prefix.state, event);
+      let step;
+      try {
+        step = resolveStep(prefix.state, event);
+      } catch (error) {
+        if (
+          !onContractViolation ||
+          !(error instanceof ContractViolationError)
+        ) {
+          throw error;
+        }
+        countStep();
+        onContractViolation(error, [
+          ...prefix.steps.map((step) => step.event),
+          event
+        ]);
+        continue;
+      }
       if (!step) {
         continue;
       }
-      if (planned++ >= limit) {
-        throw new Error('Traversal limit exceeded');
-      }
+      countStep();
       const { kind, state } = step;
       const path = {
         state,

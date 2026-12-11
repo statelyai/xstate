@@ -168,6 +168,12 @@ export { isMachineSnapshot, type MachineSnapshot } from './State.ts';
 export { InvalidSnapshotError, StateMachine } from './StateMachine.ts';
 export { eventSchema } from './machineSchemas.ts';
 export { StateNode } from './StateNode.ts';
+export { ContractViolationError } from './contracts.ts';
+export type {
+  ContractSnapshot,
+  MachineInvariants,
+  TransitionEnsures
+} from './contracts.ts';
 export { getStateNodes, InfiniteTransitionError } from './stateUtils.ts';
 export type {
   ActorSystem,
@@ -223,6 +229,7 @@ export type {
   Reject,
   RejectionResult,
   RejectionFrom,
+  RejectionFromLogic,
   TransitionCheck,
   TransitionRejection
 } from './rejections.ts';

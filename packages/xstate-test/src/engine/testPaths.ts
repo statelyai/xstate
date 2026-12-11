@@ -1,4 +1,5 @@
 import {
+  ContractViolationError,
   initialTransition,
   isMachineSnapshot,
   isUnhandled,
@@ -48,6 +49,44 @@ import {
 import type { PathGenerator, StatePath, TraversalOptions } from 'xstate/graph';
 
 export type { TestCoverOptions, TestCoverStep } from './coverPaths.ts';
+
+/** A machine contract violation and the traversal events that reached it. @experimental */
+export interface TestContractViolation<
+  TEvent extends EventObject = EventObject
+> {
+  readonly error: ContractViolationError;
+  readonly events: readonly TEvent[];
+}
+
+/** Machine contract violations collected during path generation. @experimental */
+export class TestContractViolationError<
+  TEvent extends EventObject = EventObject
+> extends Error {
+  constructor(
+    readonly violations: readonly TestContractViolation<TEvent>[],
+    cause?: Error
+  ) {
+    const diagnostics = violations.map(({ error, events }) => {
+      const trace = events.map(formatContractEvent).join(' → ');
+      return `${error.message}\n  Trace: ${trace || 'initialization'}`;
+    });
+    if (cause) {
+      diagnostics.push(cause.message);
+    }
+    super(diagnostics.join('\n'), cause && { cause });
+    this.name = 'TestContractViolationError';
+  }
+}
+
+function formatContractEvent({ type, ...payload }: EventObject): string {
+  try {
+    return Object.keys(payload).length
+      ? `${type} ${JSON.stringify(payload)}`
+      : type;
+  } catch {
+    return type;
+  }
+}
 
 /**
  * How `testPaths()` produced the paths it executed.
@@ -1008,7 +1047,10 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
   };
 
   // A declaration, since preconstruct's parser reads `<T>(` as JSX.
-  function generatePaths<T>(generate: () => T): T {
+  function generatePaths<T>(
+    generate: () => T,
+    violations?: readonly TestContractViolation<TEvent>[]
+  ): T {
     try {
       return generate();
     } catch (error) {
@@ -1016,10 +1058,14 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
         error instanceof Error &&
         error.message === 'Traversal limit exceeded'
       ) {
-        throw new Error(
+        const limitError = new Error(
           `Path generation exceeded \`limit\` (${limit} traversal steps) before it exhausted the model. A machine whose context grows without bound never runs out of states, because every distinct context is a distinct state. Pass \`serializeState\` to merge equivalent states, prune traversal with \`stopWhen\` or \`toState\`, or raise \`limit\`.`,
           { cause: error }
         );
+        if (violations?.length) {
+          throw new TestContractViolationError(violations, limitError);
+        }
+        throw limitError;
       }
       throw error;
     }
@@ -1052,11 +1098,20 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       });
     } else if (useEdges) {
       pathGeneratorKind = 'edges';
-      const initial =
-        options.start?.snapshot ??
-        options.fromState ??
-        initialTransition(testLogic, options.input)[0];
-      paths = generatePaths(() =>
+      const violations: TestContractViolation<TEvent>[] = [];
+      let initial;
+      try {
+        initial =
+          options.start?.snapshot ??
+          options.fromState ??
+          initialTransition(testLogic, options.input)[0];
+      } catch (error) {
+        if (!(error instanceof ContractViolationError)) {
+          throw error;
+        }
+        throw new TestContractViolationError([{ error, events: [] }]);
+      }
+      const generateEdgePaths = () =>
         planEdgePaths(initial, {
           limit,
           events: traversalEvents,
@@ -1077,11 +1132,17 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
               return { kind: 'probe', state: snapshot };
             }
           },
+          onContractViolation: (error, events) => {
+            violations.push({ error, events });
+          },
           serializeState: serializeTraversalState,
           stopWhen: options.stopWhen,
           toState: options.toState
-        })
-      );
+        });
+      paths = generatePaths(generateEdgePaths, violations);
+      if (violations.length) {
+        throw new TestContractViolationError(violations);
+      }
     } else if (options.paths) {
       pathGeneratorKind = 'custom';
       paths = options.paths;

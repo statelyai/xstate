@@ -50,7 +50,8 @@ const HARMLESS_ROOT_KEYS: Record<string, string> = {
 };
 
 const TRANSITION_KEYS = 'onDone onError onTimeout always'.split(' ');
-const INVOKE_TRANSITION_KEYS = 'onDone onError onSnapshot onTimeout'.split(' ');
+const INVOKE_TRANSITION_KEYS =
+  'onDone onError onSnapshot onRejection onTimeout'.split(' ');
 const REMOVED_TRANSITION_KEYS = ['cond', 'guard', 'actions'] as const;
 
 const SUFFIXED_LIFECYCLE =
@@ -243,7 +244,7 @@ const REMOVED_ACTOR_OPTIONS: Record<string, string> = {
 };
 
 const ACTOR_OPTIONS = new Set(
-  'clock logger syncSnapshot id registryKey input simulate src inspect onRejectedEvent onUnhandledEvent _systemRef _sessionId _inert _restore'.split(
+  'clock logger syncSnapshot id registryKey input simulate src inspect onRejectedEvent onRejection onUnhandledEvent _systemRef _sessionId _inert _restore _relayRejections'.split(
     ' '
   )
 );

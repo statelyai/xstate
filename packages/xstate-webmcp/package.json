@@ -1,6 +1,6 @@
 {
   "name": "@xstate/webmcp",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.2",
   "description": "Expose XState actors and @xstate/store stores as WebMCP tools",
   "keywords": [
     "xstate",
@@ -34,6 +34,7 @@
   },
   "devDependencies": {
     "@xstate/store": "workspace:^",
+    "typescript-5.6": "npm:typescript@5.6.3",
     "xstate": "workspace:^",
     "zod": "^4.4.3"
   }

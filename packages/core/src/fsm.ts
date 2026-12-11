@@ -445,8 +445,25 @@ export function createFSM<
   let hasAlways = false;
   for (const value of Object.getOwnPropertyNames(config.states)) {
     const state = config.states[value as TState];
-    checkTransition(state?.always);
-    hasAlways ||= state?.always !== undefined;
+    const always = state?.always;
+    checkTransition(always);
+    hasAlways ||= always !== undefined;
+    if (
+      always &&
+      typeof always === 'object' &&
+      Object.getOwnPropertyDescriptor(state, 'always')?.value === always
+    ) {
+      const target = Object.getOwnPropertyDescriptor(always, 'target');
+      const selfLoop = target
+        ? 'value' in target &&
+          (target.value === undefined || target.value === value)
+        : !('target' in always);
+      if (selfLoop) {
+        throw new TypeError(
+          `State ${JSON.stringify(value)} has an unconditional eventless self-loop. Remove its "always" transition or use a function that returns undefined when the transition should stop.`
+        );
+      }
+    }
     for (const type of Object.getOwnPropertyNames(state?.on ?? {})) {
       checkTransition((state!.on as Record<string, unknown>)[type]);
     }

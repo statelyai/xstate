@@ -112,7 +112,7 @@ A state's `entry` or `exit` is an array, a string, or another non-function value
 
 ```text
 The "{key}" actor option was removed. ...
-Unknown actor option "{key}". Supported options: clock, logger, syncSnapshot, id, registryKey, input, simulate, src, inspect, onRejectedEvent, onUnhandledEvent.
+Unknown actor option "{key}". Supported options: clock, logger, syncSnapshot, id, registryKey, input, simulate, src, inspect, onRejectedEvent, onRejection, onUnhandledEvent.
 ```
 
 Values: the option name.
@@ -457,12 +457,12 @@ An invoke's `src` function returned actor logic instead of a key. Register the l
 ## E41
 
 ```text
-An inline child actor cannot be persisted.
+An inline child actor cannot be persisted. Register the actor logic in createMachine({ actors: { child: childLogic } }) and spawn it with spawn(actors.child) or enq.spawn('child').
 ```
 
 Values: the child id.
 
-`getPersistedSnapshot()` found a spawned child created from inline logic. A restored snapshot could not recreate it. Register the logic in `setup({ actors })` and spawn it by key.
+`getPersistedSnapshot()` found a spawned child created from inline logic. A restored snapshot could not recreate it. Register the logic in the machine's `actors` map and spawn it through that registered source.
 
 ## E42
 

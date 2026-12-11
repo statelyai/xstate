@@ -11,7 +11,11 @@ import { subscriptionLogic } from './actors/subscription.ts';
 import { XSTATE_ATTACHED_FORWARD } from './actors/attached.ts';
 import { matchesEventDescriptor } from './utils.ts';
 import { IndexedHeap } from './IndexedHeap.ts';
-import { XSTATE_STOP, XSTATE_STOP_EFFECT } from './constants.ts';
+import {
+  XSTATE_REJECTION,
+  XSTATE_STOP,
+  XSTATE_STOP_EFFECT
+} from './constants.ts';
 import { isSerializedActorRef } from './remoteActorRef.ts';
 import {
   getTimerKey,
@@ -59,6 +63,8 @@ export interface SystemActorState {
   readonly parent?: SystemActorReference;
   readonly registryKey?: string;
   readonly syncSnapshot?: boolean;
+  /** Set when the parent's invoke `onRejection` observes this actor. */
+  readonly relayRejections?: true;
   readonly started: boolean;
   readonly input: unknown;
   readonly snapshot: Readonly<Record<string, any>>;
@@ -340,6 +346,8 @@ class SystemReduction {
   private readonly snapshots = new Map<string, any>();
   private readonly initialEffects = new Map<string, ExecutableEffect[]>();
   private readonly stopping = new Set<string>();
+  private committedRegistry?: MutableSystemSnapshot['registry'];
+  private readingCommittedRegistry = false;
   private readonly deadlines = new IndexedHeap<SystemTimer>(
     (a, b) =>
       a.dueAt < b.dueAt || (a.dueAt === b.dueAt && a.sequence < b.sequence)
@@ -494,7 +502,12 @@ class SystemReduction {
       const input = this.decode(actor.input);
       let event: AnyEventObject | undefined;
       if (kind === '@xstate.listener') {
-        if (emitted && matchesEventDescriptor(emitted.type, input.eventType))
+        if (
+          emitted &&
+          (emitted.type === XSTATE_REJECTION
+            ? input.eventType === XSTATE_REJECTION
+            : matchesEventDescriptor(emitted.type, input.eventType))
+        )
           event = input.mapper(this.decode(this.encode(emitted)));
       } else if (!emitted) {
         const snapshot = this.hydrate(source);
@@ -628,7 +641,33 @@ class SystemReduction {
     return handle;
   }
 
+  private withRegistrySnapshot<T>(calculate: () => T): T {
+    if (this.committedRegistry) {
+      return calculate();
+    }
+    this.committedRegistry = this.snapshot.registry;
+    try {
+      return calculate();
+    } finally {
+      this.committedRegistry = undefined;
+    }
+  }
+
+  private registryForWrite() {
+    if (this.snapshot.registry === this.committedRegistry) {
+      this.snapshot.registry = Object.assign(
+        Object.create(null),
+        this.snapshot.registry
+      );
+    }
+    return this.snapshot.registry;
+  }
+
   private system(): any {
+    const registryForRead = () =>
+      this.readingCommittedRegistry
+        ? (this.committedRegistry ?? this.snapshot.registry)
+        : this.snapshot.registry;
     return {
       createActorRef: (logic: AnyActorLogic, options: any) =>
         this.allocate(logic, options),
@@ -643,7 +682,7 @@ class SystemReduction {
             ref['@actor'] === actor.address &&
             ref.incarnation === actor.sessionId
           )
-            delete this.snapshot.registry[key];
+            delete this.registryForWrite()[key];
         }
       },
       _getByAddress: (address: string) => {
@@ -652,11 +691,22 @@ class SystemReduction {
           ? this.handle({ '@actor': address, incarnation: actor.incarnation })
           : undefined;
       },
-      get: (key: string) =>
-        this.snapshot.registry[key] && this.handle(this.snapshot.registry[key]),
+      _withCommittedRegistry: (read: () => unknown) => {
+        const previous = this.readingCommittedRegistry;
+        this.readingCommittedRegistry = true;
+        try {
+          return read();
+        } finally {
+          this.readingCommittedRegistry = previous;
+        }
+      },
+      get: (key: string) => {
+        const ref = registryForRead()[key];
+        return ref && this.handle(ref);
+      },
       getAll: () =>
         Object.fromEntries(
-          Object.entries(this.snapshot.registry).map(([key, ref]) => [
+          Object.entries(registryForRead()).map(([key, ref]) => [
             key,
             this.handle(ref)
           ])
@@ -732,6 +782,7 @@ class SystemReduction {
       parent,
       registryKey: options.registryKey,
       syncSnapshot: options.syncSnapshot,
+      ...(options._relayRejections && parent && { relayRejections: true }),
       started: false,
       input: this.encode(options.input),
       snapshot: { status: 'active', output: undefined, error: undefined }
@@ -743,7 +794,7 @@ class SystemReduction {
     }
     this.snapshot.actors[address] = state;
     if (options.registryKey) {
-      this.snapshot.registry[options.registryKey] = ref;
+      this.registryForWrite()[options.registryKey] = ref;
     }
     try {
       if (!options._deferInitialization) {
@@ -790,7 +841,7 @@ class SystemReduction {
         registered['@actor'] === ref['@actor'] &&
         registered.incarnation === ref.incarnation
       ) {
-        delete this.snapshot.registry[key];
+        delete this.registryForWrite()[key];
       }
     }
     const key = JSON.stringify(ref);
@@ -851,7 +902,23 @@ class SystemReduction {
     };
     this.effects.push(result);
     this.snapshot.externalEffects[id] = result;
-    if (value.kind === 'emit') this.relayAttachments(ref, value.event);
+    if (value.kind !== 'emit') return;
+    this.relayAttachments(ref, value.event);
+    const actor = this.current(ref);
+    if (
+      value.event.type === XSTATE_REJECTION &&
+      actor?.relayRejections &&
+      actor.parent &&
+      this.current(actor.parent)?.snapshot.status === 'active'
+    ) {
+      this.enqueue(ref, actor.parent, {
+        type: 'xstate.rejection.actor',
+        actorId: actor.id,
+        sessionId: actor.incarnation,
+        event: value.event.event,
+        rejections: value.event.rejections
+      });
+    }
   }
 
   private enqueue(
@@ -1123,7 +1190,9 @@ class SystemReduction {
     const [snapshot, effects] = finalizeTransitionResult(
       scope,
       previous,
-      logic.transition(previous, this.decode(message.event), scope)
+      this.withRegistrySnapshot(() =>
+        logic.transition(previous, this.decode(message.event), scope)
+      )
     );
     this.store(message.target, snapshot);
     this.effectsFor(message.target, effects);
@@ -1244,11 +1313,9 @@ class SystemReduction {
   }
 
   initialize(input: unknown, id: string, registryKey?: string) {
-    const root = this.allocate(this.logic.get('root')!, {
-      id,
-      input,
-      registryKey
-    });
+    const root = this.withRegistrySnapshot(() =>
+      this.allocate(this.logic.get('root')!, { id, input, registryKey })
+    );
     this.snapshot.root = root.address;
     this.start(this.reference(root));
     this.settle();

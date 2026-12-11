@@ -146,6 +146,73 @@ describe('compact FSM eventless transitions', () => {
     expect(machine.initialState.context.count).toBe(0);
   });
 
+  it.each([
+    ['an empty transition', {}],
+    ['a self-target', { target: 'loop' as const }],
+    ['an empty context patch', { context: {} }],
+    ['a context patch', { context: { count: 1 } }]
+  ])('diagnoses %s that always stays in its state', (_, always) => {
+    expect(() =>
+      createFSM<{ count: number }>({
+        initial: 'idle',
+        context: { count: 0 },
+        states: { idle: {}, loop: { always } }
+      })
+    ).toThrow('State "loop" has an unconditional eventless self-loop.');
+  });
+
+  it('rechecks an eventless callback after an unchanged initial step', () => {
+    const always = vi
+      .fn((): { target?: 'idle' } | undefined => undefined)
+      .mockReturnValueOnce({});
+    const machine = createFSM({
+      initial: 'idle',
+      states: { idle: { always } }
+    });
+
+    expect(machine.initialState.value).toBe('idle');
+    expect(always).toHaveBeenCalledTimes(2);
+  });
+
+  it('rechecks an eventless callback after an unchanged event-triggered step', () => {
+    const always = vi
+      .fn((): { target: 'active' } | undefined => undefined)
+      .mockReturnValueOnce({ target: 'active' });
+    const machine = createFSM({
+      initial: 'idle',
+      states: {
+        idle: { on: { GO: { target: 'active' } } },
+        active: { always }
+      }
+    });
+
+    const [next] = machine.transition(machine.initialState, { type: 'GO' });
+    expect(next.value).toBe('active');
+    expect(always).toHaveBeenCalledTimes(2);
+  });
+
+  it('rechecks an eventless transition with a computed target', () => {
+    const target = vi
+      .fn((): 'done' | 'idle' => 'done')
+      .mockReturnValueOnce('idle');
+    const machine = createFSM({
+      initial: 'idle',
+      states: {
+        idle: {
+          always: {
+            get target() {
+              return target();
+            }
+          }
+        },
+        done: {}
+      }
+    });
+
+    expect(machine.initialState.value).toBe('done');
+    expect(target).toHaveBeenCalledTimes(2);
+  });
+
   it('exposes only settled actor snapshots', () => {
     const machine = createFSM({
       initial: 'idle',
