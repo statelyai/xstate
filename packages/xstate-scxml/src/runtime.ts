@@ -902,7 +902,7 @@ function evaluateScxmlExpression(
   context: MachineContext,
   expr: string,
   event: AnyEventObject | null,
-  stateNodes: AnyStateMachine['idMap'],
+  getStateNodeById: AnyStateMachine['getStateNodeById'],
   self?: AnyActorRef
 ): unknown {
   const normalizedExpr = expr.replace(/;+\s*$/, '');
@@ -976,7 +976,7 @@ with (context) {
     if (!scxmlEvent) {
       const isParallelDoneState =
         event.type === 'xstate.done.state' &&
-        stateNodes.get(event.stateId)?.type === 'parallel';
+        getStateNodeById(event.stateId).type === 'parallel';
       scxmlEvent = {
         name:
           ((event as any)._scxmlEventName as string | undefined) ??
@@ -2478,6 +2478,7 @@ export function createMachineFromSCXMLConfig(
     ...contextConfig,
     version: json.version
   }) as unknown as AnyStateMachine;
+  const getStateNodeById = machine.getStateNodeById.bind(machine);
 
   function evaluateExpr(
     context: MachineContext,
@@ -2485,7 +2486,13 @@ export function createMachineFromSCXMLConfig(
     event: AnyEventObject | null,
     self?: AnyActorRef
   ): unknown {
-    return evaluateScxmlExpression(context, expr, event, machine.idMap, self);
+    return evaluateScxmlExpression(
+      context,
+      expr,
+      event,
+      getStateNodeById,
+      self
+    );
   }
 
   // Register SCXML guard sources
