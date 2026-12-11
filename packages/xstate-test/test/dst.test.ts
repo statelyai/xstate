@@ -373,6 +373,62 @@ describe('deterministic simulation runtimes', () => {
       });
     });
 
+    it('starts model timers mid-step at the model time that started them', async () => {
+      // `after: 100` starts an actor that waits 100ms on the global (faked)
+      // clock. One `advance(150)` must leave it loading: its wait is due at
+      // 200, not at 100.
+      const wait = createAsyncLogic({
+        run: async () => {
+          await new Promise<void>((resolve) => setTimeout(resolve, 100));
+          return 'loaded';
+        }
+      });
+      const loader = createMachine({
+        schemas: { events: { START: types<{}>() } },
+        initial: 'idle',
+        states: {
+          idle: { on: { START: { target: 'waiting' } } },
+          waiting: { after: { 100: { target: 'loading' } } },
+          loading: { invoke: { src: wait, onDone: { target: 'done' } } },
+          done: {}
+        }
+      });
+      await propertyTest(loader, {
+        mode: 'executed',
+        seed: 1,
+        numRuns: 20,
+        events: { START: fc.constant({}) },
+        commands: { advance: fc.constantFrom(50, 150) },
+        sut: {
+          create: () => {
+            vi.useFakeTimers();
+            let state = 'idle';
+            return {
+              send: () => {
+                if (state !== 'idle') return;
+                state = 'waiting';
+                setTimeout(() => {
+                  state = 'loading';
+                  setTimeout(() => {
+                    state = 'done';
+                  }, 100);
+                }, 100);
+              },
+              read: () => state,
+              advance: async (ms: number) => {
+                await vi.advanceTimersByTimeAsync(ms);
+                return [];
+              },
+              dispose: () => {
+                vi.useRealTimers();
+              }
+            };
+          },
+          projectModel: (snapshot) => snapshot.value
+        }
+      });
+    });
+
     it('reports an error thrown while advancing the SUT as a replayable failure', async () => {
       const sut = {
         create: () => {

@@ -219,7 +219,7 @@ export async function generateTestSuite<
   const candidates: Candidate[] = [];
   for (const trace of traces) {
     const fixture = toSuiteFixture(trace, machine, serializeStartingSnapshot);
-    const key = JSON.stringify([fixture.start, fixture.timeline]);
+    const key = JSON.stringify([fixture.seed, fixture.start, fixture.timeline]);
     if (seen.has(key)) {
       continue;
     }

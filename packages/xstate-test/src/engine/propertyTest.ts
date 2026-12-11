@@ -504,7 +504,9 @@ export interface TestSutSession<
   readonly settle?: () => void | Promise<void>;
   /**
    * Advances the system under test's own clock, returning the events it
-   * delivered. They are applied to the model before the next comparison.
+   * delivered. In pure mode they are applied to the model before the next
+   * comparison. In executed mode the model's own clock decides which delayed
+   * transitions fire, so returned events are ignored.
    */
   readonly advance?: (
     milliseconds: number
@@ -1205,6 +1207,8 @@ function assertEventPayload(
 const DRAIN_MICROTASKS = 8;
 /** Upper bound on drain rounds awaited before an executed step is settled. */
 const MAX_DRAIN_ROUNDS = 40;
+/** Model due times one executed `advance` steps a SUT clock through. */
+const MAX_ADVANCE_SEGMENTS = 10_000;
 /** Consecutive rounds without new inspection events that settle a step. */
 const QUIET_DRAIN_ROUNDS = 2;
 
@@ -1218,6 +1222,41 @@ interface DrainedTransition<TSnapshot extends Snapshot<unknown>> {
 }
 
 /**
+ * A {@link SimulatedClock} that knows when its next timer is due, so an
+ * executed step can move a SUT's clock to each model due time before the
+ * model's callbacks for that time run.
+ */
+class DueTrackingClock extends SimulatedClock {
+  private readonly dueTimes = new Map<unknown, number>();
+
+  public override setTimeout(fn: (...args: any[]) => void, timeout: number) {
+    const dueAt = this.now() + timeout;
+    const id: unknown = super.setTimeout((...args: any[]) => {
+      this.dueTimes.delete(id);
+      fn(...args);
+    }, timeout);
+    this.dueTimes.set(id, dueAt);
+    return id as ReturnType<SimulatedClock['setTimeout']>;
+  }
+
+  public override clearTimeout(id: number) {
+    this.dueTimes.delete(id);
+    super.clearTimeout(id);
+  }
+
+  /** Milliseconds until the earliest pending timer, or `undefined`. */
+  public nextDueIn(): number | undefined {
+    let earliest: number | undefined;
+    for (const dueAt of this.dueTimes.values()) {
+      if (earliest === undefined || dueAt < earliest) earliest = dueAt;
+    }
+    return earliest === undefined
+      ? undefined
+      : Math.max(0, earliest - this.now());
+  }
+}
+
+/**
  * Drives a real actor on a {@link SimulatedClock} and turns its inspection
  * stream into the same transition details the pure path returns.
  */
@@ -1225,7 +1264,7 @@ class PropertyExecutionEngine<
   TSnapshot extends Snapshot<unknown>,
   TEvent extends EventObject
 > {
-  public readonly clock = new SimulatedClock();
+  public readonly clock = new DueTrackingClock();
   private actor: {
     start: () => void;
     stop: () => void;
@@ -2167,20 +2206,37 @@ export class PropertyScenarioRunner<
    */
   private async advanceExecuted(milliseconds: number): Promise<void> {
     const previousSnapshot = this.snapshot;
-    this.execution!.advance(milliseconds);
-    // Move a SUT that owns a clock (fake timers or a deterministic simulation
-    // runtime) by the same amount, before the model settles: work that clock
-    // releases, including model actors waiting on a global timer the SUT
-    // faked, lands in this step. The model's own clock decides which delayed
+    const execution = this.execution!;
+    // A SUT that owns a clock (fake timers or a deterministic simulation
+    // runtime) moves with the model, one model due time at a time: the SUT
+    // reaches each time before the model's callbacks for it run, so a timer
+    // that a model callback starts at time t on a global clock the SUT faked
+    // is due at t plus its delay. The model's own clock decides which delayed
     // transitions fire, so events the SUT returns here are not applied.
     let advanceFailed = false;
     let advanceError: unknown;
-    try {
-      await this.sutSession?.advance?.(milliseconds);
-    } catch (cause) {
-      advanceFailed = true;
-      advanceError = cause;
+    const advanceSut = async (ms: number) => {
+      if (advanceFailed || !this.sutSession?.advance) return;
+      try {
+        await this.sutSession.advance(ms);
+      } catch (cause) {
+        advanceFailed = true;
+        advanceError = cause;
+      }
+    };
+    let remaining = milliseconds;
+    if (this.sutSession?.advance) {
+      for (let segment = 0; segment < MAX_ADVANCE_SEGMENTS; segment++) {
+        const due = execution.clock.nextDueIn();
+        if (due === undefined || due > remaining) break;
+        await advanceSut(due);
+        execution.advance(due);
+        remaining -= due;
+        await execution.drain();
+      }
     }
+    await advanceSut(remaining);
+    execution.advance(remaining);
     await this.execution!.drain();
     const drained = this.execution!.consume(this.coverage);
     this.snapshot = this.execution!.getSnapshot();
