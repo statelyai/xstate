@@ -367,6 +367,36 @@ it('allows an SCXML script to mutate a declared ECMAScript array', () => {
   actor.stop();
 });
 
+it.each([
+  ['no state ID', '<raise event="xstate.done.state" />'],
+  [
+    'an unknown state ID',
+    `<send event="xstate.done.state" target="#_internal">
+      <param name="stateId" expr="'unknown'" />
+    </send>`
+  ]
+])('evaluates an xstate.done.state event with %s', (_, action) => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+      datamodel="ecmascript" initial="waiting">
+      <state id="waiting">
+        <onentry>${action}</onentry>
+        <transition event="xstate.done.state"
+          cond="_event.name === 'xstate.done.state'" target="complete" />
+        <transition event="error.execution" target="failed" />
+      </state>
+      <final id="complete" />
+      <final id="failed" />
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  try {
+    expect(actor.getSnapshot().value).toBe('complete');
+  } finally {
+    actor.stop();
+  }
+});
+
 it.each(['waiting', 'rightFinal'])(
   'omits parallel completion data and preserves compound donedata (%s)',
   (rightInitial) => {
