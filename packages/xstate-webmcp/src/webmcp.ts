@@ -618,8 +618,11 @@ export function createWebMCP<TTarget extends WebMCPTarget>(
         description: stateTool.description ?? 'Get the current state.',
         inputSchema: EMPTY_INPUT_SCHEMA,
         annotations: { readOnlyHint: true },
-        execute() {
-          return Promise.resolve(output(target.getSnapshot()));
+        execute(_input, executeOptions) {
+          return new Promise((resolve) => {
+            executeOptions?.signal?.throwIfAborted();
+            resolve(output(target.getSnapshot()));
+          });
         }
       }
     });

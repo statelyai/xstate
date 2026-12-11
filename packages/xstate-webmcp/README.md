@@ -121,7 +121,7 @@ An override `name` replaces the `toolName` result and is used as written. `prefi
 
 ## Tool results
 
-Event tools return `output(snapshot)` after the event is processed. The `get_state` tool returns the same value without sending anything.
+Event tools return `output(snapshot)` after the event is processed. The `get_state` tool returns the same value without sending anything. If the call signal is already aborted, `get_state` rejects with the abort reason before reading the snapshot or calling `output`. If `output` throws, the tool promise rejects with that error.
 
 By default, `output` returns `{ status, state, output }` and leaves out `context`. Pass `output` to choose what agents can read:
 
