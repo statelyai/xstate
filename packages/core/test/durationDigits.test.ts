@@ -223,6 +223,24 @@ it('still rejects an empty JSON delay descriptor', () => {
   ).toThrow();
 });
 
+it('rejects an overflowing saved ISO delay in JSON', () => {
+  const overflowingDelay = `PT${'9'.repeat(309)}S`;
+
+  expect(parseDurationToMilliseconds(overflowingDelay)).toBeUndefined();
+  expect(() =>
+    initialTransition(
+      machineFromJSON({
+        delays: { saved: overflowingDelay },
+        initial: 'waiting',
+        states: {
+          waiting: { after: { saved: { target: 'done' } } },
+          done: {}
+        }
+      })
+    )
+  ).toThrow(/Invalid delay/);
+});
+
 it.each([
   ['1.001s', 1001],
   ['PT1.001S', 1001],

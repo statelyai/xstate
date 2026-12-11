@@ -19,7 +19,11 @@ function delayToMs(delay: string | number): number {
   // Preserve the numeric fallback for saved delay values.
   const parsedDelay = parseDelayToMilliseconds(delay, false);
   if (parsedDelay !== undefined) return parsedDelay;
-  return typeof delay === 'string' ? parseFloat(delay) || 0 : delay;
+  if (typeof delay !== 'string') return delay;
+  if (/^P/i.test(delay.trim())) {
+    throw new Error(`Invalid delay "${delay}": expected a finite ISO duration`);
+  }
+  return parseFloat(delay) || 0;
 }
 
 interface RaiseJSON {

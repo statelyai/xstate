@@ -99,7 +99,7 @@ export function parseDurationToMilliseconds(
       total += toMilliseconds(iso[i + 1].replace(',', '.'), ISO_MULTS[i]);
     }
   }
-  return any ? total : undefined;
+  return any && Number.isFinite(total) ? total : undefined;
 }
 
 /**
