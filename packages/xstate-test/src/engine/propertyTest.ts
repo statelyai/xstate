@@ -116,6 +116,13 @@ export interface TestOutcomeRecord {
   readonly outcome: TestActorOutcome;
 }
 
+/**
+ * How the SUT handles an event the model would not accept: see
+ * `offModel` on an event descriptor.
+ * @experimental
+ */
+export type TestOffModelPolicy = 'ignored' | 'rejected' | 'unsendable';
+
 /** @experimental */
 export type TestCommand<TEvent extends EventObject = EventObject> =
   | {
@@ -124,6 +131,12 @@ export type TestCommand<TEvent extends EventObject = EventObject> =
       readonly phase: 'prefix' | 'generated';
       readonly origin: 'frontier' | 'generator' | 'clock' | 'receive';
       readonly caseId?: string;
+      /**
+       * Set when the model did not accept the event (`snapshot.can(event)` was
+       * false): the step checks that the SUT ignores (or, for `'rejected'`,
+       * refuses) it too.
+       */
+      readonly offModel?: TestOffModelPolicy;
     }
   | {
       readonly type: 'advance';
@@ -206,6 +219,8 @@ export interface TestEventTimelineEntry<
   readonly observation?: TestObservation;
   /** The SUT send threw or rejected before this step could be checked. */
   readonly sutSendFailed?: true;
+  /** An off-model event the SUT refused, as its `offModel: 'rejected'` allows. */
+  readonly sutRejected?: true;
   /**
    * Executed mode only: invoked or spawned actors whose asynchronous work was
    * still in flight when the step settled. Their results may land in a later
@@ -665,6 +680,15 @@ export interface TestEventDescriptor<
     readonly snapshot: TSnapshot;
     readonly event: TEvent;
   }) => boolean;
+  /**
+   * What the SUT does with this event when the model would not accept it
+   * (`snapshot.can(event)` is false). Generated events are not filtered by the
+   * model, so such a step sends the event anyway and checks the SUT's
+   * observation does not change. `'ignored'` (default): the send must succeed.
+   * `'rejected'`: the send may also throw or reject. `'unsendable'`: the SUT
+   * cannot receive it then (a disabled button), so it is never sent off-model.
+   */
+  readonly offModel?: TestOffModelPolicy;
   readonly resolve?: never;
 }
 
@@ -696,6 +720,15 @@ interface TestResolvedEventDescriptor<
     readonly snapshot: TSnapshot;
     readonly event: TEvent;
   }) => boolean;
+  /**
+   * What the SUT does with this event when the model would not accept it
+   * (`snapshot.can(event)` is false). Generated events are not filtered by the
+   * model, so such a step sends the event anyway and checks the SUT's
+   * observation does not change. `'ignored'` (default): the send must succeed.
+   * `'rejected'`: the send may also throw or reject. `'unsendable'`: the SUT
+   * cannot receive it then (a disabled button), so it is never sent off-model.
+   */
+  readonly offModel?: TestOffModelPolicy;
 }
 
 type PropertyEventGenerator<
@@ -1909,7 +1942,8 @@ export class PropertyScenarioRunner<
       (this.swarmEnabled?.has(caseId) ?? true) &&
       !!event &&
       this.snapshot.status === 'active' &&
-      (descriptor?.when?.({ snapshot: this.snapshot, event }) ?? true);
+      (descriptor?.when?.({ snapshot: this.snapshot, event }) ?? true) &&
+      !(descriptor?.offModel === 'unsendable' && this.isOffModel(event!));
     if (!canRun) {
       this.coverage.skipped++;
       this.recordEventCase(caseId, 'ignored');
@@ -1917,6 +1951,14 @@ export class PropertyScenarioRunner<
       this.recordEventCase(caseId, 'applicable');
     }
     return canRun;
+  }
+
+  /**
+   * Whether the model would not accept `event` now. Only machine snapshots can
+   * tell; other logic is treated as accepting every event.
+   */
+  private isOffModel(event: TEvent): boolean {
+    return isMachineSnapshot(this.snapshot) && !this.snapshot.can(event);
   }
 
   private resolveGeneratedEvent(
@@ -1994,7 +2036,8 @@ export class PropertyScenarioRunner<
         command.origin,
         command.origin !== 'clock',
         true,
-        command.caseId
+        command.caseId,
+        command.offModel
       );
     } else if (command.type === 'advance') {
       if (this.execution) {
@@ -2397,9 +2440,21 @@ export class PropertyScenarioRunner<
     origin: 'frontier' | 'generator' | 'clock' | 'receive',
     sendToSut: boolean,
     compare = true,
-    caseId?: string
+    caseId?: string,
+    recordedOffModel?: TestOffModelPolicy
   ): Promise<void> {
     const previousSnapshot = this.snapshot;
+    // Only generated (and replayed generated) events can be off-model: prefix,
+    // clock and receive events come from the model or the SUT itself.
+    const offModel: TestOffModelPolicy | undefined =
+      origin !== 'generator'
+        ? undefined
+        : (recordedOffModel ??
+          (this.isOffModel(event)
+            ? ((caseId !== undefined
+                ? this.eventDescriptors.get(caseId)?.offModel
+                : undefined) ?? 'ignored')
+            : undefined));
     let snapshot: TSnapshot;
     let effects: readonly unknown[];
     let transitionIds: readonly string[];
@@ -2435,13 +2490,21 @@ export class PropertyScenarioRunner<
     const entry: TestEventTimelineEntry<TSnapshot, TEvent> = {
       kind: 'event',
       index: this.timeline.length,
-      command: { type: 'event', event, phase, origin, caseId },
+      command: {
+        type: 'event',
+        event,
+        phase,
+        origin,
+        caseId,
+        ...(offModel ? { offModel } : {})
+      },
       previousSnapshot,
       snapshot,
       effects,
       transitionIds,
       activeStateIds: this.getActiveStateIds(snapshot)
     };
+    let sutRejected = false;
     if (sendToSut) {
       const parsedCase = caseId ? parsePropertyEventCaseId(caseId) : undefined;
       try {
@@ -2451,9 +2514,23 @@ export class PropertyScenarioRunner<
           ...(parsedCase ? { case: parsedCase } : {})
         });
       } catch (cause) {
-        this.timeline.push({ ...entry, sutSendFailed: true });
-        this.fail(`SUT send failed for ${event.type}`, cause, this.stableStep);
+        if (offModel === 'rejected') {
+          sutRejected = true;
+        } else {
+          this.timeline.push({ ...entry, sutSendFailed: true });
+          this.fail(
+            `SUT send failed for ${event.type}${offModel ? ' (off-model)' : ''}`,
+            cause,
+            this.stableStep
+          );
+        }
       }
+    }
+    if (sutRejected) {
+      (entry as { sutRejected?: true }).sutRejected = true;
+    }
+    if (offModel) {
+      this.coverage.offModelSteps++;
     }
     this.coverage.steps++;
     if (phase === 'prefix') {
@@ -4758,7 +4835,8 @@ export function serializeTestTrace<
             ...(entry.kind === 'event'
               ? {
                   activeStateIds: entry.activeStateIds,
-                  ...(entry.sutSendFailed ? { sutSendFailed: true } : {})
+                  ...(entry.sutSendFailed ? { sutSendFailed: true } : {}),
+                  ...(entry.sutRejected ? { sutRejected: true } : {})
                 }
               : {})
           })
@@ -4927,8 +5005,13 @@ export function formatTestTrace<
       );
       const eventLabel = formatEventForTrace(command.event);
       const sendFailure = entry.sutSendFailed ? ' (SUT send failed)' : '';
+      const offModel = command.offModel
+        ? entry.sutRejected
+          ? ' (off-model, SUT rejected)'
+          : ' (off-model)'
+        : '';
       lines.push(
-        `${step}. ${origin} ${eventLabel}${sendFailure} -> ${format(
+        `${step}. ${origin} ${eventLabel}${offModel}${sendFailure} -> ${format(
           entry.snapshot
         )}`
       );

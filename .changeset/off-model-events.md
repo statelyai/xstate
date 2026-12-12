@@ -1,0 +1,18 @@
+---
+'@xstate/test': minor
+---
+
+`propertyTest()` now reports steps that send an event the model would not accept as off-model. These steps check that the system under test ignores the event too. Failure traces mark them `(off-model)`, and `coverage.offModelSteps` counts them.
+
+A new per-event `offModel` option says how the SUT handles such an event:
+
+```ts
+await propertyTest(machine, {
+  events: {
+    STOP: fc.constant({}), // 'ignored' (default): the send succeeds and nothing changes
+    CHECKOUT: { generate: fc.constant({}), offModel: 'rejected' }, // the send may throw; nothing may change
+    PAY: { generate: fc.constant({}), offModel: 'unsendable' } // never sent off-model (e.g. a disabled button)
+  },
+  sut
+});
+```

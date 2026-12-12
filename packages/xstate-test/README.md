@@ -350,7 +350,7 @@ produced. Each key is an event type, and each value is one of:
 - a generator, such as `fc.record({ sku })`. The generator produces the payload
   without `type`; the key supplies `type`. The generator becomes one **event
   case** named `default`.
-- a descriptor object, `{ case, generate, when, resolve, weight }`.
+- a descriptor object, `{ case, generate, when, resolve, weight, offModel }`.
 - an array of generators and descriptors, one event case each.
 
 ```ts
@@ -374,22 +374,32 @@ events: {
 | `when` | Returns `false` to make the case inapplicable for the current snapshot and event. |
 | `resolve` | Turns the generated value into a payload using the current model snapshot. Returning `undefined` makes the case inapplicable. |
 | `weight` | Relative generation frequency under `propertyTest()`. Defaults to `1`. |
+| `offModel` | What the SUT does with this event when the model would not accept it: `'ignored'` (default), `'rejected'`, or `'unsendable'`. See below. |
 
 The runner sends an applicable event even when the current state has no
-transition for it. The machine does not change, the event reaches the SUT, and
-the step checks that the SUT ignores it too. To send only events the machine
-handles in the current state, use `snapshot.can(event)`:
+transition for it (`snapshot.can(event)` is false). The machine does not change,
+the event reaches the SUT, and the step checks that the SUT's observation does
+not change either. Such a step is **off-model**. Failure traces mark it with
+`(off-model)`, and coverage counts it in `offModelSteps`. Off-model steps catch
+a SUT that reacts to input the spec says it should not, such as a Save button
+that still saves while offline.
+
+Set `offModel` on a case when the SUT can't simply ignore the event:
 
 ```ts
 events: {
-  CHECKOUT: {
-    generate: fc.constant({}),
-    when: ({ snapshot, event }) => snapshot.can(event)
-  }
+  // The send may throw or reject (an API answering 409); the state must still not change.
+  CHECKOUT: { generate: fc.constant({}), offModel: 'rejected' },
+  // The SUT can't receive it then (a disabled button), so it is never sent off-model.
+  PAY: { generate: fc.constant({}), offModel: 'unsendable' }
 }
 ```
 
-`CHECKOUT` on an empty cart is then `ignored` rather than executed.
+Prefer `offModel: 'unsendable'` to `when: ({ snapshot, event }) =>
+snapshot.can(event)` for events the SUT can't receive: both skip the event where
+the model does not accept it, but `offModel` states why. Keep `when` for
+conditions the model does not express. `testPaths()` follows the machine's own
+transitions, so its steps are never off-model.
 
 `resolve` is for payloads that must refer to the current state, such as an item
 that is already in the cart. fast-check shrinks the generated value, and the
@@ -1819,7 +1829,7 @@ listed in `coverage.temporal.inconclusive`.
 | `labels` | `{ [name]: { count, values, share } }`. `share` is the fraction of attempted runs that recorded the label. Shrink attempts are not counted. |
 | `temporal` | `satisfied`, `failed`, and `inconclusive` property ids; `counts`, `{ [id]: { satisfied, failed, inconclusive } }` in runs; and `warnings` for bounds that can never fail. |
 | `exploration` | `TestExplorationBounds`. See below. |
-| `runs`, `steps`, `skipped`, `prefixSteps`, `generatedSteps`, `invariantChecks`, `temporalChecks`, `clockAdvances`, `checkpoints`, `stops`, `sutComparisons`, `oracleComparisons` | Counters. |
+| `runs`, `steps`, `skipped`, `prefixSteps`, `generatedSteps`, `offModelSteps`, `invariantChecks`, `temporalChecks`, `clockAdvances`, `checkpoints`, `stops`, `sutComparisons`, `oracleComparisons` | Counters. |
 
 `exploration`:
 

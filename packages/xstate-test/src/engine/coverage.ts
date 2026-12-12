@@ -253,6 +253,8 @@ export interface TestCoverage {
   readonly skipped: number;
   readonly prefixSteps: number;
   readonly generatedSteps: number;
+  /** Generated steps whose event the model would not accept (sent to check the SUT ignores it). */
+  readonly offModelSteps: number;
   readonly invariantChecks: number;
   readonly temporalChecks: number;
   readonly clockAdvances: number;
@@ -313,6 +315,7 @@ export interface MutableTestCoverage {
   skipped: number;
   prefixSteps: number;
   generatedSteps: number;
+  offModelSteps: number;
   invariantChecks: number;
   temporalChecks: number;
   clockAdvances: number;
@@ -748,6 +751,7 @@ export function createTestCoverage(logic: unknown): MutableTestCoverage {
     skipped: 0,
     prefixSteps: 0,
     generatedSteps: 0,
+    offModelSteps: 0,
     invariantChecks: 0,
     temporalChecks: 0,
     clockAdvances: 0,
@@ -1181,6 +1185,7 @@ export function finalizeTestCoverage(
     skipped: coverage.skipped,
     prefixSteps: coverage.prefixSteps,
     generatedSteps: coverage.generatedSteps,
+    offModelSteps: coverage.offModelSteps,
     invariantChecks: coverage.invariantChecks,
     temporalChecks: coverage.temporalChecks,
     clockAdvances: coverage.clockAdvances,

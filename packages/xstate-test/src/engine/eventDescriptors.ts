@@ -79,6 +79,7 @@ export interface AnyTestEventDescriptor<
     readonly snapshot: TSnapshot;
     readonly generated: unknown;
   }) => object | undefined;
+  readonly offModel?: 'ignored' | 'rejected' | 'unsendable';
 }
 
 /**
