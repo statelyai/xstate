@@ -12,6 +12,7 @@ import { Mailbox } from './Mailbox.ts';
 import {
   ask,
   notifyAskMacrostep,
+  notifyAskUnstartedStop,
   type AskableEventFromLogic,
   type AskOptions,
   type ReplyFromLogic
@@ -1468,6 +1469,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       this.mailbox?.clear();
       if (this._processingStatus === ProcessingStatus.NotStarted) {
         this._processingStatus = ProcessingStatus.Stopped;
+        notifyAskUnstartedStop(this);
       } else {
         this._send({ type: XSTATE_STOP } as EventFromLogic<TLogic>);
       }

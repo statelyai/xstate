@@ -26,3 +26,5 @@ const { total } = await createActor(machine).start().ask({
 `actor.ask(...)` rejects with `EventRejectedError` when the actor would not accept the event, `ActorStoppedError` when it stops, finishes or fails first, `RequestDroppedError` when the actor processed the request but no actor holds its token anymore, `AskTimeoutError` after `timeout`, or the signal's reason on abort. With a validator, replies are checked against their schema.
 
 Machines can ask other actors with `enq.ask(ref, event, { reply, error, timeout })`. It maps the reply into an event for the asking machine.
+
+With a validator, a reply is also checked against the reply schema of the actor that was asked, so a reply from an actor the request was forwarded to is held to the same contract. The injected `replyTo` is not checked against strict event schemas. `enq.ask` works with actors from another actor system.

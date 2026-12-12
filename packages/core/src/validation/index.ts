@@ -181,16 +181,24 @@ export function standardSchemaValidator(
     if (!eventSchemas && !internalEventSchemas) {
       return undefined;
     }
-    return checkEventTarget(
-      {
-        schema,
-        boundary: 'event',
-        logicId: getLogicId(logic),
-        eventType: event.type,
-        eventOrigin
-      },
-      event
-    );
+    const target = {
+      schema,
+      boundary: 'event' as const,
+      logicId: getLogicId(logic),
+      eventType: event.type,
+      eventOrigin
+    };
+    // `replyTo` on an askable event is added by `ask`, not part of the
+    // payload, so strict schemas would reject it. A schema that reports an
+    // issue at `replyTo` declares the key itself and sees the full event.
+    if (schemas?.replies?.[event.type] && 'replyTo' in event) {
+      const { replyTo: _, ...withoutReplyTo } = event;
+      const error = checkEventTarget(target, withoutReplyTo);
+      return error?.issues?.some((issue) => isIssueAt(issue, 'replyTo'))
+        ? checkEventTarget(target, event)
+        : error;
+    }
+    return checkEventTarget(target, event);
   };
 
   const checkEmitted = (
@@ -437,9 +445,13 @@ function getPayload(event: {
   return payload;
 }
 
-function isTypeIssue(issue: StandardSchemaV1.Issue): boolean {
+function isIssueAt(issue: StandardSchemaV1.Issue, key: string): boolean {
   const segment = issue.path?.[0];
-  return (typeof segment === 'object' ? segment.key : segment) === 'type';
+  return (typeof segment === 'object' ? segment.key : segment) === key;
+}
+
+function isTypeIssue(issue: StandardSchemaV1.Issue): boolean {
+  return isIssueAt(issue, 'type');
 }
 
 function getMessage(options: ActorValidationErrorOptions): string {

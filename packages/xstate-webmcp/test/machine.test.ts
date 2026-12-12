@@ -389,6 +389,27 @@ describe('event tools with reply schemas', () => {
     await first;
   });
 
+  it('lets the machine require replyTo for askable events', async () => {
+    const reportMachine = createMachine({
+      schemas: {
+        events: { report: z.object({}).describe('Generate a report.') },
+        replies: { report: z.object({ ok: z.boolean() }) }
+      },
+      on: {
+        // Plain `send` (no replyTo) is not handled.
+        report: ({ event }, enq) => {
+          if (!event.replyTo) return;
+          enq.reply(event.replyTo, { ok: true });
+          return {};
+        }
+      }
+    });
+    const actor = createActor(reportMachine).start();
+    const webMCP = createWebMCP(actor, { events: 'report' });
+
+    expect(await webMCP.tools[0].execute({})).toEqual({ ok: true });
+  });
+
   it('rejects when the tool call is aborted', async () => {
     const actor = createActor(notesMachine).start();
     const webMCP = createWebMCP(actor, { events: 'search' });

@@ -2,6 +2,7 @@ import {
   ActorStoppedError,
   AskTimeoutError,
   EventRejectedError,
+  validateReply,
   type AnyReplyToken,
   type ReplyEvent
 } from '../ask.ts';
@@ -111,11 +112,38 @@ export const askerLogic: any = /* #__PURE__ */ (() => {
         );
         subs.push({ unsubscribe: () => system._clock.clearTimeout(id) });
       }
+      // The reply is addressed within the target's system. When the target
+      // belongs to another system, this helper registers there as an ask
+      // receiver under a system-qualified address.
+      const targetSystem = actor.system;
+      let replyAddress: string = self.address;
+      if (targetSystem && targetSystem !== system) {
+        replyAddress = `xstate.ask.${system._identity?.executionId ?? ''}:${self.address}`;
+        const receivers: Map<string, AnyActor> = (targetSystem._askReceivers ??=
+          new Map());
+        receivers.set(replyAddress, self);
+        subs.push({ unsubscribe: () => receivers.delete(replyAddress) });
+      }
+      // A request refused at the target's delivery boundary (for example by
+      // event validation) is a dead letter there, not a transition.
+      if (targetSystem?.onRejectedEvent) {
+        subs.push(
+          targetSystem.onRejectedEvent((rejection: any) => {
+            if (rejection.event?.replyTo?.requestId === self.address) {
+              fail(
+                new EventRejectedError(event, undefined, {
+                  cause: rejection.error
+                })
+              );
+            }
+          })
+        );
+      }
       if (state.sent) {
         return;
       }
       const replyTo: AnyReplyToken = {
-        '@actor': self.address,
+        '@actor': replyAddress,
         requestId: self.address,
         requestType: event.type
       };
@@ -154,10 +182,13 @@ export const askerLogic: any = /* #__PURE__ */ (() => {
         event.type === 'xstate.reply' &&
         (event as ReplyEvent).requestId === scope.self.address
       ) {
+        const invalid = validateReply(state.input.actor, event as ReplyEvent);
         return finish(
           scope,
           state,
-          state.input.reply((event as ReplyEvent).value)
+          invalid
+            ? state.input.error?.(invalid)
+            : state.input.reply((event as ReplyEvent).value)
         );
       }
       return [state, []];

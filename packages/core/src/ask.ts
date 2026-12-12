@@ -238,7 +238,16 @@ function checkDroppedAsks(system: AskSystem): void {
   )._getRootActor?.();
   if (root) actors.add(root);
   for (const actor of actors) {
-    collectTokens(actor.getSnapshot(), held, seen);
+    // Only the snapshot's own structural keys are skipped; application data
+    // (context, output, ...) is scanned in full.
+    const snapshot = actor.getSnapshot() as Record<string, unknown>;
+    if (isObj(snapshot)) {
+      for (const key in snapshot) {
+        if (!skippedSnapshotKeys.has(key)) {
+          collectTokens(snapshot[key], held, seen);
+        }
+      }
+    }
     const mailbox = (actor as { mailbox?: { _q?: unknown[]; _i?: number } })
       .mailbox;
     if (mailbox?._q) {
@@ -275,14 +284,56 @@ function collectTokens(
     return;
   }
   if (value instanceof Map) {
-    for (const item of value.values()) collectTokens(item, held, seen);
+    for (const [key, item] of value) {
+      collectTokens(key, held, seen);
+      collectTokens(item, held, seen);
+    }
     return;
   }
   for (const key in value) {
-    if (!skippedSnapshotKeys.has(key)) {
-      collectTokens((value as Record<string, unknown>)[key], held, seen);
-    }
+    collectTokens((value as Record<string, unknown>)[key], held, seen);
   }
+}
+
+/**
+ * Checks a reply against the asked actor's own reply schema, with its
+ * validator. A reply produced elsewhere (for example by a backend the request
+ * was forwarded to) is held to the contract of the actor that was asked.
+ *
+ * @internal
+ */
+export function validateReply(
+  target: AnyActor,
+  reply: ReplyEvent
+): Error | undefined {
+  const logic = (target as { logic?: unknown }).logic as
+    | { validator?: { check(request: unknown): Error | undefined } }
+    | undefined;
+  if (!logic?.validator) return undefined;
+  return logic.validator.check({
+    kind: 'result',
+    logic,
+    snapshot: target.getSnapshot(),
+    effects: [{ type: '@xstate.sendTo', kind: 'builtIn', event: reply }]
+  });
+}
+
+// Mirrors `ProcessingStatus` in createActor.ts (imported there, so not here).
+const NOT_STARTED = 0;
+const STOPPED = 2;
+
+const unstartedStops = new WeakMap<AnyActor, Set<() => void>>();
+
+/**
+ * Rejects asks pending on an actor that is stopped before it started.
+ *
+ * @internal
+ */
+export function notifyAskUnstartedStop(actor: AnyActor): void {
+  const stops = unstartedStops.get(actor);
+  if (!stops) return;
+  unstartedStops.delete(actor);
+  for (const stop of stops) stop();
 }
 
 /**
@@ -310,7 +361,9 @@ export function ask(
         rejections?: readonly unknown[];
       };
     };
-    if (snapshot.status !== 'active') {
+    const processingStatus = (actor as { _processingStatus?: number })
+      ._processingStatus;
+    if (snapshot.status !== 'active' || processingStatus === STOPPED) {
       reject(new ActorStoppedError(event));
       return;
     }
@@ -350,7 +403,9 @@ export function ask(
       createCallbackLogic<ReplyEvent>(({ receive }) => {
         receive((reply) => {
           if (reply.type === 'xstate.reply' && reply.requestId === requestId) {
-            settle(resolve, reply.value);
+            const invalid = validateReply(actor, reply);
+            if (invalid) settle(reject, invalid);
+            else settle(resolve, reply.value);
           }
         });
       }),
@@ -364,6 +419,7 @@ export function ask(
       pending.delete(requestId);
       statusSub.unsubscribe();
       deadLetterSub.unsubscribe();
+      unstartedStops.get(actor)?.delete(onUnstartedStop);
       signal?.removeEventListener('abort', onAbort);
       if (timer !== undefined) system._clock.clearTimeout(timer);
       receiver.stop();
@@ -397,6 +453,14 @@ export function ask(
         processed: false,
         drop: () => settle(reject, new RequestDroppedError(event))
       });
+    }
+    // Stopping an actor that never started clears its mailbox without
+    // notifying observers, so pending asks are told directly.
+    const onUnstartedStop = () => settle(reject, new ActorStoppedError(event));
+    if (processingStatus === NOT_STARTED) {
+      let stops = unstartedStops.get(actor);
+      if (!stops) unstartedStops.set(actor, (stops = new Set()));
+      stops.add(onUnstartedStop);
     }
     signal?.addEventListener('abort', onAbort, { once: true });
     if (timeout !== undefined) {

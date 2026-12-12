@@ -602,22 +602,39 @@ export function createWebMCP<TTarget extends WebMCPTarget>(
           signal?.throwIfAborted();
           const event = { ...payload, type: eventType };
           const snapshot = target.getSnapshot();
-
-          if (isMachineSnapshot(snapshot) && !snapshot.can(event)) {
-            const available = entries
-              .filter((entry) => handles(entry, snapshot))
-              .map((entry) => entry.tool.name);
-            throw new Error(
+          const unavailable = () => {
+            const current = target.getSnapshot();
+            const available = isMachineSnapshot(current)
+              ? entries
+                  .filter((entry) => handles(entry, current))
+                  .map((entry) => entry.tool.name)
+              : [];
+            return new Error(
               `Tool "${name}" cannot run in the current state. Available tools: ${
                 available.length ? available.join(', ') : 'none'
               }.`
             );
-          }
+          };
 
           // An event with a reply schema is asked: the tool waits for the
-          // machine's reply and returns it.
+          // machine's reply and returns it. `ask` checks acceptance itself,
+          // with the `replyTo` token the machine will see.
           if (replySchemas[eventType] && isAskable(target)) {
-            return target.ask(event, { signal });
+            try {
+              return await target.ask(event, { signal });
+            } catch (error) {
+              if (
+                (error as Error | undefined)?.name === 'EventRejectedError' &&
+                (error as Error).cause === undefined
+              ) {
+                throw unavailable();
+              }
+              throw error;
+            }
+          }
+
+          if (isMachineSnapshot(snapshot) && !snapshot.can(event)) {
+            throw unavailable();
           }
 
           target.send(event);
