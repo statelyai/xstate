@@ -52,6 +52,7 @@ import {
 } from './outcomes.ts';
 import { formatTestStatistics } from './report.ts';
 import { implicitInputTypes, SutReceiver } from './receive.ts';
+import { hostSetImmediate, hostSetTimeout } from './hostTimers.ts';
 import { createSeededRng, fnv1a, getAllOwnEvents } from './utils.ts';
 import type { StatePath } from 'xstate/graph';
 
@@ -275,6 +276,11 @@ export interface TestFixture {
   readonly temporalFailure?: PortableTemporalFailure;
   /** Event case ids enabled for the run, when swarm testing was used. */
   readonly swarm?: readonly string[];
+  /**
+   * The run's seed, passed to `sut.create()` and `reference.create()` as
+   * `context.seed`. A replay passes the same value.
+   */
+  readonly seed?: number;
   /** Executed-mode runs only. See {@link TestOutcomeRecord}. */
   readonly mode?: TestMode;
   /** Actor outcomes observed during an executed-mode run, in resolution order. */
@@ -375,6 +381,14 @@ export interface TestSutContext<
   readonly logic: ActorLogic<TSnapshot, TEvent, unknown>;
   readonly input: unknown;
   readonly snapshot: TSnapshot | undefined;
+  /**
+   * A 32-bit seed for this run. Different runs get different seeds; shrink
+   * attempts of a failing run reuse its seed, and `replayTest()` passes the
+   * seed recorded in the fixture. Seed a deterministic simulation runtime with
+   * it (its random number generator, scheduler, or clock) so the run's
+   * nondeterminism replays with the fixture.
+   */
+  readonly seed: number;
 }
 
 /** @experimental */
@@ -490,7 +504,9 @@ export interface TestSutSession<
   readonly settle?: () => void | Promise<void>;
   /**
    * Advances the system under test's own clock, returning the events it
-   * delivered. They are applied to the model before the next comparison.
+   * delivered. In pure mode they are applied to the model before the next
+   * comparison. In executed mode the model's own clock decides which delayed
+   * transitions fire, so returned events are ignored.
    */
   readonly advance?: (
     milliseconds: number
@@ -839,6 +855,8 @@ export interface TestTrace<
   readonly finalObservation?: TestObservation;
   /** Event case ids enabled for the run, when swarm testing was used. */
   readonly swarm?: readonly string[];
+  /** The run's seed. See {@link TestSutContext.seed}. */
+  readonly seed?: number;
   /** The mode the run was recorded in. */
   readonly mode?: TestMode;
   /** Actor outcomes observed during an executed-mode run, in resolution order. */
@@ -1189,6 +1207,8 @@ function assertEventPayload(
 const DRAIN_MICROTASKS = 8;
 /** Upper bound on drain rounds awaited before an executed step is settled. */
 const MAX_DRAIN_ROUNDS = 40;
+/** Model due times one executed `advance` steps a SUT clock through. */
+const MAX_ADVANCE_SEGMENTS = 10_000;
 /** Consecutive rounds without new inspection events that settle a step. */
 const QUIET_DRAIN_ROUNDS = 2;
 
@@ -1202,6 +1222,58 @@ interface DrainedTransition<TSnapshot extends Snapshot<unknown>> {
 }
 
 /**
+ * A {@link SimulatedClock} that knows when its next timer is due, so an
+ * executed step can move a SUT's clock to each model due time before the
+ * model's callbacks for that time run.
+ */
+class DueTrackingClock extends SimulatedClock {
+  private readonly dueTimes = new Map<unknown, number>();
+  private leadNow: number | undefined;
+  /** Timer callbacks run so far; a change means a timer fired. */
+  public fired = 0;
+
+  public override now() {
+    return this.leadNow ?? super.now();
+  }
+
+  /** Reads as `time` (timers start from it) until {@link unlead}. */
+  public lead(time: number) {
+    this.leadNow = time;
+  }
+
+  public unlead() {
+    this.leadNow = undefined;
+  }
+
+  public override setTimeout(fn: (...args: any[]) => void, timeout: number) {
+    const dueAt = this.now() + timeout;
+    const id: unknown = super.setTimeout((...args: any[]) => {
+      this.dueTimes.delete(id);
+      this.fired++;
+      fn(...args);
+    }, timeout);
+    this.dueTimes.set(id, dueAt);
+    return id as ReturnType<SimulatedClock['setTimeout']>;
+  }
+
+  public override clearTimeout(id: number) {
+    this.dueTimes.delete(id);
+    super.clearTimeout(id);
+  }
+
+  /** Milliseconds until the earliest pending timer, or `undefined`. */
+  public nextDueIn(): number | undefined {
+    let earliest: number | undefined;
+    for (const dueAt of this.dueTimes.values()) {
+      if (earliest === undefined || dueAt < earliest) earliest = dueAt;
+    }
+    return earliest === undefined
+      ? undefined
+      : Math.max(0, earliest - this.now());
+  }
+}
+
+/**
  * Drives a real actor on a {@link SimulatedClock} and turns its inspection
  * stream into the same transition details the pure path returns.
  */
@@ -1209,7 +1281,7 @@ class PropertyExecutionEngine<
   TSnapshot extends Snapshot<unknown>,
   TEvent extends EventObject
 > {
-  public readonly clock = new SimulatedClock();
+  public readonly clock = new DueTrackingClock();
   private actor: {
     start: () => void;
     stop: () => void;
@@ -1285,10 +1357,10 @@ class PropertyExecutionEngine<
         await Promise.resolve();
       }
       await new Promise<void>((resolve) => {
-        if (round % 2 === 0 && typeof setImmediate === 'function') {
-          setImmediate(resolve);
+        if (round % 2 === 0 && hostSetImmediate) {
+          hostSetImmediate(resolve);
         } else {
-          setTimeout(resolve, 0);
+          hostSetTimeout(resolve, 0);
         }
       });
       quietRounds = this.buffer.length === seen ? quietRounds + 1 : 0;
@@ -1586,6 +1658,17 @@ export class PropertyScenarioRunner<
     this.swarmEnabled = new Set(caseIds);
   }
 
+  private runSeed = 0;
+
+  /** Sets the seed `sut.create()` and `reference.create()` receive. */
+  public setRunSeed(seed: number): void {
+    this.runSeed = seed >>> 0;
+  }
+
+  public getRunSeed(): number {
+    return this.runSeed;
+  }
+
   private formatOptions: TestFailureFormatOptions<TSnapshot> | undefined;
 
   /** Sets how failure messages render snapshots. See `formatSnapshot`. */
@@ -1697,6 +1780,7 @@ export class PropertyScenarioRunner<
       logic: this.logic,
       input: this.input,
       snapshot: this.startingSnapshot,
+      seed: this.runSeed,
       label: this.label,
       classify: this.classify,
       target: this.target
@@ -2139,7 +2223,64 @@ export class PropertyScenarioRunner<
    */
   private async advanceExecuted(milliseconds: number): Promise<void> {
     const previousSnapshot = this.snapshot;
-    this.execution!.advance(milliseconds);
+    const execution = this.execution!;
+    // A SUT that owns a clock (fake timers or a deterministic simulation
+    // runtime) moves with the model in segments that end at each model due
+    // time, and at every millisecond while a model actor has work in flight
+    // (work the SUT's clock may release). In each segment the SUT reaches the
+    // segment's end first, with the model clock already reading that time, so
+    // a model timer started by work the SUT released is due from the right
+    // time; then the model's callbacks for that time run, so a timer they
+    // start on a global clock the SUT faked is due at that time plus its
+    // delay. The model's own clock decides which delayed transitions fire, so
+    // events the SUT returns here are not applied.
+    let advanceFailed = false;
+    let advanceError: unknown;
+    const advanceSut = async (ms: number) => {
+      if (advanceFailed || !this.sutSession?.advance) return;
+      try {
+        await this.sutSession.advance(ms);
+      } catch (cause) {
+        advanceFailed = true;
+        advanceError = cause;
+      }
+    };
+    if (!this.sutSession?.advance) {
+      execution.advance(milliseconds);
+    } else {
+      let remaining = milliseconds;
+      let segments = 0;
+      do {
+        if (segments++ >= MAX_ADVANCE_SEGMENTS) {
+          // Forcing the rest into one segment would start model timers from
+          // the wrong time; report it instead of comparing out-of-step clocks.
+          advanceFailed = true;
+          advanceError ??= new Error(
+            `Advancing ${milliseconds}ms needed more than ${MAX_ADVANCE_SEGMENTS} clock segments (1ms each while a model actor has work in flight); use shorter advance commands`
+          );
+          break;
+        }
+        const due = execution.clock.nextDueIn();
+        let step = due === undefined || due > remaining ? remaining : due;
+        if (step > 1 && execution.getPendingActors().length) {
+          step = 1;
+        }
+        execution.clock.lead(execution.clock.now() + step);
+        try {
+          await advanceSut(step);
+          await execution.drain();
+        } finally {
+          execution.clock.unlead();
+        }
+        // Only a model timer that fired can start more work to settle.
+        const firedBefore = execution.clock.fired;
+        execution.advance(step);
+        remaining -= step;
+        if (remaining > 0 && execution.clock.fired !== firedBefore) {
+          await execution.drain();
+        }
+      } while (remaining > 0);
+    }
     await this.execution!.drain();
     const drained = this.execution!.consume(this.coverage);
     this.snapshot = this.execution!.getSnapshot();
@@ -2157,6 +2298,13 @@ export class PropertyScenarioRunner<
     this.timeline.push(entry);
     this.markPendingActors(entry);
     this.pushActorEntries(previousSnapshot, drained);
+    if (advanceFailed) {
+      this.fail(
+        `SUT advance failed after ${milliseconds}ms`,
+        advanceError,
+        this.stableStep
+      );
+    }
     const observation = await this.checkStable(
       undefined,
       previousSnapshot,
@@ -2380,6 +2528,7 @@ export class PropertyScenarioRunner<
       finalSnapshot: this.snapshot,
       finalObservation: this.lastObservation,
       swarm: this.swarmCaseIds,
+      seed: this.runSeed,
       ...(this.receiver ? { receiveInputTypes: [...this.receiveInputs] } : {}),
       ...(this.execution || this.executionOutcomes
         ? {
@@ -2944,6 +3093,7 @@ export class PropertyScenarioRunner<
       temporalFailure,
       ...(this.receiver ? { receiveInputTypes: [...this.receiveInputs] } : {}),
       ...(this.swarmCaseIds ? { swarm: this.swarmCaseIds } : {}),
+      seed: this.runSeed,
       ...(this.execution
         ? {
             mode: 'executed' as const,
@@ -3867,6 +4017,11 @@ export async function propertyTest<
   // Shrinking re-runs the failing scenario, so the enabled subset is frozen to
   // the one the failing run used as soon as a run fails.
   let frozenSwarm: readonly string[] | undefined;
+  // Each run gets its own seed for `sut.create()`; shrinking reuses the
+  // failing run's seed so the counterexample keeps the same nondeterminism.
+  let frozenRunSeed: number | undefined;
+  const deriveRunSeed = (runIndex: number): number =>
+    Math.floor(createSeededRng(runIndex * 0x2545f491 + 0x632be5ab)() * 2 ** 32);
   const targetCandidates: PropertyTargetCandidate<
     SnapshotFromSource<TSource>,
     EventFromSource<TSource>
@@ -3949,6 +4104,9 @@ export async function propertyTest<
     }
     if (swarmOptions && !passed && !frozenSwarm) {
       frozenSwarm = enabled;
+    }
+    if (!passed && frozenRunSeed === undefined) {
+      frozenRunSeed = runner.getRunSeed();
     }
     let trace:
       | TestTrace<SnapshotFromSource<TSource>, EventFromSource<TSource>>
@@ -4076,6 +4234,7 @@ export async function propertyTest<
         }
         runner.setReceiveInputs(receiveInputs, derivedInputs);
         runner.setFormatSnapshot(options.formatSnapshot);
+        runner.setRunSeed(frozenRunSeed ?? deriveRunSeed(runIndex));
         if (failureSeen) {
           runner.markShrinkRun();
         }
@@ -4661,6 +4820,9 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
       : undefined
   );
   runner.setFormatSnapshot(options.formatSnapshot);
+  if (fixture.formatVersion === 2 && fixture.seed !== undefined) {
+    runner.setRunSeed(fixture.seed);
+  }
   const timeline = normalizeFixtureTimeline(fixture);
   const receivedInputs =
     fixture.formatVersion === 2 ? fixture.receiveInputTypes : undefined;

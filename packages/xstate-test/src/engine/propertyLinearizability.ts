@@ -261,6 +261,7 @@ export async function runParallelPropertyCommands<TLogic extends AnyActorLogic>(
     logic: logic as any,
     input: options.input,
     snapshot: undefined,
+    seed: 0,
     label: () => {},
     classify: () => {},
     target: () => {}

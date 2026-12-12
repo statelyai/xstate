@@ -492,7 +492,8 @@ node's `meta.test` run too, and receive the session and the snapshot.
   reached only by sending the internal events for them.
 - `'executed'` runs the machine as a real actor on a `SimulatedClock`. Invoked
   and spawned actors start, `onDone` and `onError` fire, and `after`
-  transitions fire when the clock is advanced.
+  transitions fire when the clock is advanced. A SUT session with an
+  `advance(ms)` hook is advanced by the same amount.
 
 See [Steer invoked services](#steer-invoked-services) and
 [Test delayed transitions](#test-delayed-transitions).
@@ -782,9 +783,60 @@ states. In executed mode, each `xstate.after` step advances the clock to that
 timer's due time, read from the actor's scheduler, so a delay computed at
 runtime works too.
 
+In executed mode, the runner also calls `session.advance(ms)` with the same
+amount before it compares the SUT with the model, so a SUT on fake timers or a
+deterministic simulation runtime keeps time with the model. Events the hook
+returns are not applied to the model: the model's own clock decides which
+delayed transitions fire.
+
 In pure mode, the model has no clock. A SUT that owns its clock can implement
 `session.advance(ms)` and return the events that fired; the runner applies
 them to the model before the next comparison.
+
+### Run on a deterministic simulation runtime
+
+Run the SUT on fake timers, Effect's `TestClock`, or a deterministic
+simulation runtime such as [tear](https://github.com/anomalyco/tear), so a
+failing run replays with the same clock and random draws:
+
+- Reset the runtime in `create()`, and seed it with `context.seed`. Each run
+  gets its own seed, shrink attempts reuse the failing run's seed, and the
+  failure's `fixture` records it for `replayTest()`. Replaying with
+  fast-check's `seed`, `path` and `replayPath` restores it too.
+- Move the runtime's clock in `advance(ms)` and return `[]`.
+- Restore real timers or dispose the runtime in `dispose()`.
+
+```ts
+await propertyTest(autosaveMachine, {
+  mode: 'executed',
+  events: { EDIT: fc.constant({}) },
+  commands: { advance: fc.integer({ min: 100, max: 1500 }) },
+  sut: {
+    create: ({ seed }) => {
+      vi.useFakeTimers();
+      const app = createAutosave({ seed });
+      return {
+        send: () => app.edit(),
+        read: () => app.state(),
+        advance: (ms) => {
+          vi.advanceTimersByTime(ms);
+          return [];
+        },
+        dispose: () => {
+          vi.useRealTimers();
+        }
+      };
+    },
+    projectModel: (snapshot) => snapshot.context
+  }
+});
+```
+
+Executed-mode steps settle with the timer functions that existed when
+`@xstate/test` was loaded, so fake timers installed in `create()` don't stall
+the runner. The [deterministic simulation testing guide](https://github.com/statelyai/xstate/tree/next/docs/deterministic-simulation-testing.md)
+has complete examples for Vitest fake timers, Effect's `TestClock`,
+fast-check's scheduler, and tear.
 
 ### Test a web page with Playwright
 
@@ -1762,7 +1814,7 @@ runner sends that event. Configure payload generation in the runner's
 
 | Member | Description |
 | --- | --- |
-| `create(context)` | Creates a session for one run. `context` has `logic`, `input`, `snapshot` (the start snapshot, if any), `label`, `classify`, and `target`. |
+| `create(context)` | Creates a session for one run. `context` has `logic`, `input`, `snapshot` (the start snapshot, if any), `seed` (a 32-bit seed for the run; shrinks and `replayTest()` reuse it), `label`, `classify`, and `target`. |
 | `projectModel(snapshot)` | Projects the model snapshot to compare with `read()`. |
 | `projectSut(observed)` | Normalizes the value from `read()`. Defaults to identity. |
 | `equivalent(model, observed)` | Compares the projections. Defaults to structural deep equality. |
@@ -1777,7 +1829,7 @@ runner sends that event. Configure payload generation in the runner's
 | `states` | Per-state assertions, `(snapshot, session) => void`. Replaces the top-level `states`. |
 | `settle()` | Waits for quiescence before each comparison. |
 | `receive({ signal })` | Returns the next SUT output as a model event for `propertyTest()` and `replayTest()`. |
-| `advance(ms)` | Advances the SUT's clock and returns the events that fired. |
+| `advance(ms)` | Advances the SUT's clock and returns the events that fired. In executed mode it is called whenever the model's clock moves, and the returned events are ignored. |
 | `checkpoint(label?)` | Handles a `checkpoint` command. |
 | `stop()` | Handles a `stop` command. |
 | `check()` | Runs after every stable step, after the comparison. Throws to fail the step with `SUT check failed after N steps`. |

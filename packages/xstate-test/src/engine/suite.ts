@@ -126,6 +126,7 @@ function toSuiteFixture<
     // Carried through so the fixture replays under the same conditions the
     // campaign recorded it under.
     ...(trace.swarm ? { swarm: trace.swarm } : {}),
+    ...(trace.seed !== undefined ? { seed: trace.seed } : {}),
     ...(trace.receiveInputTypes
       ? { receiveInputTypes: trace.receiveInputTypes }
       : {}),
@@ -218,7 +219,7 @@ export async function generateTestSuite<
   const candidates: Candidate[] = [];
   for (const trace of traces) {
     const fixture = toSuiteFixture(trace, machine, serializeStartingSnapshot);
-    const key = JSON.stringify([fixture.start, fixture.timeline]);
+    const key = JSON.stringify([fixture.seed, fixture.start, fixture.timeline]);
     if (seen.has(key)) {
       continue;
     }
