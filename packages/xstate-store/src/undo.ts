@@ -268,7 +268,8 @@ function undoRedoFromLogic<
         const past = snapshot.past.slice();
         past.push({
           snapshot: currentSnapshot,
-          transactionId: options?.getTransactionId?.(event as TEvent, snapshot)
+          transactionId:
+            options?.getTransactionId?.(event as TEvent, snapshot) ?? undefined
         });
 
         const excessCount = past.length - historyLimit;
@@ -374,10 +375,9 @@ function undoRedoFromLogic<
         ? snapshot.events
         : snapshot.events.concat({
             event: event as TEvent,
-            transactionId: options?.getTransactionId?.(
-              event as TEvent,
-              snapshot
-            )
+            transactionId:
+              options?.getTransactionId?.(event as TEvent, snapshot) ??
+              undefined
           });
 
       return [{ ...state, events, undoStack: [] }, effects];
