@@ -7,7 +7,7 @@ import type {
 } from 'xstate';
 import { restoreActor } from 'xstate/persist';
 import { XSTATE_INIT, XSTATE_STOP } from './constants.ts';
-import { createActor, isMachineSnapshot } from 'xstate';
+import { createActor, isMachineSnapshot, transition } from 'xstate';
 import { SimulatedClock } from 'xstate';
 import type { InspectionEvent } from 'xstate';
 import {
@@ -132,8 +132,8 @@ export type TestCommand<TEvent extends EventObject = EventObject> =
       readonly origin: 'frontier' | 'generator' | 'clock' | 'receive';
       readonly caseId?: string;
       /**
-       * Set when the model did not accept the event (`snapshot.can(event)` was
-       * false): the step checks that the SUT ignores (or, for `'rejected'`,
+       * Set when the model did not accept the event (no transition handled it):
+       * the step checks that the SUT ignores (or, for `'rejected'`,
        * refuses) it too.
        */
       readonly offModel?: TestOffModelPolicy;
@@ -682,7 +682,7 @@ export interface TestEventDescriptor<
   }) => boolean;
   /**
    * What the SUT does with this event when the model would not accept it
-   * (`snapshot.can(event)` is false). Generated events are not filtered by the
+   * (no transition handles it in the current state). Generated events are not filtered by the
    * model, so such a step sends the event anyway and checks the SUT's
    * observation does not change. `'ignored'` (default): the send must succeed.
    * `'rejected'`: the send may also throw or reject. `'unsendable'`: the SUT
@@ -722,7 +722,7 @@ interface TestResolvedEventDescriptor<
   }) => boolean;
   /**
    * What the SUT does with this event when the model would not accept it
-   * (`snapshot.can(event)` is false). Generated events are not filtered by the
+   * (no transition handles it in the current state). Generated events are not filtered by the
    * model, so such a step sends the event anyway and checks the SUT's
    * observation does not change. `'ignored'` (default): the send must succeed.
    * `'rejected'`: the send may also throw or reject. `'unsendable'`: the SUT
@@ -1956,9 +1956,25 @@ export class PropertyScenarioRunner<
   /**
    * Whether the model would not accept `event` now. Only machine snapshots can
    * tell; other logic is treated as accepting every event.
+   *
+   * This probes with a pure step rather than `snapshot.can(event)`, so
+   * transitions are evaluated against the current snapshot (`self` reads
+   * work). An unhandled event returns the same snapshot object. A pure step
+   * does not run state error handling, so if the probe throws, the event is
+   * treated as on-model and the real step handles or surfaces the error.
    */
   private isOffModel(event: TEvent): boolean {
-    return isMachineSnapshot(this.snapshot) && !this.snapshot.can(event);
+    if (!isMachineSnapshot(this.snapshot)) return false;
+    try {
+      const [next] = transition(
+        this.logic as never,
+        this.snapshot as never,
+        event as never
+      );
+      return next === this.snapshot;
+    } catch {
+      return false;
+    }
   }
 
   private resolveGeneratedEvent(
@@ -4055,9 +4071,14 @@ export async function propertyTest<
           > => entry.kind === 'event'
         )
         .map((entry) => entry.command);
+      // Prefixes replay as frontier steps, which carry no off-model policy, so
+      // a prefix with an off-model step (for example an expected SUT
+      // rejection) would not replay the same way.
       if (
         !prefixEvents.length ||
-        prefixEvents.some((entry) => entry.origin === 'receive')
+        prefixEvents.some(
+          (entry) => entry.origin === 'receive' || entry.offModel !== undefined
+        )
       ) {
         continue;
       }

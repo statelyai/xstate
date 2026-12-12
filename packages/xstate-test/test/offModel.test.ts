@@ -163,4 +163,132 @@ describe('off-model events', () => {
     expect(sent).not.toContain('idle:STOP');
     expect(sent).not.toContain('running:GO');
   });
+
+  it('classifies events in the current snapshot, so transitions that read self are on-model', async () => {
+    const selfMachine = createMachine({
+      schemas: { events: { GO: types<{}>() } },
+      initial: 'waiting',
+      states: {
+        waiting: {
+          on: {
+            GO: ({ self }) =>
+              self.getSnapshot().value === 'waiting'
+                ? { target: 'done' }
+                : undefined
+          }
+        },
+        done: {}
+      }
+    });
+    for (const mode of ['pure', 'executed'] as const) {
+      const sent: string[] = [];
+      const result = await propertyTest(selfMachine, {
+        seed: 1,
+        numRuns: 5,
+        mode,
+        events: { GO: { generate: fc.constant({}), offModel: 'unsendable' } },
+        sut: {
+          create: () => {
+            let state = 'waiting';
+            return {
+              send: (event: { type: 'GO' }) => {
+                sent.push(`${state}:${event.type}`);
+                state = 'done';
+              },
+              read: () => state
+            };
+          },
+          projectModel: (snapshot: { value: unknown }) => snapshot.value
+        }
+      });
+      expect(sent).toContain('waiting:GO');
+      expect(sent).not.toContain('done:GO');
+      expect(result.coverage.offModelSteps).toBe(0);
+    }
+  });
+
+  it('lets state error handling recover from a transition that throws', async () => {
+    const recovering = createMachine({
+      schemas: { events: { GO: types<{}>() } },
+      initial: 'idle',
+      states: {
+        idle: {
+          on: {
+            GO: () => {
+              throw new Error('guard failed');
+            }
+          },
+          onError: () => ({ target: 'recovered' })
+        },
+        recovered: {}
+      }
+    });
+    // Only the actor runtime routes errors to onError, so this needs executed mode.
+    const result = await propertyTest(recovering, {
+      seed: 1,
+      numRuns: 5,
+      mode: 'executed',
+      events: { GO: { generate: fc.constant({}), offModel: 'unsendable' } },
+      sut: {
+        create: () => {
+          let state = 'idle';
+          return {
+            send: () => {
+              state = 'recovered';
+            },
+            read: () => state
+          };
+        },
+        projectModel: (snapshot: { value: unknown }) => snapshot.value
+      }
+    });
+    expect(result.coverage.offModelSteps).toBe(0);
+  });
+
+  it('does not seed targeted search with prefixes that contain off-model steps', async () => {
+    const counter = createMachine({
+      schemas: { events: { GO: types<{}>(), STOP: types<{}>() } },
+      context: { count: 0 },
+      initial: 'idle',
+      states: {
+        idle: {
+          on: {
+            GO: ({ context }) => ({
+              target: 'running',
+              context: { count: context.count + 1 }
+            })
+          }
+        },
+        running: { on: { STOP: { target: 'idle' } } }
+      }
+    });
+    const result = await propertyTest(counter, {
+      seed: 2,
+      maxCommands: 6,
+      events: {
+        GO: fc.constant({}),
+        STOP: { generate: fc.constant({}), offModel: 'rejected' }
+      },
+      target: ({ snapshot }) => (snapshot as any).context.count,
+      frontiers: { strategy: 'target' },
+      batchRuns: 10,
+      maxRuns: 60,
+      sut: {
+        create: () => {
+          let state = 'idle';
+          return {
+            send: (event: Ev) => {
+              if (event.type === 'STOP' && state === 'idle') {
+                throw new Error('409');
+              }
+              state = correct(state, event);
+            },
+            read: () => state
+          };
+        },
+        projectModel: (snapshot: { value: unknown }) => snapshot.value
+      }
+    });
+    expect(result.coverage.offModelSteps).toBeGreaterThan(0);
+  });
 });

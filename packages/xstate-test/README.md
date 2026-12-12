@@ -377,9 +377,8 @@ events: {
 | `offModel` | What the SUT does with this event when the model would not accept it: `'ignored'` (default), `'rejected'`, or `'unsendable'`. See below. |
 
 The runner sends an applicable event even when the current state has no
-transition for it (`snapshot.can(event)` is false). The machine does not change,
-the event reaches the SUT, and the step checks that the SUT's observation does
-not change either. Such a step is **off-model**. Failure traces mark it with
+transition for it. The machine does not change, the event reaches the SUT, and
+the step checks that the SUT's observation does not change either. Such a step is **off-model**. Failure traces mark it with
 `(off-model)`, and coverage counts it in `offModelSteps`. Off-model steps catch
 a SUT that reacts to input the spec says it should not, such as a Save button
 that still saves while offline.
