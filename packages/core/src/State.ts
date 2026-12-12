@@ -29,6 +29,7 @@ import type {
   SerializedActorRef
 } from './types.ts';
 import {
+  defineOwnProperty,
   describeMachine,
   fail,
   isActorRefLike,
@@ -800,28 +801,23 @@ export function getPersistedSnapshot<
       );
     }
     // defineProperty keeps ids like `__proto__` as own data properties.
-    Object.defineProperty(childrenJson, id, {
-      value: {
-        address: child.address,
-        ...(embed
-          ? { snapshot: child.getPersistedSnapshot(options) }
-          : {
-              remote: true,
-              incarnation: isRemoteActorRef(child) ? child.sessionId : undefined
-            }),
-        ...(invoked ? {} : { src: child.src }),
-        ...(persistInvocation && embed && !invoked && child._invoked === true
-          ? { invoked: true }
-          : {}),
-        registryKey: child.registryKey,
-        syncSnapshot: child._syncSnapshot,
-        ...(child.options?._relayRejections === true
-          ? { relayRejections: true }
-          : {})
-      },
-      writable: true,
-      enumerable: true,
-      configurable: true
+    defineOwnProperty(childrenJson, id, {
+      address: child.address,
+      ...(embed
+        ? { snapshot: child.getPersistedSnapshot(options) }
+        : {
+            remote: true,
+            incarnation: isRemoteActorRef(child) ? child.sessionId : undefined
+          }),
+      ...(invoked ? {} : { src: child.src }),
+      ...(persistInvocation && embed && !invoked && child._invoked === true
+        ? { invoked: true }
+        : {}),
+      registryKey: child.registryKey,
+      syncSnapshot: child._syncSnapshot,
+      ...(child.options?._relayRejections === true
+        ? { relayRejections: true }
+        : {})
     });
   }
 

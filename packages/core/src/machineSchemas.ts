@@ -12,7 +12,7 @@ import type {
   EventObject,
   Snapshot
 } from './types.ts';
-import { matchesEventDescriptor } from './utils.ts';
+import { findEventSchema } from './eventUtils.ts';
 
 type PublicEventOf<TMachine extends AnyStateMachine> = PublicEventFromMachine<
   EventFrom<TMachine>,
@@ -28,24 +28,6 @@ export type MachinePersistedSnapshotSchema<TMachine extends AnyStateMachine> =
     Snapshot<unknown> &
       PersistedMachineSnapshot & { context: ContextFrom<TMachine> }
   >;
-
-function findEventSchema(
-  schemas: Record<string, StandardSchemaV1> | undefined,
-  eventType: string
-): StandardSchemaV1 | undefined {
-  if (!schemas) {
-    return undefined;
-  }
-
-  if (Object.hasOwn(schemas, eventType)) {
-    return schemas[eventType];
-  }
-
-  const descriptor = Object.keys(schemas).find((key) =>
-    matchesEventDescriptor(eventType, key)
-  );
-  return descriptor === undefined ? undefined : schemas[descriptor];
-}
 
 function memo<T>(cache: WeakMap<object, T>, key: object, create: () => T): T {
   let value = cache.get(key);

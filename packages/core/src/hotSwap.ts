@@ -1,4 +1,4 @@
-import { ProcessingStatus, setRejectionRelay } from './createActor.ts';
+import { ProcessingStatus } from './createActor.ts';
 import { createMachineSnapshot } from './State.ts';
 import { getAllStateNodes, getStateNodes } from './stateUtils.ts';
 import type {
@@ -188,7 +188,7 @@ export function hotSwapActorLogic(
       !restarted.has(childId) &&
       (child.options?._relayRejections === true) !== relays
     ) {
-      setRejectionRelay(child, relays);
+      child.options = { ...child.options, _relayRejections: relays };
     }
   }
   const next = buildSnapshot();

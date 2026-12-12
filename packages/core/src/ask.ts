@@ -1,6 +1,6 @@
 import isDevelopment from '#is-development';
 import { createCallbackLogic } from './actors/callback.ts';
-import { createActor } from './createActor.ts';
+import { createActor, ProcessingStatus } from './createActor.ts';
 import type { StandardSchemaV1 } from './schema.types.ts';
 import type { AnyActorSystem } from './system.ts';
 import type {
@@ -318,10 +318,6 @@ export function validateReply(
   });
 }
 
-// Mirrors `ProcessingStatus` in createActor.ts (imported there, so not here).
-const NOT_STARTED = 0;
-const STOPPED = 2;
-
 const unstartedStops = new WeakMap<AnyActor, Set<() => void>>();
 
 /**
@@ -334,9 +330,7 @@ export function onAskUnstartedStop(
   actor: AnyActor,
   onStop: () => void
 ): { unsubscribe: () => void } {
-  if (
-    (actor as { _processingStatus?: number })._processingStatus !== NOT_STARTED
-  ) {
+  if (actor._processingStatus !== ProcessingStatus.NotStarted) {
     return { unsubscribe: () => {} };
   }
   let stops = unstartedStops.get(actor);
@@ -382,9 +376,10 @@ export function ask(
         rejections?: readonly unknown[];
       };
     };
-    const processingStatus = (actor as { _processingStatus?: number })
-      ._processingStatus;
-    if (snapshot.status !== 'active' || processingStatus === STOPPED) {
+    if (
+      snapshot.status !== 'active' ||
+      actor._processingStatus === ProcessingStatus.Stopped
+    ) {
       reject(new ActorStoppedError(event));
       return;
     }
