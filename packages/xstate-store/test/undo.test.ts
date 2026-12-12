@@ -188,6 +188,29 @@ it('should group events by transaction ID', () => {
   expect(store.getSnapshot().context.count).toBe(0);
 });
 
+it.each(['event', 'snapshot'] as const)(
+  'should not group events when getTransactionId returns null (%s strategy)',
+  (strategy) => {
+    const store = createStore({
+      context: { count: 0 },
+      on: {
+        inc: (ctx) => ({ count: ctx.count + 1 })
+      }
+    }).with(undoRedo({ strategy, getTransactionId: () => null }));
+
+    store.trigger.inc();
+    store.trigger.inc();
+    store.trigger.inc();
+    expect(store.getSnapshot().context.count).toBe(3);
+
+    store.trigger.undo();
+    expect(store.getSnapshot().context.count).toBe(2);
+
+    store.trigger.redo();
+    expect(store.getSnapshot().context.count).toBe(3);
+  }
+);
+
 it('should maintain correct state when interleaving undo/redo with new events', () => {
   const store = createStore({
     context: { count: 0 },
