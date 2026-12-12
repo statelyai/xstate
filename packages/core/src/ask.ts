@@ -433,7 +433,11 @@ export function ask(
       { id: address }
     );
 
-    let unstartedSub: { unsubscribe: () => void } | undefined;
+    // Stopping an actor that never started clears its mailbox without
+    // notifying observers, so pending asks are told directly.
+    const unstartedSub = onAskUnstartedStop(actor, () =>
+      settle(reject, new ActorStoppedError(event))
+    );
     function settle(fn: (value: any) => void, value: unknown) {
       if (settled) return;
       settled = true;
@@ -441,7 +445,7 @@ export function ask(
       pending.delete(requestId);
       statusSub.unsubscribe();
       deadLetterSub.unsubscribe();
-      unstartedSub?.unsubscribe();
+      unstartedSub.unsubscribe();
       signal?.removeEventListener('abort', onAbort);
       if (timer !== undefined) system._clock.clearTimeout(timer);
       receiver.stop();
@@ -476,11 +480,6 @@ export function ask(
         drop: () => settle(reject, new RequestDroppedError(event))
       });
     }
-    // Stopping an actor that never started clears its mailbox without
-    // notifying observers, so pending asks are told directly.
-    unstartedSub = onAskUnstartedStop(actor, () =>
-      settle(reject, new ActorStoppedError(event))
-    );
     signal?.addEventListener('abort', onAbort, { once: true });
     if (timeout !== undefined) {
       timer = system._clock.setTimeout(
