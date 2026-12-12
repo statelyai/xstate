@@ -2530,6 +2530,77 @@ describe('setup', () => {
 
     expect(true).toBe(true);
   });
+
+  it('types the state input in invoke onDone and onError callbacks', async () => {
+    const lookup = createAsyncLogic({
+      schemas: { input: z.object({ id: z.string() }) },
+      run: async ({ input }) => {
+        if (input.id === 'bad') {
+          throw new Error('not found');
+        }
+        return input.id.length;
+      }
+    });
+    const s = setup({
+      actors: { lookup },
+      schemas: {
+        context: z.object({ log: z.array(z.string()) }),
+        events: { fetch: z.object({ id: z.string() }) }
+      },
+      states: {
+        idle: {},
+        loading: {
+          schemas: { input: z.object({ id: z.string() }) }
+        }
+      }
+    });
+    const machine = s.createMachine({
+      context: { log: [] },
+      initial: 'idle',
+      states: {
+        idle: {
+          on: {
+            fetch: ({ event }) => ({
+              target: 'loading',
+              input: { id: event.id }
+            })
+          }
+        },
+        loading: {
+          invoke: {
+            src: 'lookup',
+            input: ({ input }) => ({ id: input.id }),
+            onDone: ({ context, event, input }) => {
+              input.id satisfies string;
+              // @ts-expect-error - state input is not undefined here
+              input satisfies undefined;
+              return {
+                target: 'idle',
+                context: {
+                  log: [...context.log, `${input.id}:${event.output}`]
+                }
+              };
+            },
+            onError: ({ context, input }) => {
+              input.id satisfies string;
+              return {
+                target: 'idle',
+                context: { log: [...context.log, `${input.id}:error`] }
+              };
+            }
+          }
+        }
+      }
+    });
+
+    const actor = createActor(machine).start();
+    actor.send({ type: 'fetch', id: 'abc' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    actor.send({ type: 'fetch', id: 'bad' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(actor.getSnapshot().context.log).toEqual(['abc:3', 'bad:error']);
+  });
 });
 
 describe('state input lifetime', () => {

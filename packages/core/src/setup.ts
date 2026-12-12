@@ -1,3 +1,4 @@
+import type { WithReplyTo } from './ask.ts';
 import type { TransitionEnsures } from './contracts.ts';
 import type {
   Reject,
@@ -196,6 +197,7 @@ type MergedSetupSchemas<TBaseSchemas, TExtendSchemas> = {
     | 'events'
     | 'emitted'
     | 'rejections'
+    | 'replies'
     | 'children'
     | 'actions'
     | 'guards'
@@ -258,6 +260,7 @@ type ValidateSetupSchemas<TSchemas> = TSchemas extends SetupSchemas
         | 'internalEvents'
         | 'emitted'
         | 'children'
+        | 'replies'
         ? ValidateSchemaMap<TSchemas[K]>
         : K extends 'context' | 'input' | 'output'
           ? TSchemas[K] extends StandardSchemaV1
@@ -1612,12 +1615,29 @@ type SetupContextRequired<TSchemas, TContextSchema extends StandardSchemaV1> = [
     : true
   : true;
 
+type SetupReplies<TSchemas> = 'replies' extends keyof TSchemas
+  ? NonNullable<TSchemas['replies']> extends infer TReplies extends Record<
+      string,
+      StandardSchemaV1
+    >
+    ? TReplies
+    : {}
+  : {};
+
 type SetupPublicEvents<
   TSchemas,
-  TEventSchemaMap extends Record<string, StandardSchemaV1>
-> = [SetupSchemaMap<TSchemas, 'events'>] extends [never]
-  ? InferEvents<TEventSchemaMap>
-  : InferEvents<SetupSchemaMap<TSchemas, 'events'>>;
+  TEventSchemaMap extends Record<string, StandardSchemaV1>,
+  TInlineReplies extends Record<string, StandardSchemaV1> = {}
+> = WithReplyTo<
+  [SetupSchemaMap<TSchemas, 'events'>] extends [never]
+    ? InferEvents<TEventSchemaMap>
+    : InferEvents<SetupSchemaMap<TSchemas, 'events'>>,
+  // Kept identical to the setup-only map when there are no inline replies:
+  // a different (even equivalent) type here multiplies config unions.
+  [keyof TInlineReplies] extends [never]
+    ? SetupReplies<TSchemas>
+    : SetupReplies<TSchemas> & TInlineReplies
+>;
 
 type SetupInternalEvents<
   TSchemas,
@@ -1635,11 +1655,12 @@ type SetupInternalEvents<
 type SetupEvents<
   TSchemas,
   TEventSchemaMap extends Record<string, StandardSchemaV1>,
-  TInternalEventSchemaMap extends Record<string, StandardSchemaV1> = {}
+  TInternalEventSchemaMap extends Record<string, StandardSchemaV1> = {},
+  TInlineReplies extends Record<string, StandardSchemaV1> = {}
 > = [SetupInternalEvents<TSchemas, TInternalEventSchemaMap>] extends [never]
-  ? SetupPublicEvents<TSchemas, TEventSchemaMap>
+  ? SetupPublicEvents<TSchemas, TEventSchemaMap, TInlineReplies>
   :
-      | SetupPublicEvents<TSchemas, TEventSchemaMap>
+      | SetupPublicEvents<TSchemas, TEventSchemaMap, TInlineReplies>
       | SetupInternalEvents<TSchemas, TInternalEventSchemaMap>;
 
 type SetupTags<TSchemas, TTagSchema extends StandardSchemaV1> = [
@@ -1828,12 +1849,29 @@ type MergeSetupExtensionRejections<
       : { rejections: NonNullable<TExtension['rejections']> }
   : Pick<TBase, Extract<'rejections', keyof TBase>>;
 
+// Like the runtime merge, an extension's reply schema replaces the base's
+// schema for the same event type.
+type MergeSetupExtensionReplies<
+  TBase extends SetupSchemas,
+  TExtension extends SetupSchemas
+> = 'replies' extends keyof TExtension
+  ? 'replies' extends keyof TBase
+    ? {
+        replies: MergeRecord<
+          NonNullable<TBase['replies']>,
+          NonNullable<TExtension['replies']>
+        >;
+      }
+    : Pick<TExtension, 'replies'>
+  : Pick<TBase, Extract<'replies', keyof TBase>>;
+
 type MergeSetupExtensionSchemas<
   TBase extends SetupSchemas,
   TExtension extends SetupSchemas
 > = Compute<
-  Omit<TBase & TExtension, 'rejections'> &
-    MergeSetupExtensionRejections<TBase, TExtension>
+  Omit<TBase & TExtension, 'rejections' | 'replies'> &
+    MergeSetupExtensionRejections<TBase, TExtension> &
+    MergeSetupExtensionReplies<TBase, TExtension>
 >;
 
 type MergeSetupStateSchemaField<
@@ -4022,7 +4060,7 @@ type PlainSetupInvokeConfig<
                   TGuardMap,
                   TDelayMap,
                   TSystemRegistry,
-                  undefined,
+                  TStateInput,
                   SetupStateTarget<TStateSchemas>,
                   KnownSetupStateTarget<TStateSchemas>,
                   OutputArg<InvokeDoneEvent<TInvoke>>['output'],
@@ -4043,7 +4081,7 @@ type PlainSetupInvokeConfig<
             TGuardMap,
             TDelayMap,
             TSystemRegistry,
-            undefined,
+            TStateInput,
             SetupStateTarget<TStateSchemas>,
             KnownSetupStateTarget<TStateSchemas>,
             OutputArg<InvokeErrorEvent<TInvoke, TActorMap>>['output'],
@@ -4063,7 +4101,7 @@ type PlainSetupInvokeConfig<
             TGuardMap,
             TDelayMap,
             TSystemRegistry,
-            undefined,
+            TStateInput,
             SetupStateTarget<TStateSchemas>,
             KnownSetupStateTarget<TStateSchemas>,
             OutputArg<SnapshotEvent<any>>['output'],
@@ -4083,7 +4121,7 @@ type PlainSetupInvokeConfig<
             TGuardMap,
             TDelayMap,
             TSystemRegistry,
-            undefined,
+            TStateInput,
             SetupStateTarget<TStateSchemas>,
             KnownSetupStateTarget<TStateSchemas>,
             OutputArg<InvokeRejectionEvent<TInvoke, TActorMap>>['output'],
@@ -4103,7 +4141,7 @@ type PlainSetupInvokeConfig<
             TGuardMap,
             TDelayMap,
             TSystemRegistry,
-            undefined,
+            TStateInput,
             SetupStateTarget<TStateSchemas>,
             KnownSetupStateTarget<TStateSchemas>,
             OutputArg<TEvent>['output'],
@@ -5600,6 +5638,7 @@ export interface SetupReturn<
       StandardSchemaV1
     >,
     const TInternalEventSchemaMap extends Record<string, StandardSchemaV1> = {},
+    const TReplySchemaMap extends Record<string, StandardSchemaV1> = {},
     TEmittedSchemaMap extends Record<string, StandardSchemaV1> = Record<
       string,
       StandardSchemaV1
@@ -5645,7 +5684,12 @@ export interface SetupReturn<
       TChildrenSchemaMap,
       SetupSchemaMap<TInlineSchemas, 'rejections'>,
       SetupContext<TSchemas, TContextSchema>,
-      | SetupEvents<TSchemas, TEventSchemaMap, TInternalEventSchemaMap>
+      | SetupEvents<
+          TSchemas,
+          TEventSchemaMap,
+          TInternalEventSchemaMap,
+          TReplySchemaMap
+        >
       | ChildCompletionEvents<
           Cast<
             MergeChildren<SetupChildren<TSchemas, TChildrenSchemaMap>, TActor>,
@@ -5693,7 +5737,12 @@ export interface SetupReturn<
       TChildrenSchemaMap,
       SetupSchemaMap<TInlineSchemas, 'rejections'>,
       SetupContext<TSchemas, TContextSchema>,
-      | SetupEvents<TSchemas, TEventSchemaMap, TInternalEventSchemaMap>
+      | SetupEvents<
+          TSchemas,
+          TEventSchemaMap,
+          TInternalEventSchemaMap,
+          TReplySchemaMap
+        >
       | ChildCompletionEvents<
           Cast<
             MergeChildren<SetupChildren<TSchemas, TChildrenSchemaMap>, TActor>,
@@ -5731,6 +5780,7 @@ export interface SetupReturn<
       schemas?: TInlineSchemas & {
         events?: TEventSchemaMap;
         internalEvents?: TInternalEventSchemaMap;
+        replies?: TReplySchemaMap;
         context?: TContextSchema;
         emitted?: TEmittedSchemaMap;
         actions?: TActionSchemaMap;
@@ -5793,7 +5843,14 @@ export interface SetupReturn<
       > &
       ValidateEventDescriptors<
         TConfig,
-        NoInfer<SetupEvents<TSchemas, TEventSchemaMap, TInternalEventSchemaMap>>
+        NoInfer<
+          SetupEvents<
+            TSchemas,
+            TEventSchemaMap,
+            TInternalEventSchemaMap,
+            TReplySchemaMap
+          >
+        >
       > &
       ValidateRegistryKeys<
         TConfig,
@@ -5809,7 +5866,12 @@ export interface SetupReturn<
     ? AnyStateMachine
     : StateMachine<
         SetupContext<TSchemas, TContextSchema>,
-        | SetupEvents<TSchemas, TEventSchemaMap, TInternalEventSchemaMap>
+        | SetupEvents<
+            TSchemas,
+            TEventSchemaMap,
+            TInternalEventSchemaMap,
+            TReplySchemaMap
+          >
         | ([
             RoutableStateId<SetupMachineStateSchema<TConfig, TStates>>
           ] extends [never]
@@ -6426,6 +6488,7 @@ function mergeSchemas(
     guards: mergeMaps(left?.guards, right?.guards),
     emitted: mergeMaps(left?.emitted, right?.emitted),
     rejections: mergeMaps(left?.rejections, right?.rejections),
+    replies: mergeMaps(left?.replies, right?.replies),
     children: mergeMaps(left?.children, right?.children)
   };
 }

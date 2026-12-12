@@ -341,6 +341,10 @@ type MachineSchemas<
   TRejectionSchemaMap extends Record<string, StandardSchemaV1> = Record<
     string,
     StandardSchemaV1
+  >,
+  TReplySchemaMap extends Record<string, StandardSchemaV1> = Record<
+    string,
+    StandardSchemaV1
   >
 > = {
   events?: TEventSchemaMap;
@@ -350,6 +354,12 @@ type MachineSchemas<
   context?: TContextSchema;
   emitted?: TEmittedSchemaMap;
   rejections?: TRejectionSchemaMap;
+  /**
+   * Reply schemas for askable events, keyed by event type. An event listed
+   * here arrives with a `replyTo` token and is answered with
+   * `enq.reply(event.replyTo, value)`; callers use `actor.ask(event)`.
+   */
+  replies?: TReplySchemaMap;
   input?: TInputSchema;
   output?: TOutputSchema;
   meta?: TMetaSchema;
@@ -409,6 +419,10 @@ export type Next_MachineConfig<
   TRejectionSchemaMap extends Record<string, StandardSchemaV1> = Record<
     string,
     StandardSchemaV1
+  >,
+  TReplySchemaMap extends Record<string, StandardSchemaV1> = Record<
+    string,
+    StandardSchemaV1
   >
 > = (DistributiveOmit<
   Next_StateNodeConfig<
@@ -461,7 +475,8 @@ export type Next_MachineConfig<
     TTransitionMetaSchema,
     TTagSchema,
     TChildrenSchemaMap,
-    TRejectionSchemaMap
+    TRejectionSchemaMap,
+    TReplySchemaMap
   >;
   actions?: TActionMap;
   guards?: TGuardMap & GuardSourceMap<TContext, TEvent>;
@@ -660,7 +675,8 @@ type InlineInvokeOnDone<
   TDelayMap extends Sources['delays'],
   TMeta extends MetaObject,
   TChildren extends Record<string, AnyActorRef | undefined>,
-  TRejection extends EventObject = EventObject
+  TRejection extends EventObject = EventObject,
+  TInput = undefined
 > = [keyof TActorMap & string] extends [never]
   ? Next_TransitionConfigOrTarget<
       TContext,
@@ -672,7 +688,7 @@ type InlineInvokeOnDone<
       TGuardMap,
       TDelayMap,
       TMeta,
-      undefined,
+      TInput,
       TChildren,
       TRejection
     >
@@ -687,7 +703,7 @@ type InlineInvokeOnDone<
         TGuardMap,
         TDelayMap,
         TMeta,
-        undefined,
+        TInput,
         TChildren,
         TRejection
       >
@@ -782,7 +798,9 @@ type InlineChildInvokeConfig<
       [keyof TActorMap & string] extends [never]
         ? ErrorActorEvent<any>
         : ErrorActorEvent<ErrorFrom<TActorMap[keyof TActorMap & string]>>,
-      TRejection
+      TRejection,
+      RejectionActorEvent,
+      TInput
     >,
     'onDone'
   > & {
@@ -796,7 +814,8 @@ type InlineChildInvokeConfig<
       TDelayMap,
       TMeta,
       TChildren,
-      TRejection
+      TRejection,
+      TInput
     >;
     id: K;
     src: LogicForChildRef<TChildren[K]>;
@@ -858,7 +877,9 @@ type InlineInvokeConfig<
           [keyof TActorMap & string] extends [never]
             ? ErrorActorEvent<any>
             : ErrorActorEvent<ErrorFrom<TActorMap[keyof TActorMap & string]>>,
-          TRejection
+          TRejection,
+          RejectionActorEvent,
+          TInput
         >,
         'onDone'
       > & {
@@ -872,7 +893,8 @@ type InlineInvokeConfig<
           TDelayMap,
           TMeta,
           TChildren,
-          TRejection
+          TRejection,
+          TInput
         >;
         src: AnyActorLogic;
         input?: InlineInvokeInput<
@@ -946,7 +968,9 @@ export type Next_InvokeConfig<
         [keyof TActorMap & string] extends [never]
           ? ErrorActorEvent<any>
           : ErrorActorEvent<ErrorFrom<TActorMap[keyof TActorMap & string]>>,
-        TRejection
+        TRejection,
+        RejectionActorEvent,
+        TInput
       > & {
         src:
           | string
@@ -985,7 +1009,8 @@ export type Next_InvokeConfig<
             RejectionActorEvent<
               RejectionFromLogic<TActorMap[K]>,
               EventFromLogic<TActorMap[K]>
-            >
+            >,
+            TInput
           > & {
             id?: ChildIdForLogic<TActorMap[K], TChildren>;
             input?:
@@ -1048,7 +1073,8 @@ export interface Next_InvokeConfigBase<
     ? ErrorActorEvent<any>
     : ErrorActorEvent<ErrorFrom<TActorMap[keyof TActorMap & string]>>,
   TRejection extends EventObject = EventObject,
-  TRejectionEvent extends EventObject = RejectionActorEvent
+  TRejectionEvent extends EventObject = RejectionActorEvent,
+  TInput = undefined
 > {
   id?: string;
   registryKey?: keyof TSystemRegistry & string;
@@ -1062,7 +1088,7 @@ export interface Next_InvokeConfigBase<
     TGuardMap,
     TDelayMap,
     TMeta,
-    undefined,
+    TInput,
     TChildren,
     TRejection
   >;
@@ -1076,7 +1102,7 @@ export interface Next_InvokeConfigBase<
     TGuardMap,
     TDelayMap,
     TMeta,
-    undefined,
+    TInput,
     TChildren,
     TRejection
   >;
@@ -1090,7 +1116,7 @@ export interface Next_InvokeConfigBase<
     TGuardMap,
     TDelayMap,
     TMeta,
-    undefined,
+    TInput,
     TChildren,
     TRejection
   >;
@@ -1109,7 +1135,7 @@ export interface Next_InvokeConfigBase<
     TGuardMap,
     TDelayMap,
     TMeta,
-    undefined,
+    TInput,
     TChildren,
     TRejection
   >;
@@ -1135,7 +1161,7 @@ export interface Next_InvokeConfigBase<
     TGuardMap,
     TDelayMap,
     TMeta,
-    undefined,
+    TInput,
     TChildren,
     TRejection
   >;
@@ -1616,7 +1642,7 @@ export interface Next_RegularStateNodeConfig<
     TGuardMap,
     TDelayMap,
     TTransitionMeta,
-    undefined,
+    TInput,
     TChildren,
     TRejection
   >;
@@ -1634,7 +1660,7 @@ export interface Next_RegularStateNodeConfig<
     TGuardMap,
     TDelayMap,
     TTransitionMeta,
-    undefined,
+    TInput,
     TChildren,
     TRejection
   >;
@@ -1721,7 +1747,7 @@ export interface Next_RegularStateNodeConfig<
     TGuardMap,
     TDelayMap,
     TTransitionMeta,
-    undefined,
+    TInput,
     TChildren,
     TRejection
   >;

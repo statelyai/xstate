@@ -1,3 +1,8 @@
+import type {
+  AskableEventFromActorRef,
+  ReplyFromActorRef,
+  ReplyToken
+} from './ask.ts';
 import type { TransitionEnsures } from './contracts.ts';
 import type {
   Reject,
@@ -3697,7 +3702,37 @@ export type EnqueueObject<
     >,
     options?: { id?: string; delay?: number }
   ) => void;
+  /**
+   * Answers a request made with `actor.ask(...)`. Pass the `replyTo` token from
+   * the askable event (directly, or after storing it in `context`) and a value
+   * matching the event's `schemas.replies` schema. A reply to an asker that is
+   * gone becomes a dead letter. When the token is `undefined` (the event was
+   * sent with plain `send`, so nobody is waiting), this does nothing.
+   */
+  reply: <TReply>(
+    token: ReplyToken<TReply> | undefined,
+    value: NoInfer<TReply>
+  ) => void;
   stop: (actor?: AnyActorRef) => void;
+  /**
+   * Asks another actor and maps its reply into an event for this machine, like
+   * Akka's `context.ask`. The target must declare the event in
+   * `schemas.replies`. Returns the helper actor that waits for the reply; stop
+   * it with `enq.stop()` to stop waiting. `error` receives an
+   * `EventRejectedError`, `ActorStoppedError` or `AskTimeoutError`.
+   */
+  ask: <
+    TTarget extends AnyActorRef | undefined,
+    TRequest extends AskableEventFromActorRef<TTarget>
+  >(
+    actor: TTarget,
+    event: TRequest,
+    options: {
+      reply: (reply: ReplyFromActorRef<TTarget, TRequest['type']>) => TEvent;
+      error?: (error: Error) => TEvent;
+      timeout?: number;
+    }
+  ) => AnyActor;
   /**
    * Listen to emitted events from an actor. Returns a listener actor that can
    * be stopped via `enq.stop()`.
