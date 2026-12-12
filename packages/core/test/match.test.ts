@@ -92,6 +92,12 @@ describe('matchesState()', () => {
   it('should mix/match string state values and object state values', () => {
     expect(matchesState('a.b.c', { a: { b: 'c' } })).toBeTruthy();
   });
+
+  it('does not match keys inherited from Object.prototype', () => {
+    expect(matchesState('toString', { foo: 'bar' })).toBe(false);
+    expect(matchesState({ constructor: 'x' }, { foo: 'bar' })).toBe(false);
+    expect(matchesState({ foo: 'bar' }, { foo: 'bar' })).toBe(true);
+  });
 });
 
 describe('matches() method', () => {

@@ -64,10 +64,10 @@ export function matchesState(
     return isStr(parent) && child === parent;
   }
   if (isStr(parent)) {
-    return parent in child;
+    return Object.hasOwn(child, parent);
   }
   return Object.keys(parent).every(
-    (k) => k in child && matchesState(parent[k]!, child[k]!)
+    (k) => Object.hasOwn(child, k) && matchesState(parent[k]!, child[k]!)
   );
 }
 
