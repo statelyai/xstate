@@ -1,6 +1,7 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { createMachine, types } from 'xstate';
+import { isEventDescriptorObject } from '../src/engine/eventDescriptors.ts';
 import {
   ModelTestFailureError,
   propertyTest,
@@ -290,5 +291,11 @@ describe('off-model events', () => {
       }
     });
     expect(result.coverage.offModelSteps).toBeGreaterThan(0);
+  });
+
+  it('treats an object with only generate and offModel as a descriptor', () => {
+    expect(
+      isEventDescriptorObject({ generate: () => ({}), offModel: 'ignored' })
+    ).toBe(true);
   });
 });

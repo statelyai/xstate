@@ -394,11 +394,19 @@ events: {
 }
 ```
 
-Prefer `offModel: 'unsendable'` to `when: ({ snapshot, event }) =>
-snapshot.can(event)` for events the SUT can't receive: both skip the event where
-the model does not accept it, but `offModel` states why. Keep `when` for
-conditions the model does not express. `testPaths()` follows the machine's own
-transitions, so its steps are never off-model.
+For events the SUT can't receive, prefer `offModel: 'unsendable'` to `when:
+({ snapshot, event }) => snapshot.can(event)`, since `offModel` states why the
+event is skipped. The two are close but not identical: an event is off-model
+only when no transition handles it, so a handler that does nothing (`on: { GO:
+{} }`) still counts as handled, while `snapshot.can()` returns `false` for it.
+Keep `when` if you need exactly the `can()` filter, or for conditions the model
+does not express. `testPaths()` follows the machine's own transitions, so its
+steps are off-model only when `checkUnhandled` plans a probe for an unhandled
+event.
+
+Observation checks need `sut.read` with `sut.projectModel` (or a `reference`).
+Without them, an off-model step still checks that the send succeeds (or, for
+`'rejected'`, may fail), but it can't detect a state change.
 
 `resolve` is for payloads that must refer to the current state, such as an item
 that is already in the cart. fast-check shrinks the generated value, and the
