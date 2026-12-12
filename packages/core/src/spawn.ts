@@ -141,12 +141,24 @@ export function discardSpawnedActors(
 
 /** @internal Releases tracking refs after successful macrostep calculation. */
 export function completeSpawnAllocation(actorScope: AnyActorScope): void {
-  spawnAllocations.delete(actorScope);
+  const allocation = spawnAllocations.get(actorScope);
+  if (!allocation) return;
+
+  // Result validation can still trigger recovery. Keep generated ID counters.
+  allocation.actors.length = 0;
+  allocation.contextActors.length = 0;
+  allocation.claimed.clear();
+  allocation.stopped.clear();
 }
 
 /** @internal */
 export function beginSpawnAllocation(actorScope: AnyActorScope): void {
   spawnAllocations.set(actorScope, null);
+}
+
+/** @internal Direct microsteps can share a scope without committing its snapshot. */
+export function ensureSpawnAllocation(actorScope: AnyActorScope): void {
+  if (!spawnAllocations.has(actorScope)) beginSpawnAllocation(actorScope);
 }
 
 function getWorkingSnapshotOf(actorScope: AnyActorScope):

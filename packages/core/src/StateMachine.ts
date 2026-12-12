@@ -16,6 +16,7 @@ import { STATE_DELIMITER, XSTATE_TIMER } from './constants.ts';
 import {
   createSpawner,
   beginSpawnAllocation,
+  ensureSpawnAllocation,
   mergeActorIdCounters,
   takeSpawnAllocationCounters
 } from './spawn.ts';
@@ -846,6 +847,7 @@ export class StateMachine<
       TConfig
     >
   > {
+    ensureSpawnAllocation(actorScope);
     return macrostep(snapshot, event, actorScope, []).microsteps.map(
       ([s]) => s
     ) as any;

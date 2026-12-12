@@ -346,7 +346,7 @@ function persistSnapshotFromLogic<
   const internals = createInternals(options);
   const throttleMs = options.throttle ?? 0;
 
-  function restoreContext(raw: string, context: TContext) {
+  function restoreContext(raw: string, snapshot: StoreSnapshot<TContext>) {
     try {
       const parsed = deserializeValue(options, raw);
       const persisted = migrateIfNeeded(
@@ -354,10 +354,10 @@ function persistSnapshotFromLogic<
         parsed.context,
         parsed.version
       );
-      return mergeContext(options, persisted, context);
+      return { context: mergeContext(options, persisted, snapshot.context) };
     } catch (error) {
       options.onError?.(error);
-      return context;
+      return undefined;
     }
   }
 
@@ -367,9 +367,10 @@ function persistSnapshotFromLogic<
     getInitialSnapshot: () => {
       const base = logic.getInitialSnapshot();
       const raw = readInitialState(internals);
+      const restored = raw == null ? undefined : restoreContext(raw, base);
       return {
         ...base,
-        context: raw == null ? base.context : restoreContext(raw, base.context),
+        ...restored,
         _persist: { hydrated: raw !== undefined },
         [PERSIST_INTERNALS]: internals
       };
@@ -377,12 +378,13 @@ function persistSnapshotFromLogic<
 
     transition: (snapshot, event) => {
       if (event.type === PERSIST_REHYDRATE_EVENT_TYPE) {
+        const restored = event.state
+          ? restoreContext(event.state, snapshot)
+          : undefined;
         return [
           {
             ...snapshot,
-            context: event.state
-              ? restoreContext(event.state, snapshot.context)
-              : snapshot.context,
+            ...restored,
             _persist: { ...snapshot._persist, hydrated: true }
           },
           []
