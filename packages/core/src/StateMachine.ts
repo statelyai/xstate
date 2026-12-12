@@ -2,7 +2,6 @@ import {
   assertMachineInvariants,
   ContractViolationError
 } from './contracts.ts';
-import { selectNonConflictingTransitions } from './stateUtils.ts';
 import {
   isRejection,
   type TransitionCheck,
@@ -14,7 +13,12 @@ import { createActor } from './createActor.ts';
 import { createErrorPlatformEvent, createInitEvent } from './eventUtils.ts';
 import { STATE_DELIMITER, XSTATE_TIMER } from './constants.ts';
 
-import { createSpawner } from './spawn.ts';
+import {
+  createSpawner,
+  beginSpawnAllocation,
+  mergeActorIdCounters,
+  takeSpawnAllocationCounters
+} from './spawn.ts';
 import {
   attachSnapshotActorRef,
   createInertActorScope,
@@ -32,28 +36,25 @@ import {
 import { setSnapshotActorRef } from './snapshotActorRef.ts';
 import { StateNode } from './StateNode.ts';
 import {
-  formatRouteTransitions,
   getAllStateNodes,
   getStateNodes,
   getTransitionResult,
   hasEffect,
-  initialMicrostep,
+  initialMacrostep,
+  getContextSpawnEffects,
+  type Microstep,
   isInFinalState,
   isStateId,
   macrostep,
   resolveStateValue,
   selectEventTransitions,
+  selectNonConflictingTransitions,
   type TransitionSelectionResults
 } from './stateUtils.ts';
 import {
-  beginSpawnAllocation,
   createDeadLetterEffect,
-  createSpawnEffect,
   createStartEffect,
-  detachedScopes,
-  resolveActionsWithContext,
-  mergeActorIdCounters,
-  takeSpawnAllocationCounters
+  detachedScopes
 } from './transitionActions.ts';
 import { AnyActorSystem, type DeadLetterDetail } from './system.ts';
 import type {
@@ -64,7 +65,6 @@ import type {
   AnyActorLogic,
   AnyActorRef,
   AnyActorScope,
-  AnyEventObject,
   AnyStateMachine,
   AnyMachineSnapshot,
   AnyTransitionDefinition,
@@ -168,20 +168,17 @@ function finalizeMachineResult<T extends AnyMachineSnapshot>(
   skipInitializingActor = false
 ): [T, ExecutableEffect[]] {
   if (usesInert) {
-    setInertActorScopeSnapshot(scope, snapshot, false);
+    attachSnapshotActorRef(scope, snapshot, prevSnapshot);
+  } else if (
+    !isInertActorScope(scope) &&
+    !(
+      skipInitializingActor &&
+      (scope.self as any)._actorScope === scope &&
+      (scope.self as any)._snapshot === undefined
+    )
+  ) {
+    setSnapshotActorRef(snapshot, scope.self, scope.system);
   }
-  const returned = (
-    usesInert
-      ? snapshot === prevSnapshot
-        ? snapshot
-        : attachSnapshotActorRef(scope, snapshot)
-      : isInertActorScope(scope) ||
-          (skipInitializingActor &&
-            (scope.self as any)._actorScope === scope &&
-            (scope.self as any)._snapshot === undefined)
-        ? snapshot
-        : (setSnapshotActorRef(snapshot, scope.self, scope.system), snapshot)
-  ) as T;
   if (
     machine.validator &&
     (!skipInitializingActor || snapshot.status !== 'error')
@@ -189,11 +186,11 @@ function finalizeMachineResult<T extends AnyMachineSnapshot>(
     assertValid(machine.validator, {
       kind: 'result',
       logic: machine,
-      snapshot: returned,
+      snapshot,
       effects
     });
   }
-  return [returned, effects];
+  return [snapshot, effects];
 }
 
 export type CompatibleProvidedActorSource<
@@ -486,8 +483,6 @@ export class StateMachine<
     );
 
     this.root._initialize();
-    formatRouteTransitions(this.root);
-    this.root._refreshEventMetadata();
     this._hasEventlessTransitions = [...this.idMap.values()].some(
       (n) => !!n.always?.length
     );
@@ -705,7 +700,6 @@ export class StateMachine<
         ];
       }
     }
-    beginSpawnAllocation(resolvedActorScope);
     const fastSnapshot = this._transitionFast(
       snapshot,
       event,
@@ -723,6 +717,7 @@ export class StateMachine<
       ) as any;
     }
 
+    beginSpawnAllocation(resolvedActorScope);
     const { snapshot: nextSnapshot, microsteps } = macrostep(
       snapshot,
       event,
@@ -1029,29 +1024,22 @@ export class StateMachine<
           actorScope
         )
       );
-      const [nextState] = resolveActionsWithContext(
-        preInitial,
-        initEvent,
-        actorScope,
-        []
-      ) as any;
       if (resolvedContext) {
-        nextState.context = resolvedContext;
+        preInitial.context = resolvedContext;
         if (isDevelopment) {
           freezeContext(resolvedContext);
         }
       }
       if (Object.keys(children).length) {
-        nextState.children = { ...nextState.children, ...children };
+        preInitial.children = { ...preInitial.children, ...children };
         const counters = takeSpawnAllocationCounters(actorScope);
         if (counters) {
-          nextState._nextActorIds = mergeActorIdCounters(
-            nextState._nextActorIds,
+          preInitial._nextActorIds = mergeActorIdCounters(
+            preInitial._nextActorIds,
             counters
           );
         }
       }
-      return nextState as SnapshotFrom<this>;
     }
 
     return preInitial as SnapshotFrom<this>;
@@ -1132,13 +1120,10 @@ export class StateMachine<
     const resolvedActorScope = (actorScope ??
       createInertActorScope(this)) as NonNullable<typeof actorScope>;
     beginSpawnAllocation(resolvedActorScope);
-    const initEvent = createInitEvent(input) as unknown as TEvent; // TODO: fix;
-    const internalQueue: AnyEventObject[] = [];
+    const initEvent = createInitEvent(input);
     const finalizeInitial = (
       macroState: AnyMachineSnapshot,
-      microsteps: ReadonlyArray<
-        readonly [unknown, ReadonlyArray<ExecutableEffect>, ...unknown[]]
-      >
+      microsteps: readonly Microstep[]
     ) =>
       finalizeMachineResult(
         this,
@@ -1171,24 +1156,13 @@ export class StateMachine<
         []
       );
     }
-    const contextSpawnEffects = Object.values(preInitialState.children)
-      .filter(Boolean)
-      .map((actor) => createSpawnEffect(actor as AnyActor));
-
+    const contextSpawnEffects = getContextSpawnEffects(preInitialState);
     try {
-      const [nextState, initialActions] = initialMicrostep(
-        this.root,
+      const { snapshot: macroState, microsteps } = initialMacrostep(
         preInitialState,
         resolvedActorScope,
         initEvent,
-        internalQueue
-      );
-      const { snapshot: macroState, microsteps } = macrostep(
-        nextState,
-        initEvent as AnyEventObject,
-        resolvedActorScope,
-        internalQueue,
-        [[nextState, [...contextSpawnEffects, ...initialActions]]]
+        contextSpawnEffects
       );
       return finalizeInitial(macroState, microsteps);
     } catch (err) {

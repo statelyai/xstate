@@ -10,7 +10,7 @@ import type {
   AnyStateMachine,
   ExecutableEffect
 } from '../types.ts';
-import { matchesEventDescriptor } from '../utils.ts';
+import { findEventSchema } from '../eventUtils.ts';
 
 const actorValidationErrorSymbol = Symbol.for('xstate.actorValidationError');
 
@@ -417,24 +417,6 @@ function getSchemas(logic: AnyActorLogic): ActorSchemas | undefined {
     return logic.schemas;
   }
   return (logic.config as { schemas?: ActorSchemas } | undefined)?.schemas;
-}
-
-function findEventSchema(
-  schemas: Record<string, StandardSchemaV1> | undefined,
-  eventType: string
-): StandardSchemaV1 | undefined {
-  if (!schemas) {
-    return undefined;
-  }
-
-  if (Object.hasOwn(schemas, eventType)) {
-    return schemas[eventType];
-  }
-
-  const descriptor = Object.keys(schemas).find((key) =>
-    matchesEventDescriptor(eventType, key)
-  );
-  return descriptor === undefined ? undefined : schemas[descriptor];
 }
 
 function getLogicId(logic: AnyActorLogic): string | undefined {

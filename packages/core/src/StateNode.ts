@@ -6,6 +6,7 @@ import { memo } from './memo.ts';
 import {
   evaluateCandidate,
   formatTransition,
+  formatRouteTransitions,
   getCandidates,
   getDelayedTransitions,
   matchesActorSession,
@@ -285,6 +286,7 @@ export class StateNode<
       this.states[key]._initialize();
     }
 
+    if (!this.parent) formatRouteTransitions(this);
     this._refreshEventMetadata();
   }
 
