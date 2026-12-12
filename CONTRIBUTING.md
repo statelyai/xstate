@@ -65,6 +65,19 @@ We are using [preconstruct](https://preconstruct.tools/) to build our packages. 
 
 One check reads the built output on purpose: `pnpm typecheck:adapter-consumers` compiles a consumer against the adapters' generated declarations with `exactOptionalPropertyTypes: true`, which is how it catches type problems that only published types expose. It needs `pnpm build` first and tells you so if the declarations are missing or older than the sources. It is not part of `pnpm typecheck` for that reason; CI runs it directly after the build. Run `pnpm postinstall` afterwards to restore the redirecting files.
 
+### Nx task caching
+
+[Nx](https://nx.dev) runs the workspace's existing `package.json` scripts and caches their results locally in `.nx/cache`. The `pnpm` commands above remain the supported way to build, test and check the repository; Nx is optional. It caches `build`, `typecheck`, `check`, `svelte-check`, `build:demo`, `test` and `lint` (see `nx.json`).
+
+- `npx nx run-many -t build` runs the `build` script of every project that has one. Run it again with unchanged inputs and the results come from the cache.
+- `npx nx run <project>:<target>` runs one task, for example `npx nx run @xstate/example-counter:build`.
+- `npx nx affected -t <target>` runs a target only for projects changed relative to `next`.
+- `npx nx graph` opens the project graph, built from workspace `package.json` dependencies.
+
+Library packages in `packages/` have no per-package `build` script; `pnpm build` builds them all at once with preconstruct. As a result, `nx run-many -t build` and `nx affected -t build` build only the examples, never the libraries.
+
+Example `build` and `typecheck` scripts resolve workspace packages through their `dist` files, so run `pnpm build` first, as for `pnpm check:examples`. Against the development redirects, some examples fail to typecheck library sources with their own compiler settings. Nx does not include those gitignored `dist` files in its cache keys, so after switching between `pnpm build` and `pnpm postinstall`, pass `--skip-nx-cache` to rerun tasks instead of reusing earlier results.
+
 ### Bundle measurements
 
 `pnpm bench:size` bundles representative XState, store, and adapter entry points from source and prints their minified and min+gzip sizes in bytes, for both esbuild and Terser. Pass `--profile=<name>` to measure one profile, `--why` to attribute bytes to modules, or `--json` for machine-readable output. The script only measures; it has no thresholds and CI does not run it.

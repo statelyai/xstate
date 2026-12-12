@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/nx/schemas/nx-schema.json",
+  "targetDefaults": {
+    "build": {
+      "cache": true
+    },
+    "typecheck": {
+      "cache": true
+    },
+    "check": {
+      "cache": true
+    },
+    "svelte-check": {
+      "cache": true
+    },
+    "build:demo": {
+      "cache": true,
+      "outputs": ["{projectRoot}/demo/dist"]
+    },
+    "test": {
+      "cache": true
+    },
+    "lint": {
+      "cache": true
+    }
+  },
+  "defaultBase": "next"
+}
