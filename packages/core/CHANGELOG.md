@@ -1,5 +1,69 @@
 # xstate
 
+## 6.0.0-beta.13
+
+### Minor Changes
+
+- c157b36: Add `actor.ask(event)` for request and response. Declare a reply schema per event in `schemas.replies`. The event arrives with a `replyTo` token, which the machine answers with `enq.reply(...)`, right away or from a later transition after storing the token in `context`. Askable events can still be sent with plain `send(...)`; then `replyTo` is `undefined` and `enq.reply(...)` does nothing.
+  
+  ```ts
+  const machine = createMachine({
+    schemas: {
+      events: { getTotal: z.object({ currency: z.string() }) },
+      replies: { getTotal: z.object({ total: z.number() }) },
+    },
+    on: {
+      getTotal: ({ event }, enq) => {
+        enq.reply(event.replyTo, { total: 42 });
+      },
+    },
+  });
+  
+  const { total } = await createActor(machine).start().ask({
+    type: "getTotal",
+    currency: "USD",
+  });
+  ```
+  
+  `actor.ask(...)` rejects with `EventRejectedError` when the actor would not accept the event, `ActorStoppedError` when it stops, finishes or fails first, `RequestDroppedError` when the actor processed the request but no actor holds its token anymore, `AskTimeoutError` after `timeout`, or the signal's reason on abort. With a validator, replies are checked against their schema.
+  
+  Machines can ask other actors with `enq.ask(ref, event, { reply, error, timeout })`. It maps the reply into an event for the asking machine.
+  
+  With a validator, a reply is also checked against the reply schema of the actor that was asked, so a reply from an actor the request was forwarded to is held to the same contract. The injected `replyTo` is not checked against strict event schemas. `enq.ask` works with actors from another actor system.
+
+### Patch Changes
+
+- 155c0af: `setup().createMachine()` now types transition functions under an object's `to` property. Their arguments and returned context and targets follow the same rules as direct function transitions, so a function can carry a `description` without losing type checks. A wrapper's `matches` filter is typed against the event payload.
+- 6a71496: Fractions in ISO 8601 and compound shorthand durations now convert exactly.
+  Each component is scaled on its digits and rounded once, instead of multiplying
+  an already rounded fraction by its unit:
+  
+  ```ts
+  after: { 'PT1.001S': { target: 'done' } }; // was 1000.9999999999999 ms, now 1001
+  after: { '1.025m': { target: 'done' } }; // was 61499.99999999999 ms, now 61500
+  ```
+  
+  `'1.001s'` already scheduled 1001 ms, so these spellings now agree with it.
+  
+  The plain seconds form is otherwise unchanged: it still truncates after three
+  fractional digits, so `'1.0005s'` stays 1000 ms while `'PT1.0005S'` is 1000.5 ms.
+- c157b36: Invoke `onDone`, `onError`, `onSnapshot`, `onRejection` and `onTimeout` callbacks, and state `onDone`, `onError` and `always` transitions, now type `input` as the state's input instead of `undefined`.
+  
+  ```ts
+  loading: {
+    invoke: {
+      src: "lookup",
+      input: ({ input }) => ({ id: input.id }),
+      onDone: ({ event, input }) => {
+        input.id; // string
+      },
+    },
+  },
+  ```
+- 06fddee: Targeting an active parallel region by id without `reenter: true`, from inside the region or from its parallel state, now keeps the region active, as targeting the machine root does. Its descendants restart at its initial state, but its entry actions do not run again and its invoked actors keep running. Before, the region's entry ran again without its exit, and a region with an `invoke` failed with a duplicate child actor id error (E67). Set `reenter: true` to exit and reenter the region.
+- 801fd71: Spawning many children in a single transition is faster. Each spawned child used to copy all of the children spawned before it, so spawning 1,000 children took more than twice as long as it does now.
+- c787cba: Machines with many parallel regions now process events faster. Selecting the transitions to take does less work when many regions are active.
+
 ## 6.0.0-beta.12
 
 ### Minor Changes
