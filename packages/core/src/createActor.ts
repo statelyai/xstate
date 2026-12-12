@@ -164,6 +164,7 @@ export enum ProcessingStatus {
 
 const maxNativeTimeout = 2_147_483_647;
 const longTimers = new WeakMap<object, ReturnType<typeof setTimeout>>();
+const observedErrorActors = new WeakSet<object>();
 
 function createLongTimeout(callback: () => void, delay: number) {
   const handle = {};
@@ -507,9 +508,9 @@ function errorActor(
     reportError ||= !handled;
     a.observers.clear();
   }
-  if (reportError) {
+  if (reportError && !observedErrorActors.has(a)) {
     setTimeout(() => {
-      if (!a._errorObserved) {
+      if (!observedErrorActors.has(a)) {
         reportUnhandledError(err);
       }
     });
@@ -1042,8 +1043,10 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   private _mailboxStarted = false;
 
   private observers?: Set<Observer<SnapshotFrom<TLogic>>>;
-  /** Whether a consumer subscribed to this actor's error after it errored. */
-  private _errorObserved = false;
+  /** @internal Marks this actor's error as observed without mutating `this`. */
+  public readonly _markErrorObserved: () => void = () => {
+    observedErrorActors.add(this);
+  };
   private eventListeners:
     | Map<string, Set<(emittedEvent: EmittedFrom<TLogic>) => void>>
     | undefined;
@@ -1299,7 +1302,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       safeCall(observer.complete);
     } else if (snap.status === 'error' && observer.error) {
       if (!observer.passive) {
-        this._errorObserved = true;
+        this._markErrorObserved();
       }
       safeCall(observer.error, snap.error);
     }
