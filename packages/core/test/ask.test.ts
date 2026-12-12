@@ -1404,4 +1404,37 @@ describe('ask: delivery edge cases', () => {
     reply.n satisfies number;
     expect(reply).toEqual({ n: 1 });
   });
+
+  it('lets setup().extend() replace a reply schema', async () => {
+    const machine = setup({
+      schemas: {
+        events: { count: z.object({}) },
+        replies: { count: z.object({ n: z.number() }) }
+      }
+    })
+      .extend({
+        schemas: { replies: { count: z.object({ label: z.string() }) } }
+      })
+      .createMachine({
+        on: {
+          count: ({ event }, enq) => enq.reply(event.replyTo, { label: 'one' })
+        }
+      });
+    const actor = createActor(machine).start();
+
+    const reply = await actor.ask({ type: 'count' });
+    reply.label satisfies string;
+    expect(reply).toEqual({ label: 'one' });
+  });
+
+  it('rejects transforming reply schemas when validating', () => {
+    setup({
+      validator: standardSchemaValidator(),
+      schemas: {
+        events: { count: z.object({}) },
+        // @ts-expect-error reply schemas must not transform
+        replies: { count: z.string().transform((value) => value.length) }
+      }
+    });
+  });
 });

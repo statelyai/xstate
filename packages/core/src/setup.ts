@@ -259,6 +259,7 @@ type ValidateSetupSchemas<TSchemas> = TSchemas extends SetupSchemas
         | 'internalEvents'
         | 'emitted'
         | 'children'
+        | 'replies'
         ? ValidateSchemaMap<TSchemas[K]>
         : K extends 'context' | 'input' | 'output'
           ? TSchemas[K] extends StandardSchemaV1
@@ -1847,12 +1848,29 @@ type MergeSetupExtensionRejections<
       : { rejections: NonNullable<TExtension['rejections']> }
   : Pick<TBase, Extract<'rejections', keyof TBase>>;
 
+// Like the runtime merge, an extension's reply schema replaces the base's
+// schema for the same event type.
+type MergeSetupExtensionReplies<
+  TBase extends SetupSchemas,
+  TExtension extends SetupSchemas
+> = 'replies' extends keyof TExtension
+  ? 'replies' extends keyof TBase
+    ? {
+        replies: MergeRecord<
+          NonNullable<TBase['replies']>,
+          NonNullable<TExtension['replies']>
+        >;
+      }
+    : Pick<TExtension, 'replies'>
+  : Pick<TBase, Extract<'replies', keyof TBase>>;
+
 type MergeSetupExtensionSchemas<
   TBase extends SetupSchemas,
   TExtension extends SetupSchemas
 > = Compute<
-  Omit<TBase & TExtension, 'rejections'> &
-    MergeSetupExtensionRejections<TBase, TExtension>
+  Omit<TBase & TExtension, 'rejections' | 'replies'> &
+    MergeSetupExtensionRejections<TBase, TExtension> &
+    MergeSetupExtensionReplies<TBase, TExtension>
 >;
 
 type MergeSetupStateSchemaField<

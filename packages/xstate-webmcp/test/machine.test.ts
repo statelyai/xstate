@@ -2,6 +2,7 @@ import {
   createActor,
   createAsyncLogic,
   createMachine,
+  waitFor,
   type ReplyToken
 } from 'xstate';
 import { z } from 'zod';
@@ -387,6 +388,21 @@ describe('event tools with reply schemas', () => {
       'cannot run in the current state'
     );
     await first;
+  });
+
+  it('cancels the wait when the tool call is aborted after the ask starts', async () => {
+    const actor = createActor(notesMachine).start();
+    const webMCP = createWebMCP(actor, { events: 'search' });
+    const controller = new AbortController();
+
+    const result = webMCP.tools[0].execute(
+      { keyword: 'milk' },
+      { signal: controller.signal }
+    );
+    await waitFor(actor, (s) => s.matches('loading'));
+    controller.abort(new Error('cancelled while loading'));
+
+    await expect(result).rejects.toThrow('cancelled while loading');
   });
 
   it('lets the machine require replyTo for askable events', async () => {
