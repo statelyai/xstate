@@ -2,6 +2,7 @@ import {
   ActorStoppedError,
   AskTimeoutError,
   EventRejectedError,
+  onAskUnstartedStop,
   validateReply,
   type AnyReplyToken,
   type ReplyEvent
@@ -39,14 +40,24 @@ const SENT = 'xstate.ask.sent';
 const FAILED = 'xstate.ask.failed';
 const cleanups = /* #__PURE__ */ new WeakMap<AnyActor, Subscription>();
 
+function release(self: AnyActor) {
+  cleanups.get(self)?.unsubscribe();
+  cleanups.delete(self);
+}
+
+// Qualified by the execution id: helper addresses are parent/id paths, which
+// repeat across executions and across systems.
+function requestIdOf(self: AnyActor, system: any): string {
+  return `${system?._identity?.executionId ?? ''}:${self.address}`;
+}
+
 function finish(
   scope: any,
   state: AskerSnapshot,
   event: EventObject | undefined
 ) {
   const self: AnyActor = scope.self;
-  cleanups.get(self)?.unsubscribe();
-  cleanups.delete(self);
+  release(self);
   const done = {
     ...state,
     status: 'done' as const,
@@ -105,6 +116,20 @@ export const askerLogic: any = /* #__PURE__ */ (() => {
           complete: () => fail(new ActorStoppedError(event))
         })
       );
+      // The helper is not one of the parent's snapshot children, so it stops
+      // itself when the parent stops, finishes or fails.
+      const parent: AnyActor | undefined = self._parent;
+      if (parent) {
+        const release = () => {
+          cleanups.get(self)?.unsubscribe();
+          cleanups.delete(self);
+          self._stop?.();
+        };
+        subs.push(parent.subscribe({ complete: release, error: release }));
+      }
+      // A target stopped before it started never notifies observers.
+      const onUnstartedStop = () => fail(new ActorStoppedError(event));
+      subs.push(onAskUnstartedStop(actor, onUnstartedStop));
       if (timeout !== undefined) {
         const id = system._clock.setTimeout(
           () => fail(new AskTimeoutError(event, timeout)),
@@ -116,6 +141,7 @@ export const askerLogic: any = /* #__PURE__ */ (() => {
       // belongs to another system, this helper registers there as an ask
       // receiver under a system-qualified address.
       const targetSystem = actor.system;
+      const requestId = requestIdOf(self, system);
       let replyAddress: string = self.address;
       if (targetSystem && targetSystem !== system) {
         replyAddress = `xstate.ask.${system._identity?.executionId ?? ''}:${self.address}`;
@@ -129,7 +155,7 @@ export const askerLogic: any = /* #__PURE__ */ (() => {
       if (targetSystem?.onRejectedEvent) {
         subs.push(
           targetSystem.onRejectedEvent((rejection: any) => {
-            if (rejection.event?.replyTo?.requestId === self.address) {
+            if (rejection.event?.replyTo?.requestId === requestId) {
               fail(
                 new EventRejectedError(event, undefined, {
                   cause: rejection.error
@@ -144,11 +170,17 @@ export const askerLogic: any = /* #__PURE__ */ (() => {
       }
       const replyTo: AnyReplyToken = {
         '@actor': replyAddress,
-        requestId: self.address,
+        requestId,
         requestType: event.type
       };
       const request = { ...event, replyTo };
-      const check = actor.getSnapshot()?.check?.(request);
+      let check: any;
+      try {
+        check = actor.getSnapshot()?.check?.(request);
+      } catch (error) {
+        fail(error as Error);
+        return;
+      }
       if (check && check.status !== 'accepted') {
         fail(
           new EventRejectedError(
@@ -176,12 +208,16 @@ export const askerLogic: any = /* #__PURE__ */ (() => {
         return [{ ...state, sent: true }, []];
       }
       if (event.type === FAILED) {
+        release(scope.self);
         return finish(scope, state, state.input.error?.(event.error));
       }
       if (
         event.type === 'xstate.reply' &&
-        (event as ReplyEvent).requestId === scope.self.address
+        (event as ReplyEvent).requestId ===
+          requestIdOf(scope.self, scope.system)
       ) {
+        // Released before the mapper runs, so a throwing mapper leaks nothing.
+        release(scope.self);
         const invalid = validateReply(state.input.actor, event as ReplyEvent);
         return finish(
           scope,

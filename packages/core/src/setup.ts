@@ -1624,12 +1624,17 @@ type SetupReplies<TSchemas> = 'replies' extends keyof TSchemas
 
 type SetupPublicEvents<
   TSchemas,
-  TEventSchemaMap extends Record<string, StandardSchemaV1>
+  TEventSchemaMap extends Record<string, StandardSchemaV1>,
+  TInlineReplies extends Record<string, StandardSchemaV1> = {}
 > = WithReplyTo<
   [SetupSchemaMap<TSchemas, 'events'>] extends [never]
     ? InferEvents<TEventSchemaMap>
     : InferEvents<SetupSchemaMap<TSchemas, 'events'>>,
-  SetupReplies<TSchemas>
+  // Kept identical to the setup-only map when there are no inline replies:
+  // a different (even equivalent) type here multiplies config unions.
+  [keyof TInlineReplies] extends [never]
+    ? SetupReplies<TSchemas>
+    : SetupReplies<TSchemas> & TInlineReplies
 >;
 
 type SetupInternalEvents<
@@ -1648,11 +1653,12 @@ type SetupInternalEvents<
 type SetupEvents<
   TSchemas,
   TEventSchemaMap extends Record<string, StandardSchemaV1>,
-  TInternalEventSchemaMap extends Record<string, StandardSchemaV1> = {}
+  TInternalEventSchemaMap extends Record<string, StandardSchemaV1> = {},
+  TInlineReplies extends Record<string, StandardSchemaV1> = {}
 > = [SetupInternalEvents<TSchemas, TInternalEventSchemaMap>] extends [never]
-  ? SetupPublicEvents<TSchemas, TEventSchemaMap>
+  ? SetupPublicEvents<TSchemas, TEventSchemaMap, TInlineReplies>
   :
-      | SetupPublicEvents<TSchemas, TEventSchemaMap>
+      | SetupPublicEvents<TSchemas, TEventSchemaMap, TInlineReplies>
       | SetupInternalEvents<TSchemas, TInternalEventSchemaMap>;
 
 type SetupTags<TSchemas, TTagSchema extends StandardSchemaV1> = [
@@ -5556,6 +5562,7 @@ export interface SetupReturn<
       StandardSchemaV1
     >,
     const TInternalEventSchemaMap extends Record<string, StandardSchemaV1> = {},
+    const TReplySchemaMap extends Record<string, StandardSchemaV1> = {},
     TEmittedSchemaMap extends Record<string, StandardSchemaV1> = Record<
       string,
       StandardSchemaV1
@@ -5601,7 +5608,12 @@ export interface SetupReturn<
       TChildrenSchemaMap,
       SetupSchemaMap<TInlineSchemas, 'rejections'>,
       SetupContext<TSchemas, TContextSchema>,
-      | SetupEvents<TSchemas, TEventSchemaMap, TInternalEventSchemaMap>
+      | SetupEvents<
+          TSchemas,
+          TEventSchemaMap,
+          TInternalEventSchemaMap,
+          TReplySchemaMap
+        >
       | ChildCompletionEvents<
           Cast<
             MergeChildren<SetupChildren<TSchemas, TChildrenSchemaMap>, TActor>,
@@ -5649,7 +5661,12 @@ export interface SetupReturn<
       TChildrenSchemaMap,
       SetupSchemaMap<TInlineSchemas, 'rejections'>,
       SetupContext<TSchemas, TContextSchema>,
-      | SetupEvents<TSchemas, TEventSchemaMap, TInternalEventSchemaMap>
+      | SetupEvents<
+          TSchemas,
+          TEventSchemaMap,
+          TInternalEventSchemaMap,
+          TReplySchemaMap
+        >
       | ChildCompletionEvents<
           Cast<
             MergeChildren<SetupChildren<TSchemas, TChildrenSchemaMap>, TActor>,
@@ -5687,6 +5704,7 @@ export interface SetupReturn<
       schemas?: TInlineSchemas & {
         events?: TEventSchemaMap;
         internalEvents?: TInternalEventSchemaMap;
+        replies?: TReplySchemaMap;
         context?: TContextSchema;
         emitted?: TEmittedSchemaMap;
         actions?: TActionSchemaMap;
@@ -5749,7 +5767,14 @@ export interface SetupReturn<
       > &
       ValidateEventDescriptors<
         TConfig,
-        NoInfer<SetupEvents<TSchemas, TEventSchemaMap, TInternalEventSchemaMap>>
+        NoInfer<
+          SetupEvents<
+            TSchemas,
+            TEventSchemaMap,
+            TInternalEventSchemaMap,
+            TReplySchemaMap
+          >
+        >
       > &
       ValidateRegistryKeys<
         TConfig,
@@ -5765,7 +5790,12 @@ export interface SetupReturn<
     ? AnyStateMachine
     : StateMachine<
         SetupContext<TSchemas, TContextSchema>,
-        | SetupEvents<TSchemas, TEventSchemaMap, TInternalEventSchemaMap>
+        | SetupEvents<
+            TSchemas,
+            TEventSchemaMap,
+            TInternalEventSchemaMap,
+            TReplySchemaMap
+          >
         | ([
             RoutableStateId<SetupMachineStateSchema<TConfig, TStates>>
           ] extends [never]

@@ -122,7 +122,7 @@ The token can also travel in [state input](state-input.md), in another actor's c
 
 After the actor processes a request, `ask` checks that some live actor in the system still holds the token: in a snapshot (such as `context` or state input) or in a queued event. A request that was neither answered nor kept rejects with `RequestDroppedError`. Overwriting a stored token with a newer one drops the older request, so its caller fails right away instead of waiting for a timeout.
 
-Pass `detectDrop: false` when the token is kept where the runtime cannot see it, such as a closure or another process.
+Drop detection only scans running actors in the asking actor's system. Pass `detectDrop: false` when the token is kept anywhere else, such as a closure, another process, another actor system, or an actor that hasn't started yet.
 
 ## Domain failures are replies
 
@@ -133,7 +133,7 @@ replies: {
   withdraw: z.discriminatedUnion("ok", [
     z.object({ ok: z.literal(true), balance: z.number() }),
     z.object({ ok: z.literal(false), reason: z.string() }),
-  ]);
+  ]),
 }
 ```
 
@@ -143,7 +143,7 @@ replies: {
 
 | Error                | When                                                                                                                                                                     |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `EventRejectedError` | The actor would not accept the event in its current state. Nothing is sent. `error.rejections` holds the `reject(...)` reasons, if any. See [rejections](rejections.md). |
+| `EventRejectedError` | The actor would not accept the event in its current state, so nothing is sent; `error.rejections` holds the `reject(...)` reasons, if any (see [rejections](rejections.md)). Also thrown when the event is refused at delivery, for example by event validation; then `error.cause` holds the validation error. Either way, no transition runs. |
 | `ActorStoppedError`  | The actor stops, finishes or fails before it replies. A failure is passed as `error.cause`.                                                                              |
 | `AskTimeoutError`    | No reply within `timeout` milliseconds.                                                                                                                                  |
 | the signal's reason  | `signal` aborts.                                                                                                                                                         |

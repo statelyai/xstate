@@ -325,6 +325,27 @@ const STOPPED = 2;
 const unstartedStops = new WeakMap<AnyActor, Set<() => void>>();
 
 /**
+ * Calls `onStop` if `actor` is stopped before it started. Returns a
+ * subscription that removes the callback.
+ *
+ * @internal
+ */
+export function onAskUnstartedStop(
+  actor: AnyActor,
+  onStop: () => void
+): { unsubscribe: () => void } {
+  if (
+    (actor as { _processingStatus?: number })._processingStatus !== NOT_STARTED
+  ) {
+    return { unsubscribe: () => {} };
+  }
+  let stops = unstartedStops.get(actor);
+  if (!stops) unstartedStops.set(actor, (stops = new Set()));
+  stops.add(onStop);
+  return { unsubscribe: () => unstartedStops.get(actor)?.delete(onStop) };
+}
+
+/**
  * Rejects asks pending on an actor that is stopped before it started.
  *
  * @internal
@@ -412,6 +433,7 @@ export function ask(
       { id: address }
     );
 
+    let unstartedSub: { unsubscribe: () => void } | undefined;
     function settle(fn: (value: any) => void, value: unknown) {
       if (settled) return;
       settled = true;
@@ -419,7 +441,7 @@ export function ask(
       pending.delete(requestId);
       statusSub.unsubscribe();
       deadLetterSub.unsubscribe();
-      unstartedStops.get(actor)?.delete(onUnstartedStop);
+      unstartedSub?.unsubscribe();
       signal?.removeEventListener('abort', onAbort);
       if (timer !== undefined) system._clock.clearTimeout(timer);
       receiver.stop();
@@ -456,12 +478,9 @@ export function ask(
     }
     // Stopping an actor that never started clears its mailbox without
     // notifying observers, so pending asks are told directly.
-    const onUnstartedStop = () => settle(reject, new ActorStoppedError(event));
-    if (processingStatus === NOT_STARTED) {
-      let stops = unstartedStops.get(actor);
-      if (!stops) unstartedStops.set(actor, (stops = new Set()));
-      stops.add(onUnstartedStop);
-    }
+    unstartedSub = onAskUnstartedStop(actor, () =>
+      settle(reject, new ActorStoppedError(event))
+    );
     signal?.addEventListener('abort', onAbort, { once: true });
     if (timeout !== undefined) {
       timer = system._clock.setTimeout(
@@ -470,7 +489,11 @@ export function ask(
       );
     }
 
-    actor.send(request);
+    try {
+      actor.send(request);
+    } catch (error) {
+      settle(reject, error);
+    }
   });
 }
 

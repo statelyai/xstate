@@ -59,7 +59,7 @@ Pass `availability: 'always'` to keep every tool registered.
 
 ## Return the machine's reply
 
-A tool for an event declared in `schemas.replies` waits for the machine's reply and returns it, instead of the snapshot right after the event. Use it when the event starts async work and the agent needs the result. See [ask and reply](ask.md).
+A tool for an event declared in `schemas.replies` waits for the machine's reply and returns it, instead of the snapshot right after the event. Use it when the event starts async work and the agent needs the result. See [ask and reply](ask.md). Its acceptance check is the one `actor.ask(...)` makes, with `event.replyTo` included.
 
 ## Combine events in one tool
 

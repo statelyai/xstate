@@ -188,17 +188,21 @@ export function standardSchemaValidator(
       eventType: event.type,
       eventOrigin
     };
+    const error = checkEventTarget(target, event);
     // `replyTo` on an askable event is added by `ask`, not part of the
-    // payload, so strict schemas would reject it. A schema that reports an
-    // issue at `replyTo` declares the key itself and sees the full event.
-    if (schemas?.replies?.[event.type] && 'replyTo' in event) {
+    // payload, so a strict schema that doesn't declare it rejects it as an
+    // unknown key. A schema that declares `replyTo` reports issues at that
+    // key, and those stand; otherwise the payload is checked without it.
+    if (
+      error &&
+      schemas?.replies?.[event.type] &&
+      'replyTo' in event &&
+      !error.issues?.some((issue) => isIssueAt(issue, 'replyTo'))
+    ) {
       const { replyTo: _, ...withoutReplyTo } = event;
-      const error = checkEventTarget(target, withoutReplyTo);
-      return error?.issues?.some((issue) => isIssueAt(issue, 'replyTo'))
-        ? checkEventTarget(target, event)
-        : error;
+      return checkEventTarget(target, withoutReplyTo);
     }
-    return checkEventTarget(target, event);
+    return error;
   };
 
   const checkEmitted = (

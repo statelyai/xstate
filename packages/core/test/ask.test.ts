@@ -1279,4 +1279,129 @@ describe('ask: delivery edge cases', () => {
     expect(await first).toEqual({ ok: true });
     expect(await second).toEqual({ ok: true });
   });
+
+  it('stops the enq.ask helper when the asking actor stops', () => {
+    const service = createMachine({
+      schemas: {
+        events: { hang: z.object({}) },
+        replies: { hang: z.object({}) },
+        context: z.object({ held: z.custom<ReplyToken<{}>>().optional() })
+      },
+      context: {},
+      on: { hang: ({ event }) => ({ context: { held: event.replyTo } }) }
+    });
+    const serviceActor = createActor(service).start();
+    let helper: any;
+    const parent = createMachine({
+      schemas: {
+        input: z.object({ s: z.custom<ActorRefFrom<typeof service>>() }),
+        context: z.object({ s: z.custom<ActorRefFrom<typeof service>>() }),
+        events: { go: z.object({}), done: z.object({}) }
+      },
+      context: ({ input }) => ({ s: input.s }),
+      on: {
+        go: ({ context }, enq) => {
+          helper = enq.ask(
+            context.s,
+            { type: 'hang' },
+            { reply: () => ({ type: 'done' }) }
+          );
+        }
+      }
+    });
+    const actor = createActor(parent, { input: { s: serviceActor } }).start();
+    actor.send({ type: 'go' });
+    expect(helper.getSnapshot().status).toBe('active');
+
+    actor.stop();
+
+    expect(helper.getSnapshot().status).not.toBe('active');
+    expect((serviceActor.system as any)._askReceivers?.size ?? 0).toBe(0);
+  });
+
+  it('maps a target stopped before it started through enq.ask error', async () => {
+    const target = createActor(answerMachine);
+    const machine = createMachine({
+      schemas: {
+        context: z.object({ error: z.string().optional() }),
+        events: {
+          go: z.object({}),
+          answered: z.object({}),
+          failed: z.object({ message: z.string() })
+        }
+      },
+      context: {},
+      on: {
+        go: (_, enq) => {
+          enq.ask(
+            target,
+            { type: 'getAnswer', question: 'x' },
+            {
+              reply: () => ({ type: 'answered' }),
+              error: (error) => ({ type: 'failed', message: error.name })
+            }
+          );
+        },
+        failed: ({ event }) => ({ context: { error: event.message } })
+      }
+    });
+    const actor = createActor(machine).start();
+
+    actor.send({ type: 'go' });
+    target.stop();
+
+    await waitFor(actor, (s) => s.context.error !== undefined);
+    expect(actor.getSnapshot().context.error).toBe('ActorStoppedError');
+  });
+
+  it('rejects a malformed replyTo that the event schema declares', () => {
+    const machine = setup({
+      validator: standardSchemaValidator(),
+      schemas: {
+        events: {
+          ping: z.object({
+            replyTo: z
+              .custom<ReplyToken<{ pong: boolean }>>(
+                (value) =>
+                  typeof value === 'object' &&
+                  value !== null &&
+                  'requestId' in value
+              )
+              .optional()
+          })
+        },
+        replies: { ping: z.object({ pong: z.boolean() }) }
+      }
+    }).createMachine({
+      on: {
+        ping: ({ event }, enq) => enq.reply(event.replyTo, { pong: true })
+      }
+    });
+    const rejected: unknown[] = [];
+    const actor = createActor(machine, {
+      onRejectedEvent: (r) => rejected.push(r)
+    }).start();
+
+    actor.send({ type: 'ping', replyTo: 'bad' as any });
+
+    expect(actor.getSnapshot().status).toBe('active');
+    expect(rejected).toHaveLength(1);
+  });
+
+  it('types replyTo from replies declared inline in setup().createMachine', async () => {
+    const machine = setup({}).createMachine({
+      schemas: {
+        events: { count: z.object({}) },
+        replies: { count: z.object({ n: z.number() }) }
+      },
+      on: {
+        count: ({ event }, enq) => enq.reply(event.replyTo, { n: 1 })
+      }
+    });
+    const actor = createActor(machine).start();
+
+    const reply = await actor.ask({ type: 'count' });
+    reply.n satisfies number;
+    expect(reply).toEqual({ n: 1 });
+  });
 });
