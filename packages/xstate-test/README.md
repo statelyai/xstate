@@ -404,9 +404,10 @@ does not express. `testPaths()` follows the machine's own transitions, so its
 steps are off-model only when `checkUnhandled` plans a probe for an unhandled
 event.
 
-Observation checks need `sut.read` with `sut.projectModel` (or a `reference`).
-Without them, an off-model step still checks that the send succeeds (or, for
-`'rejected'`, may fail), but it can't detect a state change.
+Observation checks need both `sut.read` and `sut.projectModel` (a `reference`
+does not observe the SUT). Without them, an off-model step still checks that the
+send succeeds (or, for `'rejected'`, may fail), but it can't detect a state
+change.
 
 `resolve` is for payloads that must refer to the current state, such as an item
 that is already in the cart. fast-check shrinks the generated value, and the
