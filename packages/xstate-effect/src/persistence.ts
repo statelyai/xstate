@@ -158,6 +158,18 @@ function checkSnapshot(
       !Array.isArray(value.timers)
     )
       invalid(stage, path, 'Invalid machine persistence metadata');
+    const regionOutputs = value.parallelRegionOutputs;
+    if (
+      regionOutputs !== undefined &&
+      (!record(regionOutputs) ||
+        Object.values(regionOutputs).some((entry) => !record(entry)))
+    ) {
+      invalid(
+        stage,
+        `${path}.parallelRegionOutputs`,
+        'Invalid parallel region outputs'
+      );
+    }
   }
   if (record(value.children)) {
     for (const [id, child] of Object.entries(value.children)) {
@@ -197,6 +209,44 @@ function sameData(left: unknown, right: unknown): boolean {
     );
   }
   return false;
+}
+
+function retainParallelRegionOutputs(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>
+): Record<string, unknown> {
+  const regionOutputs = before.parallelRegionOutputs;
+  const copyOutputs =
+    'value' in before &&
+    regionOutputs !== undefined &&
+    !Object.hasOwn(after, 'parallelRegionOutputs');
+  let children: Record<string, unknown> | undefined;
+  if (record(before.children) && record(after.children)) {
+    for (const [id, child] of Object.entries(after.children)) {
+      const previous = before.children[id];
+      if (
+        record(previous) &&
+        record(previous.snapshot) &&
+        record(child) &&
+        record(child.snapshot)
+      ) {
+        const snapshot = retainParallelRegionOutputs(
+          previous.snapshot,
+          child.snapshot
+        );
+        if (snapshot !== child.snapshot) {
+          children ??= { ...after.children };
+          children[id] = { ...child, snapshot };
+        }
+      }
+    }
+  }
+  if (!copyOutputs && !children) return after;
+  return {
+    ...after,
+    ...(copyOutputs && { parallelRegionOutputs: regionOutputs }),
+    ...(children && { children })
+  };
 }
 
 function checkMetadata(
@@ -324,12 +374,14 @@ export function createSnapshotCodec<
         return yield* checked('encode', () => {
           checkJson(encoded, 'encode');
           checkSnapshot(encoded, 'encode', '$.snapshot', machine.id);
-          checkMetadata(snapshot, encoded, 'encode');
+          const retained = retainParallelRegionOutputs(snapshot, encoded);
+          if (retained !== encoded) checkJson(retained, 'encode');
+          checkMetadata(snapshot, retained, 'encode');
           return JSON.stringify({
             format,
             version: 1,
             logicId: machine.id,
-            snapshot: encoded
+            snapshot: retained
           });
         });
       });
@@ -357,13 +409,14 @@ export function createSnapshotCodec<
           return envelope.snapshot;
         });
         const snapshot = yield* Schema.decodeUnknownEffect(schema)(encoded);
-        yield* checked('decode', () => {
+        return yield* checked('decode', () => {
           checkSnapshot(snapshot, 'decode', '$.snapshot', machine.id);
-          checkMetadata(encoded, snapshot, 'decode');
+          const retained = retainParallelRegionOutputs(encoded, snapshot);
+          checkMetadata(encoded, retained, 'decode');
+          return retained as P &
+            Snapshot<unknown> &
+            RestorablePersistedSnapshotFor<TMachine>;
         });
-        return snapshot as unknown as P &
-          Snapshot<unknown> &
-          RestorablePersistedSnapshotFor<TMachine>;
       });
     }
   };
