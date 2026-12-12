@@ -1054,6 +1054,158 @@ describe('parallel states', () => {
     });
   });
 
+  describe('conflicting transitions', () => {
+    const createConflictMachine = (handledIn: 'a' | 'b') =>
+      createMachine({
+        initial: 'p',
+        states: {
+          p: {
+            type: 'parallel',
+            on: { go: { target: 'elsewhere' } },
+            states: {
+              a: {
+                initial: 'a1',
+                states: {
+                  a1: handledIn === 'a' ? { on: { go: { target: 'a2' } } } : {},
+                  a2: {}
+                }
+              },
+              b: {
+                initial: 'b1',
+                states: {
+                  b1: handledIn === 'b' ? { on: { go: { target: 'b2' } } } : {},
+                  b2: {}
+                }
+              }
+            }
+          },
+          elsewhere: {}
+        }
+      });
+
+    it('prefers a descendant transition found later over its ancestor transition', () => {
+      const actor = createActor(createConflictMachine('b')).start();
+      actor.send({ type: 'go' });
+
+      expect(actor.getSnapshot().value).toEqual({
+        p: { a: 'a1', b: 'b2' }
+      });
+    });
+
+    it('prefers a descendant transition found first over its ancestor transition', () => {
+      const actor = createActor(createConflictMachine('a')).start();
+      actor.send({ type: 'go' });
+
+      expect(actor.getSnapshot().value).toEqual({
+        p: { a: 'a2', b: 'b1' }
+      });
+    });
+
+    it('drops an ancestor transition without blocking unrelated regions', () => {
+      const calls: string[] = [];
+      const go = (name: string, target: string) => ({
+        to: () => (calls.push(name), { target })
+      });
+      const machine = createMachine({
+        type: 'parallel',
+        states: {
+          P: {
+            type: 'parallel',
+            on: { go: go('P', '#out') },
+            states: {
+              a: { initial: 'a1', states: { a1: {} } },
+              b: {
+                initial: 'b1',
+                states: { b1: { on: { go: go('b', 'b2') } }, b2: {} }
+              }
+            }
+          },
+          Q: {
+            initial: 'q1',
+            states: {
+              q1: { on: { go: go('q', 'q2') } },
+              q2: {},
+              out: { id: 'out' }
+            }
+          }
+        }
+      } as any);
+      const actor = createActor(machine).start();
+      actor.send({ type: 'go' });
+
+      expect(actor.getSnapshot().value).toEqual({
+        P: { a: 'a1', b: 'b2' },
+        Q: 'q2'
+      });
+      expect(calls).toEqual(['P', 'b', 'q']);
+    });
+
+    it('takes the transitions of all regions that do not conflict', () => {
+      const machine = createMachine({
+        type: 'parallel',
+        states: Object.fromEntries(
+          ['a', 'b', 'c'].map((key) => [
+            key,
+            {
+              initial: 'one',
+              states: {
+                one: { on: { go: { target: 'two' } } },
+                two: {}
+              }
+            }
+          ])
+        )
+      });
+      const actor = createActor(machine).start();
+      actor.send({ type: 'go' });
+
+      expect(actor.getSnapshot().value).toEqual({
+        a: 'two',
+        b: 'two',
+        c: 'two'
+      });
+    });
+
+    it('should exit and enter only active states among many inactive siblings', () => {
+      const log: string[] = [];
+      const idle = Object.fromEntries(
+        Array.from({ length: 200 }, (_, i) => [`idle${i}`, {}])
+      );
+      const machine = createMachine({
+        type: 'parallel',
+        states: {
+          wide: {
+            initial: 'a',
+            states: {
+              a: {
+                exit: () => void log.push('exit a'),
+                on: { go: { target: 'b' } }
+              },
+              b: {
+                entry: () => void log.push('enter b'),
+                exit: () => void log.push('exit b'),
+                on: { go: { target: 'a' } }
+              },
+              ...idle
+            }
+          },
+          other: {
+            initial: 'x',
+            states: { x: { exit: () => void log.push('exit x') } }
+          }
+        }
+      });
+
+      const actor = createActor(machine);
+      actor.start();
+      actor.send({ type: 'go' });
+      actor.send({ type: 'go' });
+
+      expect(log).toEqual(['exit a', 'enter b', 'exit b']);
+      expect(actor.getSnapshot().value).toEqual({ wide: 'a', other: 'x' });
+    });
+  });
+
   // https://github.com/statelyai/xstate/issues/191
   describe('nested flat parallel states', () => {
     const machine = createMachine({

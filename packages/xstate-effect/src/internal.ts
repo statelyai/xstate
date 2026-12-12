@@ -9,8 +9,13 @@ export interface EffectHost {
   readonly scope: Scope.Closeable;
   /** The fiber running the scope's finalizers once the scope has closed. */
   closing?: Fiber.Fiber<void>;
-  readonly interruptors: Map<AnyActorRef, Set<() => void>>;
-  readonly subscriptions: Map<AnyActorRef, { unsubscribe(): void }>;
+  readonly actors: Map<
+    AnyActorRef,
+    {
+      interruptors: Set<() => void>;
+      subscription: { unsubscribe(): void };
+    }
+  >;
   /** Includes interrupted fibers until their asynchronous finalizers finish. */
   readonly fibers: Set<Fiber.Fiber<unknown, unknown>>;
 }
@@ -40,8 +45,7 @@ export function createEffectHost(
   return {
     context,
     scope,
-    interruptors: new Map(),
-    subscriptions: new Map(),
+    actors: new Map(),
     fibers: new Set()
   };
 }
@@ -118,35 +122,12 @@ function requireEffectHost(actor: AnyActorRef): EffectHost {
   return host;
 }
 
-function untrackEffect(
-  actor: AnyActorRef,
-  host: EffectHost,
-  interrupt: () => void
-): void {
-  const interruptors = host.interruptors.get(actor);
-  if (!interruptors) {
-    return;
-  }
-
-  interruptors.delete(interrupt);
-  if (interruptors.size === 0) {
-    host.interruptors.delete(actor);
-    host.subscriptions.get(actor)?.unsubscribe();
-    host.subscriptions.delete(actor);
-  }
-}
-
 function cleanupActorEffects(actor: AnyActorRef, host: EffectHost): void {
-  const interruptors = host.interruptors.get(actor);
-  if (interruptors) {
-    host.interruptors.delete(actor);
-    for (const interrupt of interruptors) {
-      interrupt();
-    }
-  }
-
-  host.subscriptions.get(actor)?.unsubscribe();
-  host.subscriptions.delete(actor);
+  const entry = host.actors.get(actor);
+  if (!entry) return;
+  host.actors.delete(actor);
+  for (const interrupt of entry.interruptors) interrupt();
+  entry.subscription.unsubscribe();
 }
 
 function trackEffect(
@@ -154,20 +135,20 @@ function trackEffect(
   host: EffectHost,
   interrupt: () => void
 ): void {
-  let interruptors = host.interruptors.get(actor);
-  if (!interruptors) {
-    interruptors = new Set();
-    host.interruptors.set(actor, interruptors);
-    host.subscriptions.set(
-      actor,
-      actor.subscribe({
+  let entry = host.actors.get(actor);
+  if (!entry) {
+    const cleanup = () => cleanupActorEffects(actor, host);
+    entry = {
+      interruptors: new Set(),
+      subscription: actor.subscribe({
         passive: true,
-        error: () => cleanupActorEffects(actor, host),
-        complete: () => cleanupActorEffects(actor, host)
+        error: cleanup,
+        complete: cleanup
       })
-    );
+    };
+    host.actors.set(actor, entry);
   }
-  interruptors.add(interrupt);
+  entry.interruptors.add(interrupt);
 }
 
 /**
@@ -197,14 +178,18 @@ export function startHostedEffect<A, E>(
     },
     { captureStackTrace: false }
   )(effect);
-  const cancel = () => {
-    if (!active) {
-      return;
-    }
+  const finish = () => {
+    if (!active) return false;
     active = false;
-    untrackEffect(actor, host, cancel);
+    const pending = host.actors.get(actor)?.interruptors;
+    if (pending?.delete(cancel) && !pending.size)
+      cleanupActorEffects(actor, host);
+    return true;
+  };
+  const cancel = () => {
+    if (!finish()) return;
     onCancel?.();
-    interrupt();
+    fiber.interruptUnsafe();
   };
   // Register the fiber before its body runs: the body can synchronously
   // trigger the host's close, which only awaits registered fibers.
@@ -214,15 +199,9 @@ export function startHostedEffect<A, E>(
     return traced;
   });
   const fiber = Effect.runForkWith(host.context)(registered);
-  const interrupt = () => fiber.interruptUnsafe();
   fiber.addObserver((exit) => {
     host.fibers.delete(fiber);
-    if (!active) {
-      return;
-    }
-    active = false;
-    untrackEffect(actor, host, cancel);
-    onExit(exit);
+    if (finish()) onExit(exit);
   });
   if (active) {
     trackEffect(actor, host, cancel);
@@ -262,13 +241,8 @@ export function closeEffectHost(host: EffectHost): void {
   if (host.closing) {
     return;
   }
-  for (const [actor, interruptors] of host.interruptors) {
-    host.interruptors.delete(actor);
-    for (const interrupt of interruptors) {
-      interrupt();
-    }
-    host.subscriptions.get(actor)?.unsubscribe();
-    host.subscriptions.delete(actor);
+  for (const actor of host.actors.keys()) {
+    cleanupActorEffects(actor, host);
   }
   host.closing = Effect.runForkWith(host.context)(
     Effect.forEach([...host.fibers], (fiber) => Fiber.interrupt(fiber), {

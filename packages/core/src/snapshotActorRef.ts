@@ -8,6 +8,21 @@ import type { ActorSystemRuntime } from './system.ts';
 import type { AnyActor, Snapshot } from './types.ts';
 import { fail, isFn } from './utils.ts';
 
+/** @internal */
+export function assertRegistryKeyAvailable(
+  key: PropertyKey,
+  existing: AnyActor | undefined,
+  actor: AnyActor
+): void {
+  if (existing && existing !== actor) {
+    fail(
+      isDevelopment
+        ? `Actor with registry key '${String(key)}' already exists.`
+        : xstateError(45, String(key))
+    );
+  }
+}
+
 /** Snapshot-scoped actor identity and system view. @internal */
 export interface SnapshotActorRef {
   actor: AnyActor;
@@ -186,13 +201,7 @@ export function createSnapshotSystem(
       },
       _set: (registryKey: PropertyKey, actor: AnyActor) => {
         const existing = keyedActors.get(registryKey);
-        if (existing && existing !== actor) {
-          fail(
-            isDevelopment
-              ? `Actor with registry key '${String(registryKey)}' already exists.`
-              : xstateError(45, String(registryKey))
-          );
-        }
+        assertRegistryKeyAvailable(registryKey, existing, actor);
         if (existing !== actor) {
           committedKeys ??= new Map(keyedActors);
         }

@@ -1,5 +1,13 @@
 import isDevelopment from '#is-development';
-import type { InternalActorOptions } from './createActor.ts';
+import type { Microstep } from './stateUtils.ts';
+import {
+  createChildActorRef,
+  getAllocation,
+  claimChildId,
+  nextFreeChildIndex,
+  recordStoppedChild,
+  mergeActorIdCounters
+} from './spawn.ts';
 import { xstateError } from './xstateError.ts';
 import { publishEmittedEvent } from './runtimeHelpers.ts';
 import { assertSendToEvent } from './actions.ts';
@@ -19,7 +27,6 @@ import { createInertActorRef } from './remoteActorRef.ts';
 import {
   encodeAddressSegment,
   getActorIdPrefix,
-  parseGeneratedActorId,
   type ActorSystemRuntime,
   type DeadLetterDetail,
   type EventRejectionReason
@@ -49,17 +56,31 @@ import type {
   TerminateExecutableEffect,
   TimerKey
 } from './types.ts';
-import { fail, isFn, isObj, isStr, noop } from './utils.ts';
+import { defineOwnProperty, fail, isFn, isObj, isStr, noop } from './utils.ts';
 
 type EffectRuntime = Partial<ActorSystemRuntime>;
 type ChildUpdate =
-  | [1, AnyActor, string, Record<string, number> | undefined]
-  | [0, AnyActor];
+  | { actor: AnyActor; id: string; counters?: Record<string, number> }
+  | { actor: AnyActor };
 
 const warnedEffectResults = new WeakSet<object>();
 const childUpdates = new WeakMap<object, ChildUpdate>();
 const enqueueClosers = new WeakMap<object, () => void>();
 const emptyActor = () => ({}) as any;
+
+function enqueuedAction(
+  action: (...args: any[]) => any,
+  args?: any[]
+): CustomExecutableEffect {
+  return {
+    kind: 'action',
+    type: action.name || '(anonymous)',
+    action,
+    exec: execCustomEffect,
+    params: args ? { action, args } : undefined,
+    args: args ?? []
+  };
+}
 
 function execCustomEffect(
   this: CustomExecutableEffect
@@ -322,35 +343,25 @@ export function mergeContextPatch(
   return { ...context, ...patch };
 }
 
-/** @internal Max-merges generated-id counter records, copy-on-write. */
-export function mergeActorIdCounters(
-  current: Record<string, number> | undefined,
-  update: Record<string, number>
-): Record<string, number> {
-  const merged = { ...current };
-  for (const key of Object.keys(update)) {
-    merged[key] = Math.max(merged[key] ?? 0, update[key]);
-  }
-  return merged;
-}
-
+/** The caller owns both the snapshot and its children. */
 function applyChildUpdate(
   snapshot: AnyMachineSnapshot,
   update: ChildUpdate,
   actorScope: AnyActorScope
-): AnyMachineSnapshot {
-  if (update[0]) {
-    const [, actor, id, counters] = update;
-    return {
-      ...snapshot,
-      children: { ...snapshot.children, [id]: actor },
-      ...(counters && {
-        _nextActorIds: mergeActorIdCounters(snapshot._nextActorIds, counters)
-      })
-    };
+): void {
+  const { actor } = update;
+  if ('id' in update) {
+    const { id, counters } = update;
+    defineOwnProperty(snapshot.children, id, actor);
+    if (counters) {
+      snapshot._nextActorIds = mergeActorIdCounters(
+        snapshot._nextActorIds,
+        counters
+      );
+    }
+    return;
   }
-  const actor = update[1];
-  const children = { ...snapshot.children };
+  const children = snapshot.children;
   let owned = actor._parent === actorScope.self;
   for (const key of Object.keys(children)) {
     if (children[key] === actor) {
@@ -366,239 +377,6 @@ function applyChildUpdate(
     );
   }
   actorScope.system._unregister(actor);
-  return { ...snapshot, children };
-}
-
-type SpawnAllocation = [
-  actors: AnyActor[],
-  counters: Map<string, number>,
-  claimed: Map<string, AnyActor | undefined>,
-  stopped: Set<AnyActor>,
-  contextActors: AnyActor[]
-];
-
-const spawnAllocations = new WeakMap<object, SpawnAllocation>();
-
-const createSpawnAllocation = (): SpawnAllocation => [
-  [],
-  new Map(),
-  new Map(),
-  new Set(),
-  []
-];
-
-function getAllocation(
-  actorScope: AnyActorScope,
-  localAllocation?: SpawnAllocation
-): SpawnAllocation {
-  return (
-    spawnAllocations.get(actorScope) ??
-    localAllocation ??
-    createSpawnAllocation()
-  );
-}
-
-/** @internal Creates a child and commits its allocation only on success. */
-export function createChildActorRef(
-  actorScope: AnyActorScope,
-  logic: AnyActorLogic,
-  options: InternalActorOptions<AnyActorLogic>,
-  localAllocation?: SpawnAllocation
-): AnyActor {
-  const allocation = spawnAllocations.get(actorScope) ?? localAllocation;
-  try {
-    const actor = actorScope.system.createActorRef(logic, options);
-    allocation?.[0].push(actor);
-    if (options.id !== undefined) {
-      allocation?.[2].set(options.id, actor);
-    }
-    return actor;
-  } catch (error) {
-    if (
-      allocation &&
-      options.id !== undefined &&
-      allocation[2].get(options.id) === undefined
-    ) {
-      allocation[2].delete(options.id);
-    }
-    throw error;
-  }
-}
-
-/** @internal Tracks context actors separately so initialization can recover using them. */
-export function trackContextSpawn(
-  actorScope: AnyActorScope,
-  actor: AnyActor
-): void {
-  spawnAllocations.get(actorScope)?.[4].push(actor);
-}
-
-/** @internal Discards allocations from an aborted transition. */
-export function discardSpawnedActors(
-  actorScope: AnyActorScope,
-  includeContext = false
-): void {
-  const allocation = spawnAllocations.get(actorScope);
-  if (!allocation) {
-    return;
-  }
-  const actors = allocation[0].splice(0);
-  if (includeContext) {
-    actors.push(...allocation[4].splice(0));
-  }
-  for (const actor of actors) {
-    actorScope.system.discardActorRef(actor);
-    recordStoppedChild(actorScope, actor);
-  }
-}
-
-/** @internal Releases tracking refs after successful macrostep calculation. */
-export function completeSpawnAllocation(actorScope: AnyActorScope): void {
-  const allocation = spawnAllocations.get(actorScope);
-  if (allocation) {
-    allocation[0].length = 0;
-    allocation[2].clear();
-    allocation[3].clear();
-    allocation[4].length = 0;
-  }
-}
-
-/** @internal */
-export function beginSpawnAllocation(actorScope: AnyActorScope): void {
-  spawnAllocations.set(actorScope, createSpawnAllocation());
-}
-
-function getWorkingSnapshotOf(actorScope: AnyActorScope):
-  | {
-      _nextActorIds?: Record<string, number>;
-      children?: Record<string, AnyActor | undefined>;
-    }
-  | undefined {
-  return (actorScope.self as any)._snapshot;
-}
-
-function assertUnreservedPrefix(prefix: string): void {
-  if (
-    isDevelopment &&
-    (prefix.startsWith('xstate.') || prefix.startsWith('@xstate.'))
-  ) {
-    fail(
-      `Child actor ids with the "xstate." or "@xstate." prefix are reserved for internal actors; rename the "${prefix}" source or logic id.`
-    );
-  }
-}
-
-function nextChildIndex(
-  actorScope: AnyActorScope,
-  allocation: SpawnAllocation,
-  prefix: string
-): number {
-  return Math.max(
-    allocation[1].get(prefix) ?? 0,
-    getWorkingSnapshotOf(actorScope)?._nextActorIds?.[prefix] ?? 0
-  );
-}
-
-function nextFreeChildIndex(
-  actorScope: AnyActorScope,
-  allocation: SpawnAllocation,
-  prefix: string
-): number {
-  let next = nextChildIndex(actorScope, allocation, prefix);
-  const children = getWorkingSnapshotOf(actorScope)?.children;
-  while (
-    allocation[2].has(`${prefix}:${next}`) ||
-    children?.[`${prefix}:${next}`]
-  ) {
-    next++;
-  }
-  return next;
-}
-
-/** @internal */
-export function allocateChildId(
-  actorScope: AnyActorScope,
-  src: string | AnyActorLogic,
-  localAllocation?: SpawnAllocation
-): { id: string; counters: Record<string, number> } {
-  if (isDevelopment && !spawnAllocations.get(actorScope)) {
-    console.warn(
-      'A child id was generated outside a spawn-allocation transaction; ids may repeat across enqueue objects. Transition entry points must call beginSpawnAllocation().'
-    );
-  }
-  const allocation = getAllocation(actorScope, localAllocation);
-  const prefix = getActorIdPrefix(src);
-  assertUnreservedPrefix(prefix);
-  const next = nextFreeChildIndex(actorScope, allocation, prefix);
-  const id = `${prefix}:${next}`;
-  allocation[1].set(prefix, next + 1);
-  allocation[2].set(id, undefined);
-  return { id, counters: { [prefix]: next + 1 } };
-}
-
-/** @internal */
-export function assertChildIdFree(
-  actorScope: AnyActorScope,
-  id: string,
-  localAllocation?: SpawnAllocation
-): void {
-  const allocation = getAllocation(actorScope, localAllocation);
-  const existing = getWorkingSnapshotOf(actorScope)?.children?.[id];
-  if (
-    allocation[2].has(id) ||
-    (existing !== undefined &&
-      !allocation[3].has(existing) &&
-      existing.getSnapshot().status === 'active')
-  ) {
-    fail(
-      isDevelopment
-        ? `Cannot spawn child actor with id '${id}': the id is already in use by another child of '${actorScope.self.id}'. Stop the existing child before reusing its id.`
-        : xstateError(67, id, actorScope.self.id)
-    );
-  }
-  allocation[2].set(id, undefined);
-}
-
-function recordStoppedChild(
-  actorScope: AnyActorScope,
-  actor: AnyActor,
-  localAllocation?: SpawnAllocation
-): void {
-  const allocation = spawnAllocations.get(actorScope) ?? localAllocation;
-  if (allocation) {
-    allocation[3].add(actor);
-    if (allocation[2].get(actor.id) === actor) {
-      allocation[2].delete(actor.id);
-    }
-  }
-}
-
-/** @internal */
-export function reserveChildId(
-  actorScope: AnyActorScope,
-  id: string,
-  localAllocation?: SpawnAllocation
-): Record<string, number> | undefined {
-  const generated = parseGeneratedActorId(id);
-  if (!generated) {
-    return undefined;
-  }
-  assertUnreservedPrefix(generated.prefix);
-  const allocation = getAllocation(actorScope, localAllocation);
-  const next = Math.max(
-    nextChildIndex(actorScope, allocation, generated.prefix),
-    generated.index + 1
-  );
-  allocation[1].set(generated.prefix, next);
-  return { [generated.prefix]: next };
-}
-
-/** @internal */
-export function takeSpawnAllocationCounters(
-  actorScope: AnyActorScope
-): Record<string, number> | undefined {
-  const counters = spawnAllocations.get(actorScope)?.[1];
-  return counters?.size ? Object.fromEntries(counters) : undefined;
 }
 
 /** @internal */
@@ -630,8 +408,7 @@ export function createTransitionEnqueue(
     onRefProducingCall?: () => void;
   } = {}
 ) {
-  const localAllocation =
-    spawnAllocations.get(actorScope) ?? createSpawnAllocation();
+  let localAllocation: ReturnType<typeof getAllocation> | undefined;
   let closed = false;
   const checkClosed = () => (closed ? (lateEnqueueCall(), true) : false);
 
@@ -665,14 +442,7 @@ export function createTransitionEnqueue(
     },
     log: (...args) => {
       if (!checkClosed()) {
-        actions.push({
-          kind: 'action',
-          type: actorScope.logger.name || '(anonymous)',
-          action: actorScope.logger,
-          exec: execCustomEffect,
-          params: { action: actorScope.logger, args },
-          args
-        });
+        actions.push(enqueuedAction(actorScope.logger, args));
       }
     },
     raise: (raisedEvent, options) => {
@@ -705,12 +475,13 @@ export function createTransitionEnqueue(
               : xstateError(66, source)
           ))
         : source;
+      localAllocation ??= getAllocation(actorScope);
       if (!createActors) {
         onRefProducingCall?.();
         const prefix = getActorIdPrefix(src ?? logic);
         const id =
           options?.id ??
-          `${prefix}:${nextFreeChildIndex(actorScope, getAllocation(actorScope, localAllocation), prefix)}`;
+          `${prefix}:${nextFreeChildIndex(actorScope, localAllocation, prefix)}`;
         return createInertActorRef({
           id,
           address: detachedScopes.has(actorScope)
@@ -719,18 +490,12 @@ export function createTransitionEnqueue(
           src
         });
       }
-      let id = options?.id;
-      let counters: Record<string, number> | undefined;
-      if (id === undefined) {
-        ({ id, counters } = allocateChildId(
-          actorScope,
-          src ?? logic,
-          localAllocation
-        ));
-      } else {
-        assertChildIdFree(actorScope, id, localAllocation);
-        counters = reserveChildId(actorScope, id, localAllocation);
-      }
+      const { id, counters } = claimChildId(
+        actorScope,
+        src ?? logic,
+        options?.id,
+        localAllocation
+      );
       const actor = createChildActorRef(
         actorScope,
         logic,
@@ -743,7 +508,7 @@ export function createTransitionEnqueue(
         localAllocation
       );
       const effect = createSpawnEffect(actor);
-      childUpdates.set(effect, [1, actor, id, counters]);
+      childUpdates.set(effect, { actor, id, counters });
       actions.push(effect);
       return actor;
     },
@@ -787,8 +552,9 @@ export function createTransitionEnqueue(
           { actor: actorInstance, id: actorInstance.id },
           [actorScope, actorInstance]
         );
-        childUpdates.set(effect, [0, actorInstance]);
+        childUpdates.set(effect, { actor: actorInstance });
         actions.push(effect);
+        localAllocation ??= getAllocation(actorScope);
         recordStoppedChild(actorScope, actorInstance, localAllocation);
       }
     }
@@ -822,14 +588,7 @@ export function createTransitionEnqueue(
       }
       return;
     }
-    actions.push({
-      kind: 'action',
-      type: action.name || '(anonymous)',
-      action,
-      exec: execCustomEffect,
-      params: { action, args },
-      args
-    });
+    actions.push(enqueuedAction(action, args));
   });
   enqueueClosers.set(enqueue, () => {
     closed = true;
@@ -959,17 +718,19 @@ export function finalizeTransitionResult<
 }
 
 export function deriveDeferredStarts(
-  effects: ReadonlyArray<ExecutableEffect>
+  microsteps: readonly Microstep[]
 ): StartExecutableEffect[] {
   const attached: StartExecutableEffect[] = [];
   const children: StartExecutableEffect[] = [];
-  for (const effect of effects) {
-    if (isBuiltInExecutableEffect(effect) && effect.type === XSTATE_SPAWN) {
-      const start = createStartEffect(effect.actor);
-      (effect.logic === listenerLogic || effect.logic === subscriptionLogic
-        ? attached
-        : children
-      ).push(start);
+  for (const [, effects] of microsteps) {
+    for (const effect of effects) {
+      if (isBuiltInExecutableEffect(effect) && effect.type === XSTATE_SPAWN) {
+        const start = createStartEffect(effect.actor);
+        (effect.logic === listenerLogic || effect.logic === subscriptionLogic
+          ? attached
+          : children
+        ).push(start);
+      }
     }
   }
   return [...attached, ...children];
@@ -994,36 +755,22 @@ export async function executeEffects(
 
 export function resolveActionsWithContext(
   currentSnapshot: AnyMachineSnapshot,
-  _event: AnyEventObject,
   actorScope: AnyActorScope,
   actions: AnyAction[]
 ): [AnyMachineSnapshot, ExecutableEffect[]] {
   let snap = currentSnapshot;
   const effects: ExecutableEffect[] = [];
+  // copy `children` once so each spawn/stop doesn't copy it again (quadratic)
+  let ownsChildren = false;
 
   for (const raw of actions) {
     let effect: any = raw;
     if (isFn(raw)) {
       if ('resolve' in raw) continue;
-      effect = {
-        kind: 'action',
-        type: raw.name || '(anonymous)',
-        action: raw,
-        exec: execCustomEffect,
-        params: undefined,
-        args: []
-      };
+      effect = enqueuedAction(raw);
     } else if (isObj(raw) && !('kind' in raw)) {
       if (isFn((raw as any).action)) {
-        const rec = raw as any;
-        effect = {
-          kind: 'action',
-          type: rec.action.name || '(anonymous)',
-          action: rec.action,
-          exec: execCustomEffect,
-          params: { action: rec.action, args: rec.args },
-          args: rec.args
-        };
+        effect = enqueuedAction(raw.action, raw.args);
       } else {
         effect = createEmitEffect(actorScope, raw as EventObject);
       }
@@ -1081,7 +828,11 @@ export function resolveActionsWithContext(
 
     const childUpdate = childUpdates.get(raw as object);
     if (childUpdate) {
-      snap = applyChildUpdate(snap, childUpdate, actorScope);
+      if (!ownsChildren) {
+        snap = { ...snap, children: { ...snap.children } };
+        ownsChildren = true;
+      }
+      applyChildUpdate(snap, childUpdate, actorScope);
     }
 
     snap = updateLogicalTimers(snap, effect, actorScope);
