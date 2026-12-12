@@ -312,4 +312,60 @@ describe('spawnChild action', () => {
     expect(seen).toHaveBeenCalledTimes(1);
     expect(seen).toHaveBeenCalledWith(['autosave', 'loader']);
   });
+
+  it('spawns and stops many children in one transition without touching the previous snapshot', () => {
+    const child = createMachine({});
+    const machine = createMachine({
+      actors: { child },
+      on: {
+        spawn: (_, enq) => {
+          for (let i = 0; i < 50; i++) {
+            enq.spawn('child', { id: `child-${i}` });
+          }
+        },
+        stopEven: ({ children }, enq) => {
+          for (let i = 0; i < 50; i += 2) {
+            enq.stop(children[`child-${i}`]);
+          }
+        }
+      }
+    });
+    const actor = createActor(machine).start();
+
+    const before = actor.getSnapshot();
+    actor.send({ type: 'spawn' });
+    const spawned = actor.getSnapshot();
+
+    expect(Object.keys(before.children)).toEqual([]);
+    expect(Object.keys(spawned.children)).toEqual(
+      Array.from({ length: 50 }, (_, i) => `child-${i}`)
+    );
+
+    actor.send({ type: 'stopEven' });
+
+    expect(Object.keys(spawned.children)).toHaveLength(50);
+    expect(Object.keys(actor.getSnapshot().children)).toEqual(
+      Array.from({ length: 25 }, (_, i) => `child-${2 * i + 1}`)
+    );
+  });
+
+  it('keeps a child with id "__proto__" spawned in initial entry as an own key', () => {
+    const cleanup = vi.fn();
+    const machine = createMachine({
+      actors: { child: createCallbackLogic(() => cleanup) },
+      entry: (_, enq) => {
+        enq.spawn('child', { id: '__proto__' });
+      }
+    });
+    const actor = createActor(machine).start();
+    const { children } = actor.getSnapshot();
+
+    expect(Object.keys(children)).toEqual(['__proto__']);
+    expect(Object.getPrototypeOf(children)).toBe(Object.prototype);
+    expect(() => actor.getPersistedSnapshot()).not.toThrow();
+
+    actor.stop();
+
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
 });

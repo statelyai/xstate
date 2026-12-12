@@ -264,6 +264,8 @@ Actor refs in `context` persist as `{ '@actor': address }` and are not reported.
 
 An actor ref serializes with `JSON.stringify` as `{ '@actor': address }` (the `SerializedActorRef` type, which also allows an optional string `incarnation`). This shape appears when a ref travels in an event payload, such as a `replyTo` field, and the event is persisted or crosses a process boundary. A serialized ref in `context` keeps its address across persistence and restore.
 
+For request and response, prefer [`schemas.replies` and `actor.ask(...)`](ask.md): the built-in `event.replyTo` token carries the address and a request id, and `enq.reply(...)` answers it.
+
 A serialized ref is a valid `enq.sendTo(...)` target. The event is delivered to the live actor at the ref's `@actor` address, including an actor restored after the ref was serialized. If no live actor has that address, the event becomes a dead letter with reason `'missingTarget'`.
 
 ```ts

@@ -102,6 +102,7 @@ interface ActorSchemas {
   events?: Record<string, StandardSchemaV1>;
   internalEvents?: Record<string, StandardSchemaV1>;
   emitted?: Record<string, StandardSchemaV1>;
+  replies?: Record<string, StandardSchemaV1>;
 }
 
 /**
@@ -180,16 +181,28 @@ export function standardSchemaValidator(
     if (!eventSchemas && !internalEventSchemas) {
       return undefined;
     }
-    return checkEventTarget(
-      {
-        schema,
-        boundary: 'event',
-        logicId: getLogicId(logic),
-        eventType: event.type,
-        eventOrigin
-      },
-      event
-    );
+    const target = {
+      schema,
+      boundary: 'event' as const,
+      logicId: getLogicId(logic),
+      eventType: event.type,
+      eventOrigin
+    };
+    const error = checkEventTarget(target, event);
+    // `replyTo` on an askable event is added by `ask`, not part of the
+    // payload, so a strict schema that doesn't declare it rejects it as an
+    // unknown key. A schema that declares `replyTo` reports issues at that
+    // key, and those stand; otherwise the payload is checked without it.
+    if (
+      error &&
+      schemas?.replies?.[event.type] &&
+      'replyTo' in event &&
+      !error.issues?.some((issue) => isIssueAt(issue, 'replyTo'))
+    ) {
+      const { replyTo: _, ...withoutReplyTo } = event;
+      return checkEventTarget(target, withoutReplyTo);
+    }
+    return error;
   };
 
   const checkEmitted = (
@@ -213,6 +226,41 @@ export function standardSchemaValidator(
         },
         effect.event
       );
+      if (error) {
+        return error;
+      }
+    }
+    return undefined;
+  };
+
+  // `enq.reply(token, value)` is a send of `xstate.reply` to the asker; its
+  // value is checked against the reply schema declared for the request type.
+  const checkReplies = (
+    logic: AnyActorLogic,
+    effects: readonly ExecutableEffect[]
+  ) => {
+    const replies = getSchemas(logic)?.replies;
+    if (!replies) {
+      return undefined;
+    }
+    for (const effect of effects) {
+      const event = (effect as { event?: { type?: unknown } }).event as
+        | { type: string; requestType: string; value: unknown }
+        | undefined;
+      if (effect.type !== '@xstate.sendTo' || event?.type !== 'xstate.reply') {
+        continue;
+      }
+      const schema = replies[event.requestType];
+      if (!schema) {
+        continue;
+      }
+      const error = checkTarget({
+        schema,
+        value: event.value,
+        boundary: 'reply',
+        logicId: getLogicId(logic),
+        eventType: event.requestType
+      });
       if (error) {
         return error;
       }
@@ -330,7 +378,7 @@ export function standardSchemaValidator(
         }
       }
 
-      return checkEmitted(logic, effects);
+      return checkEmitted(logic, effects) ?? checkReplies(logic, effects);
     }
   };
 }
@@ -401,9 +449,13 @@ function getPayload(event: {
   return payload;
 }
 
-function isTypeIssue(issue: StandardSchemaV1.Issue): boolean {
+function isIssueAt(issue: StandardSchemaV1.Issue, key: string): boolean {
   const segment = issue.path?.[0];
-  return (typeof segment === 'object' ? segment.key : segment) === 'type';
+  return (typeof segment === 'object' ? segment.key : segment) === key;
+}
+
+function isTypeIssue(issue: StandardSchemaV1.Issue): boolean {
+  return isIssueAt(issue, 'type');
 }
 
 function getMessage(options: ActorValidationErrorOptions): string {

@@ -914,6 +914,11 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     return sessionId;
   }
 
+  /** @internal Reply addresses registered by `actor.ask(...)`. */
+  public _askReceivers?: Map<string, AnyActor>;
+  /** @internal */
+  public _nextAskId?: number;
+
   public _getByAddress(address: string): AnyActor | undefined {
     const root = this._getRootActor();
     if (root?.address === address) {
@@ -924,6 +929,8 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
         return actor;
       }
     }
+    // Reply addresses registered by `actor.ask(...)`.
+    return this._askReceivers?.get(address);
   }
 
   public _unregister(actor: AnyActor): void {

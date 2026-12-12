@@ -222,3 +222,128 @@ it('still rejects an empty JSON delay descriptor', () => {
     })
   ).toThrow();
 });
+
+it('rejects an overflowing saved ISO delay in JSON', () => {
+  const overflowingDelay = `PT${'9'.repeat(309)}S`;
+
+  expect(parseDurationToMilliseconds(overflowingDelay)).toBeUndefined();
+  expect(() =>
+    initialTransition(
+      machineFromJSON({
+        delays: { saved: overflowingDelay },
+        initial: 'waiting',
+        states: {
+          waiting: { after: { saved: { target: 'done' } } },
+          done: {}
+        }
+      })
+    )
+  ).toThrow(/Invalid delay/);
+});
+
+it.each([
+  ['1.001s', 1001],
+  ['PT1.001S', 1001],
+  ['0m1.001s', 1001],
+  ['1.025m', 61500],
+  ['PT1.025M', 61500],
+  ['1.08h', 3888000],
+  ['PT1.08H', 3888000]
+] as const)('converts the fraction of %s exactly', (duration, expected) => {
+  expect(parseDurationToMilliseconds(duration)).toBe(expected);
+
+  const [, effects] = initialTransition(
+    createMachine({
+      initial: 'waiting',
+      states: {
+        waiting: { after: { [duration]: { target: 'done' } } },
+        done: {}
+      }
+    })
+  );
+
+  expect(effects[0]).toMatchObject({ type: '@xstate.raise', delay: expected });
+});
+
+it.each([
+  ['PT1.', 'S', 1111.111111111111],
+  ['0m1.', 's', 1111.111111111111],
+  ['P1.', 'W', 672000000]
+] as const)(
+  'scales a fraction of 306 digits exactly: %s<306 digits>%s',
+  (prefix, suffix, expected) => {
+    expect(
+      parseDurationToMilliseconds(`${prefix}${'1'.repeat(306)}${suffix}`)
+    ).toBe(expected);
+  }
+);
+
+it.each([
+  [`PT1.${'0'.repeat(306)}S`, 1000],
+  [`PT0.${'0'.repeat(20)}S`, 0],
+  ['PT0.2630000000000000H', 946800],
+  ['PT0.50000000000000000000S', 500],
+  ['0m1.0250000000000000000s', 1025]
+] as const)(
+  'ignores the trailing zeros of a fraction: %s',
+  (duration, expected) => {
+    expect(parseDurationToMilliseconds(duration)).toBe(expected);
+  }
+);
+
+it('keeps a fraction smaller than a millisecond', () => {
+  expect(parseDurationToMilliseconds(`PT0.${'0'.repeat(308)}1S`)).toBe(1e-306);
+});
+
+it('parses a long fraction without BigInt', () => {
+  const bigInt = vi.spyOn(globalThis, 'BigInt').mockImplementation(() => {
+    throw new Error('BigInt must not parse duration fractions');
+  });
+
+  try {
+    expect(parseDurationToMilliseconds(`PT0.${'1'.repeat(1_000_000)}S`)).toBe(
+      111.11111111111111
+    );
+    expect(bigInt).not.toHaveBeenCalled();
+  } finally {
+    bigInt.mockRestore();
+  }
+});
+
+it.each([
+  ['PT0.263H', 'PT0.2630000000000000H', 946800],
+  ['1.313h', '1.313000000000000h', 4726800],
+  ['PT0.5S', 'PT0.50000000000000000000S', 500],
+  ['0m1.025s', '0m1.0250000000000000000s', 1025]
+] as const)('schedules %s and %s alike', (plain, padded, expected) => {
+  for (const duration of [plain, padded]) {
+    expect(parseDurationToMilliseconds(duration)).toBe(expected);
+
+    const clock = new SimulatedClock();
+    const actor = createActor(
+      createMachine({
+        initial: 'waiting',
+        states: {
+          waiting: { after: { [duration]: { target: 'done' } } },
+          done: { type: 'final' }
+        }
+      }),
+      { clock }
+    ).start();
+
+    clock.increment(expected - 1);
+    expect(actor.getSnapshot().value).toBe('waiting');
+    clock.increment(1);
+    expect(actor.getSnapshot().value).toBe('done');
+    actor.stop();
+  }
+});
+
+it.each([
+  ['PT0.9999999999999999S', 999.9999999999999],
+  ['0m0.9999999999999999s', 999.9999999999999],
+  ['P0.64209774988W', 388340719.127424],
+  ['PT0.70242565125M', 42145.539075]
+] as const)('rounds the fraction of %s only once', (duration, expected) => {
+  expect(parseDurationToMilliseconds(duration)).toBe(expected);
+});

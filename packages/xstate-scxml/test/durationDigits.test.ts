@@ -59,3 +59,20 @@ it('still rejects an empty SCXML delay descriptor', () => {
     })
   ).toThrow();
 });
+
+it('rejects an overflowing saved ISO delay in SCXML config', () => {
+  const overflowingDelay = `PT${'9'.repeat(309)}S`;
+
+  expect(() =>
+    initialTransition(
+      createMachineFromSCXMLConfig({
+        delays: { saved: overflowingDelay },
+        initial: 'waiting',
+        states: {
+          waiting: { after: { saved: { target: 'done' } } },
+          done: {}
+        }
+      })
+    )
+  ).toThrow(/Invalid delay/);
+});

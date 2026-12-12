@@ -134,6 +134,15 @@ export class StateNode<
    */
   public order: number = -1;
 
+  /**
+   * The `order` of the last state node in this node's subtree. Because `order`
+   * is assigned depth-first, the descendants of a node are exactly the nodes
+   * with an `order` in `(order, _lastOrder]`.
+   *
+   * @internal
+   */
+  public _lastOrder: number = -1;
+
   public description?: string;
 
   public schemas: SetupStateSchemas | undefined;
@@ -219,6 +228,7 @@ export class StateNode<
           )
         : EMPTY_OBJECT
     ) as typeof this.states;
+    this._lastOrder = this.machine.idMap.size - 1;
 
     if (this.type === 'compound' && !this.config.initial) {
       fail(

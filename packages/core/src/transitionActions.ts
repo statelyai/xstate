@@ -3,7 +3,9 @@ import type { InternalActorOptions } from './createActor.ts';
 import { xstateError } from './xstateError.ts';
 import { publishEmittedEvent } from './runtimeHelpers.ts';
 import { assertSendToEvent } from './actions.ts';
+import { resolveReply } from './ask.ts';
 import { resolveRegisteredActorSource } from './actorSource.ts';
+import { askerLogic } from './actors/asker.ts';
 import { listenerLogic } from './actors/listener.ts';
 import { subscriptionLogic } from './actors/subscription.ts';
 import { XSTATE_SPAWN, XSTATE_START, XSTATE_TERMINATE } from './constants.ts';
@@ -332,6 +334,7 @@ export function mergeActorIdCounters(
   return merged;
 }
 
+/** Mutates `snapshot.children`, so the caller must own that object. */
 function applyChildUpdate(
   snapshot: AnyMachineSnapshot,
   update: ChildUpdate,
@@ -339,16 +342,22 @@ function applyChildUpdate(
 ): AnyMachineSnapshot {
   if (update[0]) {
     const [, actor, id, counters] = update;
+    // defineProperty keeps ids like `__proto__` as own data properties.
+    Object.defineProperty(snapshot.children, id, {
+      value: actor,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
     return {
       ...snapshot,
-      children: { ...snapshot.children, [id]: actor },
       ...(counters && {
         _nextActorIds: mergeActorIdCounters(snapshot._nextActorIds, counters)
       })
     };
   }
   const actor = update[1];
-  const children = { ...snapshot.children };
+  const children = snapshot.children;
   let owned = actor._parent === actorScope.self;
   for (const key of Object.keys(children)) {
     if (children[key] === actor) {
@@ -364,7 +373,7 @@ function applyChildUpdate(
     );
   }
   actorScope.system._unregister(actor);
-  return { ...snapshot, children };
+  return snapshot;
 }
 
 type SpawnAllocation = [
@@ -745,6 +754,20 @@ export function createTransitionEnqueue(
       actions.push(effect);
       return actor;
     },
+    reply: (token, value) => {
+      const resolved = resolveReply(token, value);
+      if (resolved && !checkClosed()) {
+        const { target, event } = resolved;
+        actions.push(
+          makeBuiltIn(
+            '@xstate.sendTo',
+            actorScope.self,
+            { target, event, id: undefined, delay: undefined },
+            [actorScope, target, event, undefined]
+          )
+        );
+      }
+    },
     sendTo: (actor, event, options) => {
       if (!checkClosed()) {
         actions.push(
@@ -779,6 +802,8 @@ export function createTransitionEnqueue(
   };
 
   if (actorSubscriptions) {
+    props.ask = (actor: any, event: any, options: any) =>
+      spawnAttached(askerLogic, { actor, event, ...options });
     props.listen = (actor: any, eventType: string, mapper: any) =>
       spawnAttached(listenerLogic, { actor, eventType, mapper });
     props.subscribeTo = (actor: any, mappers: any) =>
@@ -982,6 +1007,8 @@ export function resolveActionsWithContext(
 ): [AnyMachineSnapshot, ExecutableEffect[]] {
   let snap = currentSnapshot;
   const effects: ExecutableEffect[] = [];
+  // copy `children` once so each spawn/stop doesn't copy it again (quadratic)
+  let ownsChildren = false;
 
   for (const raw of actions) {
     let effect: any = raw;
@@ -1063,6 +1090,10 @@ export function resolveActionsWithContext(
 
     const childUpdate = childUpdates.get(raw as object);
     if (childUpdate) {
+      if (!ownsChildren) {
+        snap = { ...snap, children: { ...snap.children } };
+        ownsChildren = true;
+      }
       snap = applyChildUpdate(snap, childUpdate, actorScope);
     }
 
@@ -1091,6 +1122,8 @@ export function createEnqueueObject(
     raise: noop,
     spawn: emptyActor,
     sendTo: noop,
+    reply: noop,
+    ask: emptyActor,
     stop: noop,
     listen: emptyActor,
     subscribeTo: emptyActor,

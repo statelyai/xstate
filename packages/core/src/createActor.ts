@@ -9,6 +9,14 @@ import {
 import type { ActionRecord, SentRecord } from './inspection.ts';
 import type { RejectionFromLogic, TransitionRejection } from './rejections.ts';
 import { Mailbox } from './Mailbox.ts';
+import {
+  ask,
+  notifyAskMacrostep,
+  notifyAskUnstartedStop,
+  type AskableEventFromLogic,
+  type AskOptions,
+  type ReplyFromLogic
+} from './ask.ts';
 import { isMachineSnapshot } from './State.ts';
 import {
   XSTATE_REJECTION,
@@ -617,6 +625,7 @@ function enqueueMailbox(a: any, item: ActorMailboxEvent<any>): void {
       a._inTransition = true;
       try {
         processEvent(a, ev);
+        notifyAskMacrostep(a.system, ev.event);
       } finally {
         a._inTransition = prevIn;
         a._processingMailbox = prevBox;
@@ -1326,6 +1335,27 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     return addSub(listeners, handler as any);
   }
 
+  /**
+   * Sends a request event and resolves with the actor's reply. The event's
+   * type must have an entry in the machine's `schemas.replies`; the actor
+   * receives it with a `replyTo` token and answers with
+   * `enq.reply(event.replyTo, value)`, now or from a later transition.
+   *
+   * Rejects with `EventRejectedError` (before sending) when the actor would
+   * not accept the event, `ActorStoppedError` when the actor stops, finishes
+   * or fails before replying, `AskTimeoutError` after `timeout` milliseconds,
+   * or the signal's reason when `signal` aborts. Domain failures are reply
+   * values: declare them in the reply schema.
+   */
+  public ask<
+    TEvent extends AskableEventFromLogic<TLogic, EventFromLogic<TLogic>>
+  >(
+    event: TEvent,
+    options?: AskOptions
+  ): Promise<ReplyFromLogic<TLogic, TEvent['type']>> {
+    return ask(this as AnyActor, event, options) as Promise<any>;
+  }
+
   public select<TSelected>(
     selector: (snapshot: SnapshotFrom<TLogic>) => TSelected,
     equalityFn: (a: TSelected, b: TSelected) => boolean = Object.is
@@ -1439,6 +1469,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       this.mailbox?.clear();
       if (this._processingStatus === ProcessingStatus.NotStarted) {
         this._processingStatus = ProcessingStatus.Stopped;
+        notifyAskUnstartedStop(this);
       } else {
         this._send({ type: XSTATE_STOP } as EventFromLogic<TLogic>);
       }
