@@ -979,16 +979,19 @@ function removeConflictingTransitions(
       if (!conflictSet.length) {
         const { targets } = resolveTransition(transition);
         if (targets?.length) {
-          // A non-reentering transition whose domain narrows to an active
-          // leaf (e.g. a parallel state targeting one of its atomic regions)
-          // exits no descendants, but still conflicts with any transition
-          // that exits or targets that domain.
+          // A non-reentering transition whose domain narrows from an ancestor
+          // to an active leaf (e.g. a parallel state targeting one of its
+          // atomic regions) exits no descendants, but would enter that leaf
+          // if another transition exited it. A plain non-reentering self-target
+          // on an atomic leaf has `domain === transition.source` and neither
+          // exits nor enters any state, so it must not conflict with sibling
+          // transitions.
           const domain = getTransitionDomain(
             transition,
             snapshot.historyValue,
             resolveTransition
           );
-          if (domain) {
+          if (domain && domain !== transition.source) {
             conflictSet.push(domain);
           }
         }

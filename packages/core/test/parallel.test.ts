@@ -2153,7 +2153,56 @@ describe('parallel states', () => {
     ).toEqual(['m', 'm.P', 'm.P.A', 'm.P.A.a2', 'm.P.B']);
   });
 
-  it('preempts a parallel transition targeting an atomic region when the atomic region also handles the event with a self-target', () => {
+  it('does not let a non-reentering atomic leaf self-target block a later sibling transition exiting the parallel state', () => {
+    const leafAction = vi.fn();
+    const machine = createMachine({
+      id: 'm',
+      initial: 'P',
+      states: {
+        P: {
+          type: 'parallel',
+          states: {
+            A: {
+              initial: 'a1',
+              states: {
+                a1: {
+                  on: {
+                    CANCEL: (_, enq) => {
+                      enq(leafAction);
+                      return { target: 'a1' };
+                    }
+                  }
+                }
+              }
+            },
+            B: {
+              on: { CANCEL: { target: '#m.X' } }
+            }
+          }
+        },
+        X: {}
+      }
+    });
+
+    const flushTracked = trackEntries(machine);
+    const actor = createActor(machine).start();
+    flushTracked();
+
+    actor.send({ type: 'CANCEL' });
+
+    expect(leafAction).toHaveBeenCalledTimes(1);
+    expect(flushTracked()).toEqual([
+      'exit: P.B',
+      'exit: P.A.a1',
+      'exit: P.A',
+      'exit: P',
+      'enter: X'
+    ]);
+    expect(actor.getSnapshot().value).toBe('X');
+    expect(actor.getSnapshot().nodes.map((n) => n.id)).toEqual(['m', 'm.X']);
+  });
+
+  it('preempts a parallel transition targeting an atomic region when the atomic region reenters itself', () => {
     const parallelAction = vi.fn();
     const regionAction = vi.fn();
     const machine = createMachine({
@@ -2174,7 +2223,7 @@ describe('parallel states', () => {
               on: {
                 E: (_, enq) => {
                   enq(regionAction);
-                  return { target: '#m.P.B' };
+                  return { target: '#m.P.B', reenter: true };
                 }
               }
             }
@@ -2183,11 +2232,15 @@ describe('parallel states', () => {
       }
     });
 
+    const flushTracked = trackEntries(machine);
     const actor = createActor(machine).start();
+    flushTracked();
+
     actor.send({ type: 'E' });
 
     expect(regionAction).toHaveBeenCalledTimes(1);
     expect(parallelAction).not.toHaveBeenCalled();
+    expect(flushTracked()).toEqual(['exit: P.B', 'enter: P.B']);
     expect(
       actor
         .getSnapshot()
