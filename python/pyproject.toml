@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "xstate"
-version = "6.0.0b12.dev0"
+version = "6.0.0b12"
 description = "Statecharts and actors for Python"
 readme = "README.md"
 dependencies = ["typing-extensions>=4.12"]

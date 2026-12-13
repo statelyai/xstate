@@ -2,19 +2,21 @@
 
 Define a statechart in Python or load an XState v6 JSON definition. Replay events in a test, run a local actor, or connect a workflow host.
 
-This rewrite targets `xstate@6.0.0-beta.12`. It changes the previous Python API. See [compatibility and limits](docs/compatibility.md) before migrating.
+This rewrite targets `xstate@6.0.0-beta.12`. It changes the previous Python API. See [compatibility and limits](https://github.com/statelyai/xstate-python/blob/v6.0.0b12/docs/compatibility.md) before migrating.
 
-## Install from source
+## Install the beta
 
 Use Python 3.11 or later. The core depends on `typing-extensions`.
 
 ```sh
-python -m pip install .
+uv add "xstate==6.0.0b12"
+# Or use pip in a virtual environment
+python -m pip install "xstate==6.0.0b12"
 ```
 
 ## Typed machines
 
-Read the [agent guide](xstate/agents.md) and [complete checkout example](xstate/checkout.py).
+Read the [agent guide](https://github.com/statelyai/xstate-python/blob/v6.0.0b12/xstate/agents.md) and [complete checkout example](https://github.com/statelyai/xstate-python/blob/v6.0.0b12/xstate/checkout.py).
 The installed package includes both files.
 
 ```sh
@@ -34,7 +36,7 @@ with Actor(machine) as actor:
 
 Use `Machine[Account, Purchase | Cancel]` and `on(Purchase, purchase)` to check
 event payloads and handler arguments. For runtime validation, install
-`.[validation]` and pass `pydantic=True` with the record types.
+`xstate[validation]==6.0.0b12` and pass `pydantic=True` with the record types.
 
 ## Define a machine with dictionaries
 
@@ -142,7 +144,7 @@ with Actor(reminder, clock=clock) as actor:
 
 Inside a handler, use `enq.raise_event` for internal events in the same step. Use `enq.send` for mailbox delivery and `enq.schedule` with `enq.cancel` for named timers. Delays use milliseconds. An invocation stops when its state exits. A child created with `spawn` runs until completion, explicit `stop`, or parent shutdown.
 
-Start async invocations inside a running asyncio loop. Await `actor.result(timeout=5)` for final output or `actor.wait_for(predicate, timeout=5)` for a snapshot. These wait timeouts use seconds. See [the async download example](examples/download.py) and [callback cleanup tests](tests/test_actor.py).
+Start async invocations inside a running asyncio loop. Await `actor.result(timeout=5)` for final output or `actor.wait_for(predicate, timeout=5)` for a snapshot. These wait timeouts use seconds. See [the async download example](https://github.com/statelyai/xstate-python/blob/v6.0.0b12/examples/download.py) and [callback cleanup tests](https://github.com/statelyai/xstate-python/blob/v6.0.0b12/tests/test_actor.py).
 
 ## Save and resume
 
@@ -161,17 +163,17 @@ with Actor.restore(review, json.loads(saved)) as resumed:
     assert resumed.snapshot.context["dirty"]
 ```
 
-Use JSON-compatible values and assign a machine ID and version. Change the version when checkpoints require migration. Pending function calls restart on restore. Use idempotent handlers or [a durable host](docs/durable.md) for external work.
+Use JSON-compatible values and assign a machine ID and version. Change the version when checkpoints require migration. Pending function calls restart on restore. Use idempotent handlers or [a durable host](https://github.com/statelyai/xstate-python/blob/v6.0.0b12/docs/durable.md) for external work.
 
 Restore timers with a clock that uses the same timebase as the clock that created the checkpoint. Timer deadlines are absolute clock values, so changing epochs can make restored timers fire early or late.
 
 ## Test behavior
 
-- [Explore shortest paths](examples/order.py) with explicit event examples. The search raises if it exceeds its snapshot limit.
-- [Branch a system](tests/test_system.py) with `System.initial(machine)`. Call `system.send(event)` or `system.advance(milliseconds)` to return a new system and its external effects.
-- [Run the beta comparison](CONTRIBUTING.md) to compare Python snapshots with JavaScript.
-- [Run Ray, Pykka, or Temporal](docs/durable.md) with the corresponding optional dependency.
+- [Explore shortest paths](https://github.com/statelyai/xstate-python/blob/v6.0.0b12/examples/order.py) with explicit event examples. The search raises if it exceeds its snapshot limit.
+- [Branch a system](https://github.com/statelyai/xstate-python/blob/v6.0.0b12/tests/test_system.py) with `System.initial(machine)`. Call `system.send(event)` or `system.advance(milliseconds)` to return a new system and its external effects.
+- [Run the beta comparison](https://github.com/statelyai/xstate-python/blob/v6.0.0b12/CONTRIBUTING.md) to compare Python snapshots with JavaScript.
+- [Run Ray, Pykka, or Temporal](https://github.com/statelyai/xstate-python/blob/v6.0.0b12/docs/durable.md) with the corresponding optional dependency.
 
 ## Compare Python libraries
 
-[Compare eight libraries](examples/corpus/__init__.py) or [browse 162 machines and 165 scenarios](examples/corpus). Each machine has its own Python module. Run `python -m examples.corpus wild/twisted` from the repository root to trace a reconnect during shutdown.
+[Compare eight libraries](https://github.com/statelyai/xstate-python/blob/v6.0.0b12/examples/corpus/__init__.py) or [browse 162 machines and 165 scenarios](https://github.com/statelyai/xstate-python/tree/v6.0.0b12/examples/corpus). Each machine has its own Python module. Run `python -m examples.corpus wild/twisted` from the repository root to trace a reconnect during shutdown.
