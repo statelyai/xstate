@@ -1,32 +1,20 @@
 name: Release
 on:
   release:
-    types:
-      - created
-
+    types: [published]
+permissions:
+  contents: read
 jobs:
   publish:
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: [3.7]
-        poetry-version: [1.1.6]
-        os: [ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          submodules: recursive
-      - uses: actions/setup-python@v2
+          python-version: '3.12'
+      - run: python -m pip install build '.[test]'
+      - run: python -m pytest
+      - run: python -m build
+      - uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          python-version: ${{ matrix.python-version }}
-      - name: Run image
-        uses: abatilo/actions-poetry@v2.0.0
-        with:
-          poetry-version: ${{ matrix.poetry-version }}
-      - name: Publish
-        env:
-          PYPI_TOKEN: ${{ secrets.PYPI_TOKEN }}
-        run: |
-          poetry config pypi-token.pypi $PYPI_TOKEN
-          poetry publish --build
+          password: ${{ secrets.PYPI_TOKEN }}

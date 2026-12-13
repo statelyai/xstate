@@ -1,60 +1,35 @@
-name: Run tests and code quality
-
-on:
-  pull_request:
-    branches:
-      - master
-
+name: Test
+on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   test:
+    runs-on: ubuntu-latest
     strategy:
-      fail-fast: false
       matrix:
-        python-version: [3.6, 3.7, 3.8, 3.9]
-        poetry-version: [1.1.6]
-        os: [ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+        python: ['3.11', '3.12', '3.13', '3.14']
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          submodules: recursive
-      - uses: actions/setup-python@v2
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
         with:
-          python-version: ${{ matrix.python-version }}
-      - name: Run image
-        uses: abatilo/actions-poetry@v2.0.0
-        with:
-          poetry-version: ${{ matrix.poetry-version }}
-      - name: Install dependencies
-        run: poetry install
-      - name: Run tests
-        run: poetry run pytest --cov --cov-report=xml
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v1
-  code-quality:
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: [3.7]
-        poetry-version: [1.1.6]
-        os: [ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+          node-version: '22'
+      - run: python -m pip install '.[test,pykka]'
+      - run: npm install --prefix "$RUNNER_TEMP/reference" --ignore-scripts xstate@6.0.0-beta.12
+      - run: XSTATE_JS="$RUNNER_TEMP/reference/node_modules/xstate" python -m pytest
+      - run: ruff check
+      - run: ruff format --check
+  integrations:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          submodules: recursive
-      - uses: actions/setup-python@v2
-        with:
-          python-version: ${{ matrix.python-version }}
-      - name: Run image
-        uses: abatilo/actions-poetry@v2.0.0
-        with:
-          poetry-version: ${{ matrix.poetry-version }}
-      - name: Install dependencies
-        run: poetry install
-      - name: Run black
-        run: poetry run black . --check
-      - name: Run isort
-        run: poetry run isort . --check-only
-      - name: Run flake8
-        run: poetry run flake8 .
+          python-version: '3.12'
+      - run: python -m pip install '.[test,pykka,ray,temporal,typing,validation]'
+      - run: python tests/typing/check.py
+      - run: python -m pytest tests/test_typed.py
+      - run: mypy xstate --ignore-missing-imports --follow-imports=silent --check-untyped-defs
+      - run: XSTATE_TEST_TEMPORAL=1 python -m pytest tests/test_adapters.py tests/test_temporal.py

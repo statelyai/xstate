@@ -1,58 +1,34 @@
-[tool.poetry]
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
 name = "xstate"
-version = "0.0.1"
-description = "XState for Python"
+version = "6.0.0b12.dev0"
+description = "Statecharts and actors for Python"
 readme = "README.md"
-authors = ["David Khourshid <davidkpiano@gmail.com>"]
+dependencies = ["typing-extensions>=4.12"]
+requires-python = ">=3.11"
 license = "MIT"
-keywords = ["Answer Set Programming", "wrapper", "clingo"]
-classifiers = [
-    "License :: OSI Approved :: MIT License",
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.6",
-    "Programming Language :: Python :: 3.7",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9"
-]
-packages = [
-    { include = "xstate" },
-]
+authors = [{name = "David Khourshid"}]
 
-[tool.poetry.urls]
-docs = "https://github.com/davidkpiano/xstate-python"
+[project.urls]
+Repository = "https://github.com/statelyai/xstate-python"
 
-[tool.poetry.dependencies]
-python = "^3.6.2"
-Js2Py = "^0.71"
-
-[tool.poetry.dev-dependencies]
-pytest-cov = "^2.12.0"
-black = "^21.5b1"
-isort = "^5.8.0"
-flake8 = "^3.9.2"
-mypy = "^0.812"
-
-[tool.isort]
-profile = "black"
+[project.optional-dependencies]
+pykka = ["pykka>=4"]
+ray = ["ray>=2.40"]
+temporal = ["temporalio>=1.12"]
+typing = ["mypy>=1.15", "pyright>=1.1.400"]
+validation = ["pydantic>=2"]
+test = ["pytest>=8", "ruff>=0.12"]
 
 [tool.pytest.ini_options]
-minversion = "6.0"
-addopts = "-ra -q"
-testpaths = [
-    "tests",
-]
+testpaths = ["tests"]
+addopts = "-ra"
 
-[tool.coverage.run]
-source = ["xstate"]
-branch = true
+[tool.ruff]
+line-length = 100
 
-[tool.coverage.report]
-exclude_lines = [
-    "raise NotImplementedError"
-]
-fail_under = 50
-show_missing = true
-
-[build-system]
-requires = ["poetry-core>=1.0.0"]
-build-backend = "poetry.core.masonry.api"
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP"]
