@@ -1994,6 +1994,242 @@ describe('parallel states', () => {
 
     expect(flushTracked()).toEqual([]);
   });
+
+  it('preempts a parallel transition targeting an atomic region when a descendant exits the parallel state', () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'P',
+      states: {
+        P: {
+          type: 'parallel',
+          on: { E: { target: '#m.P.B' } },
+          states: {
+            A: {
+              initial: 'a1',
+              states: {
+                a1: { on: { E: { target: '#m.X' } } }
+              }
+            },
+            B: {}
+          }
+        },
+        X: {}
+      }
+    });
+
+    const flushTracked = trackEntries(machine);
+    const actor = createActor(machine).start();
+    flushTracked();
+
+    actor.send({ type: 'E' });
+
+    expect(flushTracked()).toEqual([
+      'exit: P.B',
+      'exit: P.A.a1',
+      'exit: P.A',
+      'exit: P',
+      'enter: X'
+    ]);
+    expect(actor.getSnapshot().value).toBe('X');
+    expect(actor.getSnapshot().nodes.map((n) => n.id)).toEqual(['m', 'm.X']);
+  });
+
+  it('preempts a parallel transition targeting an earlier atomic region when a later region descendant exits the parallel state', () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'P',
+      states: {
+        P: {
+          type: 'parallel',
+          on: { E: { target: '#m.P.B' } },
+          states: {
+            B: {},
+            A: {
+              initial: 'a1',
+              states: {
+                a1: { on: { E: { target: '#m.X' } } }
+              }
+            }
+          }
+        },
+        X: {}
+      }
+    });
+
+    const flushTracked = trackEntries(machine);
+    const actor = createActor(machine).start();
+    flushTracked();
+
+    actor.send({ type: 'E' });
+
+    expect(flushTracked()).toEqual([
+      'exit: P.A.a1',
+      'exit: P.A',
+      'exit: P.B',
+      'exit: P',
+      'enter: X'
+    ]);
+    expect(actor.getSnapshot().value).toBe('X');
+    expect(actor.getSnapshot().nodes.map((n) => n.id)).toEqual(['m', 'm.X']);
+  });
+
+  it('preempts a nested parallel transition targeting an atomic region when a descendant exits the outer parallel state', () => {
+    const machine = createMachine({
+      id: 'm',
+      initial: 'P1',
+      states: {
+        P1: {
+          type: 'parallel',
+          on: { E: { target: '#m.P1.P2.B' } },
+          states: {
+            P2: {
+              type: 'parallel',
+              states: {
+                B: {},
+                C: {}
+              }
+            },
+            A: {
+              initial: 'a1',
+              states: {
+                a1: { on: { E: { target: '#m.X' } } }
+              }
+            }
+          }
+        },
+        X: {}
+      }
+    });
+
+    const actor = createActor(machine).start();
+    actor.send({ type: 'E' });
+
+    expect(actor.getSnapshot().value).toBe('X');
+    expect(actor.getSnapshot().nodes.map((n) => n.id)).toEqual(['m', 'm.X']);
+  });
+
+  it('still takes a parallel transition targeting an atomic region alongside a sibling region transition', () => {
+    const parallelAction = vi.fn();
+    const machine = createMachine({
+      id: 'm',
+      initial: 'P',
+      states: {
+        P: {
+          type: 'parallel',
+          on: {
+            E: (_, enq) => {
+              enq(parallelAction);
+              return { target: '#m.P.B' };
+            }
+          },
+          states: {
+            A: {
+              initial: 'a1',
+              states: {
+                a1: { on: { E: { target: 'a2' } } },
+                a2: {}
+              }
+            },
+            B: {}
+          }
+        }
+      }
+    });
+
+    const flushTracked = trackEntries(machine);
+    const actor = createActor(machine).start();
+    flushTracked();
+
+    actor.send({ type: 'E' });
+
+    expect(parallelAction).toHaveBeenCalledTimes(1);
+    expect(flushTracked()).toEqual(['exit: P.A.a1', 'enter: P.A.a2']);
+    expect(actor.getSnapshot().value).toEqual({ P: { A: 'a2', B: {} } });
+    expect(
+      actor
+        .getSnapshot()
+        .nodes.map((n) => n.id)
+        .sort()
+    ).toEqual(['m', 'm.P', 'm.P.A', 'm.P.A.a2', 'm.P.B']);
+  });
+
+  it('preempts a parallel transition targeting an atomic region when the atomic region also handles the event with a self-target', () => {
+    const parallelAction = vi.fn();
+    const regionAction = vi.fn();
+    const machine = createMachine({
+      id: 'm',
+      initial: 'P',
+      states: {
+        P: {
+          type: 'parallel',
+          on: {
+            E: (_, enq) => {
+              enq(parallelAction);
+              return { target: '#m.P.B' };
+            }
+          },
+          states: {
+            C: {},
+            B: {
+              on: {
+                E: (_, enq) => {
+                  enq(regionAction);
+                  return { target: '#m.P.B' };
+                }
+              }
+            }
+          }
+        }
+      }
+    });
+
+    const actor = createActor(machine).start();
+    actor.send({ type: 'E' });
+
+    expect(regionAction).toHaveBeenCalledTimes(1);
+    expect(parallelAction).not.toHaveBeenCalled();
+    expect(
+      actor
+        .getSnapshot()
+        .nodes.map((n) => n.id)
+        .sort()
+    ).toEqual(['m', 'm.P', 'm.P.B', 'm.P.C']);
+  });
+
+  it('keeps a targetless parallel transition alongside a descendant transition that exits the parallel state', () => {
+    const parallelAction = vi.fn();
+    const machine = createMachine({
+      id: 'm',
+      initial: 'P',
+      states: {
+        P: {
+          type: 'parallel',
+          on: {
+            E: (_, enq) => {
+              enq(parallelAction);
+            }
+          },
+          states: {
+            A: {
+              initial: 'a1',
+              states: {
+                a1: { on: { E: { target: '#m.X' } } }
+              }
+            },
+            B: {}
+          }
+        },
+        X: {}
+      }
+    });
+
+    const actor = createActor(machine).start();
+    actor.send({ type: 'E' });
+
+    expect(parallelAction).toHaveBeenCalledTimes(1);
+    expect(actor.getSnapshot().value).toBe('X');
+    expect(actor.getSnapshot().nodes.map((n) => n.id)).toEqual(['m', 'm.X']);
+  });
 });
 
 describe('parallel onDone output aggregation', () => {

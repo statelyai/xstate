@@ -962,30 +962,47 @@ function removeConflictingTransitions(
   resolveTransition: TransitionResultResolver
 ): Array<AnyTransitionDefinition> {
   const filteredTransitions = new Set<AnyTransitionDefinition>();
-  const exitSets = new Map<AnyTransitionDefinition, Array<AnyStateNode>>();
+  const conflictSets = new Map<AnyTransitionDefinition, Array<AnyStateNode>>();
   let activeChildren: Map<AnyStateNode, AnyStateNode[]> | undefined;
 
-  const getExitSet = (transition: AnyTransitionDefinition) => {
-    let exitSet = exitSets.get(transition);
-    if (!exitSet) {
+  const getConflictSet = (transition: AnyTransitionDefinition) => {
+    let conflictSet = conflictSets.get(transition);
+    if (!conflictSet) {
       activeChildren ??= indexActiveChildren(stateNodeSet);
-      exitSet = computeExitSet(
+      conflictSet = computeExitSet(
         [transition],
         stateNodeSet,
         activeChildren,
         snapshot,
         resolveTransition
       );
-      exitSets.set(transition, exitSet);
+      if (!conflictSet.length) {
+        const { targets } = resolveTransition(transition);
+        if (targets?.length) {
+          // A non-reentering transition whose domain narrows to an active
+          // leaf (e.g. a parallel state targeting one of its atomic regions)
+          // exits no descendants, but still conflicts with any transition
+          // that exits or targets that domain.
+          const domain = getTransitionDomain(
+            transition,
+            snapshot.historyValue,
+            resolveTransition
+          );
+          if (domain) {
+            conflictSet.push(domain);
+          }
+        }
+      }
+      conflictSets.set(transition, conflictSet);
     }
 
-    return exitSet;
+    return conflictSet;
   };
 
-  // The exit sets of the kept transitions are pairwise disjoint, so each state
-  // node is owned by at most one of them and a conflict is a single lookup.
+  // The conflict sets of the kept transitions are pairwise disjoint, so each
+  // state node is owned by at most one of them and a conflict is a single lookup.
   const owners = new Map<AnyStateNode, AnyTransitionDefinition>();
-  // The first kept transition has nothing to conflict with, so its exit set
+  // The first kept transition has nothing to conflict with, so its conflict set
   // (which can evaluate a `to` function) is only computed once another
   // transition needs to be compared with it.
   let unclaimed: AnyTransitionDefinition | undefined;
@@ -996,16 +1013,16 @@ function removeConflictingTransitions(
       unclaimed = t1;
       continue;
     }
-    const exitSet1 = getExitSet(t1);
+    const conflictSet1 = getConflictSet(t1);
     if (unclaimed) {
-      for (const stateNode of getExitSet(unclaimed)) {
+      for (const stateNode of getConflictSet(unclaimed)) {
         owners.set(stateNode, unclaimed);
       }
       unclaimed = undefined;
     }
     let t1Preempted = false;
     const transitionsToRemove = new Set<AnyTransitionDefinition>();
-    for (const stateNode of exitSet1) {
+    for (const stateNode of conflictSet1) {
       const t2 = owners.get(stateNode);
       if (!t2 || transitionsToRemove.has(t2)) {
         continue;
@@ -1020,12 +1037,12 @@ function removeConflictingTransitions(
     if (!t1Preempted) {
       for (const t3 of transitionsToRemove) {
         filteredTransitions.delete(t3);
-        for (const stateNode of getExitSet(t3)) {
+        for (const stateNode of getConflictSet(t3)) {
           owners.delete(stateNode);
         }
       }
       filteredTransitions.add(t1);
-      for (const stateNode of exitSet1) {
+      for (const stateNode of conflictSet1) {
         owners.set(stateNode, t1);
       }
     }
