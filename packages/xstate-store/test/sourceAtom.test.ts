@@ -374,6 +374,62 @@ it('activates a source introduced into an existing subscription', async () => {
   expect(cleanup).toHaveBeenCalledTimes(1);
 });
 
+it('activates a source first created by a subscribed getter during a write', async () => {
+  vi.resetModules();
+  const { createAtom, createSourceAtom } = await import('../src/index.ts');
+  const enabled = createAtom(false);
+  let value = 42;
+  let listener: (() => void) | undefined;
+  let source: ReturnType<typeof createSourceAtom<number>> | undefined;
+  const derived = createAtom(() => {
+    if (!enabled.get()) {
+      return 0;
+    }
+    source ??= createSourceAtom({
+      getSnapshot: () => value,
+      subscribe: (fn) => {
+        listener = fn;
+        return () => (listener = undefined);
+      }
+    });
+    return source.get();
+  });
+  const observer = vi.fn();
+  derived.subscribe(observer);
+  enabled.set(true);
+  expect(listener).toBeDefined();
+  value = 55;
+  listener?.();
+  expect(observer.mock.calls).toEqual([[42], [55]]);
+  expect(derived.get()).toBe(55);
+});
+
+it('activates a source first created by a getter during subscribe', async () => {
+  vi.resetModules();
+  const { createAtom, createSourceAtom } = await import('../src/index.ts');
+  const subscribe = vi.fn(() => () => {});
+  const derived = createAtom(() =>
+    createSourceAtom({ getSnapshot: () => 1, subscribe }).get()
+  );
+  derived.subscribe(vi.fn());
+  expect(subscribe).toHaveBeenCalledTimes(1);
+});
+
+it('does not start a first source that an observer subscribes to and releases during a write', async () => {
+  vi.resetModules();
+  const { createAtom, createSourceAtom } = await import('../src/index.ts');
+  const count = createAtom(0);
+  const cleanup = vi.fn();
+  const subscribe = vi.fn(() => cleanup);
+  count.subscribe(() => {
+    const source = createSourceAtom({ getSnapshot: () => 1, subscribe });
+    source.subscribe(vi.fn()).unsubscribe();
+  });
+  count.set(1);
+  expect(subscribe).not.toHaveBeenCalled();
+  expect(cleanup).not.toHaveBeenCalled();
+});
+
 it('preserves the subscription receiver when unsubscribing', () => {
   const unsubscribe = vi.fn(function (this: { closed: boolean }) {
     this.closed = true;

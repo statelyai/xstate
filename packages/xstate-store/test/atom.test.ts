@@ -1043,3 +1043,48 @@ describe('async atoms', () => {
     expect(log).toHaveBeenCalledTimes(2);
   });
 });
+
+it('does not grow the dirty-check stack when a shared getter keeps throwing', async () => {
+  vi.resetModules();
+  const { createAtom } = await import('../src/index.ts');
+  const leaf = createAtom(0);
+  const projection = createAtom(() => leaf.get());
+  let fail = false;
+  const middle = createAtom(() => {
+    const value = projection.get();
+    if (fail) {
+      throw new Error('middle');
+    }
+    return value;
+  });
+  const left = createAtom(() => middle.get());
+  const right = createAtom(() => middle.get());
+  left.get();
+  right.get();
+  fail = true;
+
+  // Detect a write to a stack slot that only a leaked cursor reaches.
+  const slot = '4';
+  let reached = false;
+  Object.defineProperty(Array.prototype, slot, {
+    configurable: true,
+    set(this: unknown[], value: unknown) {
+      reached = true;
+      Object.defineProperty(this, slot, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+    }
+  });
+  try {
+    for (let i = 1; i <= 8; i++) {
+      leaf.set(i);
+      expect(() => left.get()).toThrow('middle');
+    }
+  } finally {
+    delete (Array.prototype as any)[slot];
+  }
+  expect(reached).toBe(false);
+});

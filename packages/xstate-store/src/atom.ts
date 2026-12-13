@@ -171,17 +171,19 @@ function settleSources(): void {
   }
 }
 
-function atomOperation<T>(fn: () => T): T {
-  if (settleObservedGraph === undefined) {
-    return fn();
+// Hold depth even before any source exists: user code can create the first one.
+function endOperation(): void {
+  if (!--operationDepth && settleObservedGraph !== undefined) {
+    settleObservedGraph();
   }
+}
+
+function atomOperation<T>(fn: () => T): T {
   ++operationDepth;
   try {
     return fn();
   } finally {
-    if (!--operationDepth) {
-      settleObservedGraph();
-    }
+    endOperation();
   }
 }
 
@@ -269,17 +271,11 @@ function reconcileComputedInner(atom: SignalNode): void {
 }
 
 function reconcileComputed(atom: SignalNode): void {
-  if (settleObservedGraph === undefined) {
-    reconcileComputedInner(atom);
-    return;
-  }
   ++operationDepth;
   try {
     reconcileComputedInner(atom);
   } finally {
-    if (!--operationDepth) {
-      settleObservedGraph();
-    }
+    endOperation();
   }
 }
 
@@ -378,13 +374,6 @@ export interface AsyncAtomOptions {
 }
 
 function notifySubscribers(subs: Link): void {
-  if (settleObservedGraph === undefined) {
-    propagateRoot(subs);
-    if (queuedEffectsLength > 0) {
-      flush();
-    }
-    return;
-  }
   ++operationDepth;
   try {
     propagateRoot(subs);
@@ -392,9 +381,7 @@ function notifySubscribers(subs: Link): void {
       flush();
     }
   } finally {
-    if (!--operationDepth) {
-      settleObservedGraph();
-    }
+    endOperation();
   }
 }
 
@@ -414,17 +401,11 @@ function updateNodeSnapshot<T>(
 }
 
 function stopAndSettle(sub: SignalNode): void {
-  if (settleObservedGraph === undefined) {
-    stopSubscription(sub);
-    return;
-  }
   ++operationDepth;
   try {
     stopSubscription(sub);
   } finally {
-    if (!--operationDepth) {
-      settleObservedGraph();
-    }
+    endOperation();
   }
 }
 
@@ -455,17 +436,11 @@ function subscribeNode<T>(
     }
   };
   try {
-    if (settleObservedGraph === undefined) {
+    ++operationDepth;
+    try {
       attach();
-    } else {
-      ++operationDepth;
-      try {
-        attach();
-      } finally {
-        if (!--operationDepth) {
-          settleObservedGraph();
-        }
-      }
+    } finally {
+      endOperation();
     }
   } catch (error) {
     stopAndSettle(sub);
@@ -600,17 +575,11 @@ function setSlow<T>(
     }
   };
 
-  if (settleObservedGraph === undefined) {
-    apply();
-    return;
-  }
   ++operationDepth;
   try {
     apply();
   } finally {
-    if (!--operationDepth) {
-      settleObservedGraph();
-    }
+    endOperation();
   }
 }
 

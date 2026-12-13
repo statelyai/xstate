@@ -308,13 +308,11 @@ export function createReactiveSystem({
         (flags & (ReactiveFlags.Mutable | ReactiveFlags.Dirty)) ===
         (ReactiveFlags.Mutable | ReactiveFlags.Dirty)
       ) {
-        let updated: boolean;
-        if (top > stackBase) {
-          checkStackTop = top;
-          updated = safeUpdate(dep, stackBase);
-        } else {
-          updated = update(dep);
-        }
+        // Publish the cursor so nested checks keep saved frames and a throw
+        // cannot leave it above this traversal's base.
+        checkStackTop = top;
+        const updated =
+          top > stackBase ? safeUpdate(dep, stackBase) : update(dep);
         if (updated) {
           const subs = dep.subs!;
           if (subs.nextSub !== undefined) {
@@ -353,13 +351,9 @@ export function createReactiveSystem({
           link = firstSub;
         }
         if (dirty) {
-          let updated: boolean;
-          if (top > stackBase) {
-            checkStackTop = top;
-            updated = safeUpdate(sub, stackBase);
-          } else {
-            updated = update(sub);
-          }
+          checkStackTop = top;
+          const updated =
+            top > stackBase ? safeUpdate(sub, stackBase) : update(sub);
           if (updated) {
             if (hasMultipleSubs) {
               shallowPropagate(firstSub);
