@@ -218,12 +218,15 @@ function updateComputed(atom: SignalNode): boolean {
   let changed = false;
   try {
     const oldValue = atom._value;
-    const newValue = (atom._fn as (prev?: any) => any)(oldValue);
+    // Call user callbacks through locals so `this` stays undefined.
+    const getter: (prev?: any) => any = atom._fn;
+    const compare: ((a: any, b: any) => boolean) | undefined = atom._compare;
+    const newValue = getter(oldValue);
     if (
       oldValue === undefined ||
-      (atom._compare === undefined
+      (compare === undefined
         ? !Object.is(oldValue, newValue)
-        : !(atom._compare as (a: any, b: any) => boolean)(oldValue, newValue))
+        : !compare(oldValue, newValue))
     ) {
       atom._value = newValue;
       changed = true;
@@ -297,7 +300,8 @@ function notifySubscription(sub: SignalNode): void {
         reconcileComputed(atom);
       }
       if (sub._compare) {
-        (sub._fn as (value: any) => void)(atom._value);
+        const listener: (value: any) => void = sub._fn;
+        listener(atom._value);
       } else {
         (sub._fn as Observer<any>).next?.(atom._value);
       }

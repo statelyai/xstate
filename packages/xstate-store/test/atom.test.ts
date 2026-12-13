@@ -615,6 +615,31 @@ it('computed atoms can use their previous value in the getter', () => {
   expect(accumulated.get()).toBe(6); // 3 + 3 = 6
 });
 
+it('calls getters, comparators, and listeners without a `this` value', () => {
+  const thisValues: unknown[] = [];
+  const count = createAtom(1);
+  const doubled = createAtom(
+    function (this: unknown) {
+      thisValues.push(this);
+      return count.get() * 2;
+    },
+    {
+      compare: function (this: unknown, a: number, b: number) {
+        thisValues.push(this);
+        return a === b;
+      }
+    }
+  );
+
+  doubled.subscribe(function (this: unknown) {
+    thisValues.push(this);
+  });
+  count.set(2);
+
+  // Getter (initial), then getter, comparator, and listener after `set`.
+  expect(thisValues).toEqual([undefined, undefined, undefined, undefined]);
+});
+
 describe('reducer atoms', () => {
   it('updates from current state and sent event', () => {
     const counter = createReducerAtom(0, (state, event: number) =>
