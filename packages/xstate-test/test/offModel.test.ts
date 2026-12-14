@@ -298,4 +298,72 @@ describe('off-model events', () => {
       isEventDescriptorObject({ generate: () => ({}), offModel: 'ignored' })
     ).toBe(true);
   });
+
+  describe('offModelRatio', () => {
+    const events = { GO: fc.constant({}), STOP: fc.constant({}) };
+    const share = (coverage: {
+      offModelSteps: number;
+      generatedSteps: number;
+    }) => coverage.offModelSteps / coverage.generatedSteps;
+
+    it('steers runs toward the requested share of off-model steps', async () => {
+      const low = await propertyTest(machine, {
+        seed: 3,
+        numRuns: 50,
+        maxCommands: 40,
+        offModelRatio: 0.2,
+        events,
+        sut: sutWith(correct)
+      });
+      const high = await propertyTest(machine, {
+        seed: 3,
+        numRuns: 50,
+        maxCommands: 40,
+        offModelRatio: 0.8,
+        events,
+        sut: sutWith(correct)
+      });
+      expect(share(low.coverage)).toBeGreaterThan(0.1);
+      expect(share(low.coverage)).toBeLessThan(0.35);
+      expect(share(high.coverage)).toBeGreaterThan(0.65);
+    });
+
+    it('avoids off-model steps with a ratio of 0', async () => {
+      const result = await propertyTest(machine, {
+        seed: 3,
+        numRuns: 50,
+        offModelRatio: 0,
+        events,
+        sut: sutWith(correct)
+      });
+      expect(result.coverage.offModelSteps).toBe(0);
+    });
+
+    it('keeps failures replayable', async () => {
+      const sut = sutWith((state, event) =>
+        event.type === 'STOP' && state === 'idle'
+          ? 'stopped'
+          : correct(state, event)
+      );
+      const failure = await failureOf(
+        propertyTest(machine, {
+          seed: 1,
+          numRuns: 50,
+          offModelRatio: 0.9,
+          events,
+          sut
+        })
+      );
+      expect(failure.message).toMatch(/STOP \(off-model\)/);
+      await expect(
+        replayTest(machine, failure.fixture!, { sut })
+      ).rejects.toThrow(/STOP \(off-model\)/);
+    });
+
+    it('rejects a ratio outside 0 to 1', async () => {
+      await expect(
+        propertyTest(machine, { seed: 1, offModelRatio: 1.5, events })
+      ).rejects.toThrow(/offModelRatio/);
+    });
+  });
 });

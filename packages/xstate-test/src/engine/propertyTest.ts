@@ -1222,6 +1222,9 @@ function assertEventPayload(
 const DRAIN_MICROTASKS = 8;
 /** Upper bound on drain rounds awaited before an executed step is settled. */
 const MAX_DRAIN_ROUNDS = 40;
+
+/** Consecutive picks `offModelRatio` may skip before it runs one anyway. */
+const MAX_OFF_MODEL_RATIO_SKIPS = 16;
 /** Consecutive rounds without new inspection events that settle a step. */
 const QUIET_DRAIN_ROUNDS = 2;
 
@@ -1553,6 +1556,10 @@ export class PropertyScenarioRunner<
   private execution: PropertyExecutionEngine<TSnapshot, TEvent> | undefined;
   private swarmCaseIds: readonly string[] | undefined;
   private swarmEnabled: ReadonlySet<string> | undefined;
+  private offModelRatio: number | undefined;
+  private generatedEventSteps = 0;
+  private offModelEventSteps = 0;
+  private ratioSkips = 0;
   private targetFunction:
     | ((context: TestInvariantContext<TSnapshot, TEvent>) => number)
     | undefined;
@@ -1617,6 +1624,11 @@ export class PropertyScenarioRunner<
   public setSwarm(caseIds: readonly string[]): void {
     this.swarmCaseIds = caseIds;
     this.swarmEnabled = new Set(caseIds);
+  }
+
+  /** Steers this run toward a share of off-model steps. See `offModelRatio`. */
+  public setOffModelRatio(ratio: number): void {
+    this.offModelRatio = ratio;
   }
 
   private formatOptions: TestFailureFormatOptions<TSnapshot> | undefined;
@@ -1938,12 +1950,23 @@ export class PropertyScenarioRunner<
   private canRunResolved(event: TEvent | undefined, caseId: string): boolean {
     this.recordEventCase(caseId, 'generated');
     const descriptor = this.eventDescriptors.get(caseId);
-    const canRun =
+    let canRun =
       (this.swarmEnabled?.has(caseId) ?? true) &&
       !!event &&
       this.snapshot.status === 'active' &&
-      (descriptor?.when?.({ snapshot: this.snapshot, event }) ?? true) &&
-      !(descriptor?.offModel === 'unsendable' && this.isOffModel(event!));
+      (descriptor?.when?.({ snapshot: this.snapshot, event }) ?? true);
+    if (
+      canRun &&
+      (descriptor?.offModel === 'unsendable' ||
+        this.offModelRatio !== undefined)
+    ) {
+      const offModel = this.isOffModel(event!);
+      if (offModel && descriptor?.offModel === 'unsendable') {
+        canRun = false;
+      } else if (this.offModelRatio !== undefined) {
+        canRun = this.keepForOffModelRatio(offModel);
+      }
+    }
     if (!canRun) {
       this.coverage.skipped++;
       this.recordEventCase(caseId, 'ignored');
@@ -1951,6 +1974,29 @@ export class PropertyScenarioRunner<
       this.recordEventCase(caseId, 'applicable');
     }
     return canRun;
+  }
+
+  /**
+   * With `offModelRatio`, skips a pick that moves this run's share of off-model
+   * steps away from the ratio: an on-model pick while the share is below it,
+   * an off-model pick while the share is at or above it. A skip only means
+   * fast-check moves on to its next command. After
+   * {@link MAX_OFF_MODEL_RATIO_SKIPS} skips in a row the pick runs anyway, so
+   * a state with no events of the wanted kind does not stall the run.
+   */
+  private keepForOffModelRatio(offModel: boolean): boolean {
+    const ratio = this.offModelRatio!;
+    const wantOffModel =
+      this.offModelEventSteps < ratio * (this.generatedEventSteps + 1);
+    if (
+      offModel === wantOffModel ||
+      this.ratioSkips >= MAX_OFF_MODEL_RATIO_SKIPS
+    ) {
+      this.ratioSkips = 0;
+      return true;
+    }
+    this.ratioSkips++;
+    return false;
   }
 
   /**
@@ -2547,6 +2593,10 @@ export class PropertyScenarioRunner<
     }
     if (offModel) {
       this.coverage.offModelSteps++;
+    }
+    if (origin === 'generator') {
+      this.generatedEventSteps++;
+      if (offModel) this.offModelEventSteps++;
     }
     this.coverage.steps++;
     if (phase === 'prefix') {
@@ -3316,6 +3366,15 @@ interface PropertyOptions<
    */
   readonly swarm?: boolean | PropertySwarmOptions;
   /**
+   * Steers each run toward this share (0 to 1) of off-model steps: generated
+   * events the model has no transition for. A pick that would move the run
+   * away from the ratio is skipped, and fast-check moves on to its next
+   * command; after 16 skips in a row the pick runs anyway. Skips use up
+   * commands, so raise `maxCommands` with high ratios. `0` avoids off-model
+   * steps where it can. Leave it out to take events as they are picked.
+   */
+  readonly offModelRatio?: number;
+  /**
    * Stops the campaign as soon as the condition holds. Coverage is
    * re-evaluated between batches of `batchRuns` runs. Without `until` (and
    * without `frontiers: 'auto'`) the adapter is invoked exactly once.
@@ -3928,6 +3987,12 @@ export async function propertyTest<
       >
     | undefined;
 
+  if (
+    options.offModelRatio !== undefined &&
+    !(options.offModelRatio >= 0 && options.offModelRatio <= 1)
+  ) {
+    throw new Error('offModelRatio must be a number from 0 to 1');
+  }
   const swarmOptions: PropertySwarmOptions | null = options.swarm
     ? options.swarm === true
       ? {}
@@ -4171,6 +4236,9 @@ export async function propertyTest<
         );
         if (options.target) {
           runner.setTargetFunction(options.target);
+        }
+        if (options.offModelRatio !== undefined) {
+          runner.setOffModelRatio(options.offModelRatio);
         }
         runner.setReceiveInputs(receiveInputs, derivedInputs);
         runner.setFormatSnapshot(options.formatSnapshot);

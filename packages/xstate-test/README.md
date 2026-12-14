@@ -404,6 +404,26 @@ does not express. `testPaths()` follows the machine's own transitions, so its
 steps are off-model only when `checkUnhandled` plans a probe for an unhandled
 event.
 
+Left alone, the share of off-model steps depends on how many events each state
+handles. To set it, pass `offModelRatio` (0 to 1). Each run then skips picks
+that move its share away from the ratio, so fast-check moves on to its next
+command:
+
+```ts
+await propertyTest(machine, {
+  seed: 12942,
+  offModelRatio: 0.3, // about 30% of generated steps are off-model
+  maxCommands: 60, // skips use up commands
+  events,
+  sut
+});
+```
+
+A run never skips more than 16 picks in a row, so a state with no event of the
+wanted kind does not stall it, and short runs can land away from the ratio.
+`offModelRatio: 0` avoids off-model steps where it can. Failures replay the same
+way as any other run.
+
 Observation checks need both `sut.read` and `sut.projectModel` (a `reference`
 does not observe the SUT). Without them, an off-model step still checks that the
 send succeeds (or, for `'rejected'`, may fail), but it can't detect a state
@@ -1723,6 +1743,7 @@ In addition to the shared options:
 | `maxRuns` | `100` | Total runs when batching. In `@xstate/test`, defaults to `numRuns` when that is set. |
 | `frontiers` | none | An array of paths, `{ paths, select?, runsPerFrontier? }`, `'auto'`, `{ strategy: 'uncovered', maxFrontiers?, runsPerFrontier?, limit? }`, or `{ strategy: 'target', maxFrontiers?, runsPerFrontier? }`. |
 | `swarm` | `false` | `true`, or `{ minCases?, seed? }`. |
+| `offModelRatio` | none | Share of off-model steps (0 to 1) each run steers toward. See [Events](#events). |
 | `adapter` | fast-check | Replaces the generator engine. |
 
 Without `until` and without `frontiers: 'auto'` or `{ strategy: 'target' }`,

@@ -16,3 +16,9 @@ await propertyTest(machine, {
   sut
 });
 ```
+
+To set how many generated steps are off-model, pass `offModelRatio` (0 to 1):
+
+```ts
+await propertyTest(machine, { offModelRatio: 0.3, maxCommands: 60, events, sut });
+```
