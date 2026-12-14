@@ -42,6 +42,7 @@ import {
   noop,
   normalizeTarget,
   resolveOutput,
+  setOwn,
   toArray,
   toStatePath,
   toTransitionConfigArray
@@ -315,7 +316,7 @@ export function getStateValue(
 
     const stateValue: StateValue = {};
     for (const childStateNode of childStateNodes) {
-      stateValue[childStateNode.key] = getValueFromAdj(childStateNode);
+      setOwn(stateValue, childStateNode.key, getValueFromAdj(childStateNode));
     }
 
     return stateValue;

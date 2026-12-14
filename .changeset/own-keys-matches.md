@@ -7,3 +7,5 @@
 ```ts
 matchesState('toString', { foo: 'bar' }); // was true, now false
 ```
+
+State values are now built with own properties, so a state named `__proto__` still matches correctly.

@@ -133,10 +133,21 @@ function toStateValue(stateValue: StateLike<any> | StateValue): StateValue {
   const value: StateValue = {};
   let marker = value;
   for (let i = 0; i < path.length - 1; i++) {
-    marker = marker[path[i]] =
-      i === path.length - 2 ? path[i + 1] : ({} as any);
+    const next: any = i === path.length - 2 ? path[i + 1] : {};
+    setOwn(marker, path[i], next);
+    marker = next;
   }
   return value;
+}
+
+/** @internal Plain assignment would hit the `__proto__` setter instead of creating an own key. */
+export function setOwn(obj: object, key: string, value: unknown): void {
+  Object.defineProperty(obj, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true
+  });
 }
 
 export function mapValues<P, O extends Record<string, unknown>>(
@@ -158,16 +169,7 @@ export function mapValues(
   for (let i = 0; i < collectionKeys.length; i++) {
     const key = collectionKeys[i];
     const value = iteratee(collection[key], key, collection, i);
-    if (key === '__proto__') {
-      Object.defineProperty(result, key, {
-        value,
-        enumerable: true,
-        configurable: true,
-        writable: true
-      });
-    } else {
-      result[key] = value;
-    }
+    setOwn(result, key, value);
   }
 
   return result;
