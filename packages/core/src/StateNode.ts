@@ -399,7 +399,7 @@ function validateStateNodeConfig(stateNode: AnyStateNode) {
   }
 }
 
-const FINAL_STATE_IGNORED_KEYS = ['invoke', 'on', 'after'] as const;
+const FINAL_STATE_IGNORED_KEYS = ['invoke', 'on', 'after', 'always'] as const;
 
 function warnOnFinalStateBehavior(stateNode: AnyStateNode): void {
   if (stateNode.type !== 'final') {

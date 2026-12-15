@@ -1631,6 +1631,59 @@ describe('final states', () => {
     }
   });
 
+  it('warns when a final state declares an eventless transition', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      createMachine({
+        id: 'm',
+        initial: 'done',
+        states: {
+          done: { type: 'final', always: { target: 'other' } },
+          other: {}
+        }
+      });
+
+      expect(warn).toHaveBeenCalledWith(
+        'State "m.done" is final and declares "always"; final states cannot run actors or take transitions.'
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('does not take an eventless transition declared on a final state', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const entries: string[] = [];
+    try {
+      const machine = createMachine({
+        initial: 'p',
+        states: {
+          p: {
+            initial: 'a',
+            states: {
+              a: {
+                entry: () => entries.push('a'),
+                on: { GO: { target: 'b' } }
+              },
+              b: { type: 'final', always: { target: 'a' } }
+            },
+            onDone: { target: 'q' }
+          },
+          q: {}
+        }
+      });
+
+      const actorRef = createActor(machine).start();
+      entries.length = 0;
+      actorRef.send({ type: 'GO' });
+
+      expect(actorRef.getSnapshot().value).toBe('q');
+      expect(entries).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('does not start actors invoked by a top-level final state', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const spy = vi.fn();
