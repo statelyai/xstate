@@ -193,3 +193,270 @@ describe('concurrency', () => {
     });
   });
 });
+
+// A counter whose increments arrive concurrently; ADD only when below 3.
+const counterMachine = createMachine({
+  schemas: { events: { INC: types<{}>() } },
+  context: { count: 0 },
+  on: {
+    INC: ({ context }) =>
+      context.count < 3 ? { context: { count: context.count + 1 } } : undefined
+  }
+});
+
+function counterSut(
+  log: { contexts: unknown[]; sends: string[] } = { contexts: [], sends: [] }
+) {
+  return {
+    create: () => {
+      let count = 0;
+      return {
+        send: async (event: { type: 'INC' }, context: unknown) => {
+          log.contexts.push(context);
+          log.sends.push(event.type);
+          await tick();
+          if (count >= 3) return { ok: false };
+          count++;
+          return { ok: true };
+        },
+        read: () => count
+      };
+    },
+    projectModel: (snapshot: { context: { count: number } }) =>
+      snapshot.context.count,
+    accepted: (reply: unknown) => (reply as { ok: boolean }).ok
+  };
+}
+
+describe('concurrency rounds (review fixes)', () => {
+  it('checks once per round, at the settled round boundary', async () => {
+    let assertions = 0;
+    const sut = counterSut();
+    const result = await propertyTest(counterMachine, {
+      seed: 3,
+      numRuns: 30,
+      concurrency: 2,
+      events: { INC: fc.constant({}) },
+      sut: {
+        ...sut,
+        create: () => {
+          const session = sut.create();
+          return {
+            ...session,
+            // Reads the SUT: at an intermediate state of a round it would
+            // see the count after the whole round.
+            states: {
+              '*': async (snapshot: { context: { count: number } }) => {
+                assertions++;
+                expect(await session.read()).toBe(snapshot.context.count);
+              }
+            }
+          };
+        }
+      }
+    });
+    expect(assertions).toBeGreaterThan(0);
+    expect(result.coverage.steps).toBeGreaterThan(0);
+  });
+
+  it('sends round events with the round and the snapshot each would give alone', async () => {
+    const log = { contexts: [] as any[], sends: [] as string[] };
+    await propertyTest(counterMachine, {
+      seed: 3,
+      numRuns: 10,
+      concurrency: 2,
+      events: { INC: fc.constant({}) },
+      sut: counterSut(log)
+    });
+    const inRound = log.contexts.filter((context) => context.round);
+    expect(inRound.length).toBeGreaterThan(0);
+    for (const context of inRound) {
+      expect(context.round.size).toBeGreaterThanOrEqual(2);
+      expect(context.snapshot.context.count).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it('records every send of a failing round, with its send position', async () => {
+    const failure = await failureOf(
+      propertyTest(counterMachine, {
+        seed: 3,
+        numRuns: 30,
+        concurrency: 2,
+        events: { INC: fc.constant({}) },
+        sut: {
+          ...counterSut(),
+          create: () => {
+            const session = counterSut().create();
+            return {
+              ...session,
+              check: async () => {
+                if ((await session.read()) >= 2) throw new Error('two');
+              }
+            };
+          }
+        }
+      })
+    );
+    const commands = failure.fixture!.timeline.map(
+      (entry) => entry.command as { round?: number; sent?: number }
+    );
+    const last = commands.at(-1)!;
+    expect(last.round).toBeDefined();
+    const round = commands.filter((command) => command.round === last.round);
+    expect(round.length).toBeGreaterThanOrEqual(2);
+    expect(round.map((command) => command.sent).sort()).toEqual(
+      round.map((_, index) => index)
+    );
+  });
+
+  it('rejects a replayed round with more than 4 events before sending', async () => {
+    const log = { contexts: [] as unknown[], sends: [] as string[] };
+    const event = (sent: number) => ({
+      command: {
+        type: 'event',
+        event: { type: 'INC' },
+        phase: 'generated',
+        origin: 'generator',
+        round: 0,
+        sent
+      }
+    });
+    await expect(
+      replayTest(
+        counterMachine,
+        {
+          formatVersion: 2,
+          start: { type: 'input', input: undefined },
+          timeline: [0, 1, 2, 3, 4].map(event)
+        } as never,
+        { sut: counterSut(log) }
+      )
+    ).rejects.toThrow(/at most 4 events/);
+    expect(log.sends).toEqual([]);
+  });
+
+  it("never puts 'unsendable' events in a round where another event can disable them", async () => {
+    const holdsWhileTaken: string[] = [];
+    const sut = seatSut({ locked: true });
+    await propertyTest(seatMachine, {
+      seed: 2,
+      numRuns: 100,
+      concurrency: 2,
+      events: {
+        HOLD: {
+          generate: fc.record({ user: fc.constantFrom('ann', 'bob') }),
+          offModel: 'unsendable'
+        },
+        RELEASE: events.RELEASE
+      },
+      sut: {
+        ...sut,
+        create: () => {
+          const session = sut.create();
+          let pendingHolds = 0;
+          return {
+            ...session,
+            send: async (event: Ev) => {
+              if (event.type === 'HOLD') {
+                if (pendingHolds > 0 || session.read() !== null) {
+                  holdsWhileTaken.push(event.user);
+                }
+                pendingHolds++;
+                try {
+                  return await session.send(event);
+                } finally {
+                  pendingHolds--;
+                }
+              }
+              return session.send(event);
+            }
+          };
+        }
+      }
+    });
+    expect(holdsWhileTaken).toEqual([]);
+  });
+
+  it('honors offModelRatio: 0 inside rounds', async () => {
+    const result = await propertyTest(seatMachine, {
+      seed: 4,
+      numRuns: 50,
+      concurrency: 2,
+      offModelRatio: 0,
+      events: { RELEASE: events.RELEASE, HOLD: events.HOLD },
+      sut: seatSut({ locked: true })
+    });
+    // With the seat free at the start of every round, RELEASE is always
+    // off-model there; the ratio keeps those picks out of rounds.
+    expect(result.coverage.offModelSteps).toBeLessThan(
+      result.coverage.steps / 4
+    );
+  });
+
+  it("replays a round with a recorded 'rejected' off-model policy", async () => {
+    const sut = {
+      create: () => {
+        let holder: string | null = null;
+        return {
+          send: async (event: Ev) => {
+            await tick();
+            if (event.type === 'RELEASE') {
+              if (holder !== event.user) throw new Error('409');
+              holder = null;
+            } else if (holder === null) {
+              holder = event.user;
+            }
+          },
+          read: () => holder
+        };
+      },
+      projectModel: (snapshot: { context: { holder: string | null } }) =>
+        snapshot.context.holder
+    };
+    const caseEvents = {
+      HOLD: events.HOLD,
+      RELEASE: { generate: events.RELEASE, offModel: 'rejected' as const }
+    };
+    const result = await propertyTest(seatMachine, {
+      seed: 5,
+      numRuns: 30,
+      concurrency: 2,
+      events: caseEvents,
+      sut
+    });
+    expect(result.coverage.offModelSteps).toBeGreaterThan(0);
+    // A recorded round with a rejected RELEASE replays without the
+    // `events` config.
+    await replayTest(
+      seatMachine,
+      {
+        formatVersion: 2,
+        start: { type: 'input', input: undefined },
+        timeline: [
+          {
+            command: {
+              type: 'event',
+              event: { type: 'HOLD', user: 'ann' },
+              phase: 'generated',
+              origin: 'generator',
+              round: 0,
+              sent: 0
+            }
+          },
+          {
+            command: {
+              type: 'event',
+              event: { type: 'RELEASE', user: 'bob' },
+              phase: 'generated',
+              origin: 'generator',
+              offModel: 'rejected',
+              round: 0,
+              sent: 1
+            }
+          }
+        ]
+      } as never,
+      { sut, expect: 'pass' }
+    );
+  });
+});

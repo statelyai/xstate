@@ -426,22 +426,29 @@ way as any other run.
 
 When the SUT answers each send with a reply (a result object, an HTTP status),
 `sut.accepted(result, event)` checks the reply too. It must return `true` for
-an event the model handles and `false` for an off-model one, and a send that
-throws counts as a refusal. A SUT that answers `ok` to a request the spec
-forbids now fails, even when its state does not change:
+an event the model handles and `false` for an off-model one. A SUT that
+answers `ok` to a request the spec forbids now fails, even when its state does
+not change:
 
 ```ts
 sut: {
-  create: () => ({ send: (event) => service[event.type](event) }), // returns { ok, reason? }
+  create: () => {
+    const service = createBookingService();
+    return {
+      send: (event) => service[event.type](event), // returns { ok, reason? }
+      read: () => service.view()
+    };
+  },
   accepted: (result) => (result as { ok: boolean }).ok,
-  read: () => service.view(),
   projectModel: (snapshot) => project(snapshot.context)
 }
 ```
 
 The failure says `SUT accepted RELEASE, but the model has no transition for it
-(off-model)` or `SUT refused HOLD, but the model accepts it`. With `accepted`
-set, an off-model send may throw without `offModel: 'rejected'`.
+(off-model)` or `SUT refused HOLD, but the model accepts it`, and traces mark
+an off-model step the SUT refused `(off-model, SUT rejected)`. With `accepted`
+set, an off-model send may also throw, without `offModel: 'rejected'`. A throw
+for an on-model event still fails with `SUT send failed`.
 
 Observation checks need both `sut.read` and `sut.projectModel` (a `reference`
 does not observe the SUT). Without them, an off-model step still checks that the
@@ -1474,14 +1481,24 @@ await propertyTest(bookingMachine, {
   events,
   sut // with send, accepted, read, and projectModel
 });
-// Round [HOLD({"user":"a","seat":1}) | HOLD({"user":"b","seat":1})] matches no
-// order of its events: no sequence explains the SUT's replies and observation
+// Round [HOLD | HOLD] matches no order of its events: no sequence explains the
+// SUT's replies and observation
 ```
+
+A round counts as one generated command and one stable step: state assertions,
+`check()`, invariants, and temporal properties run once, after the whole round.
+The order is not known while the events are sent, so a round's `send()` gets
+`context.round` (`{ index, size }`), and its `context.snapshot` is the snapshot
+that event alone would give from the state before the round. An
+`offModel: 'unsendable'` event joins a round only when no order of the round
+reaches it off-model.
 
 When several orders fit a round, the run keeps all of them and drops each one
 that a later step contradicts, so an ambiguous round is never a false failure.
-Failure traces mark round steps with `[round N]`, and `replayTest()` replays
-them as rounds. Unlike `runParallelPropertyCommands()`, rounds come from the
+If more than 64 model states fit, the round fails as inconclusive; compare more
+of the state in `projectModel`, or lower `concurrency`. Failure traces mark
+round steps with `[round N]`, and `replayTest()` replays a round's events in
+the order they were sent. Unlike `runParallelPropertyCommands()`, rounds come from the
 normal generators, so shrinking, coverage, and fixtures work as usual.
 
 ### Steer exploration
@@ -1850,14 +1867,14 @@ runner sends that event. Configure payload generation in the runner's
 | `projectModel(snapshot)` | Projects the model snapshot to compare with `read()`. |
 | `projectSut(observed)` | Normalizes the value from `read()`. Defaults to identity. |
 | `equivalent(model, observed)` | Compares the projections. Defaults to structural deep equality. |
-| `accepted(result, event)` | Says whether the SUT accepted the event, from `send()`'s result. Must be `true` for on-model events and `false` for off-model ones. A throwing send counts as `false`. |
+| `accepted(result, event)` | Says whether the SUT accepted the event, from `send()`'s result. Must be `true` for on-model events and `false` for off-model ones. A throwing send for an off-model event counts as `false`; for an on-model event it fails with `SUT send failed`. |
 | `complete({ passed, failure })` | Called once when the campaign ends, after every session was disposed. `failure` is the error the campaign throws. |
 
 `TestSutSession`, returned by `create()`:
 
 | Member | Description |
 | --- | --- |
-| `send(event, context)` | Performs the event. May return a reply for `accepted()`. `context.snapshot` is the model snapshot after the event. `context.case` is `{ type, name }` for generated events. |
+| `send(event, context)` | Performs the event. May return a reply for `accepted()`. `context.snapshot` is the model snapshot after the event (in a concurrency round, after this event alone; `context.round` is then set). `context.case` is `{ type, name }` for generated events. |
 | `read()` | Reads the observable state for comparison. |
 | `states` | Per-state assertions, `(snapshot, session) => void`. Replaces the top-level `states`. |
 | `settle()` | Waits for quiescence before each comparison. |

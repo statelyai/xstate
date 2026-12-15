@@ -13,9 +13,14 @@ await propertyTest(bookingMachine, {
   concurrency: 2,
   events,
   sut: {
-    create: () => ({ send: (event) => service[event.type](event) }),
-    accepted: (result) => result.ok,
-    read: () => service.view(),
+    create: () => {
+      const service = createBookingService();
+      return {
+        send: (event) => service[event.type](event), // returns { ok, reason? }
+        read: () => service.view()
+      };
+    },
+    accepted: (result) => (result as { ok: boolean }).ok,
     projectModel: (snapshot) => project(snapshot.context)
   }
 });
