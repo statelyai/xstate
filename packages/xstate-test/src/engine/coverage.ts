@@ -905,6 +905,16 @@ export function recordPropertySnapshot(
   }
 }
 
+/** The coverage ids of `transitions`, without recording them. */
+export function getPropertyTransitionIds(
+  coverage: MutableTestCoverage,
+  transitions: readonly AnyTransitionDefinition[]
+): readonly string[] {
+  return transitions.map((selected) =>
+    getPropertyTransitionId(coverage, selected)
+  );
+}
+
 export function recordPropertyTransitions(
   coverage: MutableTestCoverage,
   event: EventObject,

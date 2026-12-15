@@ -166,7 +166,7 @@ describe('concurrency', () => {
       now,
       stale: now - stamp >= 2
     });
-    await propertyTest(stampMachine, {
+    const result = await propertyTest(stampMachine, {
       seed: 1,
       numRuns: 200,
       concurrency: 2,
@@ -191,6 +191,14 @@ describe('concurrency', () => {
           view(snapshot.context.now, snapshot.context.stamp)
       }
     });
+    // Switching to another order does not count the switched step twice.
+    const { 'xstate.init': _init, ...counts } =
+      result.coverage.eventTypes.counts;
+    const eventCount = Object.values(counts).reduce(
+      (sum, count) => sum + count,
+      0
+    );
+    expect(eventCount).toBe(result.coverage.steps);
   });
 });
 
@@ -458,5 +466,55 @@ describe('concurrency rounds (review fixes)', () => {
       } as never,
       { sut, expect: 'pass' }
     );
+  });
+});
+
+describe("'unsendable' after an ambiguous round", () => {
+  it('is not sent while any state the model could be in disables it', async () => {
+    // A adds 1 and B doubles; the observation hides n, so a round [A | B]
+    // leaves both orders possible. HOLD is only handled while n is even.
+    const machine = createMachine({
+      schemas: {
+        events: { A: types<{}>(), B: types<{}>(), HOLD: types<{}>() }
+      },
+      context: { n: 1 },
+      on: {
+        A: ({ context }) => ({ context: { n: context.n + 1 } }),
+        B: ({ context }) => ({ context: { n: context.n * 2 } }),
+        HOLD: ({ context }) =>
+          context.n % 2 === 0 ? { context: { n: context.n } } : undefined
+      }
+    });
+    const sentWhileOdd: number[] = [];
+    await propertyTest(machine, {
+      seed: 7,
+      numRuns: 100,
+      concurrency: 2,
+      events: {
+        A: fc.constant({}),
+        B: fc.constant({}),
+        HOLD: { generate: fc.constant({}), offModel: 'unsendable' }
+      },
+      sut: {
+        create: () => {
+          let n = 1;
+          return {
+            send: async (event: { type: string }) => {
+              if (event.type === 'HOLD') {
+                if (n % 2 !== 0) sentWhileOdd.push(n);
+                return;
+              }
+              // The later call lands first: A waits longer than B.
+              await tick();
+              if (event.type === 'A') await tick();
+              n = event.type === 'A' ? n + 1 : n * 2;
+            },
+            read: () => 'hidden'
+          };
+        },
+        projectModel: () => 'hidden'
+      }
+    });
+    expect(sentWhileOdd).toEqual([]);
   });
 });

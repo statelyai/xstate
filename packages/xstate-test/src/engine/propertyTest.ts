@@ -1,5 +1,6 @@
 import type {
   ActorLogic,
+  AnyTransitionDefinition,
   EventObject,
   InputFrom,
   Snapshot,
@@ -25,6 +26,7 @@ import {
   recordPropertyTemporal,
   recordPropertySnapshot,
   recordPropertyTransitions,
+  getPropertyTransitionIds,
   resetPropertyTransitionPairs,
   type MutableTestCoverage,
   type TestCoverage,
@@ -1661,6 +1663,13 @@ export class PropertyScenarioRunner<
     reply?: PropertyReply;
     observed?: { value: unknown };
   }[] = [];
+  /**
+   * Coverage of the last step, held back while an ambiguous round leaves
+   * alternatives: comparing the step may switch it to another branch.
+   */
+  private pendingCoverage:
+    | { event: TEvent; selected: readonly AnyTransitionDefinition[] }
+    | undefined;
   private roundSelection:
     | {
         readonly items: readonly PropertyRoundItem[];
@@ -2068,7 +2077,18 @@ export class PropertyScenarioRunner<
         this.offModelRatio !== undefined)
     ) {
       const offModel = this.isOffModel(event!);
-      if (offModel && descriptor?.offModel === 'unsendable') {
+      if (
+        descriptor?.offModel === 'unsendable' &&
+        (offModel ||
+          // After an ambiguous round, the model may be in another state where
+          // the event is off-model; the SUT could not receive it there.
+          (this.alternatives.length > 0 &&
+            this.possibleStates().some(
+              (state) =>
+                isMachineSnapshot(state) &&
+                this.tryTransition(state, event!) === state
+            )))
+      ) {
         canRun = false;
       } else if (this.offModelRatio !== undefined) {
         canRun = this.keepForOffModelRatio(offModel);
@@ -2197,25 +2217,28 @@ export class PropertyScenarioRunner<
   private unsendableInSomeOrder(
     events: readonly { event: TEvent; caseId: string }[]
   ): number | undefined {
-    if (events.length < 2) return undefined;
+    if (events.length < 2 && !this.alternatives.length) return undefined;
     let unsafe: number | undefined;
+    const starts = this.possibleStates();
     for (const order of permutations(events.length)) {
-      let snapshot: TSnapshot | undefined = this.snapshot;
-      for (const index of order) {
-        const next: TSnapshot | undefined = this.tryTransition(
-          snapshot,
-          events[index].event
-        );
-        if (!next) break;
-        if (
-          isMachineSnapshot(snapshot) &&
-          next === snapshot &&
-          this.eventDescriptors.get(events[index].caseId)?.offModel ===
-            'unsendable'
-        ) {
-          unsafe = Math.max(unsafe ?? -1, index);
+      for (const start of starts) {
+        let snapshot: TSnapshot | undefined = start;
+        for (const index of order) {
+          const next: TSnapshot | undefined = this.tryTransition(
+            snapshot,
+            events[index].event
+          );
+          if (!next) break;
+          if (
+            isMachineSnapshot(snapshot) &&
+            next === snapshot &&
+            this.eventDescriptors.get(events[index].caseId)?.offModel ===
+              'unsendable'
+          ) {
+            unsafe = Math.max(unsafe ?? -1, index);
+          }
+          snapshot = next;
         }
-        snapshot = next;
       }
     }
     return unsafe;
@@ -2535,13 +2558,12 @@ export class PropertyScenarioRunner<
         previousSnapshot: before,
         snapshot,
         effects,
-        transitionIds: recordPropertyTransitions(
-          this.coverage,
-          event,
-          selected
-        ),
+        transitionIds: this.pendingCoverage
+          ? getPropertyTransitionIds(this.coverage, selected)
+          : recordPropertyTransitions(this.coverage, event, selected),
         activeStateIds: this.getActiveStateIds(snapshot as TSnapshot)
       });
+      if (this.pendingCoverage) this.pendingCoverage = { event, selected };
       this.snapshot = snapshot as TSnapshot;
     } else {
       this.snapshot = after;
@@ -2550,6 +2572,50 @@ export class PropertyScenarioRunner<
       }
     }
     return true;
+  }
+
+  /** Records the held-back coverage of the last step, on its final branch. */
+  private flushPendingCoverage(): void {
+    const pending = this.pendingCoverage;
+    if (!pending) return;
+    this.pendingCoverage = undefined;
+    recordPropertyTransitions(this.coverage, pending.event, pending.selected);
+    this.recordSnapshot(this.snapshot);
+  }
+
+  /**
+   * Every state the model could be in now: the current snapshot, plus each
+   * alternative brought up to now by its recorded events and replies. Skips
+   * the (asynchronous) observation checks, so it may include extra states,
+   * which only makes sendability checks stricter.
+   */
+  private possibleStates(): TSnapshot[] {
+    const states = [this.snapshot];
+    for (const alternative of this.alternatives) {
+      let snapshot: TSnapshot | undefined = alternative;
+      for (const step of this.sinceRound) {
+        const next: TSnapshot | undefined = this.tryTransition(
+          snapshot,
+          step.event
+        );
+        if (
+          !next ||
+          (step.reply &&
+            !this.replyFits(
+              isMachineSnapshot(snapshot) && next === snapshot,
+              step.policy ?? 'ignored',
+              step.reply,
+              step.event
+            ))
+        ) {
+          snapshot = undefined;
+          break;
+        }
+        snapshot = next;
+      }
+      if (snapshot) states.push(snapshot);
+    }
+    return states;
   }
 
   /** The alternatives, brought up to the current step. */
@@ -3182,7 +3248,16 @@ export class PropertyScenarioRunner<
       );
       snapshot = pureSnapshot as TSnapshot;
       effects = pureEffects;
-      transitionIds = recordPropertyTransitions(this.coverage, event, selected);
+      if (this.alternatives.length && !round) {
+        this.pendingCoverage = { event, selected };
+        transitionIds = getPropertyTransitionIds(this.coverage, selected);
+      } else {
+        transitionIds = recordPropertyTransitions(
+          this.coverage,
+          event,
+          selected
+        );
+      }
     }
     this.snapshot = snapshot;
     if (this.referenceSession) {
@@ -3256,7 +3331,7 @@ export class PropertyScenarioRunner<
     } else {
       this.coverage.generatedSteps++;
     }
-    this.recordSnapshot(snapshot);
+    if (!this.pendingCoverage) this.recordSnapshot(snapshot);
     this.timeline.push(entry);
     this.markPendingActors(entry);
     this.pushActorEntries(previousSnapshot, drained);
@@ -3270,6 +3345,7 @@ export class PropertyScenarioRunner<
       compare
     );
     (entry as { observation?: TestObservation }).observation = observation;
+    this.flushPendingCoverage();
   }
 
   private async checkStable(
