@@ -3371,6 +3371,8 @@ export class PropertyScenarioRunner<
         effects = last.effects;
       }
     }
+    // The branch is settled; record the step before later checks can fail.
+    this.flushPendingCoverage();
     await this.checkStateAssertions(snapshot, step);
     if (this.sutSession?.check) {
       try {
@@ -3785,6 +3787,8 @@ export class PropertyScenarioRunner<
     temporalFailure?: PortableTemporalFailure,
     replayable = true
   ): never {
+    // A failing step still counts in coverage, on the branch it ended on.
+    this.flushPendingCoverage();
     let fixture: TestFixture | undefined;
     try {
       fixture = replayable

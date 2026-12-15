@@ -518,3 +518,45 @@ describe("'unsendable' after an ambiguous round", () => {
     expect(sentWhileOdd).toEqual([]);
   });
 });
+
+it('counts the step in coverage when an invariant fails after an ambiguous round', async () => {
+  // Same STAMP/TICK model as above: an invariant that fails late must still
+  // see every executed step in the failure's coverage.
+  const stampMachine = createMachine({
+    schemas: { events: { STAMP: types<{}>(), TICK: types<{}>() } },
+    context: { now: 0, stamp: 0 },
+    on: {
+      STAMP: ({ context }) => ({ context: { ...context, stamp: context.now } }),
+      TICK: ({ context }) => ({ context: { ...context, now: context.now + 1 } })
+    }
+  });
+  const failure = await failureOf(
+    propertyTest(stampMachine, {
+      seed: 1,
+      numRuns: 200,
+      concurrency: 2,
+      events: { STAMP: fc.constant({}), TICK: fc.constant({}) },
+      invariant: ({ snapshot }) => {
+        if (snapshot.context.now >= 4) throw new Error('late');
+      },
+      sut: {
+        create: () => {
+          let now = 0;
+          return {
+            send: async (event: { type: string }) => {
+              if (event.type === 'TICK') now++;
+            },
+            read: () => now
+          };
+        },
+        projectModel: (snapshot: { context: { now: number } }) =>
+          snapshot.context.now
+      }
+    })
+  );
+  const coverage = failure.coverage!;
+  const { 'xstate.init': _init, ...counts } = coverage.eventTypes.counts;
+  expect(Object.values(counts).reduce((sum, count) => sum + count, 0)).toBe(
+    coverage.steps
+  );
+});
