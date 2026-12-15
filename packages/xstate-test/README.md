@@ -424,6 +424,25 @@ wanted kind does not stall it, and short runs can land away from the ratio.
 `offModelRatio: 0` avoids off-model steps where it can. Failures replay the same
 way as any other run.
 
+When the SUT answers each send with a reply (a result object, an HTTP status),
+`sut.accepted(result, event)` checks the reply too. It must return `true` for
+an event the model handles and `false` for an off-model one, and a send that
+throws counts as a refusal. A SUT that answers `ok` to a request the spec
+forbids now fails, even when its state does not change:
+
+```ts
+sut: {
+  create: () => ({ send: (event) => service[event.type](event) }), // returns { ok, reason? }
+  accepted: (result) => (result as { ok: boolean }).ok,
+  read: () => service.view(),
+  projectModel: (snapshot) => project(snapshot.context)
+}
+```
+
+The failure says `SUT accepted RELEASE, but the model has no transition for it
+(off-model)` or `SUT refused HOLD, but the model accepts it`. With `accepted`
+set, an off-model send may throw without `offModel: 'rejected'`.
+
 Observation checks need both `sut.read` and `sut.projectModel` (a `reference`
 does not observe the SUT). Without them, an off-model step still checks that the
 send succeeds (or, for `'rejected'`, may fail), but it can't detect a state
@@ -1349,8 +1368,9 @@ describeTestSuite(suite, cartMachine, { invariant: () => {}, sut: cartSut });
 
 ### Test concurrency
 
-A sequential run sends one event at a time, so it never observes a race. Three
-tools look for concurrency bugs.
+A sequential run sends one event at a time, so it never observes a race. Four
+tools look for concurrency bugs: `scheduler`, `checkLinearizable()`,
+`runParallelPropertyCommands()`, and the `concurrency` option.
 
 `scheduler: true` gives every run an `fc.scheduler()`. Wrap the SUT with
 `withScheduledSut()` and its `send`, `read`, `settle`, and `advance` calls
@@ -1439,6 +1459,30 @@ result.linearizable; // true
 ```
 
 When `send` resolves to `undefined`, the response is read with `read()`.
+
+`concurrency` (2 to 4, `mode: 'pure'` only) makes `propertyTest()` generate
+**rounds** as well as single steps. A round sends up to that many events in
+the same tick, waits for every reply, then reads the SUT once. It passes when
+some order of its events explains the replies (with `sut.accepted`) and the
+observation. This finds races such as a check-then-write that lets two holds
+take the same seat:
+
+```ts
+await propertyTest(bookingMachine, {
+  mode: 'pure',
+  concurrency: 2,
+  events,
+  sut // with send, accepted, read, and projectModel
+});
+// Round [HOLD({"user":"a","seat":1}) | HOLD({"user":"b","seat":1})] matches no
+// order of its events: no sequence explains the SUT's replies and observation
+```
+
+When several orders fit a round, the run keeps all of them and drops each one
+that a later step contradicts, so an ambiguous round is never a false failure.
+Failure traces mark round steps with `[round N]`, and `replayTest()` replays
+them as rounds. Unlike `runParallelPropertyCommands()`, rounds come from the
+normal generators, so shrinking, coverage, and fixtures work as usual.
 
 ### Steer exploration
 
@@ -1744,6 +1788,7 @@ In addition to the shared options:
 | `frontiers` | none | An array of paths, `{ paths, select?, runsPerFrontier? }`, `'auto'`, `{ strategy: 'uncovered', maxFrontiers?, runsPerFrontier?, limit? }`, or `{ strategy: 'target', maxFrontiers?, runsPerFrontier? }`. |
 | `swarm` | `false` | `true`, or `{ minCases?, seed? }`. |
 | `offModelRatio` | none | Share of off-model steps (0 to 1) each run steers toward. See [Events](#events). |
+| `concurrency` | `1` | Most events per concurrent round (2 to 4). Needs `mode: 'pure'`. See [Test concurrency](#test-concurrency). |
 | `adapter` | fast-check | Replaces the generator engine. |
 
 Without `until` and without `frontiers: 'auto'` or `{ strategy: 'target' }`,
@@ -1805,13 +1850,14 @@ runner sends that event. Configure payload generation in the runner's
 | `projectModel(snapshot)` | Projects the model snapshot to compare with `read()`. |
 | `projectSut(observed)` | Normalizes the value from `read()`. Defaults to identity. |
 | `equivalent(model, observed)` | Compares the projections. Defaults to structural deep equality. |
+| `accepted(result, event)` | Says whether the SUT accepted the event, from `send()`'s result. Must be `true` for on-model events and `false` for off-model ones. A throwing send counts as `false`. |
 | `complete({ passed, failure })` | Called once when the campaign ends, after every session was disposed. `failure` is the error the campaign throws. |
 
 `TestSutSession`, returned by `create()`:
 
 | Member | Description |
 | --- | --- |
-| `send(event, context)` | Performs the event. `context.snapshot` is the model snapshot after the event. `context.case` is `{ type, name }` for generated events. |
+| `send(event, context)` | Performs the event. May return a reply for `accepted()`. `context.snapshot` is the model snapshot after the event. `context.case` is `{ type, name }` for generated events. |
 | `read()` | Reads the observable state for comparison. |
 | `states` | Per-state assertions, `(snapshot, session) => void`. Replaces the top-level `states`. |
 | `settle()` | Waits for quiescence before each comparison. |

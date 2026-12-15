@@ -137,6 +137,12 @@ export type TestCommand<TEvent extends EventObject = EventObject> =
        * refuses) it too.
        */
       readonly offModel?: TestOffModelPolicy;
+      /**
+       * Set on the events of a concurrent round (see `concurrency`): events
+       * with the same number were sent together, and are listed in the order
+       * that explained the SUT's replies and observation.
+       */
+      readonly round?: number;
     }
   | {
       readonly type: 'advance';
@@ -368,6 +374,11 @@ export interface TestAdapterRequest<
    * it by this number so batches explore different sequences.
    */
   readonly runOffset?: number;
+  /**
+   * The most events a generated round may send at once. Adapters that support
+   * it generate rounds and run them with `runner.runRound()`.
+   */
+  readonly concurrency?: number;
   readonly createEvent: (type: string, payload: unknown) => TEvent;
   readonly createRunner: () => PropertyScenarioRunner<TSnapshot, TEvent>;
 }
@@ -410,6 +421,13 @@ export interface TestSut<
   readonly projectModel?: (snapshot: TSnapshot) => unknown;
   /** Normalizes the value `read()` returns before comparison. Defaults to identity. */
   readonly projectSut?: (observed: unknown) => unknown;
+  /**
+   * Tells whether the SUT accepted an event, from what `send` returned (for
+   * example `(reply) => reply.ok`). When set, every step also checks the
+   * reply: the SUT must accept an event the model has a transition for, and
+   * refuse an off-model one. A `send` that throws counts as a refusal.
+   */
+  readonly accepted?: (result: unknown, event: TEvent) => boolean;
   /** Compares the two projections. Defaults to {@link defaultEquivalent}. */
   readonly equivalent?: (
     model: unknown,
@@ -484,7 +502,7 @@ export interface TestSutSession<
   readonly send: (
     event: TEvent,
     context: TestSutSendContext<TSnapshot>
-  ) => void | Promise<void>;
+  ) => unknown;
   /**
    * Reads the current observable state of the system under test. Compared
    * against `projectModel(snapshot)` after every stable step when both are
@@ -1225,6 +1243,35 @@ const MAX_DRAIN_ROUNDS = 40;
 
 /** Consecutive picks `offModelRatio` may skip before it runs one anyway. */
 const MAX_OFF_MODEL_RATIO_SKIPS = 16;
+
+/** One generated event of a concurrent round, before it is resolved. */
+export interface PropertyRoundItem {
+  readonly type: string;
+  readonly generated: unknown;
+  readonly caseId: string;
+}
+
+/** What tells two model snapshots apart for round alternatives. */
+function snapshotKey(snapshot: Snapshot<unknown>): unknown {
+  const { value, context, status } = snapshot as {
+    value?: unknown;
+    context?: unknown;
+    status: string;
+  };
+  return { value, context, status };
+}
+
+/** Every order of `0..n-1`, identity first. */
+function permutations(n: number): number[][] {
+  if (n <= 1) return [[0].slice(0, n)];
+  const result: number[][] = [];
+  for (const rest of permutations(n - 1)) {
+    for (let at = rest.length; at >= 0; at--) {
+      result.push([...rest.slice(0, at), n - 1, ...rest.slice(at)]);
+    }
+  }
+  return result;
+}
 /** Consecutive rounds without new inspection events that settle a step. */
 const QUIET_DRAIN_ROUNDS = 2;
 
@@ -1560,6 +1607,18 @@ export class PropertyScenarioRunner<
   private generatedEventSteps = 0;
   private offModelEventSteps = 0;
   private ratioSkips = 0;
+  private nextRound = 0;
+  /**
+   * After a round that more than one order explains with different results,
+   * the other possible model snapshots, as of the start of `sinceRound`.
+   */
+  private alternatives: TSnapshot[] = [];
+  /** Steps since the alternatives were captured, with what the SUT showed. */
+  private sinceRound: {
+    event: TEvent;
+    accepted?: boolean;
+    observed?: { value: unknown };
+  }[] = [];
   private targetFunction:
     | ((context: TestInvariantContext<TSnapshot, TEvent>) => number)
     | undefined;
@@ -1974,6 +2033,321 @@ export class PropertyScenarioRunner<
       this.recordEventCase(caseId, 'applicable');
     }
     return canRun;
+  }
+
+  private sendContext(
+    snapshot: TSnapshot,
+    caseId: string | undefined
+  ): TestSutSendContext<TSnapshot> {
+    const parsedCase = caseId ? parsePropertyEventCaseId(caseId) : undefined;
+    return {
+      snapshot,
+      ...(caseId === undefined ? {} : { caseId }),
+      ...(parsedCase ? { case: parsedCase } : {})
+    } as TestSutSendContext<TSnapshot>;
+  }
+
+  /** Whether a generated event could run now. Records nothing. */
+  private isRunnable(
+    event: TEvent | undefined,
+    caseId: string
+  ): event is TEvent {
+    if (!event || this.snapshot.status !== 'active') return false;
+    if (!(this.swarmEnabled?.has(caseId) ?? true)) return false;
+    const descriptor = this.eventDescriptors.get(caseId);
+    if (!(descriptor?.when?.({ snapshot: this.snapshot, event }) ?? true)) {
+      return false;
+    }
+    return !(descriptor?.offModel === 'unsendable' && this.isOffModel(event));
+  }
+
+  /** A round can run when at least one of its events can. */
+  public canRunRound(items: readonly PropertyRoundItem[]): boolean {
+    let runnable = false;
+    for (const item of items) {
+      if (this.canRunGenerated(item.type, item.generated, item.caseId)) {
+        runnable = true;
+      }
+    }
+    return runnable;
+  }
+
+  /**
+   * Sends a round of generated events at once. Events that can't run now are
+   * dropped; a round left with one event runs as a normal step.
+   */
+  public async runRound(items: readonly PropertyRoundItem[]): Promise<void> {
+    this.assertStarted();
+    const events: { event: TEvent; caseId: string }[] = [];
+    for (const item of items) {
+      const event = this.resolveGeneratedEvent(
+        item.type,
+        item.generated,
+        item.caseId
+      );
+      if (this.isRunnable(event, item.caseId)) {
+        events.push({ event, caseId: item.caseId });
+      }
+    }
+    if (events.length < 2) {
+      for (const { event, caseId } of events) await this.run(event, caseId);
+      return;
+    }
+    for (const { caseId } of events) {
+      this.recordGeneratedCommand();
+      this.recordEventCase(caseId, 'executed');
+    }
+    await this.executeRound(events, this.nextRound++);
+  }
+
+  /** Replays the events of one recorded round. */
+  public async replayRound(
+    commands: readonly Extract<TestCommand<TEvent>, { type: 'event' }>[]
+  ): Promise<void> {
+    this.assertStarted();
+    const round = commands[0]?.round ?? this.nextRound;
+    this.nextRound = Math.max(this.nextRound, round + 1);
+    await this.executeRound(
+      commands.map((command) => ({
+        event: command.event,
+        caseId: command.caseId
+      })),
+      round
+    );
+  }
+
+  private async executeRound(
+    events: readonly { event: TEvent; caseId: string | undefined }[],
+    round: number
+  ): Promise<void> {
+    if (this.execution) {
+      throw new Error("concurrency rounds need mode: 'pure'");
+    }
+    const before = this.snapshot;
+    const session = this.sutSession;
+    // Start every send before awaiting any of them, like concurrent requests.
+    const pending = events.map(({ event, caseId }) => {
+      const settle = async () => {
+        try {
+          const result: unknown = await session?.send(
+            event,
+            this.sendContext(before, caseId)
+          );
+          return { threw: false as const, result };
+        } catch (cause) {
+          return { threw: true as const, cause };
+        }
+      };
+      return settle();
+    });
+    const replies = await Promise.all(pending);
+    const observed = await this.observeSut();
+    // Any state the model could be in explains the round: the current one, or
+    // an alternative left by an earlier ambiguous round.
+    const starts = [before, ...(await this.currentAlternatives())];
+    const results: { start: TSnapshot; order: number[]; end: TSnapshot }[] = [];
+    for (const start of starts) {
+      for (const result of await this.findRoundOrders(
+        events,
+        replies,
+        start,
+        observed
+      )) {
+        if (
+          !results.some(({ end }) =>
+            defaultEquivalent(snapshotKey(end), snapshotKey(result.end))
+          )
+        ) {
+          results.push({ start, ...result });
+        }
+      }
+    }
+    if (!results.length) {
+      for (const [index, { event, caseId }] of events.entries()) {
+        await this.executeEvent(
+          event,
+          'generated',
+          'generator',
+          false,
+          false,
+          caseId,
+          undefined,
+          { index: round, rejected: replies[index].threw }
+        );
+      }
+      this.fail(
+        `Round [${events.map(({ event }) => event.type).join(' | ')}] matches no order of its events: no sequence explains the SUT's replies and observation`,
+        {
+          replies: replies.map((reply) =>
+            reply.threw ? { threw: reply.cause } : { result: reply.result }
+          ),
+          ...(observed ? { observed: observed.value } : {})
+        },
+        this.stableStep
+      );
+    }
+    const [chosen, ...others] = results;
+    this.snapshot = chosen.start;
+    this.alternatives = [];
+    this.sinceRound = [];
+    for (const [position, index] of chosen.order.entries()) {
+      const { event, caseId } = events[index];
+      await this.executeEvent(
+        event,
+        'generated',
+        'generator',
+        false,
+        position === chosen.order.length - 1,
+        caseId,
+        undefined,
+        { index: round, rejected: replies[index].threw }
+      );
+    }
+    this.alternatives = others.map(({ end }) => end);
+  }
+
+  /**
+   * Every order of the round's events that explains the SUT from `start`:
+   * stepping the model through it gives the observed state, and each reply
+   * agrees with whether the model accepted that event at that point.
+   */
+  private async findRoundOrders(
+    events: readonly { event: TEvent; caseId: string | undefined }[],
+    replies: readonly (
+      | { threw: false; result: unknown }
+      | { threw: true; cause: unknown }
+    )[],
+    start: TSnapshot,
+    observed: { value: unknown } | undefined
+  ): Promise<{ order: number[]; end: TSnapshot }[]> {
+    const sut = this.sut;
+    const found: { order: number[]; end: TSnapshot }[] = [];
+    for (const order of permutations(events.length)) {
+      let snapshot = start;
+      let explains = true;
+      for (const index of order) {
+        const { event, caseId } = events[index];
+        let next: TSnapshot;
+        try {
+          [next] = transition(
+            this.logic as never,
+            snapshot as never,
+            event as never
+          ) as unknown as [TSnapshot];
+        } catch {
+          explains = false;
+          break;
+        }
+        const offModel = isMachineSnapshot(snapshot) && next === snapshot;
+        const reply = replies[index];
+        const policy =
+          (caseId !== undefined
+            ? this.eventDescriptors.get(caseId)?.offModel
+            : undefined) ?? 'ignored';
+        if (reply.threw) {
+          if (!offModel || (policy !== 'rejected' && !sut?.accepted)) {
+            explains = false;
+            break;
+          }
+        } else if (
+          sut?.accepted &&
+          sut.accepted(reply.result, event) === offModel
+        ) {
+          explains = false;
+          break;
+        }
+        snapshot = next;
+      }
+      if (!explains) continue;
+      if (observed) {
+        const model = sut!.projectModel!(snapshot);
+        const matches = sut!.equivalent
+          ? await sut!.equivalent(model, observed.value)
+          : defaultEquivalent(model, observed.value);
+        if (!matches) continue;
+      }
+      found.push({ order, end: snapshot });
+    }
+    return found;
+  }
+
+  /**
+   * Replays the steps since the last ambiguous round from `start`, checking
+   * each recorded reply and observation. Returns the state it ends in, or
+   * `undefined` when some step contradicts it.
+   */
+  private async replaySinceRound(
+    start: TSnapshot
+  ): Promise<TSnapshot | undefined> {
+    const sut = this.sut;
+    let snapshot = start;
+    for (const step of this.sinceRound) {
+      let next: TSnapshot;
+      try {
+        [next] = transition(
+          this.logic as never,
+          snapshot as never,
+          step.event as never
+        ) as unknown as [TSnapshot];
+      } catch {
+        return undefined;
+      }
+      const offModel = isMachineSnapshot(snapshot) && next === snapshot;
+      if (step.accepted !== undefined && step.accepted === offModel) {
+        return undefined;
+      }
+      snapshot = next;
+      if (step.observed && sut?.projectModel) {
+        const model = sut.projectModel(snapshot);
+        const matches = sut.equivalent
+          ? await sut.equivalent(model, step.observed.value)
+          : defaultEquivalent(model, step.observed.value);
+        if (!matches) return undefined;
+      }
+    }
+    return snapshot;
+  }
+
+  /**
+   * When the current model snapshot no longer explains the SUT, switches to an
+   * alternative from the last ambiguous round that explains every step since.
+   */
+  private async promoteAlternative(): Promise<boolean> {
+    const survivors: TSnapshot[] = [];
+    for (const alternative of this.alternatives) {
+      const current = await this.replaySinceRound(alternative);
+      if (current) survivors.push(current);
+    }
+    if (!survivors.length) {
+      this.alternatives = [];
+      this.sinceRound = [];
+      return false;
+    }
+    [this.snapshot, ...this.alternatives] = survivors as [
+      TSnapshot,
+      ...TSnapshot[]
+    ];
+    this.sinceRound = [];
+    return true;
+  }
+
+  /** The alternatives, brought up to the current step. */
+  private async currentAlternatives(): Promise<TSnapshot[]> {
+    const current: TSnapshot[] = [];
+    for (const alternative of this.alternatives) {
+      const state = await this.replaySinceRound(alternative);
+      if (state) current.push(state);
+    }
+    return current;
+  }
+
+  /** Reads the SUT's projected observation, when it can be compared. */
+  private async observeSut(): Promise<{ value: unknown } | undefined> {
+    const sut = this.sut;
+    await this.sutSession?.settle?.();
+    if (!sut?.projectModel || !this.sutSession?.read) return undefined;
+    const raw = await this.sutSession.read();
+    return { value: sut.projectSut ? sut.projectSut(raw) : raw };
   }
 
   /**
@@ -2503,7 +2877,8 @@ export class PropertyScenarioRunner<
     sendToSut: boolean,
     compare = true,
     caseId?: string,
-    recordedOffModel?: TestOffModelPolicy
+    recordedOffModel?: TestOffModelPolicy,
+    round?: { readonly index: number; readonly rejected: boolean }
   ): Promise<void> {
     const previousSnapshot = this.snapshot;
     // Only generated (and replayed generated) events can be off-model: prefix,
@@ -2558,7 +2933,8 @@ export class PropertyScenarioRunner<
         phase,
         origin,
         caseId,
-        ...(offModel ? { offModel } : {})
+        ...(offModel ? { offModel } : {}),
+        ...(round ? { round: round.index } : {})
       },
       previousSnapshot,
       snapshot,
@@ -2566,17 +2942,22 @@ export class PropertyScenarioRunner<
       transitionIds,
       activeStateIds: this.getActiveStateIds(snapshot)
     };
-    let sutRejected = false;
+    let sutRejected = round?.rejected ?? false;
+    let accepted: boolean | undefined;
+    let logged = false;
     if (sendToSut) {
-      const parsedCase = caseId ? parsePropertyEventCaseId(caseId) : undefined;
+      let reply: { result: unknown } | undefined;
       try {
-        await this.sutSession?.send(event, {
-          snapshot,
-          ...(caseId === undefined ? {} : { caseId }),
-          ...(parsedCase ? { case: parsedCase } : {})
-        });
+        reply = {
+          result: await this.sutSession?.send(
+            event,
+            this.sendContext(snapshot, caseId)
+          )
+        };
       } catch (cause) {
-        if (offModel === 'rejected') {
+        // With `sut.accepted`, a throw is a refusal, which is right for an
+        // off-model event; otherwise only `'rejected'` allows it.
+        if (offModel === 'rejected' || (offModel && this.sut?.accepted)) {
           sutRejected = true;
         } else {
           this.timeline.push({ ...entry, sutSendFailed: true });
@@ -2587,6 +2968,37 @@ export class PropertyScenarioRunner<
           );
         }
       }
+      accepted = reply
+        ? this.sut?.accepted?.(reply.result, event)
+        : this.sut?.accepted && sutRejected
+          ? false
+          : undefined;
+      if (this.alternatives.length) {
+        this.sinceRound.push({ event, accepted });
+      }
+      logged = true;
+      if (
+        reply &&
+        accepted !== undefined &&
+        accepted === !!offModel &&
+        this.alternatives.length &&
+        (await this.promoteAlternative())
+      ) {
+        snapshot = this.snapshot;
+        (entry as { snapshot: TSnapshot }).snapshot = snapshot;
+      } else if (reply && accepted !== undefined && accepted === !!offModel) {
+        this.timeline.push(entry);
+        this.fail(
+          accepted
+            ? `SUT accepted ${event.type}, but the model has no transition for it (off-model)`
+            : `SUT refused ${event.type}, but the model accepts it`,
+          { reply: reply.result },
+          this.stableStep
+        );
+      }
+    }
+    if (!logged && !round && this.alternatives.length) {
+      this.sinceRound.push({ event });
     }
     if (sutRejected) {
       (entry as { sutRejected?: true }).sutRejected = true;
@@ -2888,6 +3300,21 @@ export class PropertyScenarioRunner<
       sutMatches = comparableSut.equivalent
         ? await comparableSut.equivalent(sutModel, sut)
         : defaultEquivalent(sutModel, sut);
+    }
+    if (comparableSut && this.alternatives.length) {
+      const last = this.sinceRound.at(-1);
+      if (last) last.observed = { value: sut };
+      if (
+        !sutMatches &&
+        referenceMatches &&
+        (await this.promoteAlternative())
+      ) {
+        const entry = this.timeline.at(-1);
+        if (entry && 'snapshot' in entry) {
+          (entry as { snapshot: TSnapshot }).snapshot = this.snapshot;
+        }
+        return this.compareObservations();
+      }
     }
     if (!referenceMatches || !sutMatches) {
       this.lastObservation = observation;
@@ -3374,6 +3801,14 @@ interface PropertyOptions<
    * steps where it can. Leave it out to take events as they are picked.
    */
   readonly offModelRatio?: number;
+  /**
+   * Sends up to this many generated events at once, in the same tick, like
+   * concurrent requests (`'pure'` mode only). After a round, some order of
+   * its events must explain what the SUT did: the observation must match the
+   * model after that order, and, with `sut.accepted`, each reply must match
+   * whether the model accepted the event at that point. Defaults to `1`.
+   */
+  readonly concurrency?: number;
   /**
    * Stops the campaign as soon as the condition holds. Coverage is
    * re-evaluated between batches of `batchRuns` runs. Without `until` (and
@@ -3993,6 +4428,13 @@ export async function propertyTest<
   ) {
     throw new Error('offModelRatio must be a number from 0 to 1');
   }
+  const concurrency = options.concurrency ?? 1;
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4) {
+    throw new Error('concurrency must be an integer from 1 to 4');
+  }
+  if (concurrency > 1 && (options.mode ?? 'pure') !== 'pure') {
+    throw new Error("concurrency rounds need mode: 'pure'");
+  }
   const swarmOptions: PropertySwarmOptions | null = options.swarm
     ? options.swarm === true
       ? {}
@@ -4198,6 +4640,7 @@ export async function propertyTest<
       commands,
       runBudget,
       runOffset,
+      ...(concurrency > 1 ? { concurrency } : {}),
       createEvent: (type, payload) => {
         assertEventPayload(payload, type);
         return { ...payload, type } as EventFromSource<TSource>;
@@ -4856,11 +5299,25 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
     // start.
     await runner.start(hasReceivedOutputs ? 'replay' : undefined);
     assertReplayFixtureClockEvents(fixture);
-    for (const entry of timeline) {
-      const command = fromPortableValue(entry.command) as TestCommand<
+    for (let index = 0; index < timeline.length; index++) {
+      const command = fromPortableValue(timeline[index].command) as TestCommand<
         EventFromSource<TSource>
       >;
-      await runner.replay(command);
+      if (command.type === 'event' && command.round !== undefined) {
+        // The events of a concurrent round replay together.
+        const round = [command];
+        while (index + 1 < timeline.length) {
+          const next = fromPortableValue(
+            timeline[index + 1].command
+          ) as TestCommand<EventFromSource<TSource>>;
+          if (next.type !== 'event' || next.round !== command.round) break;
+          round.push(next);
+          index++;
+        }
+        await runner.replayRound(round);
+      } else {
+        await runner.replay(command);
+      }
       if (failedAt !== undefined && runner.getStableStep() > failedAt) {
         // The recorded failure step has been replayed; anything after it was
         // never reached by the original run.
@@ -5094,13 +5551,15 @@ export function formatTestTrace<
       );
       const eventLabel = formatEventForTrace(command.event);
       const sendFailure = entry.sutSendFailed ? ' (SUT send failed)' : '';
+      const roundLabel =
+        command.round !== undefined ? ` [round ${command.round + 1}]` : '';
       const offModel = command.offModel
         ? entry.sutRejected
           ? ' (off-model, SUT rejected)'
           : ' (off-model)'
         : '';
       lines.push(
-        `${step}. ${origin} ${eventLabel}${offModel}${sendFailure} -> ${format(
+        `${step}. ${origin} ${eventLabel}${offModel}${sendFailure}${roundLabel} -> ${format(
           entry.snapshot
         )}`
       );
