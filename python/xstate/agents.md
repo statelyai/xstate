@@ -77,7 +77,7 @@ rejected. Python functions cannot round-trip through `to_json()`.
 
 Use JSON-compatible fields. The built-in decoder reconstructs nested dataclasses,
 lists, dictionaries and optional fields. It trusts scalar annotations. Install
-`xstate[validation]` and pass `pydantic=True` to validate registered types
+`statelyai-xstate[validation]` and pass `pydantic=True` to validate registered types
 against strict JSON values. Keep untrusted event names out of host control channels.
 
 ## Verify the behavior

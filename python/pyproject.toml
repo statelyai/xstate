@@ -3,8 +3,8 @@ requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [project]
-name = "xstate"
-version = "6.0.0b12"
+name = "statelyai-xstate"
+version = "6.0.0b12.post1"
 description = "Statecharts and actors for Python"
 readme = "README.md"
 dependencies = ["typing-extensions>=4.12"]
@@ -22,6 +22,9 @@ temporal = ["temporalio>=1.12"]
 typing = ["mypy>=1.15", "pyright>=1.1.400"]
 validation = ["pydantic>=2"]
 test = ["pytest>=8", "ruff>=0.12"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["xstate"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

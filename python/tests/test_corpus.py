@@ -1,4 +1,6 @@
 import re
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -27,6 +29,13 @@ def test_scenario(case):
     trace = list(case.trace())
     assert all(snapshot.status != "error" for snapshot in trace)
     assert list(case.trace(restore=True)) == trace
+
+
+def test_xstate_comparison_cli():
+    output = subprocess.check_output(
+        [sys.executable, "-m", "examples.comparison", "xstate"], text=True
+    )
+    assert output.strip().endswith(str(EXPECTED))
 
 
 def test_collections():

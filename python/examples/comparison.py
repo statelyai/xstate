@@ -222,4 +222,5 @@ if __name__ == "__main__":
         trace = list(RUNNERS[package]())
         if trace != EXPECTED:
             raise AssertionError((package, trace, EXPECTED))
-        print(package, version(package), trace)
+        distribution = "statelyai-xstate" if package == "xstate" else package
+        print(package, version(distribution), trace)
