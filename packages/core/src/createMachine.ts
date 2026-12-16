@@ -1,3 +1,4 @@
+import type { WithReplyTo } from './ask.ts';
 import isDevelopment from '#is-development';
 import { diagnoseAuthorConfig } from './devDiagnostics.ts';
 import { xstateError } from './xstateError.ts';
@@ -156,7 +157,8 @@ export function createMachine<
   const TRejectionSchemaMap extends Record<string, StandardSchemaV1> = Record<
     string,
     StandardSchemaV1
-  >
+  >,
+  const TReplySchemaMap extends Record<string, StandardSchemaV1> = {}
 >(
   config: TSS &
     ValidateDelayReferences<TSS> &
@@ -167,7 +169,7 @@ export function createMachine<
     ValidateEventDescriptors<
       TSS,
       NoInfer<
-        | InferEvents<TEventSchemaMap>
+        | WithReplyTo<InferEvents<TEventSchemaMap>, TReplySchemaMap>
         | InferInternalEvents<TInternalEventSchemaMap>
       >
     > &
@@ -183,7 +185,7 @@ export function createMachine<
       TTagSchema,
       TChildrenSchemaMap,
       InferOutput<TContextSchema, MachineContext>,
-      | InferEvents<TEventSchemaMap>
+      | WithReplyTo<InferEvents<TEventSchemaMap>, TReplySchemaMap>
       | InferInternalEvents<TInternalEventSchemaMap>
       | ChildCompletionEvents<
           Cast<
@@ -205,13 +207,14 @@ export function createMachine<
         ? false
         : true,
       SystemRegistry,
-      TRejectionSchemaMap
+      TRejectionSchemaMap,
+      TReplySchemaMap
     > & {
       schemas: { context: TContextSchema; children?: TChildrenSchemaMap };
     } & ValidateTopLevelFinalOutputs<
       TSS,
       InferOutput<TContextSchema, MachineContext>,
-      | InferEvents<TEventSchemaMap>
+      | WithReplyTo<InferEvents<TEventSchemaMap>, TReplySchemaMap>
       | InferInternalEvents<TInternalEventSchemaMap>,
       InferEvents<TEmittedSchemaMap>
     >
@@ -220,7 +223,7 @@ export function createMachine<
   : StateMachine<
       InferOutput<TContextSchema, MachineContext>,
       | (
-          | InferEvents<TEventSchemaMap>
+          | WithReplyTo<InferEvents<TEventSchemaMap>, TReplySchemaMap>
           | InferInternalEvents<TInternalEventSchemaMap>
         )
       | ([RoutableStateId<TSS>] extends [never]
@@ -237,7 +240,9 @@ export function createMachine<
       SchemaOrConfigOutput<TOutputSchema, TSS>,
       WithDefault<InferEvents<TEmittedSchemaMap>, AnyEventObject>,
       InferOutput<TMetaSchema, MetaObject>, // TMeta
-      TSS & { schemas: { rejections: TRejectionSchemaMap } }, // TStateSchema
+      TSS & {
+        schemas: { rejections: TRejectionSchemaMap; replies: TReplySchemaMap };
+      }, // TStateSchema
       TActionMap,
       TActorMap,
       TGuardMap,
@@ -283,7 +288,8 @@ export function createMachine<
   const TRejectionSchemaMap extends Record<string, StandardSchemaV1> = Record<
     string,
     StandardSchemaV1
-  >
+  >,
+  const TReplySchemaMap extends Record<string, StandardSchemaV1> = {}
 >(
   config: TSS &
     ValidateDelayReferences<TSS> &
@@ -294,7 +300,7 @@ export function createMachine<
     ValidateEventDescriptors<
       TSS,
       NoInfer<
-        | InferEvents<TEventSchemaMap>
+        | WithReplyTo<InferEvents<TEventSchemaMap>, TReplySchemaMap>
         | InferInternalEvents<TInternalEventSchemaMap>
       >
     > &
@@ -311,7 +317,7 @@ export function createMachine<
         TTagSchema,
         TChildrenSchemaMap,
         WidenLiterals<TContext>,
-        | InferEvents<TEventSchemaMap>
+        | WithReplyTo<InferEvents<TEventSchemaMap>, TReplySchemaMap>
         | InferInternalEvents<TInternalEventSchemaMap>
         | ChildCompletionEvents<
             Cast<
@@ -331,7 +337,8 @@ export function createMachine<
         TDelayMap,
         false,
         SystemRegistry,
-        TRejectionSchemaMap
+        TRejectionSchemaMap,
+        TReplySchemaMap
       >,
       'context'
     > & {
@@ -356,7 +363,7 @@ export function createMachine<
                 MachineContext,
                 TActorMap,
                 InferOutput<TInputSchema, unknown>,
-                | InferEvents<TEventSchemaMap>
+                | WithReplyTo<InferEvents<TEventSchemaMap>, TReplySchemaMap>
                 | InferInternalEvents<TInternalEventSchemaMap>,
                 InferEvents<TEmittedSchemaMap>
               >
@@ -365,7 +372,7 @@ export function createMachine<
     } & ValidateTopLevelFinalOutputs<
       TSS,
       WidenLiterals<TContext>,
-      | InferEvents<TEventSchemaMap>
+      | WithReplyTo<InferEvents<TEventSchemaMap>, TReplySchemaMap>
       | InferInternalEvents<TInternalEventSchemaMap>,
       InferEvents<TEmittedSchemaMap>
     >
@@ -374,7 +381,7 @@ export function createMachine<
   : StateMachine<
       WidenLiterals<TContext>,
       | (
-          | InferEvents<TEventSchemaMap>
+          | WithReplyTo<InferEvents<TEventSchemaMap>, TReplySchemaMap>
           | InferInternalEvents<TInternalEventSchemaMap>
         )
       | ([RoutableStateId<TSS>] extends [never]
@@ -391,7 +398,9 @@ export function createMachine<
       SchemaOrConfigOutput<TOutputSchema, TSS>,
       WithDefault<InferEvents<TEmittedSchemaMap>, AnyEventObject>,
       InferOutput<TMetaSchema, MetaObject>, // TMeta
-      TSS & { schemas: { rejections: TRejectionSchemaMap } }, // TStateSchema
+      TSS & {
+        schemas: { rejections: TRejectionSchemaMap; replies: TReplySchemaMap };
+      }, // TStateSchema
       TActionMap,
       TActorMap,
       TGuardMap,

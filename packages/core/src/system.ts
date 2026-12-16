@@ -1,5 +1,4 @@
 import isDevelopment from '#is-development';
-import { xstateError } from './xstateError.ts';
 import { protectSelectionRelay } from './transitionSelection.ts';
 import type { InspectionEvent } from './inspection.ts';
 import type { StandardSchemaV1 } from './schema.types.ts';
@@ -19,10 +18,13 @@ import {
 import type { HomomorphicOmit } from './typeUtils.ts';
 import { XSTATE_TIMER } from './constants.ts';
 import { getScheduledTimerKey, matchesTimerKey } from './timerKey.ts';
-import { addSub, fail, isFn, isStr, noop, toObserver } from './utils.ts';
+import { addSub, isFn, isStr, noop, toObserver } from './utils.ts';
 import { reportUnhandledError } from './reportUnhandledError.ts';
 import { attachAmbientInspector } from './inspectionAmbient.ts';
-import { markSystemSnapshotDirty } from './snapshotActorRef.ts';
+import {
+  assertRegistryKeyAvailable,
+  markSystemSnapshotDirty
+} from './snapshotActorRef.ts';
 import {
   createMissingAddressError,
   isSerializedActorRef,
@@ -554,7 +556,7 @@ export type AnyActorSystem = ActorSystem<any>;
 
 // These optional lazy fields intentionally have no emitted initializers.
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging
-interface RuntimeSystem<T extends ActorSystemInfo> {
+interface RuntimeSystem<T extends ActorSystemInfo> extends ActorSystemRuntime {
   runtime?: Partial<ActorSystemRuntime>;
   _children?: Map<string, AnyActor>;
   _keyedActors?: Map<keyof T['actors'], AnyActor | undefined>;
@@ -563,28 +565,6 @@ interface RuntimeSystem<T extends ActorSystemInfo> {
   _timerMap?: { [id: ScheduledTimerId]: number };
   _rejectionListeners?: Set<(rejection: EventRejection) => void>;
   _emissionListeners?: Set<(emission: ActorEmission) => void>;
-  spawnActor(
-    source: AnyActor | undefined,
-    actor: AnyActor
-  ): void | PromiseLike<void>;
-  startActor(actor: AnyActor): void | PromiseLike<void>;
-  stopActor(actor: AnyActor): void | PromiseLike<void>;
-  terminateActor(
-    actor: AnyActor,
-    termination: ActorTermination
-  ): void | PromiseLike<void>;
-  emitEvent(source: AnyActor, event: EventObject): void | PromiseLike<void>;
-  runStep(
-    actor: AnyActor,
-    key: string,
-    exec: () => unknown | PromiseLike<unknown>
-  ): unknown | PromiseLike<unknown>;
-  runLogic(
-    actor: AnyActor,
-    exec: () => PromiseLike<unknown>
-  ): PromiseLike<unknown>;
-  cancelTimer(source: AnyActor, key: TimerKey): void | PromiseLike<void>;
-  cancelAllTimers(source: AnyActor): void | PromiseLike<void>;
 }
 
 function clockNow(sys: any): number {
@@ -654,18 +634,12 @@ type RegistryUpdate<TKey> =
   | { type: 'set'; key: TKey; actor: AnyActor }
   | { type: 'unregister'; key: TKey | undefined; actor: AnyActor };
 
-function assertRegistryKeyAvailable(
-  key: PropertyKey,
-  existing: AnyActor | undefined,
-  actor: AnyActor
-): void {
-  if (existing && existing !== actor) {
-    fail(
-      isDevelopment
-        ? `Actor with registry key '${String(key)}' already exists.`
-        : xstateError(45, String(key))
-    );
-  }
+interface RuntimeSystemOptions<T extends ActorSystemInfo> {
+  clock: Clock;
+  logger: (...args: any[]) => void;
+  createActorRef: ActorSystem<T>['createActorRef'];
+  initializeActorRef: ActorSystem<T>['initializeActorRef'];
+  discardActorRef: ActorSystem<T>['discardActorRef'];
 }
 
 class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
@@ -821,13 +795,7 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
 
   constructor(
     private _rootActor: AnyActor,
-    options: {
-      clock: Clock;
-      logger: (...args: any[]) => void;
-      createActorRef: ActorSystem<T>['createActorRef'];
-      initializeActorRef: ActorSystem<T>['initializeActorRef'];
-      discardActorRef: ActorSystem<T>['discardActorRef'];
-    }
+    options: RuntimeSystemOptions<T>
   ) {
     this._clock = options.clock;
     this._logger = options.logger;
@@ -914,6 +882,11 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     return sessionId;
   }
 
+  /** @internal Reply addresses registered by `actor.ask(...)`. */
+  public _askReceivers?: Map<string, AnyActor>;
+  /** @internal */
+  public _nextAskId?: number;
+
   public _getByAddress(address: string): AnyActor | undefined {
     const root = this._getRootActor();
     if (root?.address === address) {
@@ -924,6 +897,8 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
         return actor;
       }
     }
+    // Reply addresses registered by `actor.ask(...)`.
+    return this._askReceivers?.get(address);
   }
 
   public _unregister(actor: AnyActor): void {
@@ -1219,13 +1194,7 @@ for (const [op, fallback] of [
 /** @internal */
 export function createRuntimeSystem<T extends ActorSystemInfo>(
   rootActor: AnyActor,
-  options: {
-    clock: Clock;
-    logger: (...args: any[]) => void;
-    createActorRef: ActorSystem<T>['createActorRef'];
-    initializeActorRef: ActorSystem<T>['initializeActorRef'];
-    discardActorRef: ActorSystem<T>['discardActorRef'];
-  }
+  options: RuntimeSystemOptions<T>
 ): ActorSystem<T> {
   return new RuntimeSystem(rootActor, options);
 }

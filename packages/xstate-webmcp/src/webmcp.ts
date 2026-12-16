@@ -284,6 +284,24 @@ function getEventSchemas(
   return source.schemas?.events ?? source.logic?.schemas?.events ?? {};
 }
 
+function getReplySchemas(
+  target: WebMCPTarget
+): Record<string, StandardSchemaV1> {
+  return (
+    (
+      target as {
+        logic?: { schemas?: { replies?: Record<string, StandardSchemaV1> } };
+      }
+    ).logic?.schemas?.replies ?? {}
+  );
+}
+
+function isAskable(target: WebMCPTarget): target is WebMCPTarget & {
+  ask: (event: unknown, options?: { signal?: AbortSignal }) => Promise<unknown>;
+} {
+  return typeof (target as { ask?: unknown }).ask === 'function';
+}
+
 function getTransitionDescription(
   target: WebMCPTarget,
   eventType: string
@@ -478,6 +496,7 @@ export function createWebMCP<TTarget extends WebMCPTarget>(
   options: WebMCPOptions<TTarget>
 ): WebMCP {
   const schemas = getEventSchemas(target);
+  const replySchemas = getReplySchemas(target);
   const descriptors: readonly string[] =
     typeof options.events === 'string' ? [options.events] : options.events;
   const eventTypes = resolveEventTypes(
@@ -583,16 +602,39 @@ export function createWebMCP<TTarget extends WebMCPTarget>(
           signal?.throwIfAborted();
           const event = { ...payload, type: eventType };
           const snapshot = target.getSnapshot();
-
-          if (isMachineSnapshot(snapshot) && !snapshot.can(event)) {
-            const available = entries
-              .filter((entry) => handles(entry, snapshot))
-              .map((entry) => entry.tool.name);
-            throw new Error(
+          const unavailable = () => {
+            const current = target.getSnapshot();
+            const available = isMachineSnapshot(current)
+              ? entries
+                  .filter((entry) => handles(entry, current))
+                  .map((entry) => entry.tool.name)
+              : [];
+            return new Error(
               `Tool "${name}" cannot run in the current state. Available tools: ${
                 available.length ? available.join(', ') : 'none'
               }.`
             );
+          };
+
+          // An event with a reply schema is asked: the tool waits for the
+          // machine's reply and returns it. `ask` checks acceptance itself,
+          // with the `replyTo` token the machine will see.
+          if (replySchemas[eventType] && isAskable(target)) {
+            try {
+              return await target.ask(event, { signal });
+            } catch (error) {
+              if (
+                (error as Error | undefined)?.name === 'EventRejectedError' &&
+                (error as Error).cause === undefined
+              ) {
+                throw unavailable();
+              }
+              throw error;
+            }
+          }
+
+          if (isMachineSnapshot(snapshot) && !snapshot.can(event)) {
+            throw unavailable();
           }
 
           target.send(event);

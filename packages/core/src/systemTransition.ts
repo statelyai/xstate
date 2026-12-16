@@ -186,6 +186,16 @@ function isLogicalTimerPending(
   ).some((timer) => matchesTimerKey(timer, key));
 }
 
+function sameActor(
+  candidate: SystemActorReference | undefined,
+  ref: SystemActorReference
+): boolean {
+  return (
+    candidate?.['@actor'] === ref['@actor'] &&
+    candidate.incarnation === ref.incarnation
+  );
+}
+
 function isReference(value: any): value is SystemActorReference {
   return (
     !!value &&
@@ -490,9 +500,7 @@ class SystemReduction {
         continue;
       const target = (actor.input as any).actor as SystemActorReference;
       if (
-        !target ||
-        target['@actor'] !== source['@actor'] ||
-        target.incarnation !== source.incarnation ||
+        !sameActor(target, source) ||
         !actor.parent ||
         this.current(actor.parent)?.snapshot.status !== 'active'
       )
@@ -542,8 +550,7 @@ class SystemReduction {
       const kind = this.attachedKind(actor);
       if (
         (kind === '@xstate.listener' || kind === '@xstate.subscription') &&
-        actor.parent?.['@actor'] === parent['@actor'] &&
-        actor.parent.incarnation === parent.incarnation
+        sameActor(actor.parent, parent)
       )
         this.stop({ '@actor': actor.address, incarnation: actor.incarnation });
     }
@@ -660,6 +667,12 @@ class SystemReduction {
     return this.snapshot.registry;
   }
 
+  private removeRegistryEntries(ref: SystemActorReference) {
+    for (const [key, registered] of Object.entries(this.snapshot.registry)) {
+      if (sameActor(registered, ref)) delete this.registryForWrite()[key];
+    }
+  }
+
   private system(): any {
     const registryForRead = () =>
       this.readingCommittedRegistry
@@ -673,14 +686,9 @@ class SystemReduction {
       discardActorRef: (actor: AnyActor) =>
         this.discardActorRef(this.reference(actor)),
       _unregister: (actor: AnyActor) => {
-        this.stopping.add(JSON.stringify(this.reference(actor)));
-        for (const [key, ref] of Object.entries(this.snapshot.registry)) {
-          if (
-            ref['@actor'] === actor.address &&
-            ref.incarnation === actor.sessionId
-          )
-            delete this.registryForWrite()[key];
-        }
+        const ref = this.reference(actor);
+        this.stopping.add(JSON.stringify(ref));
+        this.removeRegistryEntries(ref);
       },
       _getByAddress: (address: string) => {
         const actor = this.snapshot.actors[address];
@@ -823,24 +831,14 @@ class SystemReduction {
     const actor = this.current(ref);
     if (!actor || actor.started) return;
     for (const child of Object.values(this.snapshot.actors)) {
-      if (
-        child.parent?.['@actor'] === ref['@actor'] &&
-        child.parent.incarnation === ref.incarnation
-      ) {
+      if (sameActor(child.parent, ref)) {
         this.discardActorRef({
           '@actor': child.address,
           incarnation: child.incarnation
         });
       }
     }
-    for (const [key, registered] of Object.entries(this.snapshot.registry)) {
-      if (
-        registered['@actor'] === ref['@actor'] &&
-        registered.incarnation === ref.incarnation
-      ) {
-        delete this.registryForWrite()[key];
-      }
-    }
+    this.removeRegistryEntries(ref);
     const key = JSON.stringify(ref);
     delete this.snapshot.actors[ref['@actor']];
     this.snapshots.delete(key);
@@ -934,15 +932,14 @@ class SystemReduction {
   }
 
   private cancel(ref: SystemActorReference, key?: TimerKey) {
-    const cancelled =
-      key && systemTimerKey(ref, { type: 'xstate.timer', ...key });
+    if (key) {
+      delete this.snapshot.timers[
+        systemTimerKey(ref, { type: 'xstate.timer', ...key })
+      ];
+      return;
+    }
     for (const [timerKey, timer] of Object.entries(this.snapshot.timers)) {
-      if (
-        timer.source['@actor'] === ref['@actor'] &&
-        timer.source.incarnation === ref.incarnation &&
-        (cancelled === undefined || timerKey === cancelled)
-      )
-        delete this.snapshot.timers[timerKey];
+      if (sameActor(timer.source, ref)) delete this.snapshot.timers[timerKey];
     }
   }
 
@@ -1093,9 +1090,7 @@ class SystemReduction {
     this.cancel(ref);
     this.handle(ref).system._unregister(this.handle(ref));
     this.snapshot.messages = this.snapshot.messages.filter(
-      (message) =>
-        message.target['@actor'] !== ref['@actor'] ||
-        message.target.incarnation !== ref.incarnation
+      (message) => !sameActor(message.target, ref)
     );
     this.cancelExternal(ref);
     this.stopAttachments(ref);
@@ -1107,8 +1102,7 @@ class SystemReduction {
         effect.kind !== 'action' ||
         effect.type === '@xstate.cancelEffect' ||
         effect.type === '@xstate.cleanup' ||
-        effect.source['@actor'] !== ref['@actor'] ||
-        effect.source.incarnation !== ref.incarnation
+        !sameActor(effect.source, ref)
       )
         continue;
       delete this.snapshot.externalEffects[id];
@@ -1224,18 +1218,16 @@ class SystemReduction {
     this.settle();
     while (true) {
       const timer = this.deadlines.peek();
-      if (
-        timer &&
-        this.snapshot.timers[systemTimerKey(timer.source, timer.event)] !==
-          timer
-      ) {
+      if (!timer) break;
+      const timerKey = systemTimerKey(timer.source, timer.event);
+      if (this.snapshot.timers[timerKey] !== timer) {
         this.deadlines.pop();
         continue;
       }
-      if (!timer || timer.dueAt > time) break;
+      if (timer.dueAt > time) break;
       this.step();
       this.deadlines.pop();
-      delete this.snapshot.timers[systemTimerKey(timer.source, timer.event)];
+      delete this.snapshot.timers[timerKey];
       this.snapshot.now = Math.max(this.snapshot.now, timer.dueAt);
       const actor = this.current(timer.source);
       const key =
@@ -1255,23 +1247,20 @@ class SystemReduction {
   }
 
   send(path: string, event: AnyEventObject) {
+    if (event.type !== 'xstate.timer') this.advance(this.snapshot.now);
+    const actor = this.snapshot.actors[path];
+    if (!actor) throw new Error(`Unknown actor address '${path}'.`);
+    const ref = { '@actor': path, incarnation: actor.incarnation };
     if (event.type === 'xstate.timer') {
-      const actor = this.snapshot.actors[path];
-      if (!actor) throw new Error(`Unknown actor address '${path}'.`);
       const timer = Object.values(this.snapshot.timers).find(
         (pending) =>
-          pending.source['@actor'] === path &&
-          pending.source.incarnation === actor.incarnation &&
+          sameActor(pending.source, ref) &&
           pending.occurrence === event.occurrence
       );
       if (!timer) throw new Error('Select a current timer occurrence.');
       this.advance(timer.dueAt);
       return;
     }
-    this.advance(this.snapshot.now);
-    const actor = this.snapshot.actors[path];
-    if (!actor) throw new Error(`Unknown actor address '${path}'.`);
-    const ref = { '@actor': path, incarnation: actor.incarnation };
     if (event.type === 'xstate.system.effect.result') {
       const effect = this.snapshot.externalEffects[event.effectId];
       if (

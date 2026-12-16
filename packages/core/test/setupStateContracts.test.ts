@@ -966,6 +966,175 @@ describe('setup state contracts', () => {
     expect(true).toBe(true);
   });
 
+  it('requires choice targets to provide required target context', () => {
+    const s = setup({
+      schemas: { context: types<{ value: number }>() },
+      states: {
+        route: { type: 'choice' },
+        done: { schemas: { context: types<{ token: string }>() } }
+      }
+    });
+
+    s.createMachine({
+      context: { value: 1 },
+      initial: 'route',
+      states: {
+        route: {
+          choice: () => ({ target: 'done', context: { token: 'ok' } })
+        },
+        done: {}
+      }
+    });
+
+    if (false) {
+      s.createMachine({
+        context: { value: 1 },
+        initial: 'route',
+        states: {
+          route: {
+            // @ts-expect-error - the choice target requires its context
+            choice: () => ({
+              target: 'done'
+            })
+          },
+          done: {}
+        }
+      });
+
+      s.createMachine({
+        context: { value: 1 },
+        initial: 'route',
+        states: {
+          route: {
+            // @ts-expect-error - choice target context must match the schema
+            choice: () => ({
+              target: 'done',
+              context: { token: 123 }
+            })
+          },
+          done: {}
+        }
+      });
+    }
+
+    expect(true).toBe(true);
+  });
+
+  it('lets choice targets leave a source context refinement', () => {
+    const s = setup({
+      schemas: { context: types<{ id: string | null }>() },
+      states: {
+        route: {
+          type: 'choice',
+          schemas: { context: types<{ id: null }>() }
+        },
+        done: { schemas: { context: types<{ id: string }>() } }
+      }
+    });
+
+    s.createMachine({
+      context: { id: null },
+      initial: 'route',
+      states: {
+        route: {
+          choice: ({ context }) => {
+            const id: null = context.id;
+            void id;
+            return { target: 'done', context: { id: 'ok' } };
+          }
+        },
+        done: {}
+      }
+    });
+
+    s.createMachine({
+      context: { id: null },
+      initial: 'route',
+      states: {
+        route: {
+          choice: () => ({ target: ['done'], context: { id: 'ok' } })
+        },
+        done: {}
+      }
+    });
+
+    expect(true).toBe(true);
+  });
+
+  it('does not require a choice context patch the source already satisfies', () => {
+    const s = setup({
+      schemas: { context: types<{ id: string | null }>() },
+      states: {
+        route: {
+          type: 'choice',
+          schemas: { context: types<{ id: string }>() }
+        },
+        done: { schemas: { context: types<{ id: string }>() } }
+      }
+    });
+
+    s.createMachine({
+      context: { id: 'already' },
+      initial: 'route',
+      states: {
+        route: {
+          choice: () => ({ target: 'done' })
+        },
+        done: {}
+      }
+    });
+
+    s.createMachine({
+      context: { id: 'already' },
+      initial: 'route',
+      states: {
+        route: {
+          choice: () => ({ target: ['done'] })
+        },
+        done: {}
+      }
+    });
+
+    expect(true).toBe(true);
+  });
+
+  it('uses inherited context refinements for choice targets', () => {
+    const s = setup({
+      schemas: { context: types<{ id: string | null }>() },
+      states: {
+        outer: {
+          schemas: { context: types<{ id: string }>() },
+          states: {
+            route: { type: 'choice' },
+            done: { schemas: { context: types<{ id: string }>() } }
+          }
+        }
+      }
+    });
+
+    s.createMachine({
+      context: { id: 'already' },
+      initial: 'outer',
+      states: {
+        outer: {
+          initial: 'route',
+          states: {
+            route: {
+              choice: ({ context }) => {
+                const id: string = context.id;
+                void id;
+                return { target: 'done' };
+              }
+            },
+            done: {}
+          }
+        }
+      }
+    });
+
+    expect(true).toBe(true);
+  });
+
   it('requires self-reentry transitions to provide current state input', () => {
     const s = setup({
       schemas: { events: { GO: types<{}>() } },

@@ -68,6 +68,11 @@ import {
 } from './types.ts';
 import {
   assertChildIdFree,
+  discardSpawnedActors,
+  createChildActorRef,
+  completeSpawnAllocation
+} from './spawn.ts';
+import {
   assertRaiseEvent,
   createEnqueueObject,
   createSpawnEffect,
@@ -78,9 +83,6 @@ import {
   createEmitEffect,
   createSendToEffect,
   deriveDeferredStarts,
-  discardSpawnedActors,
-  createChildActorRef,
-  completeSpawnAllocation,
   mergeContextPatch,
   resolveActionsWithContext
 } from './transitionActions.ts';
@@ -223,16 +225,19 @@ export function getProperAncestors(
   return ancestors;
 }
 
+function getActiveParents(nodes: AnyStateNodeIterable) {
+  const parents = new Set<AnyStateNode>();
+  for (const node of nodes) {
+    if (node.parent) parents.add(node.parent);
+  }
+  return parents;
+}
+
 export function getAllStateNodes(
   stateNodes: Iterable<AnyStateNode>
 ): Set<AnyStateNode> {
   const nodeSet = new Set(stateNodes);
-  const activeParentSet = new Set<AnyStateNode>();
-  for (const stateNode of nodeSet) {
-    if (stateNode.parent) {
-      activeParentSet.add(stateNode.parent);
-    }
-  }
+  const activeParentSet = getActiveParents(nodeSet);
 
   // add descendants
   for (const s of nodeSet) {
@@ -622,39 +627,30 @@ function assertLegalTargetSet(
   }
 }
 
-/**
- * Collects route transitions from all descendants with explicit IDs. Called
- * once on the root node to avoid O(N²) repeated traversals.
- */
-export function formatRouteTransitions(rootStateNode: AnyStateNode): void {
+/** The id map already lists descendants in document order. */
+export function formatRouteTransitions(root: AnyStateNode): void {
   const routeTransitions: AnyTransitionDefinition[] = [];
-  const collectRoutes = (states: Record<string, AnyStateNode>) => {
-    for (const sn of Object.values(states)) {
-      if (sn.config.route && sn.config.id) {
-        const target = `#${sn.config.id}`;
-        const routeConfig = sn.config.route;
-        const guard = ({ event }: { event: any }) => event.to === target;
-        const cfg: AnyTransitionConfig = isFn(routeConfig)
-          ? ({
-              guard,
-              to: (args: any) => {
-                const result = routeConfig(args);
-                return result
-                  ? { ...(result === true ? {} : result), target }
-                  : undefined;
-              }
-            } as AnyTransitionConfig)
-          : { ...(routeConfig as any), guard, target };
-        routeTransitions.push(
-          formatTransition(rootStateNode, 'xstate.route', cfg)
-        );
-      }
-      if (sn.states) collectRoutes(sn.states);
-    }
-  };
-  collectRoutes(rootStateNode.states);
+  for (const node of root.machine.idMap.values()) {
+    const { route, id } = node.config;
+    if (node === root || !route || !id) continue;
+
+    const target = `#${id}`;
+    const guard = ({ event }: { event: any }) => event.to === target;
+    const config: AnyTransitionConfig = isFn(route)
+      ? ({
+          guard,
+          to: (args: any) => {
+            const result = route(args);
+            return result
+              ? { ...(result === true ? {} : result), target }
+              : undefined;
+          }
+        } as AnyTransitionConfig)
+      : { ...(route as any), guard, target };
+    routeTransitions.push(formatTransition(root, 'xstate.route', config));
+  }
   if (routeTransitions.length) {
-    rootStateNode.transitions.set('xstate.route', routeTransitions as any);
+    root.transitions.set('xstate.route', routeTransitions as any);
   }
 }
 
@@ -739,6 +735,13 @@ function isHistoryNode(
  * @experimental
  */
 export function getInitialStateNodes(stateNode: AnyStateNode) {
+  return collectInitialNodes(stateNode);
+}
+
+function collectInitialNodes(
+  stateNode: AnyStateNode,
+  defaults?: AnyStateNode[]
+) {
   const set = new Set<AnyStateNode>();
 
   function iter(descStateNode: AnyStateNode): void {
@@ -747,6 +750,7 @@ export function getInitialStateNodes(stateNode: AnyStateNode) {
     }
     set.add(descStateNode);
     if (descStateNode.type === 'compound') {
+      defaults?.push(descStateNode);
       for (const target of descStateNode.initial.target ?? []) {
         iter(target);
       }
@@ -911,12 +915,10 @@ function isDescendant(
   childStateNode: AnyStateNode,
   parentStateNode: AnyStateNode
 ): boolean {
-  let marker = childStateNode;
-  while (marker.parent && marker.parent !== parentStateNode) {
-    marker = marker.parent;
-  }
-
-  return marker.parent === parentStateNode;
+  return (
+    childStateNode.order > parentStateNode.order &&
+    childStateNode.order <= parentStateNode._lastOrder
+  );
 }
 
 function hasDescendantState(
@@ -929,14 +931,6 @@ function hasDescendantState(
     }
   }
 
-  return false;
-}
-
-function hasIntersection<T>(s1: Iterable<T>, s2: Iterable<T>): boolean {
-  const set1 = s1 instanceof Set ? s1 : new Set(s1);
-  for (const item of s2) {
-    if (set1.has(item)) return true;
-  }
   return false;
 }
 
@@ -969,13 +963,16 @@ function removeConflictingTransitions(
 ): Array<AnyTransitionDefinition> {
   const filteredTransitions = new Set<AnyTransitionDefinition>();
   const exitSets = new Map<AnyTransitionDefinition, Array<AnyStateNode>>();
+  let activeChildren: Map<AnyStateNode, AnyStateNode[]> | undefined;
 
   const getExitSet = (transition: AnyTransitionDefinition) => {
     let exitSet = exitSets.get(transition);
     if (!exitSet) {
+      activeChildren ??= indexActiveChildren(stateNodeSet);
       exitSet = computeExitSet(
         [transition],
         stateNodeSet,
+        activeChildren,
         snapshot,
         resolveTransition
       );
@@ -985,24 +982,52 @@ function removeConflictingTransitions(
     return exitSet;
   };
 
+  // The exit sets of the kept transitions are pairwise disjoint, so each state
+  // node is owned by at most one of them and a conflict is a single lookup.
+  const owners = new Map<AnyStateNode, AnyTransitionDefinition>();
+  // The first kept transition has nothing to conflict with, so its exit set
+  // (which can evaluate a `to` function) is only computed once another
+  // transition needs to be compared with it.
+  let unclaimed: AnyTransitionDefinition | undefined;
+
   for (const t1 of enabledTransitions) {
+    if (!filteredTransitions.size) {
+      filteredTransitions.add(t1);
+      unclaimed = t1;
+      continue;
+    }
+    const exitSet1 = getExitSet(t1);
+    if (unclaimed) {
+      for (const stateNode of getExitSet(unclaimed)) {
+        owners.set(stateNode, unclaimed);
+      }
+      unclaimed = undefined;
+    }
     let t1Preempted = false;
     const transitionsToRemove = new Set<AnyTransitionDefinition>();
-    for (const t2 of filteredTransitions) {
-      if (hasIntersection(getExitSet(t1), getExitSet(t2))) {
-        if (isDescendant(t1.source, t2.source)) {
-          transitionsToRemove.add(t2);
-        } else {
-          t1Preempted = true;
-          break;
-        }
+    for (const stateNode of exitSet1) {
+      const t2 = owners.get(stateNode);
+      if (!t2 || transitionsToRemove.has(t2)) {
+        continue;
+      }
+      if (isDescendant(t1.source, t2.source)) {
+        transitionsToRemove.add(t2);
+      } else {
+        t1Preempted = true;
+        break;
       }
     }
     if (!t1Preempted) {
       for (const t3 of transitionsToRemove) {
         filteredTransitions.delete(t3);
+        for (const stateNode of getExitSet(t3)) {
+          owners.delete(stateNode);
+        }
       }
       filteredTransitions.add(t1);
+      for (const stateNode of exitSet1) {
+        owners.set(stateNode, t1);
+      }
     }
   }
 
@@ -1190,9 +1215,42 @@ function getTransitionDomain(
   return narrowParallelDomain(transition.source.machine.root, targetStates);
 }
 
+/**
+ * Maps each state node to its active children, so that walking the active part
+ * of a subtree never enumerates inactive siblings. Costs O(active nodes).
+ */
+function indexActiveChildren(
+  stateNodeSet: Set<AnyStateNode>
+): Map<AnyStateNode, AnyStateNode[]> {
+  const activeChildren = new Map<AnyStateNode, AnyStateNode[]>();
+  for (const stateNode of stateNodeSet) {
+    const parent = stateNode.parent;
+    if (!parent) continue;
+    const siblings = activeChildren.get(parent);
+    if (siblings) {
+      siblings.push(stateNode);
+    } else {
+      activeChildren.set(parent, [stateNode]);
+    }
+  }
+  return activeChildren;
+}
+
+function addActiveDescendants(
+  stateNode: AnyStateNode,
+  activeChildren: Map<AnyStateNode, AnyStateNode[]>,
+  result: Set<AnyStateNode>
+): void {
+  for (const child of activeChildren.get(stateNode) ?? []) {
+    result.add(child);
+    addActiveDescendants(child, activeChildren, result);
+  }
+}
+
 function computeExitSet(
   transitions: Array<AnyTransitionDefinition>,
   stateNodeSet: Set<AnyStateNode>,
+  activeChildren: Map<AnyStateNode, AnyStateNode[]>,
   snapshot: AnyMachineSnapshot,
   resolveTransition: TransitionResultResolver
 ): Array<AnyStateNode> {
@@ -1211,8 +1269,11 @@ function computeExitSet(
         statesToExit.add(domain);
       }
 
-      for (const stateNode of stateNodeSet) {
-        if (isDescendant(stateNode, domain!)) {
+      if (domain) {
+        addActiveDescendants(domain, activeChildren, statesToExit);
+      } else {
+        // A root transition with no domain exits the whole configuration
+        for (const stateNode of stateNodeSet) {
           statesToExit.add(stateNode);
         }
       }
@@ -1222,50 +1283,43 @@ function computeExitSet(
   return [...statesToExit];
 }
 
-type Microstep = readonly [
+export type Microstep = readonly [
   AnyMachineSnapshot,
   ExecutableEffect[],
   // The transitions taken in this microstep, when recorded by `macrostep()`
   transitions?: AnyTransitionDefinition[]
 ];
 
-export function initialMicrostep(
-  root: AnyStateNode,
+/** @internal */
+export function getContextSpawnEffects(snapshot: AnyMachineSnapshot) {
+  return Object.values(snapshot.children)
+    .filter(Boolean)
+    .map((actor) => createSpawnEffect(actor as AnyActor));
+}
+
+/** @internal */
+export function initialMacrostep(
   preInitialState: AnyMachineSnapshot,
   actorScope: AnyActorScope,
   initEvent: AnyEventObject,
-  internalQueue: AnyEventObject[]
-): Microstep {
+  contextEffects = getContextSpawnEffects(preInitialState)
+) {
+  const root = preInitialState.machine.root;
+  const internalQueue: AnyEventObject[] = [];
   root.machine._microstepHooks?.begin(actorScope.self);
-  const initialStateNodes = [...getInitialStateNodes(root)];
-  const statesForDefaultEntry = new Set<AnyStateNode>();
-  const collectDefaultEntryStates = (stateNode: AnyStateNode): void => {
-    if (stateNode.type === 'compound') {
-      statesForDefaultEntry.add(stateNode);
-      for (const target of stateNode.initial.target ?? []) {
-        collectDefaultEntryStates(target);
-      }
-    } else if (stateNode.type === 'parallel') {
-      for (const child of getChildren(stateNode)) {
-        collectDefaultEntryStates(child);
-      }
-    }
-  };
-  collectDefaultEntryStates(root);
-  return microstep(
+  const defaults: AnyStateNode[] = [];
+  const nodes = collectInitialNodes(root, defaults);
+  // Ancestors of deep targets are active but skip their default entry.
+  const parents = getActiveParents(nodes);
+  const [snapshot, effects] = microstep(
     [
       {
-        target: initialStateNodes.filter(
-          (stateNode) =>
-            !initialStateNodes.some(
-              (other) => other !== stateNode && isDescendant(other, stateNode)
-            )
-        ),
+        target: [...nodes].filter((node) => !parents.has(node)),
         source: root,
         reenter: true,
         eventType: null as any,
         toJSON: null as any,
-        _statesForDefaultEntry: [...statesForDefaultEntry]
+        _statesForDefaultEntry: defaults
       } as AnyTransitionDefinition
     ],
     preInitialState,
@@ -1274,6 +1328,9 @@ export function initialMicrostep(
     true,
     internalQueue
   );
+  return macrostep(snapshot, initEvent, actorScope, internalQueue, [
+    [snapshot, [...contextEffects, ...effects], []]
+  ]);
 }
 
 /**
@@ -1386,6 +1443,7 @@ function computeEntrySet(
     AnyTransitionDefinition,
     Set<AnyStateNode>
   >();
+  const retainedTargets = new Set<AnyStateNode>();
   for (const transition of transitions) {
     const domain = getTransitionDomain(
       transition,
@@ -1402,12 +1460,18 @@ function computeEntrySet(
         !isHistoryNode(targetNode) &&
         (transition.source !== targetNode ||
           transition.source !== domain ||
-          reenter) &&
-        !(targetNode === domain && !targetNode.parent && isActive(targetNode))
+          reenter)
       ) {
-        enteredTargets.add(targetNode);
-        statesToEnter.add(targetNode);
-        statesForDefaultEntry.add(targetNode);
+        if (targetNode === domain && isActive(targetNode)) {
+          // The domain is not exited, so an active target that is the domain
+          // (the machine root or a parallel region) stays active. Only its
+          // descendants are reset.
+          retainedTargets.add(targetNode);
+        } else {
+          enteredTargets.add(targetNode);
+          statesToEnter.add(targetNode);
+          statesForDefaultEntry.add(targetNode);
+        }
       }
       addDescendantStatesToEnter(targetNode);
     }
@@ -1438,7 +1502,8 @@ function computeEntrySet(
     statesToEnter,
     statesForDefaultEntry,
     historyDefaultsByParent,
-    enteredTargetsByTransition
+    enteredTargetsByTransition,
+    retainedTargets
   };
 }
 
@@ -1583,7 +1648,6 @@ function microstep(
       if (!actions.length) return;
       const [resolvedState, resolvedActions] = resolveActionsWithContext(
         nextState,
-        event,
         actorScope,
         actions
       );
@@ -1594,6 +1658,7 @@ function microstep(
       const statesToExit = computeExitSet(
         filteredTransitions,
         mutStateNodeSet,
+        indexActiveChildren(mutStateNodeSet),
         currentSnapshot,
         getCurrentTransitionResult
       );
@@ -1601,7 +1666,6 @@ function microstep(
       statesToExit.sort((a, b) => b.order - a.order);
 
       let changedHistory: HistoryValue | undefined;
-      const currentStateNodes = [...mutStateNodeSet];
 
       // From SCXML algorithm: https://www.w3.org/TR/scxml/#exitStates
       for (const exitStateNode of statesToExit) {
@@ -1617,7 +1681,8 @@ function microstep(
               : (sn: AnyStateNode) => sn.parent === exitStateNode;
 
           changedHistory ??= { ...historyValue };
-          changedHistory[historyNode.id] = currentStateNodes.filter(predicate);
+          changedHistory[historyNode.id] =
+            currentSnapshot.nodes.filter(predicate);
         }
       }
 
@@ -1752,7 +1817,8 @@ function microstep(
         statesToEnter,
         statesForDefaultEntry,
         historyDefaultsByParent,
-        enteredTargetsByTransition
+        enteredTargetsByTransition,
+        retainedTargets
       } = computeEntrySet(
         filteredTransitions,
         currentSnapshot.historyValue,
@@ -1772,14 +1838,13 @@ function microstep(
       // (and re-entered) states never see a stale input.
       const stateInputMap: Record<string, Record<string, unknown>> = {};
       let stateInputsChanged = false;
-      const activeIds = new Set([...mutStateNodeSet].map((sn) => sn.id));
-      for (const [id, input] of Object.entries(
-        currentSnapshot._stateInputs ?? {}
-      )) {
-        if (activeIds.has(id)) {
-          stateInputMap[id] = input;
-        } else {
-          stateInputsChanged = true;
+
+      const inputs = Object.entries(currentSnapshot._stateInputs ?? {});
+      if (inputs.length) {
+        const activeIds = new Set([...mutStateNodeSet].map((node) => node.id));
+        for (const [id, input] of inputs) {
+          if (activeIds.has(id)) stateInputMap[id] = input;
+          else stateInputsChanged = true;
         }
       }
       for (const transition of filteredTransitions) {
@@ -1796,14 +1861,20 @@ function microstep(
 
       const completedNodes = new Set<AnyStateNode>();
       const root = currentSnapshot.machine.root;
-      const defaultOnlyRoot =
-        (statesForDefaultEntry.has(root) ||
-          historyDefaultsByParent.has(root)) &&
-        !statesToEnter.has(root);
-      for (const stateNodeToEnter of [
-        ...statesToEnter,
-        ...(defaultOnlyRoot ? [root] : [])
-      ].sort((a, b) => a.order - b.order)) {
+      // Retained targets and the root are visited without being entered, so
+      // their initial and history default transitions still run.
+      if (
+        statesForDefaultEntry.has(root) ||
+        historyDefaultsByParent.has(root)
+      ) {
+        retainedTargets.add(root);
+      }
+      const entryOrder = [...statesToEnter];
+      for (const target of retainedTargets) {
+        if (!statesToEnter.has(target)) entryOrder.push(target);
+      }
+      entryOrder.sort((a, b) => a.order - b.order);
+      for (const stateNodeToEnter of entryOrder) {
         const entering = statesToEnter.has(stateNodeToEnter);
         mutStateNodeSet.add(stateNodeToEnter);
         const actions: AnyAction[] = [];
@@ -1940,7 +2011,7 @@ function microstep(
 
         resolveEffects(actions);
 
-        if (stateNodeToEnter.type !== 'final') {
+        if (!entering || stateNodeToEnter.type !== 'final') {
           continue;
         }
 
@@ -2052,7 +2123,6 @@ function microstep(
 
       const [cleanedState, cleanupEffects] = cleanupResources(
         nextState,
-        event,
         actorScope
       );
       nextState = cleanedState;
@@ -2399,7 +2469,7 @@ export function macrostep(
         throw error;
       }
     }
-    const starts = deriveDeferredStarts(microsteps.flatMap(([, fx]) => fx));
+    const starts = deriveDeferredStarts(microsteps);
     const shouldTerminate =
       (snapshot.status === 'active' || initialMicrosteps.length > 0) &&
       (nextSnapshot.status === 'done' || nextSnapshot.status === 'error');
@@ -2438,7 +2508,6 @@ export function macrostep(
   if (event.type === XSTATE_STOP) {
     const [cleaned, cleanupEffects] = cleanupResources(
       nextSnapshot,
-      event,
       actorScope
     );
     nextSnapshot = cloneMachineSnapshot(cleaned, { status: 'stopped' });
@@ -2710,7 +2779,7 @@ function assertSyncTransitionResult(
 
 type RecordedEnqueue = (enqueue: EnqueueObject<any, any>) => void;
 
-const RECORDED_ENQUEUE_METHODS = 'cancel emit log sendTo stop'.split(' ');
+const RECORDED_ENQUEUE_METHODS = 'cancel emit log reply sendTo stop'.split(' ');
 
 function createTransitionSelection(parent: AnyActor | undefined) {
   const selection = beginTransitionSelection(parent);
@@ -2734,6 +2803,7 @@ function createTransitionSelection(parent: AnyActor | undefined) {
     },
     spawn: abortRefProducingCall,
     listen: abortRefProducingCall,
+    ask: abortRefProducingCall,
     subscribeTo: abortRefProducingCall
   };
   for (const name of RECORDED_ENQUEUE_METHODS) {
@@ -2808,7 +2878,6 @@ function evaluateTransitionFunction(
 
 function cleanupResources(
   snapshot: AnyMachineSnapshot,
-  event: AnyEventObject,
   actorScope: AnyActorScope
 ): [AnyMachineSnapshot, ExecutableEffect[]] {
   const children = snapshot.children
@@ -2825,7 +2894,7 @@ function cleanupResources(
   for (const timer of snapshot.timers) {
     (enqueue.cancel as unknown as (key: TimerKey) => void)(getTimerKey(timer));
   }
-  return resolveActionsWithContext(snapshot, event, actorScope, actions);
+  return resolveActionsWithContext(snapshot, actorScope, actions);
 }
 
 function selectEventlessTransitions(
