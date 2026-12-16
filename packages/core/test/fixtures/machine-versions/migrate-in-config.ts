@@ -1,4 +1,4 @@
-import { createMachine } from 'xstate';
+import { createActor, createMachine } from 'xstate';
 import { restoreActor } from 'xstate/persist';
 import { z } from 'zod';
 
@@ -30,5 +30,10 @@ const checkout = createMachine({
 });
 
 export function restoreCheckout(stored: string) {
-  return restoreActor(checkout, JSON.parse(stored)).start();
+  const actor = restoreActor(checkout, JSON.parse(stored));
+  // A snapshot that `migrate` rejects restores into an `'error'` actor.
+  if (actor.getSnapshot().status === 'error') {
+    return createActor(checkout).start();
+  }
+  return actor.start();
 }

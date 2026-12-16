@@ -54,7 +54,7 @@ const cartStore = createStore({
 );
 ```
 
-Without `migrate`, data from another version is merged into the context unchanged, so always add a migration when you bump `version`. If `migrate` throws, `onError` receives the error and the store starts from its initial context. With `strategy: 'event'`, `migrate` receives and returns the stored events array instead of context. It does not see the checkpoint that `maxEvents` saved, so replay starts from that checkpoint's old context shape. If the context shape changes and you use `maxEvents`, have `migrate` throw for older versions to start fresh, or `clearStorage(store)` before the new version writes.
+Without `migrate`, data from another version is merged into the context unchanged, so always add a migration when you bump `version`. If `migrate` throws, `onError` receives the error and the store starts from its initial context. With `strategy: 'event'`, `migrate` receives and returns the stored events array instead of context. It does not see the checkpoint that `maxEvents` saved, so replay starts from that checkpoint's old context shape. If the context shape changes and you use `maxEvents`, have `migrate` throw for older versions so the store starts fresh from its initial context. Calling `clearStorage(store)` alone is not enough, because it keeps the live context, which may already hold the old checkpoint's shape.
 
 ## Storage adapters
 

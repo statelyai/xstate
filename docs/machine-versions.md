@@ -74,7 +74,7 @@ For a small change, give the machine a `migrate(persistedSnapshot, fromVersion)`
 <!-- tested example: packages/core/test/fixtures/machine-versions/migrate-in-config.ts -->
 
 ```ts
-import { createMachine } from 'xstate';
+import { createActor, createMachine } from 'xstate';
 import { restoreActor } from 'xstate/persist';
 import { z } from 'zod';
 
@@ -106,7 +106,12 @@ const checkout = createMachine({
 });
 
 export function restoreCheckout(stored: string) {
-  return restoreActor(checkout, JSON.parse(stored)).start();
+  const actor = restoreActor(checkout, JSON.parse(stored));
+  // A snapshot that `migrate` rejects restores into an `'error'` actor.
+  if (actor.getSnapshot().status === 'error') {
+    return createActor(checkout).start();
+  }
+  return actor.start();
 }
 ```
 
@@ -188,6 +193,9 @@ A snapshot with no version stamp is then read as version `'0'`. A snapshot stamp
 - Decide what happens to snapshots you cannot migrate. For a cart or a wizard, discarding them and starting fresh is often right. `migrateSnapshot()` rejects its promise, so catch that error. `restoreActor()` does not throw: it returns an actor in an `'error'` state, so check its status before starting it:
 
   ```ts
+  import { createActor } from 'xstate';
+  import { restoreActor } from 'xstate/persist';
+
   let actor = restoreActor(checkout, JSON.parse(stored));
   if (actor.getSnapshot().status === 'error') {
     actor = createActor(checkout);
