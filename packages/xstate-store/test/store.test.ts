@@ -221,6 +221,53 @@ it('exposes schemas after extension', () => {
   expect(store.schemas).toBe(schemas);
 });
 
+it('does not keep an inspector which throws on its first event', () => {
+  const store = createStore({
+    context: { count: 0 },
+    on: {
+      inc: (context) => ({ count: context.count + 1 })
+    }
+  });
+  let calls = 0;
+
+  expect(() =>
+    store.inspect(() => {
+      calls++;
+      throw new Error('observer failed');
+    })
+  ).toThrow('observer failed');
+
+  // The caller never received a subscription, so the failed observer
+  // cannot be unsubscribed by hand and must not be kept.
+  expect(() => store.trigger.inc()).not.toThrow();
+  expect(calls).toBe(1);
+  expect(store.getSnapshot().context).toEqual({ count: 1 });
+});
+
+it('still keeps an inspector which throws after its first event', () => {
+  const store = createStore({
+    context: { count: 0 },
+    on: {
+      inc: (context) => ({ count: context.count + 1 })
+    }
+  });
+  const seen: string[] = [];
+
+  const subscription = store.inspect((event) => {
+    seen.push(event.event.type);
+    if (event.event.type === 'inc') {
+      throw new Error('observer failed');
+    }
+  });
+
+  expect(() => store.trigger.inc()).toThrow('observer failed');
+  expect(seen).toEqual(['xstate.init', 'inc']);
+
+  // It is still subscribed: the caller holds a handle and decides.
+  subscription.unsubscribe();
+  expect(() => store.trigger.inc()).not.toThrow();
+});
+
 it('can be inspected', () => {
   const store = createStore({
     context: {
@@ -242,7 +289,7 @@ it('can be inspected', () => {
   expect(evs).toEqual([
     expect.objectContaining({
       type: '@xstate.transition',
-      event: { type: '@xstate.init' },
+      event: { type: 'xstate.init' },
       snapshot: expect.objectContaining({ context: { count: 0 } })
     }),
     expect.objectContaining({
@@ -253,17 +300,37 @@ it('can be inspected', () => {
   ]);
 });
 
-it('inspection with @statelyai/inspect typechecks correctly', () => {
+it('forwards store snapshots to @statelyai/inspect and unsubscribes', async () => {
   const store = createStore({
-    context: {},
-    on: {}
+    context: { count: 0 },
+    on: { inc: (context) => ({ count: context.count + 1 }) }
+  });
+  const send = vi.fn();
+  const inspector = createBrowserInspector({ autoStart: false, send });
+  const subscription = store.inspect((event) => {
+    inspector.snapshot(event.actorRef, event.snapshot, { event: event.event });
   });
 
-  const inspector = createBrowserInspector({
-    autoStart: false
-  });
-
-  store.inspect(inspector.inspect);
+  try {
+    store.trigger.inc();
+    await vi.waitFor(() => {
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: '@xstate.snapshot',
+          event: { type: 'inc' },
+          snapshot: expect.objectContaining({ context: { count: 1 } })
+        })
+      );
+    });
+    subscription.unsubscribe();
+    const sentCount = send.mock.calls.length;
+    store.trigger.inc();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(send).toHaveBeenCalledTimes(sentCount);
+  } finally {
+    subscription.unsubscribe();
+    inspector.stop();
+  }
 });
 
 it('emitted events can be subscribed to', () => {
@@ -1054,11 +1121,10 @@ it('the emit type is not overridden by the payload', () => {
     },
     context,
     on: {
-      openDrawer: (context, event: { drawer: Drawer }, enqueue) => {
+      openDrawer: (_, event: { drawer: Drawer }, enqueue) => {
         enqueue.emit.drawerOpened(event);
 
         return {
-          ...context,
           drawer: event.drawer
         };
       }
@@ -1533,4 +1599,34 @@ it('emitted events work with store extensions', () => {
   store.trigger.inc();
 
   expect(spy).toHaveBeenCalledWith({ type: 'increased', upBy: 1 });
+});
+
+it('supports spreading the enqueue object in transitions', () => {
+  const emitted: any[] = [];
+  const effectSpy = vi.fn();
+  const store = createStore({
+    context: { count: 0 },
+    schemas: {
+      emitted: {
+        notified: z.object({ value: z.number() })
+      }
+    },
+    on: {
+      inc: (ctx, _, enqueue) => {
+        const copy = { ...enqueue };
+        copy.emit.notified({ value: ctx.count + 1 });
+        copy.effect(effectSpy);
+        copy.trigger.afterInc();
+        return { count: ctx.count + 1 };
+      },
+      afterInc: (ctx) => ({ count: ctx.count + 10 })
+    }
+  });
+
+  store.on('notified', (ev) => emitted.push(ev));
+  store.trigger.inc();
+
+  expect(store.getSnapshot().context.count).toBe(11);
+  expect(emitted).toEqual([{ type: 'notified', value: 1 }]);
+  expect(effectSpy).toHaveBeenCalledTimes(1);
 });
