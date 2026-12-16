@@ -1,7 +1,6 @@
 import { reject } from './rejections.ts';
 import { cloneJSON } from './serialize';
 import {
-  Action,
   AnyActorLogic,
   AnyEventObject,
   AnyStateMachine,
@@ -13,13 +12,17 @@ import { createMachineFromCompiledConfig } from './createMachine';
 import type { AnyMachineSchemas } from './types.v6';
 import type { ActorLogicValidator } from './validation.types';
 import { parseDelayToMilliseconds } from './delay';
-import { assertUnreservedSourceName } from './utils';
+import { assertUnreservedSourceName, mapValues, toArray } from './utils';
 
 function delayToMs(delay: string | number): number {
   // Preserve the numeric fallback for saved delay values.
   const parsedDelay = parseDelayToMilliseconds(delay, false);
   if (parsedDelay !== undefined) return parsedDelay;
-  return typeof delay === 'string' ? parseFloat(delay) || 0 : delay;
+  if (typeof delay !== 'string') return delay;
+  if (/^P/i.test(delay.trim())) {
+    throw new Error(`Invalid delay "${delay}": expected a finite ISO duration`);
+  }
+  return parseFloat(delay) || 0;
 }
 
 interface RaiseJSON {
@@ -322,31 +325,10 @@ function mergeSources(
   };
 }
 
-interface ExpressionResolver {
-  evaluateResolvable: (
-    value: ResolvableJSON,
-    slot: EvaluatorSlot,
-    scope: Record<string, unknown>,
-    path: string
-  ) => unknown;
-  resolveValue: (
-    value: unknown,
-    slot: EvaluatorSlot,
-    scope: Record<string, unknown>,
-    path: string
-  ) => unknown;
-  makeScope: (
-    x: any,
-    extra?: Record<string, unknown>
-  ) => Record<string, unknown>;
-  getDurationConfig: (value: unknown, path: string) => unknown;
-  assertResolvable: (value: unknown, path: string) => void;
-}
-
 function createExpressionResolver(
   expressionLanguage: string | undefined,
   sources: ProvidedSources
-): ExpressionResolver {
+) {
   function getEvaluator(value: ResolvableJSON, path: string) {
     const lang = value['@lang'] ?? expressionLanguage;
     if (!lang) {
@@ -365,14 +347,11 @@ function createExpressionResolver(
     scope: Record<string, unknown>,
     path: string
   ) {
-    const kind = isExpression(value) ? 'expr' : 'code';
-    const source = isExpression(value) ? value['@expr'] : value['@code'];
-    return getEvaluator(
-      value,
-      path
-    )({
-      source,
-      kind,
+    const evaluator = getEvaluator(value, path);
+    const expression = isExpression(value);
+    return evaluator({
+      source: expression ? value['@expr'] : value['@code'],
+      kind: expression ? 'expr' : 'code',
       slot,
       scope,
       path
@@ -396,17 +375,8 @@ function createExpressionResolver(
     if (!value || typeof value !== 'object') {
       return value;
     }
-    // fromEntries defines own keys, so a `__proto__` key is kept, not dropped
-    return Object.fromEntries(
-      Object.keys(value).map((key) => [
-        key,
-        resolveValue(
-          (value as Record<string, unknown>)[key],
-          slot,
-          scope,
-          toPath(path, key)
-        )
-      ])
+    return mapValues(value as Record<string, unknown>, (item, key) =>
+      resolveValue(item, slot, scope, toPath(path, key))
     );
   }
 
@@ -470,20 +440,7 @@ function createExpressionResolver(
   };
 }
 
-function toActionArray(
-  actions: ActionJSON | ActionJSON[] | undefined
-): ActionJSON[] {
-  return actions === undefined
-    ? []
-    : Array.isArray(actions)
-      ? actions
-      : [actions];
-}
-
-function validateChoiceConfig(choice: StateNodeJSON['choice'], path: string) {
-  if (!Array.isArray(choice)) {
-    return;
-  }
+function validateChoiceConfig(choice: ChoiceBranchJSON[], path: string) {
   choice.forEach((branch, index) => {
     if (branch.when === undefined && index !== choice.length - 1) {
       throw new Error(
@@ -559,7 +516,7 @@ function assertKnownKeys(
 function assertMachineJSON(
   json: MachineJSON,
   resolvedSources: ProvidedSources,
-  expressionResolver: ExpressionResolver
+  expressionResolver: ReturnType<typeof createExpressionResolver>
 ) {
   const { assertResolvable } = expressionResolver;
   const stateIdRefs: Array<{ stateId: string; path: string }> = [];
@@ -662,7 +619,7 @@ function assertMachineJSON(
     actions: ActionJSON | ActionJSON[] | undefined,
     path: string
   ) {
-    toActionArray(actions).forEach((action, index) =>
+    toArray(actions).forEach((action, index) =>
       assertAction(action, `${path}[${index}]`)
     );
   }
@@ -741,12 +698,14 @@ function assertMachineJSON(
     assertResolvable(node.timeout, `${path}.timeout`);
     assertActions(node.entry, `${path}.entry`);
     assertActions(node.exit, `${path}.exit`);
+    if (node.type === 'choice' && !node.choice) {
+      throw new Error(`Choice state at ${path} must declare choice.`);
+    }
+    if (Array.isArray(node.choice)) {
+      validateChoiceConfig(node.choice, `${path}.choice`);
+    }
     if (node.type === 'choice') {
-      if (!node.choice) {
-        throw new Error(`Choice state at ${path} must declare choice.`);
-      }
       if (Array.isArray(node.choice)) {
-        validateChoiceConfig(node.choice, `${path}.choice`);
         node.choice.forEach((branch, index) => {
           assertCondition(branch.when, `${path}.choice[${index}].when`);
           assertResolvable(branch.context, `${path}.choice[${index}].context`);
@@ -938,7 +897,6 @@ export function machineFromJSON(
       return (args: any) =>
         evaluateResolvable(choice, 'choice', makeScope(args), path);
     }
-    validateChoiceConfig(choice, path);
     return (args: any) => {
       for (let index = 0; index < choice.length; index++) {
         const branch = choice[index];
@@ -990,7 +948,7 @@ export function machineFromJSON(
   }
 
   function executeActions(
-    actions: ActionJSON[],
+    actions: readonly ActionJSON[],
     x: any,
     enq: any,
     path: string,
@@ -1096,19 +1054,8 @@ export function machineFromJSON(
   }
 
   function iterActions(actions: ActionJSON | ActionJSON[], path: string) {
-    const actionArray = toActionArray(actions);
-    return ((x: any, enq: any) =>
-      executeActions(actionArray, x, enq, path)) as Action<
-      any,
-      any,
-      any,
-      any,
-      any,
-      any,
-      any,
-      any,
-      any
-    >;
+    const actionArray = toArray(actions);
+    return (x: any, enq: any) => executeActions(actionArray, x, enq, path);
   }
 
   function getTransitionConfig(
@@ -1256,19 +1203,13 @@ export function machineFromJSON(
       input: node.input,
       timeout: getDurationConfig(node.timeout, `${path}.timeout`),
       states: node.states
-        ? Object.fromEntries(
-            Object.entries(node.states).map(([key, value]) => [
-              key,
-              iterNode(value, `${path}.states.${key}`)
-            ])
+        ? mapValues(node.states, (value, key) =>
+            iterNode(value, `${path}.states.${key}`)
           )
         : undefined,
       on: node.on
-        ? Object.fromEntries(
-            Object.entries(node.on).map(([key, value]) => [
-              key,
-              getTransitionConfig(value, `${path}.on.${key}`)
-            ])
+        ? mapValues(node.on, (value, key) =>
+            getTransitionConfig(value, `${path}.on.${key}`)
           )
         : undefined,
       always: node.always
@@ -1280,11 +1221,8 @@ export function machineFromJSON(
       choice: makeChoiceConfig(node.choice, `${path}.choice`),
       route: resolveRouteConfig(node.route, `${path}.route`),
       after: node.after
-        ? Object.fromEntries(
-            Object.entries(node.after).map(([key, value]) => [
-              key,
-              getTransitionConfig(value, `${path}.after.${key}`)
-            ])
+        ? mapValues(node.after, (value, key) =>
+            getTransitionConfig(value, `${path}.after.${key}`)
           )
         : undefined,
       onTimeout: node.onTimeout

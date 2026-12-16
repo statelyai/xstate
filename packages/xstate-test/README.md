@@ -350,7 +350,7 @@ produced. Each key is an event type, and each value is one of:
 - a generator, such as `fc.record({ sku })`. The generator produces the payload
   without `type`; the key supplies `type`. The generator becomes one **event
   case** named `default`.
-- a descriptor object, `{ case, generate, when, resolve, weight }`.
+- a descriptor object, `{ case, generate, when, resolve, weight, offModel }`.
 - an array of generators and descriptors, one event case each.
 
 ```ts
@@ -374,22 +374,86 @@ events: {
 | `when` | Returns `false` to make the case inapplicable for the current snapshot and event. |
 | `resolve` | Turns the generated value into a payload using the current model snapshot. Returning `undefined` makes the case inapplicable. |
 | `weight` | Relative generation frequency under `propertyTest()`. Defaults to `1`. |
+| `offModel` | What the SUT does with this event when the model would not accept it: `'ignored'` (default), `'rejected'`, or `'unsendable'`. See below. |
 
 The runner sends an applicable event even when the current state has no
 transition for it. The machine does not change, the event reaches the SUT, and
-the step checks that the SUT ignores it too. To send only events the machine
-handles in the current state, use `snapshot.can(event)`:
+the step checks that the SUT's observation does not change either. Such a step is **off-model**. Failure traces mark it with
+`(off-model)`, and coverage counts it in `offModelSteps`. Off-model steps catch
+a SUT that reacts to input the spec says it should not, such as a Save button
+that still saves while offline.
+
+Set `offModel` on a case when the SUT can't simply ignore the event:
 
 ```ts
 events: {
-  CHECKOUT: {
-    generate: fc.constant({}),
-    when: ({ snapshot, event }) => snapshot.can(event)
-  }
+  // The send may throw or reject (an API answering 409); the state must still not change.
+  CHECKOUT: { generate: fc.constant({}), offModel: 'rejected' },
+  // The SUT can't receive it then (a disabled button), so it is never sent off-model.
+  PAY: { generate: fc.constant({}), offModel: 'unsendable' }
 }
 ```
 
-`CHECKOUT` on an empty cart is then `ignored` rather than executed.
+For events the SUT can't receive, prefer `offModel: 'unsendable'` to `when:
+({ snapshot, event }) => snapshot.can(event)`, since `offModel` states why the
+event is skipped. The two are close but not identical: an event is off-model
+only when no transition handles it, so a handler that does nothing (`on: { GO:
+{} }`) still counts as handled, while `snapshot.can()` returns `false` for it.
+Keep `when` if you need exactly the `can()` filter, or for conditions the model
+does not express. `testPaths()` follows the machine's own transitions, so its
+steps are off-model only when `checkUnhandled` plans a probe for an unhandled
+event.
+
+Left alone, the share of off-model steps depends on how many events each state
+handles. To set it, pass `offModelRatio` (0 to 1). Each run then skips picks
+that move its share away from the ratio, so fast-check moves on to its next
+command:
+
+```ts
+await propertyTest(machine, {
+  seed: 12942,
+  offModelRatio: 0.3, // about 30% of generated steps are off-model
+  maxCommands: 60, // skips use up commands
+  events,
+  sut
+});
+```
+
+A run never skips more than 16 picks in a row, so a state with no event of the
+wanted kind does not stall it, and short runs can land away from the ratio.
+`offModelRatio: 0` avoids off-model steps where it can. Failures replay the same
+way as any other run.
+
+When the SUT answers each send with a reply (a result object, an HTTP status),
+`sut.accepted(result, event)` checks the reply too. It must return `true` for
+an event the model handles and `false` for an off-model one. A SUT that
+answers `ok` to a request the spec forbids now fails, even when its state does
+not change:
+
+```ts
+sut: {
+  create: () => {
+    const service = createBookingService();
+    return {
+      send: (event) => service[event.type](event), // returns { ok, reason? }
+      read: () => service.view()
+    };
+  },
+  accepted: (result) => (result as { ok: boolean }).ok,
+  projectModel: (snapshot) => project(snapshot.context)
+}
+```
+
+The failure says `SUT accepted RELEASE, but the model has no transition for it
+(off-model)` or `SUT refused HOLD, but the model accepts it`, and traces mark
+an off-model step the SUT refused `(off-model, SUT rejected)`. With `accepted`
+set, an off-model send may also throw, without `offModel: 'rejected'`. A throw
+for an on-model event still fails with `SUT send failed`.
+
+Observation checks need both `sut.read` and `sut.projectModel` (a `reference`
+does not observe the SUT). Without them, an off-model step still checks that the
+send succeeds (or, for `'rejected'`, may fail), but it can't detect a state
+change.
 
 `resolve` is for payloads that must refer to the current state, such as an item
 that is already in the cart. fast-check shrinks the generated value, and the
@@ -1311,8 +1375,9 @@ describeTestSuite(suite, cartMachine, { invariant: () => {}, sut: cartSut });
 
 ### Test concurrency
 
-A sequential run sends one event at a time, so it never observes a race. Three
-tools look for concurrency bugs.
+A sequential run sends one event at a time, so it never observes a race. Four
+tools look for concurrency bugs: `scheduler`, `checkLinearizable()`,
+`runParallelPropertyCommands()`, and the `concurrency` option.
 
 `scheduler: true` gives every run an `fc.scheduler()`. Wrap the SUT with
 `withScheduledSut()` and its `send`, `read`, `settle`, and `advance` calls
@@ -1401,6 +1466,40 @@ result.linearizable; // true
 ```
 
 When `send` resolves to `undefined`, the response is read with `read()`.
+
+`concurrency` (2 to 4, `mode: 'pure'` only) makes `propertyTest()` generate
+**rounds** as well as single steps. A round sends up to that many events in
+the same tick, waits for every reply, then reads the SUT once. It passes when
+some order of its events explains the replies (with `sut.accepted`) and the
+observation. This finds races such as a check-then-write that lets two holds
+take the same seat:
+
+```ts
+await propertyTest(bookingMachine, {
+  mode: 'pure',
+  concurrency: 2,
+  events,
+  sut // with send, accepted, read, and projectModel
+});
+// Round [HOLD | HOLD] matches no order of its events: no sequence explains the
+// SUT's replies and observation
+```
+
+A round counts as one generated command and one stable step: state assertions,
+`check()`, invariants, and temporal properties run once, after the whole round.
+The order is not known while the events are sent, so a round's `send()` gets
+`context.round` (`{ index, size }`), and its `context.snapshot` is the snapshot
+that event alone would give from the state before the round. An
+`offModel: 'unsendable'` event joins a round only when no order of the round
+reaches it off-model.
+
+When several orders fit a round, the run keeps all of them and drops each one
+that a later step contradicts, so an ambiguous round is never a false failure.
+If more than 64 model states fit, the round fails as inconclusive; compare more
+of the state in `projectModel`, or lower `concurrency`. Failure traces mark
+round steps with `[round N]`, and `replayTest()` replays a round's events in
+the order they were sent. Unlike `runParallelPropertyCommands()`, rounds come from the
+normal generators, so shrinking, coverage, and fixtures work as usual.
 
 ### Steer exploration
 
@@ -1705,6 +1804,8 @@ In addition to the shared options:
 | `maxRuns` | `100` | Total runs when batching. In `@xstate/test`, defaults to `numRuns` when that is set. |
 | `frontiers` | none | An array of paths, `{ paths, select?, runsPerFrontier? }`, `'auto'`, `{ strategy: 'uncovered', maxFrontiers?, runsPerFrontier?, limit? }`, or `{ strategy: 'target', maxFrontiers?, runsPerFrontier? }`. |
 | `swarm` | `false` | `true`, or `{ minCases?, seed? }`. |
+| `offModelRatio` | none | Share of off-model steps (0 to 1) each run steers toward. See [Events](#events). |
+| `concurrency` | `1` | Most events per concurrent round (2 to 4). Needs `mode: 'pure'`. See [Test concurrency](#test-concurrency). |
 | `adapter` | fast-check | Replaces the generator engine. |
 
 Without `until` and without `frontiers: 'auto'` or `{ strategy: 'target' }`,
@@ -1766,13 +1867,14 @@ runner sends that event. Configure payload generation in the runner's
 | `projectModel(snapshot)` | Projects the model snapshot to compare with `read()`. |
 | `projectSut(observed)` | Normalizes the value from `read()`. Defaults to identity. |
 | `equivalent(model, observed)` | Compares the projections. Defaults to structural deep equality. |
+| `accepted(result, event)` | Says whether the SUT accepted the event, from `send()`'s result. Must be `true` for on-model events and `false` for off-model ones. A throwing send for an off-model event counts as `false`; for an on-model event it fails with `SUT send failed`. |
 | `complete({ passed, failure })` | Called once when the campaign ends, after every session was disposed. `failure` is the error the campaign throws. |
 
 `TestSutSession`, returned by `create()`:
 
 | Member | Description |
 | --- | --- |
-| `send(event, context)` | Performs the event. `context.snapshot` is the model snapshot after the event. `context.case` is `{ type, name }` for generated events. |
+| `send(event, context)` | Performs the event. May return a reply for `accepted()`. `context.snapshot` is the model snapshot after the event (in a concurrency round, after this event alone; `context.round` is then set). `context.case` is `{ type, name }` for generated events. |
 | `read()` | Reads the observable state for comparison. |
 | `states` | Per-state assertions, `(snapshot, session) => void`. Replaces the top-level `states`. |
 | `settle()` | Waits for quiescence before each comparison. |
@@ -1819,7 +1921,7 @@ listed in `coverage.temporal.inconclusive`.
 | `labels` | `{ [name]: { count, values, share } }`. `share` is the fraction of attempted runs that recorded the label. Shrink attempts are not counted. |
 | `temporal` | `satisfied`, `failed`, and `inconclusive` property ids; `counts`, `{ [id]: { satisfied, failed, inconclusive } }` in runs; and `warnings` for bounds that can never fail. |
 | `exploration` | `TestExplorationBounds`. See below. |
-| `runs`, `steps`, `skipped`, `prefixSteps`, `generatedSteps`, `invariantChecks`, `temporalChecks`, `clockAdvances`, `checkpoints`, `stops`, `sutComparisons`, `oracleComparisons` | Counters. |
+| `runs`, `steps`, `skipped`, `prefixSteps`, `generatedSteps`, `offModelSteps`, `invariantChecks`, `temporalChecks`, `clockAdvances`, `checkpoints`, `stops`, `sutComparisons`, `oracleComparisons` | Counters. |
 
 `exploration`:
 

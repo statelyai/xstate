@@ -6,6 +6,44 @@ const UNITS: Record<string, number> = {
 };
 const ISO_MULTS = [6048e5, 864e5, 36e5, 6e4, 1e3];
 
+/**
+ * Milliseconds for a decimal `value` of a unit that lasts `unit` milliseconds.
+ * The decimal digits are multiplied by the integer unit before one conversion
+ * to a number. This prevents intermediate rounding without requiring `BigInt`.
+ */
+function toMilliseconds(value: string, unit: number): number {
+  const [whole, fraction = ''] = value.split('.');
+  const digits = whole + fraction;
+  let start = 0;
+  while (start < digits.length && digits[start] === '0') {
+    start++;
+  }
+  if (start === digits.length) {
+    return 0;
+  }
+
+  let end = digits.length;
+  while (end > start && digits[end - 1] === '0') {
+    end--;
+  }
+
+  const product = new Array<string>(end - start + String(unit).length);
+  let write = product.length;
+  let carry = 0;
+  for (let index = end - 1; index >= start; index--) {
+    const scaled = (digits.charCodeAt(index) - 48) * unit + carry;
+    product[--write] = String(scaled % 10);
+    carry = Math.floor(scaled / 10);
+  }
+  while (carry > 0) {
+    product[--write] = String(carry % 10);
+    carry = Math.floor(carry / 10);
+  }
+
+  const scale = fraction.length - (digits.length - end);
+  return Number(`${product.slice(write).join('')}e${-scale}`);
+}
+
 function parseShorthandDuration(duration: string): number | undefined {
   const re = /([0-9]+(?:\.[0-9]+)?|\.[0-9]+)(ms|h|m|s)/y;
   let prev = Infinity;
@@ -21,7 +59,7 @@ function parseShorthandDuration(duration: string): number | undefined {
     ) {
       return;
     }
-    ms += Number(m[1]) * mult;
+    ms += toMilliseconds(m[1], mult);
     prev = mult;
   }
   return prev < Infinity && Number.isFinite(ms) ? ms : undefined;
@@ -58,10 +96,10 @@ export function parseDurationToMilliseconds(
   for (let i = 0; i < 5; i++) {
     if (iso[i + 1]) {
       any = true;
-      total += Number(iso[i + 1].replace(',', '.')) * ISO_MULTS[i];
+      total += toMilliseconds(iso[i + 1].replace(',', '.'), ISO_MULTS[i]);
     }
   }
-  return any ? total : undefined;
+  return any && Number.isFinite(total) ? total : undefined;
 }
 
 /**

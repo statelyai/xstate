@@ -1,5 +1,11 @@
 # @xstate/scxml
 
+## 1.0.0-beta.2
+
+### Patch Changes
+
+- fda13f0: Reduced bundle sizes for XState machines, SCXML imports, and Effect actors. Machine transitions that leave child actors unchanged allocate less memory.
+
 ## 1.0.0-beta.1
 
 ### Patch Changes

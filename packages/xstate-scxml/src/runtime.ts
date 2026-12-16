@@ -9,18 +9,21 @@ import {
   type AnyTransitionDefinition,
   type EventObject,
   type MachineContext,
-  type MetaObject,
-  type StateNodeConfig as Next_StateNodeConfig
+  type MetaObject
 } from 'xstate';
 
 function delayToMs(delay: string | number): number {
   // Preserve the numeric fallback for saved delay values.
   const parsedDelay = parseDelayToMilliseconds(delay, false);
   if (parsedDelay !== undefined) return parsedDelay;
-  return typeof delay === 'string' ? parseFloat(delay) || 0 : delay;
+  if (typeof delay !== 'string') return delay;
+  if (/^P/i.test(delay.trim())) {
+    throw new Error(`Invalid delay "${delay}": expected a finite ISO duration`);
+  }
+  return parseFloat(delay) || 0;
 }
 
-function normalizeScxmlEventType(eventType: string): string {
+export function normalizeScxmlEventType(eventType: string): string {
   return /^error(\.|$)/.test(eventType) ? `xstate.${eventType}` : eventType;
 }
 
@@ -266,6 +269,7 @@ interface ChoiceBranchJSON {
 }
 
 export interface InvokeJSON {
+  _nestedScxmlIR?: ScxmlIR;
   id?: string;
   registryKey?: string;
   src: string;
@@ -466,31 +470,10 @@ function mergeSources(json: ScxmlIR, sources: MachineSources): ProvidedSources {
   };
 }
 
-interface ExpressionResolver {
-  evaluateResolvable: (
-    value: ResolvableJSON,
-    slot: EvaluatorSlot,
-    scope: Record<string, unknown>,
-    path: string
-  ) => unknown;
-  resolveValue: (
-    value: unknown,
-    slot: EvaluatorSlot,
-    scope: Record<string, unknown>,
-    path: string
-  ) => unknown;
-  makeScope: (
-    x: any,
-    extra?: Record<string, unknown>
-  ) => Record<string, unknown>;
-  getDurationConfig: (value: unknown, path: string) => unknown;
-  assertResolvable: (value: unknown, path: string) => void;
-}
-
 function createExpressionResolver(
   expressionLanguage: string | undefined,
   sources: ProvidedSources
-): ExpressionResolver {
+) {
   function getEvaluator(value: ResolvableJSON, path: string) {
     const lang = value['@lang'] ?? expressionLanguage;
     if (!lang) {
@@ -509,14 +492,11 @@ function createExpressionResolver(
     scope: Record<string, unknown>,
     path: string
   ) {
-    const kind = isExpression(value) ? 'expr' : 'code';
-    const source = isExpression(value) ? value['@expr'] : value['@code'];
-    return getEvaluator(
-      value,
-      path
-    )({
-      source,
-      kind,
+    const evaluator = getEvaluator(value, path);
+    const expression = isExpression(value);
+    return evaluator({
+      source: expression ? value['@expr'] : value['@code'],
+      kind: expression ? 'expr' : 'code',
       slot,
       scope,
       path
@@ -615,10 +595,7 @@ function toActionArray(
       : [actions];
 }
 
-function validateChoiceConfig(choice: StateNodeJSON['choice'], path: string) {
-  if (!Array.isArray(choice)) {
-    return;
-  }
+function validateChoiceConfig(choice: ChoiceBranchJSON[], path: string) {
   choice.forEach((branch, index) => {
     if (branch.when === undefined && index !== choice.length - 1) {
       throw new Error(
@@ -631,7 +608,7 @@ function validateChoiceConfig(choice: StateNodeJSON['choice'], path: string) {
 function assertMachineJSON(
   json: ScxmlIR,
   resolvedSources: ProvidedSources,
-  expressionResolver: ExpressionResolver
+  expressionResolver: ReturnType<typeof createExpressionResolver>
 ) {
   const { assertResolvable } = expressionResolver;
 
@@ -751,12 +728,14 @@ function assertMachineJSON(
     assertResolvable(node.timeout, `${path}.timeout`);
     assertActions(node.entry, `${path}.entry`);
     assertActions(node.exit, `${path}.exit`);
+    if (node.type === 'choice' && !node.choice) {
+      throw new Error(`Choice state at ${path} must declare choice.`);
+    }
+    if (Array.isArray(node.choice)) {
+      validateChoiceConfig(node.choice, `${path}.choice`);
+    }
     if (node.type === 'choice') {
-      if (!node.choice) {
-        throw new Error(`Choice state at ${path} must declare choice.`);
-      }
       if (Array.isArray(node.choice)) {
-        validateChoiceConfig(node.choice, `${path}.choice`);
         node.choice.forEach((branch, index) => {
           assertCondition(branch.when, `${path}.choice[${index}].when`);
           assertResolvable(branch.context, `${path}.choice[${index}].context`);
@@ -773,10 +752,7 @@ function assertMachineJSON(
       const invokes = Array.isArray(node.invoke) ? node.invoke : [node.invoke];
       invokes.forEach((invoke, index) => {
         const invokePath = `${path}.invoke${Array.isArray(node.invoke) ? `[${index}]` : ''}`;
-        const extInv = invoke as InvokeJSON & {
-          _nestedScxmlIR?: ScxmlIR;
-        };
-        if (!extInv._nestedScxmlIR && !resolvedSources.actors[invoke.src]) {
+        if (!invoke._nestedScxmlIR && !resolvedSources.actors[invoke.src]) {
           throw new Error(`Missing actor source "${invoke.src}"`);
         }
         assertResolvable(invoke.input, `${invokePath}.input`);
@@ -1210,7 +1186,6 @@ export function createMachineFromSCXMLConfig(
       return (args: any) =>
         evaluateResolvable(choice, 'choice', makeScope(args), path);
     }
-    validateChoiceConfig(choice, path);
     return (args: any) => {
       for (let index = 0; index < choice.length; index++) {
         const branch = choice[index];
@@ -1317,6 +1292,18 @@ export function createMachineFromSCXMLConfig(
     return (args: any) => (resolvedGuard!(args) ? routeConfig : undefined);
   }
 
+  function mapConfig<T>(
+    record: Record<string, T> | undefined,
+    compile: (value: T, key: string) => unknown
+  ) {
+    if (!record) return undefined;
+    const result: Record<string, unknown> = {};
+    for (const key of Object.keys(record)) {
+      result[key] = compile(record[key], key);
+    }
+    return result;
+  }
+
   function iterNode(
     node: StateNodeJSON,
     nodeKey?: string,
@@ -1396,60 +1383,16 @@ export function createMachineFromSCXMLConfig(
       tags: node.tags,
       input: node.input,
       timeout: getDurationConfig(node.timeout, `$.states.${nodeKey}.timeout`),
-      states: node.states
-        ? Object.entries(node.states).reduce(
-            (acc, [key, value]) => {
-              acc[key] = iterNode(
-                value,
-                key,
-                stateId ? [...ancestorIds, stateId] : ancestorIds
-              );
-              return acc;
-            },
-            {} as Record<
-              string,
-              Next_StateNodeConfig<
-                any,
-                any,
-                any,
-                any,
-                any,
-                any,
-                any,
-                any,
-                any,
-                any,
-                any,
-                any
-              >
-            >
-          )
-        : undefined,
-      on: node.on
-        ? Object.entries(node.on).reduce(
-            (acc, [key, value]) => {
-              acc[key] = getTransitionConfig(value);
-              return acc;
-            },
-            {} as Record<string, any>
-          )
-        : undefined,
-      always: node.always ? getTransitionConfig(node.always) : undefined,
-      onError: node.onError ? getTransitionConfig(node.onError) : undefined,
+      states: mapConfig(node.states, (value, key) =>
+        iterNode(value, key, stateId ? [...ancestorIds, stateId] : ancestorIds)
+      ),
+      on: mapConfig(node.on, getTransitionConfig),
+      always: getTransitionConfig(node.always),
+      onError: getTransitionConfig(node.onError),
       choice: makeChoiceConfig(node.choice, `$.states.${nodeKey}.choice`),
       route: resolveRouteConfig(node.route, `$.states.${nodeKey}.route`),
-      after: node.after
-        ? Object.entries(node.after).reduce(
-            (acc, [key, value]) => {
-              acc[key] = getTransitionConfig(value);
-              return acc;
-            },
-            {} as Record<string, any>
-          )
-        : undefined,
-      onTimeout: node.onTimeout
-        ? getTransitionConfig(node.onTimeout)
-        : undefined,
+      after: mapConfig(node.after, getTransitionConfig),
+      onTimeout: getTransitionConfig(node.onTimeout),
       entry: node.type === 'choice' ? undefined : (entryFn as any),
       exit: node.exit
         ? (iterActions(toActionArray(node.exit)) as any)
@@ -1479,17 +1422,9 @@ export function createMachineFromSCXMLConfig(
   function iterInvokeConfigs(invokes: InvokeJSON | InvokeJSON[]): any {
     const invokeArray = Array.isArray(invokes) ? invokes : [invokes];
     return invokeArray.map((inv) => {
-      const extInv = inv as InvokeJSON & { _nestedScxmlIR?: ScxmlIR };
-      // Create child machine from nested SCXML JSON
-      let src: any;
-      if (extInv._nestedScxmlIR) {
-        src = createMachineFromSCXMLConfig(
-          extInv._nestedScxmlIR,
-          resolvedSources
-        );
-      } else {
-        src = resolvedSources.actors[inv.src] ?? inv.src;
-      }
+      const src = inv._nestedScxmlIR
+        ? createMachineFromSCXMLConfig(inv._nestedScxmlIR, resolvedSources)
+        : (resolvedSources.actors[inv.src] ?? inv.src);
       return {
         src,
         id: inv.id,
@@ -1521,15 +1456,11 @@ export function createMachineFromSCXMLConfig(
                   '$.invoke.input'
                 )
             : undefined,
-        onDone: inv.onDone ? getTransitionConfig(inv.onDone) : undefined,
-        onError: inv.onError ? getTransitionConfig(inv.onError) : undefined,
-        onSnapshot: inv.onSnapshot
-          ? getTransitionConfig(inv.onSnapshot)
-          : undefined,
+        onDone: getTransitionConfig(inv.onDone),
+        onError: getTransitionConfig(inv.onError),
+        onSnapshot: getTransitionConfig(inv.onSnapshot),
         timeout: getDurationConfig(inv.timeout, '$.invoke.timeout'),
-        onTimeout: inv.onTimeout
-          ? getTransitionConfig(inv.onTimeout)
-          : undefined
+        onTimeout: getTransitionConfig(inv.onTimeout)
       };
     });
   }
@@ -2278,8 +2209,9 @@ export function createMachineFromSCXMLConfig(
   }
 
   function getTransitionConfig(
-    transition: TransitionConfigJSON | TransitionConfigJSON[]
+    transition: TransitionConfigJSON | TransitionConfigJSON[] | undefined
   ): any {
+    if (!transition) return undefined;
     const transitions = Array.isArray(transition) ? transition : [transition];
 
     // Return an array of transition configs. Each SCXML transition becomes
@@ -2335,64 +2267,17 @@ export function createMachineFromSCXMLConfig(
             )
         : undefined;
 
-      // No guard and no actions: simple static config
-      if (!guard && !t.actions?.length) {
-        if (t.context) {
-          return {
-            matches: t.matches,
-            _transitionDomain: t._scxml?.type,
-            _eventMatcher: eventMatcher,
-            to: (x: any) => ({
-              target: targetConfig,
-              context: resolveTransitionContext(x),
-              reenter: t.reenter
-            }),
-            description: t.description,
-            meta: t.meta,
-            input: t.input !== undefined ? resolveTransitionInput : undefined
-          };
-        }
-        return {
-          matches: t.matches,
-          _transitionDomain: t._scxml?.type,
-          _eventMatcher: eventMatcher,
-          target: targetConfig,
-          description: t.description,
-          reenter: t.reenter,
-          meta: t.meta,
-          input: t.input !== undefined ? resolveTransitionInput : undefined
-        };
-      }
-
-      // Guard but no actions: static config with guard
-      if (guard && !t.actions?.length) {
-        if (t.context) {
-          return {
-            matches: t.matches,
-            _transitionDomain: t._scxml?.type,
-            _eventMatcher: eventMatcher,
-            guard,
-            to: (x: any) => ({
-              target: targetConfig,
-              context: resolveTransitionContext(x),
-              reenter: t.reenter
-            }),
-            description: t.description,
-            meta: t.meta,
-            input: t.input !== undefined ? resolveTransitionInput : undefined
-          };
-        }
-        return {
-          matches: t.matches,
-          _transitionDomain: t._scxml?.type,
-          _eventMatcher: eventMatcher,
-          target: targetConfig,
-          guard,
-          description: t.description,
-          reenter: t.reenter,
-          meta: t.meta,
-          input: t.input !== undefined ? resolveTransitionInput : undefined
-        };
+      const config = {
+        matches: t.matches,
+        _transitionDomain: t._scxml?.type,
+        _eventMatcher: eventMatcher,
+        description: t.description,
+        meta: t.meta,
+        input: t.input !== undefined ? resolveTransitionInput : undefined,
+        ...(guard && { guard })
+      };
+      if (!t.context && !t.actions?.length) {
+        return { ...config, target: targetConfig, reenter: t.reenter };
       }
 
       const to = (x: any) => ({
@@ -2400,18 +2285,11 @@ export function createMachineFromSCXMLConfig(
         context: resolveTransitionContext(x),
         reenter: t.reenter
       });
-      transitionContent.set(to, t.actions ?? []);
-      return {
-        matches: t.matches,
-        _transitionDomain: t._scxml?.type,
-        _eventMatcher: eventMatcher,
-        guard,
-        description: t.description,
-        reenter: t.reenter,
-        meta: t.meta,
-        input: t.input !== undefined ? resolveTransitionInput : undefined,
-        to
-      };
+      if (!t.actions?.length) return { ...config, to };
+
+      // Run executable content after exit and before entry, in document order.
+      transitionContent.set(to, t.actions);
+      return { ...config, guard, reenter: t.reenter, to };
     });
   }
 
@@ -2442,29 +2320,28 @@ export function createMachineFromSCXMLConfig(
   const contextConfig =
     json.context || json._scxmlDataIds?.length
       ? {
-          context: (args: any) => ({
-            ...Object.fromEntries(
-              (json._scxmlDataIds ?? []).map((id) => [id, undefined])
-            ),
-            ...(json.context
-              ? (resolveValue(
+          context: (args: any) => {
+            const input =
+              json._scxmlDataIds?.length &&
+              args.input &&
+              typeof args.input === 'object'
+                ? args.input
+                : undefined;
+            return {
+              ...Object.fromEntries(
+                (json._scxmlDataIds ?? []).map((id) => [id, undefined])
+              ),
+              ...(json.context &&
+                (resolveValue(
                   json.context,
                   'context',
                   args,
                   '$.context'
-                ) as MachineContext)
-              : {}),
-            ...(json._scxmlDataIds?.length &&
-            args.input &&
-            typeof args.input === 'object'
-              ? args.input
-              : {}),
-            ...(json._scxmlDataIds?.length &&
-            args.input &&
-            typeof args.input === 'object'
-              ? { _xstateScxmlInputKeys: Object.keys(args.input) }
-              : {})
-          })
+                ) as MachineContext)),
+              ...input,
+              ...(input && { _xstateScxmlInputKeys: Object.keys(input) })
+            };
+          }
         }
       : {};
 

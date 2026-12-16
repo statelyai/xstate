@@ -198,12 +198,8 @@ function createSourceArgs<TInput>(
   };
 }
 
-function brandLogic<TLogic extends AnyActorLogic>(
-  logic: TLogic,
-  error: unknown,
-  requirements: unknown
-): TLogic {
-  const transition = logic.transition.bind(logic);
+function brandLogic<TLogic extends AnyActorLogic>(logic: TLogic): TLogic {
+  const { transition, initialTransition, restoreSnapshot } = logic;
   logic.transition = (snapshot, event, scope) => {
     try {
       return transition(snapshot, event, scope);
@@ -211,15 +207,13 @@ function brandLogic<TLogic extends AnyActorLogic>(
       throw preserveFailure(error);
     }
   };
-  const initialTransition = logic.initialTransition!.bind(logic);
   logic.initialTransition = (input, scope) => {
     try {
-      return initialTransition(input, scope);
+      return initialTransition!(input, scope);
     } catch (error) {
       throw preserveFailure(error);
     }
   };
-  const restoreSnapshot = logic.restoreSnapshot?.bind(logic);
   if (restoreSnapshot) {
     logic.restoreSnapshot = (persisted, scope) => {
       const snapshot = restoreSnapshot(persisted, scope);
@@ -232,9 +226,7 @@ function brandLogic<TLogic extends AnyActorLogic>(
     };
   }
   Object.defineProperty(logic, effectLogicBrand, {
-    configurable: false,
-    enumerable: false,
-    value: { error, requirements }
+    value: { error: undefined, requirements: undefined }
   });
   return logic;
 }
@@ -441,11 +433,12 @@ export function createEffectLogic<
     }
   });
 
-  return brandLogic(
-    logic,
-    undefined as TError,
-    undefined as TRequirements
-  ) as unknown as EffectActorLogic<TOutput, TError, TInput, TRequirements>;
+  return brandLogic(logic) as unknown as EffectActorLogic<
+    TOutput,
+    TError,
+    TInput,
+    TRequirements
+  >;
 }
 
 /**
@@ -636,11 +629,12 @@ export function createEffectStreamLogic<
     }
   });
 
-  return brandLogic(
-    logic,
-    undefined as TError,
-    undefined as TRequirements
-  ) as unknown as EffectStreamActorLogic<TItem, TError, TInput, TRequirements>;
+  return brandLogic(logic) as unknown as EffectStreamActorLogic<
+    TItem,
+    TError,
+    TInput,
+    TRequirements
+  >;
 }
 
 /**
@@ -779,9 +773,10 @@ export function createEffectEventStreamLogic<
     isInternalEventType: (eventType: string) => eventType === EFFECT_FORWARD
   });
 
-  return brandLogic(
-    logic,
-    undefined as TError,
-    undefined as TRequirements
-  ) as unknown as EffectActorLogic<undefined, TError, TInput, TRequirements>;
+  return brandLogic(logic) as unknown as EffectActorLogic<
+    undefined,
+    TError,
+    TInput,
+    TRequirements
+  >;
 }

@@ -1,5 +1,77 @@
 # xstate
 
+## 6.0.0-beta.13
+
+### Minor Changes
+
+- c157b36: Add `actor.ask(event)` for request and response. Declare a reply schema per event in `schemas.replies`. The event arrives with a `replyTo` token, which the machine answers with `enq.reply(...)`, right away or from a later transition after storing the token in `context`. Askable events can still be sent with plain `send(...)`; then `replyTo` is `undefined` and `enq.reply(...)` does nothing.
+  
+  ```ts
+  const machine = createMachine({
+    schemas: {
+      events: { getTotal: z.object({ currency: z.string() }) },
+      replies: { getTotal: z.object({ total: z.number() }) },
+    },
+    on: {
+      getTotal: ({ event }, enq) => {
+        enq.reply(event.replyTo, { total: 42 });
+      },
+    },
+  });
+  
+  const { total } = await createActor(machine).start().ask({
+    type: "getTotal",
+    currency: "USD",
+  });
+  ```
+  
+  `actor.ask(...)` rejects with `EventRejectedError` when the actor would not accept the event, `ActorStoppedError` when it stops, finishes or fails first, `RequestDroppedError` when the actor processed the request but no actor holds its token anymore, `AskTimeoutError` after `timeout`, or the signal's reason on abort. With a validator, replies are checked against their schema.
+  
+  Machines can ask other actors with `enq.ask(ref, event, { reply, error, timeout })`. It maps the reply into an event for the asking machine.
+  
+  With a validator, a reply is also checked against the reply schema of the actor that was asked, so a reply from an actor the request was forwarded to is held to the same contract. The injected `replyTo` is not checked against strict event schemas. `enq.ask` works with actors from another actor system.
+
+### Patch Changes
+
+- fda13f0: Reduced bundle sizes for XState machines, SCXML imports, and Effect actors. Machine transitions that leave child actors unchanged allocate less memory.
+- 155c0af: `setup().createMachine()` now types transition functions under an object's `to` property. Their arguments and returned context and targets follow the same rules as direct function transitions, so a function can carry a `description` without losing type checks. A wrapper's `matches` filter is typed against the event payload.
+- 3d6f380: Choice transitions now typecheck the context their target requires. With `setup()` state schemas, returning a target whose state requires context the machine does not have yet is a type error until the choice returns that context, like any other transition:
+  
+  ```ts
+  route: {
+    choice: () => ({ target: 'done', context: { token: 'ok' } })
+  }
+  ```
+- 6a71496: Fractions in ISO 8601 and compound shorthand durations now convert exactly.
+  Each component is scaled on its digits and rounded once, instead of multiplying
+  an already rounded fraction by its unit:
+  
+  ```ts
+  after: { 'PT1.001S': { target: 'done' } }; // was 1000.9999999999999 ms, now 1001
+  after: { '1.025m': { target: 'done' } }; // was 61499.99999999999 ms, now 61500
+  ```
+  
+  `'1.001s'` already scheduled 1001 ms, so these spellings now agree with it.
+  
+  The plain seconds form is otherwise unchanged: it still truncates after three
+  fractional digits, so `'1.0005s'` stays 1000 ms while `'PT1.0005S'` is 1000.5 ms.
+- c157b36: Invoke `onDone`, `onError`, `onSnapshot`, `onRejection` and `onTimeout` callbacks, and state `onDone`, `onError` and `always` transitions, now type `input` as the state's input instead of `undefined`.
+  
+  ```ts
+  loading: {
+    invoke: {
+      src: "lookup",
+      input: ({ input }) => ({ id: input.id }),
+      onDone: ({ event, input }) => {
+        input.id; // string
+      },
+    },
+  },
+  ```
+- 06fddee: Targeting an active parallel region by id without `reenter: true`, from inside the region or from its parallel state, now keeps the region active, as targeting the machine root does. Its descendants restart at its initial state, but its entry actions do not run again and its invoked actors keep running. Before, the region's entry ran again without its exit, and a region with an `invoke` failed with a duplicate child actor id error (E67). Set `reenter: true` to exit and reenter the region.
+- 801fd71: Spawning many children in a single transition is faster. Each spawned child used to copy all of the children spawned before it, so spawning 1,000 children took more than twice as long as it does now.
+- c787cba: Machines with many parallel regions now process events faster. Selecting the transitions to take does less work when many regions are active.
+
 ## 6.0.0-beta.12
 
 ### Minor Changes
@@ -4001,6 +4073,80 @@
   - Apps that don't use atoms no longer bundle the reactive system — actors notify subscribers directly, and atom↔actor reactivity (`createAtom(() => actor.get())`) is wired up lazily on first atom use.
   - Machine serialization (`machine.toJSON()`) and the internal listener/subscription actor logic are significantly smaller.
   - Long diagnostic error messages are now development-only; production builds throw the same errors with shorter messages.
+
+## 5.33.5
+
+### Patch Changes
+
+- [#6007](https://github.com/statelyai/xstate/pull/6007) [`0887b81`](https://github.com/statelyai/xstate/commit/0887b81fe0660048cbdfcf657e03d4bbb9b2141a) Thanks [@davidkpiano](https://github.com/davidkpiano)! - The development error for persisting an inline spawned actor now explains how to register its logic in `setup({ actors: { player: playerMachine } })` and spawn it with `spawn('player', { id, input })`.
+
+## 5.33.4
+
+### Patch Changes
+
+- [#5827](https://github.com/statelyai/xstate/pull/5827) [`9b3a88f`](https://github.com/statelyai/xstate/commit/9b3a88fa43f4be5433797acfba18f27c40494bd2) Thanks [@AlexRixten](https://github.com/AlexRixten)! - fix(core): fix `assertEvent` narrowing when the event type is behind a generic type parameter
+
+  Previously, calling `assertEvent` inside a function whose event parameter was typed with a generic (e.g. `function f<TEvent extends SomeEventUnion>(event: TEvent)`) would compile, but every property access on `event` afterward would fail to type-check with a "Property does not exist" error. This is now fixed - `assertEvent` narrows generic event parameters the same way it narrows concrete ones, while still rejecting invalid event descriptors at compile time.
+
+  `assertEvent` also keeps narrowing events whose `type` field is a union of literals (e.g. `{ type: 'a' | 'b'; value: string }`) when asserting one of those literals, for both concrete and generic event parameters.
+
+  Partial wildcard descriptors now preserve the bare prefix event in the narrowed type, matching runtime behavior. For example, `assertEvent(event, 'FEEDBACK.*')` keeps both `FEEDBACK` and `FEEDBACK.GOOD`, so accessing a payload specific to `FEEDBACK.GOOD` requires further narrowing. This also applies to `ExtractEvent` and event types inferred for partial wildcard transitions.
+
+## 5.33.3
+
+### Patch Changes
+
+- [#5792](https://github.com/statelyai/xstate/pull/5792) [`78431d6`](https://github.com/statelyai/xstate/commit/78431d69939969cf9355ec55439b53413bd404a1) Thanks [@saadkhantareen](https://github.com/saadkhantareen)! - Fixed child actors not being stopped when a machine errors because of an unhandled error from an invoked actor. The remaining invoked and spawned actors are now stopped (and their cleanup functions are called) before the machine settles in the error state, instead of being left running as orphans.
+
+## 5.33.2
+
+### Patch Changes
+
+- [#5718](https://github.com/statelyai/xstate/pull/5718) [`015dc23`](https://github.com/statelyai/xstate/commit/015dc23d82fbb8f98e483281503cf97ea9974b2b) Thanks [@davidkpiano](https://github.com/davidkpiano)! - Fixed metadata types in generic history values, snapshot nodes, and directed graph results. These containers now accept arbitrary state and transition metadata consistently with `AnyStateNode` and `AnyTransitionDefinition`, avoiding unsafe-type warnings when inspecting machines through generic APIs.
+
+## 5.33.1
+
+### Patch Changes
+
+- [#5712](https://github.com/statelyai/xstate/pull/5712) [`8614c4d`](https://github.com/statelyai/xstate/commit/8614c4d4bfb6a5b7340acd33ca462d89b9527708) Thanks [@crishoj](https://github.com/crishoj)! - `AnyStateNode` and `AnyStateNodeDefinition` now widen the `TStateMeta` and `TTransitionMeta` parameters that were added to `StateNode` and `StateNodeDefinition` in 5.33.0. Those parameters default to `MetaObject`, while the nodes of an `AnyStateMachine` have them as `any`, so tooling that tracks `any` (such as `@typescript-eslint`'s `no-unsafe-argument` and `no-unsafe-return`) reported every node read off an untyped machine as unsafe:
+
+  ```ts
+  declare const machine: AnyStateMachine;
+
+  // StateNode<any, any, any, any> passed to StateNode<any, any, MetaObject, MetaObject>
+  takesStateNode(machine.root);
+  ```
+
+  `AnyTransitionDefinition` was widened along with the new parameters; these two were missed.
+
+## 5.33.0
+
+### Minor Changes
+
+- [#5700](https://github.com/statelyai/xstate/pull/5700) [`6d8c317`](https://github.com/statelyai/xstate/commit/6d8c317cf6d35b30e498007cc11a22be4c439c25) Thanks [@davidkpiano](https://github.com/davidkpiano)! - State and transition metadata can now use separate types:
+
+  ```ts
+  const machine = setup({
+    types: {
+      meta: {} as { label: string },
+      transitionMeta: {} as { trackingId: number }
+    }
+  }).createMachine({
+    meta: { label: 'Root' },
+    on: {
+      NEXT: { meta: { trackingId: 42 } }
+    }
+  });
+  ```
+
+  When `transitionMeta` is omitted, `types.meta` continues to apply its type to
+  both state and transition metadata.
+
+## 5.32.6
+
+### Patch Changes
+
+- [#5678](https://github.com/statelyai/xstate/pull/5678) [`397b425`](https://github.com/statelyai/xstate/commit/397b42536f53b899e6914219ac829616d5100823) Thanks [@davidkpiano](https://github.com/davidkpiano)! - Machine snapshots now retain their machine-specific methods when initialization fails, so methods such as `snapshot.matches(...)` remain available on error snapshots.
 
 ## 5.32.5
 
