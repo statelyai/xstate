@@ -1221,7 +1221,7 @@ export function arbitraryFromSchema(
   }
   if (isEffectSchema(schema)) {
     return unsupported(
-      `Effect Schema found at '${path}'. Import \`eventsFromSchemas\` from '@statelyai/test/effect-schema' to generate from Effect Schemas.`
+      `Effect Schema found at '${path}'. Import \`eventsFromSchemas\` from '@statelyai/test/effect-schema' (or '@xstate/test/effect-schema' if you still use the deprecated package) to generate from Effect Schemas.`
     );
   }
   if (isTypeOnlySchema(schema)) {

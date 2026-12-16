@@ -3,21 +3,24 @@ const { pathToFileURL } = require('node:url');
 const isRecord = (value) =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-function projectModule(name, fail) {
-  try {
-    return require.resolve(name, { paths: [process.cwd()] });
-  } catch (error) {
-    if (
-      error.code !== 'MODULE_NOT_FOUND' &&
-      error.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED'
-    )
-      throw error;
-    fail(
-      'SCHEMA_GENERATORS_REQUIRED',
-      'Install @statelyai/test, Effect 4, and fast-check 4 in the working project to generate schema cases.',
-      { missing: name }
-    );
+function projectModule(names, fail) {
+  const candidates = Array.isArray(names) ? names : [names];
+  for (const name of candidates) {
+    try {
+      return require.resolve(name, { paths: [process.cwd()] });
+    } catch (error) {
+      if (
+        error.code !== 'MODULE_NOT_FOUND' &&
+        error.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED'
+      )
+        throw error;
+    }
   }
+  fail(
+    'SCHEMA_GENERATORS_REQUIRED',
+    'Install @statelyai/test, Effect 4, and fast-check 4 in the working project to generate schema cases.',
+    { missing: candidates[0] }
+  );
 }
 
 async function generateCases(machine, schemas, options, fail) {
@@ -64,7 +67,8 @@ async function generateCases(machine, schemas, options, fail) {
   );
   const [generators, Schema, JsonSchema, Representation] = await Promise.all(
     [
-      '@statelyai/test/effect-schema',
+      // `@xstate/test` is the deprecated name of `@statelyai/test`.
+      ['@statelyai/test/effect-schema', '@xstate/test/effect-schema'],
       'effect/Schema',
       'effect/JsonSchema',
       'effect/SchemaRepresentation'
