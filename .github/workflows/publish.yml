@@ -198,9 +198,11 @@ jobs:
   sync-docs:
     name: Sync docs site
     needs: [select-mode, publish]
-    # Runs after a publish, including a recovery publish, so stately.ai/docs
-    # shows the docs of the commit that was released.
-    if: ${{ !cancelled() && needs.publish.outputs.published == 'true' }}
+    # Runs after a successful publish, including a recovery publish, so
+    # stately.ai/docs shows the docs of the commit that was released. A partial
+    # publish fails the publish job (or its beta tag verification), so it does
+    # not sync until a recovery publish completes the release.
+    if: ${{ needs.publish.result == 'success' && needs.publish.outputs.published == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {} # uses DOCS_SYNC_TOKEN, not the workflow token
