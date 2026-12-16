@@ -62,6 +62,7 @@ export interface TestCoverageJSON {
     readonly skipped: number;
     readonly prefixSteps: number;
     readonly generatedSteps: number;
+    readonly offModelSteps: number;
     readonly invariantChecks: number;
     readonly temporalChecks: number;
     readonly clockAdvances: number;
@@ -591,6 +592,7 @@ export function testCoverageToJSON(coverage: TestCoverage): TestCoverageJSON {
       skipped: coverage.skipped,
       prefixSteps: coverage.prefixSteps,
       generatedSteps: coverage.generatedSteps,
+      offModelSteps: coverage.offModelSteps,
       invariantChecks: coverage.invariantChecks,
       temporalChecks: coverage.temporalChecks,
       clockAdvances: coverage.clockAdvances,

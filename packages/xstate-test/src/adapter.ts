@@ -2,6 +2,7 @@ import * as fc from 'fast-check';
 import type {
   TestActorOutcome,
   PropertyGeneratorKind,
+  PropertyRoundItem,
   PropertyScenarioRunner,
   TestAdapter,
   TestAdapterRequest,
@@ -181,6 +182,35 @@ class EventPropertyCommand<
   }
 }
 
+class RoundPropertyCommand<
+  TSnapshot extends Snapshot<unknown>,
+  TEvent extends EventObject
+> implements fc.AsyncCommand<
+  PropertyScenarioRunner<TSnapshot, TEvent>,
+  undefined,
+  false
+> {
+  public constructor(public readonly items: readonly PropertyRoundItem[]) {}
+
+  public check(
+    runner: Readonly<PropertyScenarioRunner<TSnapshot, TEvent>>
+  ): boolean {
+    return runner.canRunRound(this.items);
+  }
+
+  public async run(
+    runner: PropertyScenarioRunner<TSnapshot, TEvent>
+  ): Promise<void> {
+    await runner.runRound(this.items);
+  }
+
+  public toString(): string {
+    return `[${this.items
+      .map(({ type, generated }) => `${type}(${JSON.stringify(generated)})`)
+      .join(' | ')}]`;
+  }
+}
+
 class AdvancePropertyCommand<
   TSnapshot extends Snapshot<unknown>,
   TEvent extends EventObject
@@ -309,6 +339,41 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
       ),
       weight
     }));
+    const concurrency = request.concurrency ?? 1;
+    if (concurrency > 1 && request.events.length) {
+      // Each event pick becomes a round of 1..concurrency events; a round of
+      // one is an ordinary step.
+      const items = request.events.map(
+        ({ type, caseId, generator, weight }) => ({
+          arbitrary: (generator as fc.Arbitrary<unknown>).map(
+            (generated): PropertyRoundItem => ({ type, generated, caseId })
+          ),
+          weight
+        })
+      );
+      const item = fc.oneof(
+        ...(toIntegerWeights(items) as [
+          { arbitrary: fc.Arbitrary<PropertyRoundItem>; weight: number },
+          ...{ arbitrary: fc.Arbitrary<PropertyRoundItem>; weight: number }[]
+        ])
+      );
+      const totalWeight = weighted.reduce((sum, { weight }) => sum + weight, 0);
+      weighted.length = 0;
+      weighted.push({
+        arbitrary: fc
+          .array(item, { minLength: 1, maxLength: concurrency })
+          .map((round) =>
+            round.length === 1
+              ? new EventPropertyCommand<TSnapshot, TEvent>(
+                  round[0].type,
+                  round[0].generated,
+                  round[0].caseId
+                )
+              : new RoundPropertyCommand<TSnapshot, TEvent>(round)
+          ),
+        weight: totalWeight
+      });
+    }
     for (const command of request.commands) {
       if (command.type === 'advance') {
         weighted.push({

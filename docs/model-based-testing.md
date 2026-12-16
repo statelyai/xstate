@@ -146,6 +146,8 @@ transitions: 3/3 covered (100.0%), 0 uncovered, 0 unreachable, 0 unknown
 
 All three transitions were taken. `seed` makes the run repeatable.
 
+Generated events are not limited to the ones the current state accepts. When the machine has no transition for an event, the model stays put, the event still goes to the cart, and the step checks that the cart doesn't change either. This catches a SUT that reacts to input the spec rules out. Mark an event `offModel: 'rejected'` when the SUT refuses it with an error, or `offModel: 'unsendable'` when the SUT can't receive it at that point, such as a disabled button. See [Events](https://github.com/statelyai/xstate/tree/next/packages/xstate-test#events).
+
 ## Walk every path
 
 `testPaths()` takes the same `events` and `sut`, and walks the machine's state graph instead of generating random sequences. Each arbitrary is sampled into three payloads before traversal.

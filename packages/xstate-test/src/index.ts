@@ -45,6 +45,7 @@ export {
   type TestActorOutcome,
   type TestAdapter,
   type TestCommand,
+  type TestOffModelPolicy,
   type TestContractViolation,
   type TestCoverOptions,
   type TestCoverStep,
