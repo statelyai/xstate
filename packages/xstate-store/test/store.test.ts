@@ -221,6 +221,53 @@ it('exposes schemas after extension', () => {
   expect(store.schemas).toBe(schemas);
 });
 
+it('does not keep an inspector which throws on its first event', () => {
+  const store = createStore({
+    context: { count: 0 },
+    on: {
+      inc: (context) => ({ count: context.count + 1 })
+    }
+  });
+  let calls = 0;
+
+  expect(() =>
+    store.inspect(() => {
+      calls++;
+      throw new Error('observer failed');
+    })
+  ).toThrow('observer failed');
+
+  // The caller never received a subscription, so the failed observer
+  // cannot be unsubscribed by hand and must not be kept.
+  expect(() => store.trigger.inc()).not.toThrow();
+  expect(calls).toBe(1);
+  expect(store.getSnapshot().context).toEqual({ count: 1 });
+});
+
+it('still keeps an inspector which throws after its first event', () => {
+  const store = createStore({
+    context: { count: 0 },
+    on: {
+      inc: (context) => ({ count: context.count + 1 })
+    }
+  });
+  const seen: string[] = [];
+
+  const subscription = store.inspect((event) => {
+    seen.push(event.event.type);
+    if (event.event.type === 'inc') {
+      throw new Error('observer failed');
+    }
+  });
+
+  expect(() => store.trigger.inc()).toThrow('observer failed');
+  expect(seen).toEqual(['xstate.init', 'inc']);
+
+  // It is still subscribed: the caller holds a handle and decides.
+  subscription.unsubscribe();
+  expect(() => store.trigger.inc()).not.toThrow();
+});
+
 it('can be inspected', () => {
   const store = createStore({
     context: {
