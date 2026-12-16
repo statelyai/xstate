@@ -263,9 +263,47 @@ it('still keeps an inspector which throws after its first event', () => {
   expect(() => store.trigger.inc()).toThrow('observer failed');
   expect(seen).toEqual(['xstate.init', 'inc']);
 
-  // It is still subscribed: the caller holds a handle and decides.
+  // Still subscribed after that failure: a second send reports it again.
+  expect(() => store.trigger.inc()).toThrow('observer failed');
+  expect(seen).toEqual(['xstate.init', 'inc', 'inc']);
+
+  // The caller holds a handle and decides when to stop.
   subscription.unsubscribe();
   expect(() => store.trigger.inc()).not.toThrow();
+});
+
+it('keeps a subscription when a second registration of the same inspector fails', () => {
+  const store = createStore({
+    context: { count: 0 },
+    on: {
+      inc: (context) => ({ count: context.count + 1 })
+    }
+  });
+  const seen: string[] = [];
+  let failing = false;
+
+  const observer = {
+    next: (event: { event: { type: string } }) => {
+      seen.push(event.event.type);
+      if (failing) {
+        throw new Error('observer failed');
+      }
+    }
+  };
+
+  const subscription = store.inspect(observer);
+
+  failing = true;
+  expect(() => store.inspect(observer)).toThrow('observer failed');
+  failing = false;
+
+  // The failed registration is rolled back, the first one still works.
+  store.trigger.inc();
+  expect(seen).toEqual(['xstate.init', 'xstate.init', 'inc']);
+
+  subscription.unsubscribe();
+  store.trigger.inc();
+  expect(seen).toEqual(['xstate.init', 'xstate.init', 'inc']);
 });
 
 it('can be inspected', () => {
