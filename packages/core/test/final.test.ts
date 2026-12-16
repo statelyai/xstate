@@ -1662,7 +1662,9 @@ describe('final states', () => {
             initial: 'a',
             states: {
               a: {
-                entry: () => entries.push('a'),
+                entry: () => {
+                  entries.push('a');
+                },
                 on: { GO: { target: 'b' } }
               },
               b: { type: 'final', always: { target: 'a' } }
