@@ -11,6 +11,7 @@ const snapshot = await checkoutVersions.migrateSnapshot(stored, {
   migrations: {
     '1': (snapshot) => ({
       ...snapshot,
+      value: snapshot.value === 'payment' ? 'paying' : 'cart',
       context: { quantity: snapshot.context.count, coupon: null }
     })
   }

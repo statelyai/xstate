@@ -20,7 +20,7 @@ Choose a stable key. Do not store secrets in browser storage.
 
 The default snapshot strategy stores context. Use `pick` to store only part of it; on hydration the stored part is shallowly merged over the initial context, or combined by your own `merge(persisted, current)`. Use `throttle` for frequent edits such as a draft document, and `filter` to skip transient events such as hover changes.
 
-Use the event strategy when the event history is useful for replay or audit. `maxEvents` caps the stored history: older events are folded into a context checkpoint and replay starts from it.
+Use the event strategy when the event history is useful for replay or audit. A positive `maxEvents` caps the stored history: older events are folded into a context checkpoint and replay starts from it.
 
 ```ts
 store.with(persist({ name: 'cart', strategy: 'event', maxEvents: 100 }));
@@ -54,11 +54,11 @@ const cartStore = createStore({
 );
 ```
 
-Without `migrate`, data from another version is merged into the context unchanged, so always add a migration when you bump `version`. If `migrate` throws, `onError` receives the error and the store starts from its initial context. With `strategy: 'event'`, `migrate` receives and returns the stored events array instead of context.
+Without `migrate`, data from another version is merged into the context unchanged, so always add a migration when you bump `version`. If `migrate` throws, `onError` receives the error and the store starts from its initial context. With `strategy: 'event'`, `migrate` receives and returns the stored events array instead of context. It does not see the checkpoint that `maxEvents` saved, so replay starts from that checkpoint's old context shape. If the context shape changes and you use `maxEvents`, have `migrate` throw for older versions to start fresh, or `clearStorage(store)` before the new version writes.
 
 ## Storage adapters
 
-`storage` defaults to `localStorage`. Any object with `getItem`, `setItem` and `removeItem` works, including asynchronous storage such as React Native's `AsyncStorage` or an IndexedDB wrapper. Wrap it with `createJSONStorage(() => storage)` so that a missing storage (during server rendering) and read or write failures (such as a full quota) do not throw:
+`storage` defaults to `localStorage`. Any object with `getItem`, `setItem` and `removeItem` works, including asynchronous storage such as React Native's `AsyncStorage` or an IndexedDB wrapper. Wrap it with `createJSONStorage(() => storage)` so that a missing storage (during server rendering) and read or write failures (such as a full quota) do not throw. The wrapper swallows those failures, so they never reach `onError`. `onError` still receives errors from deserializing or migrating stored data:
 
 ```ts
 import { createJSONStorage, persist } from '@xstate/store/persist';
@@ -67,12 +67,12 @@ store.with(
   persist({
     name: 'cart',
     storage: createJSONStorage(() => localStorage),
-    onError: (error) => reportError(error)
+    onError: (error) => reportError(error) // invalid or unmigratable data
   })
 );
 ```
 
-Synchronous storage hydrates when the store is created. Asynchronous storage, or `skipHydration: true`, needs `await rehydrateStore(store)`. `isHydrated(store)` reports whether stored data has been loaded, for example to show a placeholder until it has:
+Synchronous storage hydrates when the store is created. Asynchronous storage, or `skipHydration: true`, needs `await rehydrateStore(store)`. `isHydrated(store)` reports whether hydration has run, for example to show a placeholder until it has. It is also `true` when storage was empty, a wrapped read failed, or migration threw, so it does not prove that saved data was restored:
 
 ```ts
 import { isHydrated, rehydrateStore } from '@xstate/store/persist';

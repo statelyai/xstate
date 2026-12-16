@@ -65,7 +65,7 @@ export const checkoutV2 = createMachine({
 
 Bump the version whenever a stored snapshot could stop matching the machine: a state is renamed, moved or removed, context changes shape, or a child actor's logic changes. Adding a new state or an optional context field that old snapshots never reach does not need a bump.
 
-From now on, `restoreActor(checkoutV2, storedV1Snapshot)` throws, because the stored version `'1'` does not match `'2'`. Pick one of the next two steps to migrate the snapshot instead.
+From now on, `restoreActor(checkoutV2, storedV1Snapshot)` returns an actor in an `'error'` state, because the stored version `'1'` does not match `'2'`. Pick one of the next two steps to migrate the snapshot instead.
 
 ## 3a. Migrate inside the machine with `migrate`
 
@@ -110,7 +110,7 @@ export function restoreCheckout(stored: string) {
 }
 ```
 
-`migrate` is synchronous and untyped: `persisted` is whatever was stored, and `fromVersion` is `undefined` for a snapshot with no version. Nothing validates the old snapshot before your function reads it. Return a snapshot the current machine can restore: a state value it can resolve, its context, and the rest of the stored fields. Throw for versions you cannot handle, so a bad snapshot fails loudly instead of restoring the wrong state.
+`migrate` is synchronous and untyped: `persisted` is whatever was stored, and `fromVersion` is `undefined` for a snapshot with no version. Nothing validates the old snapshot before your function reads it. Return a snapshot the current machine can restore: a state value it can resolve, its context, and the rest of the stored fields. Throw for versions you cannot handle. `restoreActor()` then returns an actor whose snapshot has `status: 'error'`, instead of restoring the wrong state.
 
 ## 3b. Migrate with `machineVersions()`
 
@@ -183,9 +183,17 @@ A snapshot with no version stamp is then read as version `'0'`. A snapshot stamp
 
 ## Roll out a new version
 
-- Deploy the code that can read the new version before anything writes it. With several servers, an old server that reads a version 2 snapshot throws, so finish the rollout before version 2 snapshots reach old servers, or keep them on separate storage keys until it finishes.
+- Deploy the code that can read the new version before anything writes it. With several servers, an old server that reads a version 2 snapshot fails to restore it, so finish the rollout before version 2 snapshots reach old servers, or keep them on separate storage keys until it finishes.
 - Keep a migration for every version still in storage. Remove a version only after no stored snapshot uses it, for example after a data backfill or once short-lived snapshots have expired.
-- Decide what happens to snapshots you cannot migrate. For a cart or a wizard, discarding them and starting fresh is often right. Catch the error from `restoreActor()` or `migrateSnapshot()` and create a new actor.
+- Decide what happens to snapshots you cannot migrate. For a cart or a wizard, discarding them and starting fresh is often right. `migrateSnapshot()` rejects its promise, so catch that error. `restoreActor()` does not throw: it returns an actor in an `'error'` state, so check its status before starting it:
+
+  ```ts
+  let actor = restoreActor(checkout, JSON.parse(stored));
+  if (actor.getSnapshot().status === 'error') {
+    actor = createActor(checkout);
+  }
+  actor.start();
+  ```
 - Test each migration with a real stored snapshot from the old version, as the [tested examples](#2-ship-the-new-version) here do.
 
 ## Next steps
