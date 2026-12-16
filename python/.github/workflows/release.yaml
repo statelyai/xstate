@@ -14,12 +14,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Check release tag
+      - name: Check package name and release tag
         run: |
           python - <<'PY'
           import os, tomllib
           from pathlib import Path
-          version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+          if project["name"] != "xstate":
+              raise SystemExit("Expected the xstate distribution")
+          version = project["version"]
           if os.environ["GITHUB_REF_NAME"] != f"v{version}":
               raise SystemExit(f"Expected tag v{version}")
           PY

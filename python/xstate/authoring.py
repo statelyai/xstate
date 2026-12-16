@@ -21,13 +21,13 @@ Kind = Literal["atomic", "compound", "final", "history", "parallel", "choice"]
 @dataclass(frozen=True)
 class _Declaration(Mapping[str, Any]):
     def __iter__(self) -> Iterator[str]:
-        return iter(config(self))
+        return iter(_declaration_config(self))
 
     def __len__(self) -> int:
-        return len(config(self))
+        return len(_declaration_config(self))
 
     def __getitem__(self, key: str) -> Any:
-        return config(self)[key]
+        return _declaration_config(self)[key]
 
 
 @dataclass(frozen=True)
@@ -102,15 +102,18 @@ class State(_Declaration, Generic[C, E]):
 state = State
 
 
+def _declaration_config(value: _Declaration) -> dict[str, Any]:
+    names = {"on_done": "onDone", "on_error": "onError", "on_timeout": "onTimeout"}
+    return {
+        names.get(f.name, f.name): item
+        for f in fields(value)
+        if (item := getattr(value, f.name)) is not None and not (f.name == "reenter" and not item)
+    }
+
+
 def config(value: Any) -> Any:
     if isinstance(value, _Declaration):
-        names = {"on_done": "onDone", "on_error": "onError", "on_timeout": "onTimeout"}
-        return {
-            names.get(f.name, f.name): item
-            for f in fields(value)
-            if (item := getattr(value, f.name)) is not None
-            and not (f.name == "reenter" and not item)
-        }
+        return _declaration_config(value)
     return value
 
 

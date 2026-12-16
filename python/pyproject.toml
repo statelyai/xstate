@@ -3,8 +3,8 @@ requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [project]
-name = "statelyai-xstate"
-version = "6.0.0b12.post1"
+name = "xstate"
+version = "1.0.0"
 description = "Statecharts and actors for Python"
 readme = "README.md"
 dependencies = ["typing-extensions>=4.12"]
