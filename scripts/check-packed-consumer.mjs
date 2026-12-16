@@ -55,7 +55,6 @@ const PACKAGES = [
   { name: 'xstate', dir: 'core' },
   { name: '@xstate/react', dir: 'xstate-react' },
   { name: '@xstate/effect', dir: 'xstate-effect' },
-  { name: '@statelyai/test', dir: 'statelyai-test' },
   { name: '@xstate/test', dir: 'xstate-test' },
   { name: '@xstate/store', dir: 'xstate-store' }
 ];
@@ -460,30 +459,6 @@ const { createAsyncLogic } = require('xstate/actors');
 const { useActorRef } = require('@xstate/react');`)
   );
 
-  writeFileSync(
-    join(consumer, 'test-paths.mts'),
-    `import { createMachine, types } from 'xstate';
-import { replayTest, testPaths, type TestFixture, type TestGenerator } from '@statelyai/test/paths';
-
-const machine = createMachine({
-  schemas: { events: { APPROVE: types<{ requestId: string }>() } },
-  initial: 'pending',
-  states: {
-    pending: { on: { APPROVE: { target: 'approved' } } },
-    approved: { type: 'final' }
-  }
-});
-
-const approvals: TestGenerator<{ requestId: string }> = () => ({ requestId: '1' });
-await testPaths(machine, {
-  events: { APPROVE: approvals },
-  cover: { requirements: { approved: ({ event }) => event.requestId === '1' } }
-});
-export const replay = (fixture: TestFixture) =>
-  replayTest(machine, fixture, { expect: 'pass' });
-`
-  );
-
   const configs = {
     bundler: {
       module: 'ESNext',
@@ -541,7 +516,7 @@ export const replay = (fixture: TestFixture) =>
                 lib: ['ES2022', 'DOM'],
                 outDir: `out-${label}`
               },
-              files: [...files, 'test-paths.mts']
+              files
             })
           );
           run(
@@ -597,101 +572,11 @@ export const replay = (fixture: TestFixture) =>
   });
   step('node esm.mjs', () => run(process.execPath, ['esm.mjs'], consumer));
   step('node cjs.cjs', () => run(process.execPath, ['cjs.cjs'], consumer));
-  step('packed @statelyai/test/paths runs without fast-check', () => {
-    writeFileSync(
-      join(consumer, 'test-paths.mjs'),
-      `import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { createMachine } from 'xstate';
-import { getPathsFromEvents } from 'xstate/graph';
-import {
-  ModelTestFailureError,
-  replayTest,
-  serializeTestTrace,
-  testPaths
-} from '@statelyai/test/paths';
-
-const require = createRequire(import.meta.resolve('@statelyai/test/paths'));
-assert.throws(() => require.resolve('fast-check'), { code: 'MODULE_NOT_FOUND' });
-
-const machine = createMachine({
-  initial: 'pending',
-  states: {
-    pending: {
-      on: {
-        APPROVE: { target: 'approved' },
-        CANCEL: { target: 'cancelled' }
-      }
-    },
-    approved: { type: 'final' },
-    cancelled: { type: 'final' }
-  }
-});
-const events = {
-  APPROVE: () => ({}),
-  CANCEL: { sample: () => ({}) }
-};
-for (const pathGenerator of ['shortest', 'simple']) {
-  const { results } = await testPaths(machine, { events, pathGenerator });
-  assert.equal(results.length, 2);
-}
-const { results: covering } = await testPaths(machine, {
-  events,
-  cover: {
-    requirements: {
-      approval: ({ event }) => event.type === 'APPROVE',
-      cancellation: ({ event }) => event.type === 'CANCEL'
-    }
-  }
-});
-assert.deepEqual(covering.map(({ path }) => path.state.value).sort(), ['approved', 'cancelled']);
-
-const paths = getPathsFromEvents(machine, [{ type: 'APPROVE' }]);
-const sent = [];
-const { results: precomputed } = await testPaths(machine, {
-  paths,
-  sut: { create: () => ({ send: (event) => sent.push(event.type) }) }
-});
-assert.equal(precomputed.length, 1);
-assert.deepEqual(sent, ['APPROVE']);
-
-const states = {
-  approved: () => { throw new Error('approval regression'); }
-};
-let fixture;
-await assert.rejects(testPaths(machine, { paths, states }), (error) => {
-  assert.ok(error instanceof ModelTestFailureError);
-  assert.ok(error.fixture);
-  assert.ok(serializeTestTrace(error.trace));
-  fixture = JSON.parse(JSON.stringify(error.fixture));
-  return true;
-});
-await assert.rejects(replayTest(machine, fixture, { states }), ModelTestFailureError);
-assert.equal((await replayTest(machine, fixture, { expect: 'pass' })).finalSnapshot.value, 'approved');
-
-const failureDir = mkdtempSync(join(tmpdir(), 'xstate-test-failures-'));
-for (const failures of [{ dir: failureDir }, true]) {
-  const saved = await testPaths(machine, { paths, states, failures }).catch((error) => error);
-  assert.ok(saved instanceof ModelTestFailureError);
-  assert.match(saved.message, /Saved: /);
-  const replayed = await testPaths(machine, { paths, states, failures }).catch((error) => error);
-  assert.match(replayed.summary, /replayed from/);
-  process.chdir(failureDir);
-}
-assert.equal(readdirSync(failureDir).length, 2);
-assert.ok(existsSync(join(failureDir, '.xstate-test')));
-`
-    );
-    run(process.execPath, ['test-paths.mjs'], consumer);
-  });
   step(
     'packed agent CLI generates schema cases with local dependencies',
     () => {
-      linkDependency('effect', join(root, 'packages/statelyai-test'));
-      linkDependency('fast-check', join(root, 'packages/statelyai-test'));
+      linkDependency('effect', join(root, 'packages/xstate-test'));
+      linkDependency('fast-check', join(root, 'packages/xstate-test'));
       const machine = join(consumer, 'agent-schema-machine.json');
       const checks = join(consumer, 'agent-schema-checks.json');
       writeFileSync(

@@ -18,20 +18,19 @@
     "README.md",
     "LICENSE"
   ],
-  "homepage": "https://github.com/statelyai/xstate/tree/main/packages/statelyai-test#readme",
+  "homepage": "https://github.com/statelyai/test#readme",
   "repository": {
     "type": "git",
     "url": "git+ssh://git@github.com/statelyai/xstate.git"
   },
   "license": "MIT",
   "dependencies": {
-    "@statelyai/test": "workspace:^"
+    "@statelyai/test": "^2.0.0-beta.9"
   },
   "peerDependencies": {
     "effect": "^4.0.0",
     "fast-check": "^4.9.0",
     "vitest": "^3.0.0 || ^4.0.0",
-    "xstate": "workspace:^",
     "zod": "^3.25.0 || ^4.0.0"
   },
   "peerDependenciesMeta": {
@@ -52,7 +51,6 @@
     "effect": "4.0.6",
     "fast-check": "^4.9.0",
     "vitest": "^3.2.7",
-    "xstate": "workspace:^",
     "zod": "^4.4.3"
   },
   "preconstruct": {

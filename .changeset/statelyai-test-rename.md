@@ -1,9 +1,8 @@
 ---
-'@statelyai/test': minor
 '@xstate/test': patch
 ---
 
-`@xstate/test` is now `@statelyai/test`. It tests any app against a model (a React app, a web page through Playwright, an HTTP API, a CLI), not only apps built with XState. The API and every entry point are unchanged:
+`@xstate/test` is now [`@statelyai/test`](https://github.com/statelyai/test), published from its own repository. It tests any app against a model (a React app, a web page through Playwright, an HTTP API, a CLI), not only apps built with XState. The API and every entry point are unchanged:
 
 ```diff
 - import { propertyTest, testPaths } from '@xstate/test';

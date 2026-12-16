@@ -7,14 +7,14 @@ A machine describes what a feature should do. Model-based testing uses that mach
 
 The implementation doesn't need to use XState. It can be a React component, a web page driven by Playwright, an HTTP API, a CLI, or a plain class. Only the model is a machine, and `@statelyai/test` drives the implementation through a small adapter you write.
 
-`@statelyai/test` was previously published as `@xstate/test`. The old package re-exports `@statelyai/test` until the next major version; replace `@xstate/test` with `@statelyai/test` in your imports to migrate.
+`@statelyai/test` lives in its own repository, [statelyai/test](https://github.com/statelyai/test), and was previously published as `@xstate/test`. The old package re-exports `@statelyai/test` until the next major version; replace `@xstate/test` with `@statelyai/test` in your imports to migrate.
 
-This page tests a hand-written shopping cart against a cart machine. For every option, see the [`@statelyai/test` README](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#readme).
+This page tests a hand-written shopping cart against a cart machine. For every option, see the [`@statelyai/test` README](https://github.com/statelyai/test#readme).
 
 For a specification written with TypeScript functions, see
-[standalone models](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#standalone-models).
+[standalone models](https://github.com/statelyai/test#standalone-models).
 To exercise every enabled event case from each reachable state in a machine, see
-[exact event cases](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#exact-event-cases-for-a-machine).
+[exact event cases](https://github.com/statelyai/test#exact-event-cases-for-a-machine).
 
 ## Install
 
@@ -150,7 +150,7 @@ transitions: 3/3 covered (100.0%), 0 uncovered, 0 unreachable, 0 unknown
 
 All three transitions were taken. `seed` makes the run repeatable.
 
-Generated events are not limited to the ones the current state accepts. When the machine has no transition for an event, the model stays put, the event still goes to the cart, and the step checks that the cart doesn't change either. This catches a SUT that reacts to input the spec rules out. Mark an event `offModel: 'rejected'` when the SUT refuses it with an error, or `offModel: 'unsendable'` when the SUT can't receive it at that point, such as a disabled button. See [Events](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#events).
+Generated events are not limited to the ones the current state accepts. When the machine has no transition for an event, the model stays put, the event still goes to the cart, and the step checks that the cart doesn't change either. This catches a SUT that reacts to input the spec rules out. Mark an event `offModel: 'rejected'` when the SUT refuses it with an error, or `offModel: 'unsendable'` when the SUT can't receive it at that point, such as a disabled button. See [Events](https://github.com/statelyai/test#events).
 
 ## Walk every path
 
@@ -203,13 +203,13 @@ fresh SUT session for each. It prefers fewer sessions, then fewer total events.
 Set `cover.maxPaths` if your test environment has a fixed session budget. If
 planning fails, the SUT does not start, unless `failures: { replay: 'only', key }`
 replays saved failures. See the [coverage planning
-options](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#testpaths-options).
+options](https://github.com/statelyai/test#testpaths-options).
 
 For deterministic tests without fast-check, import `testPaths()` and
 `replayTest()` from `@statelyai/test/paths`. The same entry point accepts
 precomputed paths. Supply event payloads as functions such as
 `ADD: () => ({ sku: 'apple' })`. See
-[Run tests without fast-check](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#run-tests-without-fast-check).
+[Run tests without fast-check](https://github.com/statelyai/test#run-tests-without-fast-check).
 
 ### Generate paths without running them
 
@@ -268,7 +268,7 @@ Graph traversal executes transition functions. If one throws, `getAdjacencyMap()
 
 XState v6 removes the v5 `createTestModel` and `TestModel` exports from `xstate/graph`. Use `testPaths()` from `@statelyai/test/paths` in place of `path.test()`.
 
-The experimental [`createTestModel()` in `@statelyai/test/paths`](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#standalone-models) runs and replays standalone specifications written with TypeScript functions.
+The experimental [`createTestModel()` in `@statelyai/test/paths`](https://github.com/statelyai/test#standalone-models) runs and replays standalone specifications written with TypeScript functions.
 
 To inspect the explored edges, pass the result of `getAdjacencyMap` to `adjacencyMapToArray` from `xstate/graph`. Each row contains `state`, `event`, and `nextState`. To concatenate two existing paths, `joinPaths(head, tail)` requires the first step of `tail` to start at the same snapshot object as `head.state`. It removes the duplicated step and adds the weights.
 
@@ -335,7 +335,7 @@ input. For example, `HEADS` after `FLIP` can enable `CLAIM_PRIZE`.
 A saved fixture expects the same output at that step. A different legal
 output stops replay with `ReplayNotReproducedError`. An illegal output fails
 the conformance check with `ModelTestFailureError`. See
-[Follow outcomes from the system under test](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#follow-outcomes-from-the-system-under-test).
+[Follow outcomes from the system under test](https://github.com/statelyai/test#follow-outcomes-from-the-system-under-test).
 
 ## Gate CI on coverage
 
@@ -348,7 +348,7 @@ const { coverage } = await propertyTest(cartMachine, { events, sut: cartSut });
 assertTestCoverage(coverage, { transitions: 1, stateNodes: 1 });
 ```
 
-A function transition has one id in `transitions`, whichever target it returns. The `transitionTargets` dimension records each transition with the target state nodes it resolved to, so each target a function transition returned gets its own id. Function transition targets are added only when a run takes them, so a `transitionTargets: 1` threshold cannot detect a target that no run reached. To require a specific branch, check `coverage.transitionTargets.covered` for its id. See [Coverage](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#coverage).
+A function transition has one id in `transitions`, whichever target it returns. The `transitionTargets` dimension records each transition with the target state nodes it resolved to, so each target a function transition returned gets its own id. Function transition targets are added only when a run takes them, so a `transitionTargets: 1` threshold cannot detect a target that no run reached. To require a specific branch, check `coverage.transitionTargets.covered` for its id. See [Coverage](https://github.com/statelyai/test#coverage).
 
 For a projection-based test, add `sutComparisons: 1` to the coverage assertion to require at least one app comparison.
 
@@ -392,16 +392,16 @@ fast-check chooses whether each charge succeeds or fails, when the result arrive
 
 ## Next steps
 
-- [Work through the full cart example](https://github.com/statelyai/xstate/tree/next/examples/property-testing-cart), including invoked actors and a replayed failure.
-- [Test a web page with Playwright](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#test-a-web-page-with-playwright).
-- [Derive event generators from Zod or Effect schemas](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#derive-event-generators-from-schemas).
-- [Run model tests with Vitest](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#run-model-tests-with-vitest) using `it.model` and `test.paths`.
-- [Test concurrency](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#test-concurrency) with a scheduler, linearizability checks, and concurrent rounds.
-- [Check liveness and reachability](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#check-liveness-and-reachability) with temporal properties.
-- [Steer exploration](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#steer-exploration) toward rare states with frontiers, swarms, and targets.
-- [Record an offline regression suite](https://github.com/statelyai/xstate/tree/next/packages/statelyai-test#record-an-offline-regression-suite) and replay it in CI.
+- [Work through the full cart example](https://github.com/statelyai/test/tree/main/examples/property-testing-cart), including invoked actors and a replayed failure.
+- [Test a web page with Playwright](https://github.com/statelyai/test#test-a-web-page-with-playwright).
+- [Derive event generators from Zod or Effect schemas](https://github.com/statelyai/test#derive-event-generators-from-schemas).
+- [Run model tests with Vitest](https://github.com/statelyai/test#run-model-tests-with-vitest) using `it.model` and `test.paths`.
+- [Test concurrency](https://github.com/statelyai/test#test-concurrency) with a scheduler, linearizability checks, and concurrent rounds.
+- [Check liveness and reachability](https://github.com/statelyai/test#check-liveness-and-reachability) with temporal properties.
+- [Steer exploration](https://github.com/statelyai/test#steer-exploration) toward rare states with frontiers, swarms, and targets.
+- [Record an offline regression suite](https://github.com/statelyai/test#record-an-offline-regression-suite) and replay it in CI.
 - [Test transitions and actors directly](testing.md).
-- [Work through the checkout example](https://github.com/statelyai/xstate/tree/next/examples/model-based-testing), which runs every simple path and random sequences against a plain class.
+- [Work through the checkout example](https://github.com/statelyai/test/tree/main/examples/model-based-testing), which runs every simple path and random sequences against a plain class.
 
 ## Source-backed transition coverage
 

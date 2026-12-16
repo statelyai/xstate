@@ -47,19 +47,19 @@ function fixture(run, { generators = false } = {}) {
   try {
     if (generators) {
       // 'legacy' installs only the deprecated `@xstate/test` re-export.
-      const [scope, directoryName] =
-        generators === 'legacy'
-          ? ['@xstate', 'xstate-test']
-          : ['@statelyai', 'statelyai-test'];
-      const testPackage = fileURLToPath(
-        new URL(`../packages/${directoryName}`, import.meta.url)
+      const legacyPackage = fileURLToPath(
+        new URL('../packages/xstate-test', import.meta.url)
       );
+      const [scope, testPackage] =
+        generators === 'legacy'
+          ? ['@xstate', legacyPackage]
+          : ['@statelyai', join(legacyPackage, 'node_modules/@statelyai/test')];
       const modules = join(directory, 'node_modules');
       mkdirSync(join(modules, scope), { recursive: true });
       symlinkSync(testPackage, join(modules, scope, 'test'), 'junction');
       for (const name of ['effect', 'fast-check']) {
         symlinkSync(
-          join(testPackage, 'node_modules', name),
+          join(legacyPackage, 'node_modules', name),
           join(modules, name),
           'junction'
         );

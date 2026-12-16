@@ -1,7 +1,7 @@
 # `@xstate/test` (deprecated)
 
 `@xstate/test` has been renamed to
-[`@statelyai/test`](../statelyai-test#readme). It tests any app against a
+[`@statelyai/test`](https://github.com/statelyai/test#readme). It tests any app against a
 model, not only apps built with XState.
 
 This package re-exports `@statelyai/test` so existing imports keep working. It
@@ -10,7 +10,7 @@ receives no new features and will be removed in the next major version.
 ## Migrate
 
 These steps are for `@xstate/test` 2.0 beta. From 0.x or 1.0 beta, first follow
-[Migrating from `@xstate/test`](../statelyai-test/README.md#migrating-from-xstatetest).
+[Migrating from `@xstate/test`](https://github.com/statelyai/test#migrating-from-xstatetest).
 
 ```bash
 pnpm remove @xstate/test
