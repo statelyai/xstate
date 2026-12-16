@@ -349,13 +349,21 @@ function createStoreCore<
           : observerOrFn;
       (inspectionObservers ??= new Set()).add(observer);
 
-      observer.next?.({
-        type: '@xstate.transition',
-        event: { type: 'xstate.init' },
-        snapshot: currentSnapshot,
-        actorRef: store,
-        rootId: store.sessionId
-      });
+      try {
+        observer.next?.({
+          type: '@xstate.transition',
+          event: { type: 'xstate.init' },
+          snapshot: currentSnapshot,
+          actorRef: store,
+          rootId: store.sessionId
+        });
+      } catch (error) {
+        // The caller never received the subscription, so it cannot
+        // unsubscribe an observer which has already failed. Keeping it
+        // would make every later send() report the same failure.
+        inspectionObservers.delete(observer);
+        throw error;
+      }
 
       return {
         unsubscribe() {
