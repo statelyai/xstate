@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createActor } from '../src/index.ts';
+// Fixtures import from 'xstate', so create the v1 actor from the same entry.
+import { createActor } from 'xstate';
 import { checkoutV1 } from './fixtures/machine-versions/checkout.v1.ts';
 import { restoreCheckout as restoreWithConfig } from './fixtures/machine-versions/migrate-in-config.ts';
 import { restoreCheckout as restoreWithVersions } from './fixtures/machine-versions/migrate-with-versions.ts';
