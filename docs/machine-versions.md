@@ -189,6 +189,7 @@ A snapshot with no version stamp is then read as version `'0'`. A snapshot stamp
 ## Roll out a new version
 
 - Deploy the code that can read the new version before anything writes it. With several servers, an old server that reads a version 2 snapshot fails to restore it, so finish the rollout before version 2 snapshots reach old servers, or keep them on separate storage keys until it finishes.
+- Plan for rollback before version 2 snapshots are written. A version 1 build cannot read them, so either keep the rollback build able to read version 2, or accept that rolled-back users start fresh.
 - Keep a migration for every version still in storage. Remove a version only after no stored snapshot uses it, for example after a data backfill or once short-lived snapshots have expired.
 - Decide what happens to snapshots you cannot migrate. For a cart or a wizard, discarding them and starting fresh is often right. `migrateSnapshot()` rejects its promise, so catch that error. `restoreActor()` does not throw: it returns an actor in an `'error'` state, so check its status before starting it:
 
