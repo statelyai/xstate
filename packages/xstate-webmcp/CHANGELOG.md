@@ -1,5 +1,11 @@
 # @xstate/webmcp
 
+## 0.1.0-beta.3
+
+### Minor Changes
+
+- c157b36: Event tools for events declared in a machine's `schemas.replies` now use `actor.ask(...)` and return the machine's reply. The tool call's `signal` cancels the wait. Other event tools are unchanged.
+
 ## 0.1.0-beta.2
 
 ### Patch Changes
