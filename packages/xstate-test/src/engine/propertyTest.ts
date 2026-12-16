@@ -4606,7 +4606,9 @@ function getDefaultFailureKey(
     sut: !!options.sut,
     reference: !!options.reference,
     states: Object.keys(options.states ?? {}).sort(),
-    mode: options.mode ?? 'pure'
+    mode: options.mode ?? 'pure',
+    // Only set for 'sent', so suites with the default keep their saved failures.
+    ...(options.roundOrder === 'sent' ? { roundOrder: 'sent' } : {})
   });
   const id = (logic as { id?: unknown }).id;
   return `${typeof id === 'string' && id ? id : 'machine'}-${fnv1a(signature)

@@ -1,4 +1,7 @@
 import * as fc from 'fast-check';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createMachine, types } from 'xstate';
 import {
@@ -641,6 +644,30 @@ describe('roundOrder', () => {
       sut: registerSut({ keepsFirst: false })
     });
     expect(result.coverage.sutComparisons).toBeGreaterThan(0);
+  });
+
+  it("keeps 'sent' failures out of the default store key of 'any' campaigns", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xstate-test-round-order-'));
+    try {
+      const options = {
+        seed: 1,
+        numRuns: 100,
+        concurrency: 2,
+        events: setEvents,
+        sut: registerSut({ keepsFirst: true }),
+        failures: { dir }
+      };
+      await failureOf(
+        propertyTest(registerMachine, { ...options, roundOrder: 'sent' })
+      );
+      // The saved 'sent' failure is not replayed under the default order.
+      await expect(
+        propertyTest(registerMachine, options)
+      ).resolves.toBeDefined();
+      expect(readdirSync(dir)).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("rejects values other than 'any' and 'sent'", async () => {
