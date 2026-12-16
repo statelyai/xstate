@@ -1,4 +1,6 @@
-# @xstate/test
+# @statelyai/test
+
+Previously published as `@xstate/test`.
 
 ## 2.0.0-beta.8
 
