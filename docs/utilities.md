@@ -14,6 +14,10 @@ description: Work with actors, snapshots and state values.
 | `advanceSystemTime(systemLogic, snapshot, { time })` | Process system timers through an absolute deadline; experimental. |
 | `mapState(...)` | Collect `{ stateNode, result }` for each matching active node. Walk from each leaf to its ancestors, visiting shared parents once. |
 | `SimulatedClock` | Control time in tests. |
+| `getStateNodes(machine.root, snapshot.value)` | List the state nodes a state value represents, from the root down to each active leaf. |
+| `isBuiltInExecutableEffect(effect)` | Check whether an effect from `transition(...)` is a built-in effect, such as a spawn, send or cancel, rather than a custom action or an emitted event. |
+| `describeExecutableEffect(effect)` | Get a JSON-serializable descriptor of an effect: actor refs become `{ '@actor': address }` and actor logic becomes its source key. Use it to log or store effects; experimental. |
+| `getDescendantStateNodes(stateNode)` | From `xstate/graph`: list every state node nested under a state node. |
 
 ```ts
 const finalSnapshot = await waitFor(actor, (snapshot) =>

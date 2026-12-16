@@ -237,7 +237,7 @@ These envelope fields are stable across 6.x releases: `status`, `value`, `contex
 
 Later 6.x releases may add new optional fields to the envelope, to `children` entries and to `timers` entries. Code that reads or validates persisted snapshots must ignore fields it does not recognize. The JSON Schema allows unknown fields on these objects.
 
-Changes to your own machine are handled with `machine.version`: migrate stored snapshots with `migrate` or `machineVersions().migrateSnapshot()`. A machine that declares `version` must also declare `id`; persisted snapshots record both as `machine: { id, version }`. See [Migrate machine versions](#migrate-machine-versions).
+Changes to your own machine are handled with `machine.version`: migrate stored snapshots with `migrate` or `machineVersions().migrateSnapshot()`. A machine that declares `version` must also declare `id`; persisted snapshots record both as `machine: { id, version }`. See [Migrate machine versions](#migrate-machine-versions), or [version machines and migrate snapshots](machine-versions.md) for a step-by-step guide.
 
 ### Payload values
 
@@ -288,6 +288,8 @@ A restored child with work in flight restarts: an async logic child runs `run` a
 ## Migrate machine versions
 
 <!-- snapshot migration and event adaptation APIs from packages/core/src/machineVersions.ts -->
+
+This section is the reference. For a walkthrough that ships a new machine version and migrates its stored snapshots, see [version machines and migrate snapshots](machine-versions.md).
 
 Register lightweight schema descriptors for historical versions and retain an
 actual machine for each version that may be a target. Every entry must have the
