@@ -2,7 +2,7 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { createActor, type EventFrom, type SnapshotFrom } from 'xstate';
 import { getShortestPaths, getSimplePaths } from 'xstate/graph';
-import { propertyTest, testPaths, type TestSut } from '@xstate/test';
+import { propertyTest, testPaths, type TestSut } from '@statelyai/test';
 import { checkoutMachine } from './checkoutMachine.ts';
 import { CheckoutUi } from './checkoutUi.ts';
 

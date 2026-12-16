@@ -11,6 +11,7 @@ const packages = [
   'xstate-vue',
   'xstate-svelte',
   'xstate-solid',
+  'statelyai-test',
   'xstate-test',
   'xstate-effect',
   'xstate-scxml',

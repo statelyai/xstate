@@ -59,7 +59,7 @@ function sanitizeKey(key: string): string {
 /**
  * A {@link TestFailureStore} that saves each failing fixture as
  * `<dir>/<key>/<hash>.json`. Node's `fs` is loaded only when a campaign reads
- * or writes a failure, so importing `@xstate/test` stays free of Node APIs.
+ * or writes a failure, so importing `@statelyai/test` stays free of Node APIs.
  *
  * @experimental
  */

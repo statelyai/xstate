@@ -47,11 +47,11 @@ function fixture(run, { generators = false } = {}) {
   try {
     if (generators) {
       const testPackage = fileURLToPath(
-        new URL('../packages/xstate-test', import.meta.url)
+        new URL('../packages/statelyai-test', import.meta.url)
       );
       const modules = join(directory, 'node_modules');
-      mkdirSync(join(modules, '@xstate'), { recursive: true });
-      symlinkSync(testPackage, join(modules, '@xstate', 'test'), 'junction');
+      mkdirSync(join(modules, '@statelyai'), { recursive: true });
+      symlinkSync(testPackage, join(modules, '@statelyai', 'test'), 'junction');
       for (const name of ['effect', 'fast-check']) {
         symlinkSync(
           join(testPackage, 'node_modules', name),

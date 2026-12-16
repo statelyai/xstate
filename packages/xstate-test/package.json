@@ -1,7 +1,7 @@
 {
   "name": "@xstate/test",
   "version": "2.0.0-beta.8",
-  "description": "Model-based and property-based testing for XState, built on fast-check",
+  "description": "Deprecated: renamed to @statelyai/test. Re-exports @statelyai/test.",
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -18,11 +18,15 @@
     "README.md",
     "LICENSE"
   ],
+  "homepage": "https://github.com/statelyai/xstate/tree/main/packages/statelyai-test#readme",
   "repository": {
     "type": "git",
     "url": "git+ssh://git@github.com/statelyai/xstate.git"
   },
   "license": "MIT",
+  "dependencies": {
+    "@statelyai/test": "workspace:^"
+  },
   "peerDependencies": {
     "effect": "^4.0.0",
     "fast-check": "^4.9.0",
@@ -30,8 +34,21 @@
     "xstate": "workspace:^",
     "zod": "^3.25.0 || ^4.0.0"
   },
+  "peerDependenciesMeta": {
+    "fast-check": {
+      "optional": true
+    },
+    "effect": {
+      "optional": true
+    },
+    "vitest": {
+      "optional": true
+    },
+    "zod": {
+      "optional": true
+    }
+  },
   "devDependencies": {
-    "@playwright/test": "^1.65.1",
     "effect": "4.0.6",
     "fast-check": "^4.9.0",
     "vitest": "^3.2.7",
@@ -48,19 +65,5 @@
       "./playwright.ts",
       "./vitest.ts"
     ]
-  },
-  "peerDependenciesMeta": {
-    "fast-check": {
-      "optional": true
-    },
-    "effect": {
-      "optional": true
-    },
-    "vitest": {
-      "optional": true
-    },
-    "zod": {
-      "optional": true
-    }
   }
 }

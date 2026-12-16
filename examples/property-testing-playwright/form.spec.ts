@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import * as fc from 'fast-check';
 import type { SnapshotFrom } from 'xstate';
-import { formatTestCoverage, propertyTest } from '@xstate/test';
-import { createPlaywrightSut } from '@xstate/test/playwright';
+import { formatTestCoverage, propertyTest } from '@statelyai/test';
+import { createPlaywrightSut } from '@statelyai/test/playwright';
 import { formMachine } from './machine.ts';
 
 // The field is disabled on the review and done steps.

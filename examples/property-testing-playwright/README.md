@@ -1,7 +1,7 @@
 # Property testing a multi-step form with Playwright
 
 A three-step form (name, email, review) served as static HTML, checked against
-an XState model with `propertyTest()` and `@xstate/test/playwright`.
+an XState model with `propertyTest()` and `@statelyai/test/playwright`.
 
 ## Files
 
@@ -120,5 +120,5 @@ the review step.
 `createPlaywrightSut()` returns the `sut` shape that both `propertyTest()` and
 `testPaths()` take, so the same configuration runs under `testPaths()`.
 
-The [`@xstate/test` README](../../packages/xstate-test#test-a-web-page-with-playwright)
+The [`@statelyai/test` README](../../packages/statelyai-test#test-a-web-page-with-playwright)
 documents every `createPlaywrightSut()` option.

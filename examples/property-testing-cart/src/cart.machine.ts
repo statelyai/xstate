@@ -25,7 +25,7 @@ function countItems(items: CartItems): number {
 }
 
 /**
- * The event schemas are Zod schemas, so `propertyTest()` from `@xstate/test`
+ * The event schemas are Zod schemas, so `propertyTest()` from `@statelyai/test`
  * derives generators for `ADD` and `CHECKOUT` without being told how.
  */
 export const cartMachine = setup({

@@ -70,7 +70,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-describe('testPaths() from @xstate/test/paths with failures', () => {
+describe('testPaths() from @statelyai/test/paths with failures', () => {
   const options = (buggy: () => boolean) => ({
     events,
     sut: counterSut(buggy),

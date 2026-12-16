@@ -223,7 +223,7 @@ describe('eventsFromSchemas with Effect Schema', () => {
 
   it('points at the effect-schema entrypoint from the main entrypoint', () => {
     expect(() => eventsFromSchemas(effectMachine)).toThrowError(
-      /@xstate\/test\/effect-schema/
+      /@statelyai\/test\/effect-schema/
     );
   });
 });

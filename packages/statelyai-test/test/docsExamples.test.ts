@@ -1,5 +1,5 @@
 /**
- * Runs the code examples in `packages/xstate-test/README.md`. Each `it` is
+ * Runs the code examples in `packages/statelyai-test/README.md`. Each `it` is
  * named after the README section its snippet comes from, so a failure here
  * points at the section that went stale.
  */
@@ -898,7 +898,7 @@ describe('README: How-to guides', () => {
 
 // ----------------------------------------------------------------- Migration
 
-describe('README: Migrating from @xstate/test 0.x and 1.0 beta', () => {
+describe('README: Migrating from @statelyai/test 0.x and 1.0 beta', () => {
   const signupMachine = createMachine({
     id: 'signup',
     schemas: { events: { SUBMIT: types<{}>() } },

@@ -7,7 +7,7 @@ import { fnv1a } from './utils.ts';
  *
  * `testPaths()` samples concrete event payloads from a `generate` value before
  * traversal, so a generator only has to produce a value from a pseudo-random
- * number source. `@xstate/test` additionally accepts fast-check arbitraries and
+ * number source. `@statelyai/test` additionally accepts fast-check arbitraries and
  * adapts them to this shape.
  * @experimental
  */
@@ -189,7 +189,7 @@ export function sampleGenerator(
         : undefined;
   if (!draw) {
     throw new Error(
-      'Path generation requires each `generate` value to be a function `(rng) => value` or an object with a `sample(rng)` method. In `@xstate/test`, fast-check arbitraries are adapted automatically.'
+      'Path generation requires each `generate` value to be a function `(rng) => value` or an object with a `sample(rng)` method. In `@statelyai/test`, fast-check arbitraries are adapted automatically.'
     );
   }
   const values: unknown[] = [];
@@ -218,7 +218,7 @@ export interface TestPickDescriptor<
 
 /**
  * Builds a {@link TestPickDescriptor} around any index generator. `pick()` in
- * `xstate/graph` and in `@xstate/test` differ only in the generator.
+ * `xstate/graph` and in `@statelyai/test` differ only in the generator.
  * @experimental
  */
 export function createPickDescriptor<

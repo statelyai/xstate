@@ -1,0 +1,77 @@
+{
+  "name": "@statelyai/test",
+  "version": "2.0.0-beta.8",
+  "description": "Test any app with a model: model-based and property-based testing, built on fast-check",
+  "keywords": [
+    "model-based testing",
+    "property-based testing",
+    "state machine",
+    "xstate",
+    "fast-check",
+    "testing",
+    "playwright",
+    "vitest"
+  ],
+  "homepage": "https://github.com/statelyai/xstate/tree/main/packages/statelyai-test#readme",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./dist/statelyai-test.js",
+    "./paths": "./dist/statelyai-test-paths.js",
+    "./schema": "./dist/statelyai-test-schema.js",
+    "./vitest": "./dist/statelyai-test-vitest.js",
+    "./playwright": "./dist/statelyai-test-playwright.js",
+    "./effect-schema": "./dist/statelyai-test-effect-schema.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/statelyai/xstate.git"
+  },
+  "license": "MIT",
+  "peerDependencies": {
+    "effect": "^4.0.0",
+    "fast-check": "^4.9.0",
+    "vitest": "^3.0.0 || ^4.0.0",
+    "xstate": "workspace:^",
+    "zod": "^3.25.0 || ^4.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "effect": "4.0.6",
+    "fast-check": "^4.9.0",
+    "vitest": "^3.2.7",
+    "xstate": "workspace:^",
+    "zod": "^4.4.3"
+  },
+  "preconstruct": {
+    "umdName": "StatelyTest",
+    "entrypoints": [
+      "./index.ts",
+      "./paths.ts",
+      "./effect-schema.ts",
+      "./schema.ts",
+      "./playwright.ts",
+      "./vitest.ts"
+    ]
+  },
+  "peerDependenciesMeta": {
+    "fast-check": {
+      "optional": true
+    },
+    "effect": {
+      "optional": true
+    },
+    "vitest": {
+      "optional": true
+    },
+    "zod": {
+      "optional": true
+    }
+  }
+}

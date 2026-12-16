@@ -1,6 +1,6 @@
 # Property testing a shopping cart
 
-The reference example for [`@xstate/test`](../../packages/xstate-test). A cart
+The reference example for [`@statelyai/test`](../../packages/statelyai-test). A cart
 machine is the model, a hand-written `CartStore` is the implementation, and six
 tests check one against the other with `propertyTest()` and `testPaths()`. One
 deliberate bug shows what a failure looks like and how to replay it.
@@ -134,7 +134,7 @@ on, so the test sets `deriveEvents: false` and configures only `ADD` and
 ### 3. `reports a counterexample when the store is buggy`
 
 The same options, with `CART_BUG=1` set, registered with `it.model.fails`
-from `@xstate/test/vitest`:
+from `@statelyai/test/vitest`:
 
 ```ts
 modelIt.model.fails(
@@ -308,7 +308,7 @@ event, and the model's `{ value, context }` after it. Step 2 sent
 Save it as `src/cart-remove.fixture.json` and replay it:
 
 ```ts
-import { replayTest, type TestFixture } from '@xstate/test';
+import { replayTest, type TestFixture } from '@statelyai/test';
 import fixture from './cart-remove.fixture.json';
 
 await replayTest(cartMachine, fixture as TestFixture, {
@@ -336,5 +336,5 @@ Passing `seed`, `path`, and `replayPath` to `propertyTest()` with the options
 from test 2 reruns the shrunk case directly. That depends on the generators
 and the fast-check version staying the same; the fixture does not.
 
-See [Replay a failure](../../packages/xstate-test#replay-a-failure) in the
+See [Replay a failure](../../packages/statelyai-test#replay-a-failure) in the
 package README for the options `replayTest()` accepts.

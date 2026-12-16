@@ -14,7 +14,7 @@ function projectModule(name, fail) {
       throw error;
     fail(
       'SCHEMA_GENERATORS_REQUIRED',
-      'Install @xstate/test, Effect 4, and fast-check 4 in the working project to generate schema cases.',
+      'Install @statelyai/test, Effect 4, and fast-check 4 in the working project to generate schema cases.',
       { missing: name }
     );
   }
@@ -64,7 +64,7 @@ async function generateCases(machine, schemas, options, fail) {
   );
   const [generators, Schema, JsonSchema, Representation] = await Promise.all(
     [
-      '@xstate/test/effect-schema',
+      '@statelyai/test/effect-schema',
       'effect/Schema',
       'effect/JsonSchema',
       'effect/SchemaRepresentation'

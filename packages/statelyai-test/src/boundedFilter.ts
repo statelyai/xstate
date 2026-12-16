@@ -33,7 +33,7 @@ export class BoundedFilterArbitrary<T> extends fc.Arbitrary<T> {
       }
     }
     throw new Error(
-      `[@xstate/test] Could not generate a value satisfying ${this.description} at '${this.path}' after ${MAX_FILTER_ATTEMPTS} attempts. Pass an explicit generator for this payload.`
+      `[@statelyai/test] Could not generate a value satisfying ${this.description} at '${this.path}' after ${MAX_FILTER_ATTEMPTS} attempts. Pass an explicit generator for this payload.`
     );
   }
 

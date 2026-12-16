@@ -216,7 +216,7 @@ interface PathOptions<
 /**
  * The generator kind path generation understands natively: a plain
  * `(rng) => value` function, or an object with a `sample(rng)` method.
- * `@xstate/test` adapts fast-check arbitraries into this shape before calling
+ * `@statelyai/test` adapts fast-check arbitraries into this shape before calling
  * `testPaths()`, so `xstate/graph` never depends on fast-check.
  * @experimental
  */

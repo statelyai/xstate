@@ -38,7 +38,7 @@
   },
   "devDependencies": {
     "@oxlint/plugins": "^1.76.0",
-    "@xstate/test": "workspace:^",
+    "@statelyai/test": "workspace:^",
     "effect": "4.0.6",
     "fast-check": "4.10.2",
     "xstate": "workspace:^"

@@ -2,11 +2,11 @@
 
 ## What it teaches
 
-How to generate tests from a machine with `@xstate/test` and `xstate/graph`: the machine is the model, path generation enumerates the flows through it, and every path drives a separate system under test.
+How to generate tests from a machine with `@statelyai/test` and `xstate/graph`: the machine is the model, path generation enumerates the flows through it, and every path drives a separate system under test.
 
 ## XState features used
 
-`testPaths()` and `propertyTest()` from `@xstate/test`, event cases with `when`, a `TestSut` with `read()` and `projectModel()`, `getSimplePaths()` and `getShortestPaths()` from `xstate/graph`, `path.steps` and `path.state`, and replaying a path through a real `createActor`.
+`testPaths()` and `propertyTest()` from `@statelyai/test`, event cases with `when`, a `TestSut` with `read()` and `projectModel()`, `getSimplePaths()` and `getShortestPaths()` from `xstate/graph`, `path.steps` and `path.state`, and replaying a path through a real `createActor`.
 
 ## How it works
 

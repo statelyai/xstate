@@ -1091,7 +1091,7 @@ export interface TestStoredFailure {
 
 /**
  * Persists failing fixtures and replays them before the next campaign. Both
- * entry points accept one as `failures`; `@xstate/test` provides a
+ * entry points accept one as `failures`; `@statelyai/test` provides a
  * file-system implementation.
  * @experimental
  */
@@ -4096,7 +4096,7 @@ interface PropertyOptions<
   TEvent extends EventObject,
   TKind extends PropertyGeneratorKind = PropertyGeneratorKind
 > {
-  /** The generator engine. `@xstate/test` supplies the fast-check one. */
+  /** The generator engine. `@statelyai/test` supplies the fast-check one. */
   readonly adapter: TestAdapter<TKind>;
   /**
    * Generators for runtime commands: `advance` (milliseconds), `checkpoint`
@@ -4591,7 +4591,7 @@ function getDefaultFailureKey(
  * system under test when one is given, checking every oracle on every stable
  * step. Resolves with the campaign's coverage and throws a
  * {@link ModelTestFailureError} on the first failure. Requires an `adapter`;
- * `@xstate/test` exports a version with fast-check built in.
+ * `@statelyai/test` exports a version with fast-check built in.
  * @experimental
  */
 export async function propertyTest<

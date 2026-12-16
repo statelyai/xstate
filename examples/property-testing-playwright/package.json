@@ -8,7 +8,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.40.0",
-    "@xstate/test": "workspace:*",
+    "@statelyai/test": "workspace:*",
     "fast-check": "^4.9.0",
     "typescript": "^5.9.3"
   },

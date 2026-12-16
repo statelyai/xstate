@@ -46,7 +46,7 @@ const events = { INC: fc.constant({}), RESET: fc.constant({}) };
 const dir = mkdtempSync(join(tmpdir(), 'xstate-test-vitest-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-describe('@xstate/test/vitest', () => {
+describe('@statelyai/test/vitest', () => {
   modelIt.model('it.model runs a campaign', counterMachine, {
     seed: 1,
     numRuns: 20,
@@ -77,7 +77,7 @@ describe('@xstate/test/vitest', () => {
 
   it('saved the expected failure under the test file and name', () => {
     expect(readdirSync(dir)).toEqual([
-      'test-vitest.test.ts-xstate-test-vitest-it.model.fails-expects-a-counterexample'
+      'test-vitest.test.ts-statelyai-test-vitest-it.model.fails-expects-a-counterexample'
     ]);
   });
 });

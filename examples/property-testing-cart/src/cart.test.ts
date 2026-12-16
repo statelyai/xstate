@@ -10,8 +10,8 @@ import {
   ModelTestFailureError,
   replayTest,
   type TestFixture
-} from '@xstate/test';
-import { it as modelIt } from '@xstate/test/vitest';
+} from '@statelyai/test';
+import { it as modelIt } from '@statelyai/test/vitest';
 import { CartStore, type CartEvent } from './cart-store.ts';
 import { cartMachine } from './cart.machine.ts';
 

@@ -55,6 +55,7 @@ const PACKAGES = [
   { name: 'xstate', dir: 'core' },
   { name: '@xstate/react', dir: 'xstate-react' },
   { name: '@xstate/effect', dir: 'xstate-effect' },
+  { name: '@statelyai/test', dir: 'statelyai-test' },
   { name: '@xstate/test', dir: 'xstate-test' },
   { name: '@xstate/store', dir: 'xstate-store' }
 ];
@@ -462,7 +463,7 @@ const { useActorRef } = require('@xstate/react');`)
   writeFileSync(
     join(consumer, 'test-paths.mts'),
     `import { createMachine, types } from 'xstate';
-import { replayTest, testPaths, type TestFixture, type TestGenerator } from '@xstate/test/paths';
+import { replayTest, testPaths, type TestFixture, type TestGenerator } from '@statelyai/test/paths';
 
 const machine = createMachine({
   schemas: { events: { APPROVE: types<{ requestId: string }>() } },
@@ -596,7 +597,7 @@ export const replay = (fixture: TestFixture) =>
   });
   step('node esm.mjs', () => run(process.execPath, ['esm.mjs'], consumer));
   step('node cjs.cjs', () => run(process.execPath, ['cjs.cjs'], consumer));
-  step('packed @xstate/test/paths runs without fast-check', () => {
+  step('packed @statelyai/test/paths runs without fast-check', () => {
     writeFileSync(
       join(consumer, 'test-paths.mjs'),
       `import assert from 'node:assert/strict';
@@ -611,9 +612,9 @@ import {
   replayTest,
   serializeTestTrace,
   testPaths
-} from '@xstate/test/paths';
+} from '@statelyai/test/paths';
 
-const require = createRequire(import.meta.resolve('@xstate/test/paths'));
+const require = createRequire(import.meta.resolve('@statelyai/test/paths'));
 assert.throws(() => require.resolve('fast-check'), { code: 'MODULE_NOT_FOUND' });
 
 const machine = createMachine({
@@ -689,8 +690,8 @@ assert.ok(existsSync(join(failureDir, '.xstate-test')));
   step(
     'packed agent CLI generates schema cases with local dependencies',
     () => {
-      linkDependency('effect', join(root, 'packages/xstate-test'));
-      linkDependency('fast-check', join(root, 'packages/xstate-test'));
+      linkDependency('effect', join(root, 'packages/statelyai-test'));
+      linkDependency('fast-check', join(root, 'packages/statelyai-test'));
       const machine = join(consumer, 'agent-schema-machine.json');
       const checks = join(consumer, 'agent-schema-checks.json');
       writeFileSync(
