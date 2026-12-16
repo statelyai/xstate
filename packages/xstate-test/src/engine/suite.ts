@@ -129,6 +129,7 @@ function toSuiteFixture<
     ...(trace.receiveInputTypes
       ? { receiveInputTypes: trace.receiveInputTypes }
       : {}),
+    ...(trace.roundOrder ? { roundOrder: trace.roundOrder } : {}),
     ...(trace.mode ? { mode: trace.mode } : {}),
     ...(trace.outcomes ? { outcomes: trace.outcomes } : {})
   };
