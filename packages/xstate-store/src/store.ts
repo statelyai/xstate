@@ -349,13 +349,21 @@ function createStoreCore<
           : observerOrFn;
       (inspectionObservers ??= new Set()).add(observer);
 
-      observer.next?.({
-        type: '@xstate.transition',
-        event: { type: 'xstate.init' },
-        snapshot: currentSnapshot,
-        actorRef: store,
-        rootId: store.sessionId
-      });
+      try {
+        observer.next?.({
+          type: '@xstate.transition',
+          event: { type: 'xstate.init' },
+          snapshot: currentSnapshot,
+          actorRef: store,
+          rootId: store.sessionId
+        });
+      } catch (error) {
+        // The caller never received a subscription handle, so it has no way to
+        // unsubscribe. Drop the observer before rethrowing instead of keeping a
+        // listener that throws on every later transition.
+        inspectionObservers.delete(observer);
+        throw error;
+      }
 
       return {
         unsubscribe() {
