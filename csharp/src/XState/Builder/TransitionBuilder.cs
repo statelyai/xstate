@@ -30,8 +30,18 @@ public sealed class TransitionDraft<TContext>
     public TransitionDomain? Domain { get; set; }
     public List<ActionDefinition<TContext>> Actions { get; } = [];
     public Func<ActionArgs<TContext>, object?>? InputResolver { get; set; }
+
+    /// <summary>The reasons resolver of a rejecting transition; see <see cref="TransitionDefinition{TContext}.Reject"/>.</summary>
+    public Func<ActionArgs<TContext>, IReadOnlyList<MachineEvent>>? Reject { get; set; }
+
+    /// <summary>The fixed reasons of a rejecting transition, when it declared them by value.</summary>
+    internal IReadOnlyList<MachineEvent>? StaticRejectReasons { get; set; }
+
     public object? Meta { get; set; }
     public string? Description { get; set; }
+
+    /// <summary>Postconditions declared with <see cref="TransitionBuilder{TContext, TEvent}.Ensures"/>.</summary>
+    public List<TransitionPostcondition<TContext>> Ensures { get; } = [];
 }
 
 /// <summary>Fluent transition config: target, guard, actions — in any order.</summary>
@@ -135,6 +145,36 @@ public sealed class TransitionBuilder<TContext, TEvent> where TEvent : MachineEv
         return this;
     }
 
+    /// <summary>
+    /// Makes this a rejecting transition (xstate v6 <c>reject([...])</c>). When selected, it
+    /// consumes the event: parent handlers do not run, nothing changes, and the machine emits a
+    /// <see cref="RejectionEvent"/> with these reasons. Combine with <c>Guard</c> to reject
+    /// conditionally. A rejecting transition cannot also declare a target, actions, input or
+    /// reenter; <see cref="MachineBuilder{TContext}.Build"/> throws if it does.
+    /// </summary>
+    /// <param name="reasons">One or more reasons, each an event whose type names the rejection.</param>
+    public TransitionBuilder<TContext, TEvent> Reject(params MachineEvent[] reasons)
+    {
+        var fixedReasons = Rejections.Validate(reasons);
+        Draft.Reject = _ => fixedReasons;
+        Draft.StaticRejectReasons = fixedReasons;
+        return this;
+    }
+
+    /// <summary>
+    /// Makes this a rejecting transition whose reasons are computed from the context, event and
+    /// state input when the transition is selected. The resolver must return a nonempty list.
+    /// </summary>
+    /// <param name="reasons">Resolves the reasons from the typed transition args.</param>
+    public TransitionBuilder<TContext, TEvent> Reject(
+        Func<TransitionArgs<TContext, TEvent>, IReadOnlyList<MachineEvent>> reasons)
+    {
+        ArgumentNullException.ThrowIfNull(reasons);
+        Draft.Reject = args => reasons(Typed(args));
+        Draft.StaticRejectReasons = null;
+        return this;
+    }
+
     /// <summary>Arbitrary metadata carried on the transition definition.</summary>
     public TransitionBuilder<TContext, TEvent> Meta(object? meta)
     {
@@ -146,6 +186,32 @@ public sealed class TransitionBuilder<TContext, TEvent> where TEvent : MachineEv
     public TransitionBuilder<TContext, TEvent> Description(string description)
     {
         Draft.Description = description;
+        return this;
+    }
+
+    /// <summary>
+    /// Declares a named postcondition (xstate v6 <c>ensures</c>). When the transition is taken,
+    /// the predicate receives the snapshots before and after the microstep that takes it and the
+    /// event that microstep processed. Transitions taken together in one microstep share its
+    /// snapshots; the after snapshot includes exit and entry updates. A false result, or an
+    /// exception, throws <see cref="ContractViolationError"/> out of
+    /// <see cref="StateMachine{TContext}.Transition"/>. Not supported on initial and history
+    /// default transitions. Experimental: the contract API may change in a minor release.
+    /// </summary>
+    public TransitionBuilder<TContext, TEvent> Ensures(
+        string name,
+        Func<ContractSnapshot<TContext>, ContractSnapshot<TContext>, TEvent, bool> predicate)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentNullException.ThrowIfNull(predicate);
+        if (Draft.Ensures.Any(e => e.Name == name))
+        {
+            throw new InvalidOperationException($"The transition already declares a postcondition named '{name}'.");
+        }
+
+        Draft.Ensures.Add(new TransitionPostcondition<TContext>(
+            name,
+            (before, after, evt) => predicate(before, after, (TEvent)evt)));
         return this;
     }
 

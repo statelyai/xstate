@@ -46,6 +46,15 @@ internal static class ScxmlSerializer
     {
         var placeholders = options?.EmitPlaceholders ?? false;
 
+        // SCXML has no form for a machine invariant; dropping one would stop enforcing it.
+        if (machine.Invariants.Count > 0 && !placeholders)
+        {
+            throw new NotSupportedException(
+                $"Machine '{machine.Id}' cannot be serialized to SCXML because it declares invariants, " +
+                "which have no SCXML form. Pass ScxmlSerializationOptions { EmitPlaceholders = true } to " +
+                "emit a structurally faithful document without them.");
+        }
+
         var ns = ScxmlConverter.Namespace;
         var root = new XElement(ns + "scxml",
             new XAttribute("version", "1.0"),
@@ -199,6 +208,22 @@ internal static class ScxmlSerializer
         // SCXML text for either: a Guard is an opaque delegate, and only a ByPattern descriptor has
         // a written form. Dropping them silently would change the machine — a guarded transition
         // would become unconditional and an evented one eventless — so it is refused by default.
+        // Rejections and postconditions never come from ScxmlConverter.Parse and have no SCXML
+        // form: a rejecting transition would be written as a plain targetless one that consumes
+        // the event, and a postcondition would no longer be checked.
+        if (!placeholders)
+        {
+            if (transition.Reject is not null)
+            {
+                throw Unrepresentable(transition, "it rejects the event, which has no SCXML form");
+            }
+
+            if (transition.Ensures.Count > 0)
+            {
+                throw Unrepresentable(transition, "it declares postconditions, which have no SCXML form");
+            }
+        }
+
         if (info is null && !placeholders)
         {
             if (transition.Guard is not null)

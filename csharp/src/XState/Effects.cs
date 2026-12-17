@@ -44,13 +44,19 @@ public static class EffectTarget
 /// set by an invoke's <c>onSnapshot</c>). The host relays a <see cref="SnapshotEvent"/> to the
 /// parent after every transition the child takes.
 /// </param>
+/// <param name="RelayRejections">
+/// Whether the parent observes this child's rejections (xstate v6 <c>_relayRejections</c>, set by
+/// an invoke's <c>onRejection</c>). The host relays a <see cref="RejectionActorEvent"/> to the
+/// parent for every <see cref="RejectionEvent"/> the child emits.
+/// </param>
 public sealed record SpawnEffect(
     string Id,
     IActorLogic Logic,
     object? Input,
     string? Src,
     string Incarnation,
-    bool SyncSnapshot = false) : Effect
+    bool SyncSnapshot = false,
+    bool RelayRejections = false) : Effect
 {
     public override string Kind => "@xstate.spawn";
 }

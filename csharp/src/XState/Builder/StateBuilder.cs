@@ -401,14 +401,15 @@ public sealed class StateBuilder<TContext>
         Action<TransitionBuilder<TContext, ActorTimeoutEvent>>? onTimeout = null,
         Action<TransitionBuilder<TContext, SnapshotEvent>>? onSnapshot = null,
         bool autoForward = false,
-        Func<ActionArgs<TContext>, ScriptResult<TContext>?>? onExternalEvent = null) =>
+        Func<ActionArgs<TContext>, ScriptResult<TContext>?>? onExternalEvent = null,
+        Action<TransitionBuilder<TContext, RejectionActorEvent>>? onRejection = null) =>
         Invoke(
             new InvokeDraft<TContext>
             {
                 Id = id, Logic = logic, InputResolver = input, Timeout = timeout,
                 AutoForward = autoForward, OnExternalEvent = onExternalEvent
             },
-            onDone, onError, onTimeout, onSnapshot);
+            onDone, onError, onTimeout, onSnapshot, onRejection);
 
     /// <summary>
     /// Invokes the logic registered under <paramref name="source"/> by
@@ -427,21 +428,23 @@ public sealed class StateBuilder<TContext>
         Action<TransitionBuilder<TContext, ActorTimeoutEvent>>? onTimeout = null,
         Action<TransitionBuilder<TContext, SnapshotEvent>>? onSnapshot = null,
         bool autoForward = false,
-        Func<ActionArgs<TContext>, ScriptResult<TContext>?>? onExternalEvent = null) =>
+        Func<ActionArgs<TContext>, ScriptResult<TContext>?>? onExternalEvent = null,
+        Action<TransitionBuilder<TContext, RejectionActorEvent>>? onRejection = null) =>
         Invoke(
             new InvokeDraft<TContext>
             {
                 Id = id, Src = source, InputResolver = input, Timeout = timeout,
                 AutoForward = autoForward, OnExternalEvent = onExternalEvent
             },
-            onDone, onError, onTimeout, onSnapshot);
+            onDone, onError, onTimeout, onSnapshot, onRejection);
 
     private StateBuilder<TContext> Invoke(
         InvokeDraft<TContext> draft,
         Action<TransitionBuilder<TContext, DoneActorEvent>>? onDone,
         Action<TransitionBuilder<TContext, ErrorActorEvent>>? onError,
         Action<TransitionBuilder<TContext, ActorTimeoutEvent>>? onTimeout = null,
-        Action<TransitionBuilder<TContext, SnapshotEvent>>? onSnapshot = null)
+        Action<TransitionBuilder<TContext, SnapshotEvent>>? onSnapshot = null,
+        Action<TransitionBuilder<TContext, RejectionActorEvent>>? onRejection = null)
     {
         if (onDone is not null)
         {
@@ -466,6 +469,12 @@ public sealed class StateBuilder<TContext>
             var t = new TransitionBuilder<TContext, SnapshotEvent>(null);
             onSnapshot(t);
             draft.OnSnapshot.Add(t.Draft);
+        }
+        if (onRejection is not null)
+        {
+            var t = new TransitionBuilder<TContext, RejectionActorEvent>(null);
+            onRejection(t);
+            draft.OnRejection.Add(t.Draft);
         }
         Invokes.Add(draft);
         return this;
@@ -501,4 +510,5 @@ internal sealed class InvokeDraft<TContext>
     public List<TransitionDraft<TContext>> OnError { get; } = [];
     public List<TransitionDraft<TContext>> OnTimeout { get; } = [];
     public List<TransitionDraft<TContext>> OnSnapshot { get; } = [];
+    public List<TransitionDraft<TContext>> OnRejection { get; } = [];
 }

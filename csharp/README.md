@@ -62,6 +62,43 @@ the settling loop to `n` iterations after the initial entry or event microstep. 
 exceeds the limit throws `InfiniteTransitionError` with the actor, event, limit, and up to five
 most recent states.
 
+<!-- machine contracts from src/XState/StateMachine.Contracts.cs, src/XState/Contracts.cs and src/XState/ContractViolationError.cs -->
+
+### Machine contracts (experimental)
+
+Declare named machine invariants with `.Invariant(name, snapshot => bool)` and named transition
+postconditions with `.Ensures(name, (before, after, evt) => bool)`. Each snapshot exposes
+`Context`, `Value` and `Status`. Keep predicates free of side effects and treat the snapshots as
+read-only.
+
+```csharp
+var account = Machine.Create<AccountContext>("account")
+    .Context(_ => new AccountContext(Balance: 100))
+    .Invariant("nonNegativeBalance", s => s.Context.Balance >= 0)
+    .Initial("open")
+    .State("open", s => s
+        .On<Withdraw>(t => t
+            .Assign(a => a.Context with { Balance = a.Context.Balance - a.Event.Amount })
+            .Ensures("debitsExactAmount", (before, after, evt) =>
+                after.Context.Balance == before.Context.Balance - evt.Amount)))
+    .Build();
+
+public record AccountContext(int Balance);
+public record Withdraw(int Amount) : MachineEvent;
+```
+
+Invariants run in declaration order on the initial snapshot, on every restored snapshot, and after
+the microsteps for an event settle, so an eventless transition can repair an intermediate snapshot
+first. Stopping a machine skips them. Postconditions run only on the microstep that takes their
+transition. Transitions taken together in a parallel microstep share its before and after
+snapshots, and the after snapshot includes exit and entry updates.
+
+A failed or throwing predicate makes `GetInitialState`, `Transition` or `Restore` throw
+`ContractViolationError` with the `Kind`, `Assertion`, `MachineId`, `EventType` and, for a
+postcondition, the transition's `SourceId`. A throwing predicate is the `InnerException`. No
+snapshot or effect is returned, and an `OnError` transition does not handle the violation.
+`MachineConfig.ToJson` omits invariants and postconditions, because they are code.
+
 ## Effects
 
 Every side effect is an `Effect` record with the same `Kind` discriminant as XState v6. Each one
@@ -131,7 +168,9 @@ Aligned with SCXML and XState v6:
 - Guards (including `In()` state predicates), eventless (`always`) transitions
 - Delayed transitions (`After`) as cancellable logical timers
 - History states (shallow/deep), internal vs external transitions
+- Experimental machine invariants and transition postconditions (`Invariant`, `Ensures`)
 - Invoked/spawned child machines as spawn/stop effects, with `xstate.done.actor` / `xstate.error.actor` lifecycle events; incarnation tokens drop late completions from a restarted child
+- Typed transition rejections (`Reject`), `machine.Check(state, evt)`, the `xstate.rejection` emitted event and invoke `onRejection` ([`docs/rejections.md`](docs/rejections.md))
 
 ## JSON configs
 
@@ -148,7 +187,7 @@ var machine = MachineConfig.FromJson(json, new MachineImplementations<JsonElemen
 ```
 
 The reader follows the v6 `machine.schema.json`: `params`, `meta`, `description`, `version`,
-`timeout`/`onTimeout`, `onError`, `onSnapshot`, state and transition `input`, root `actions`/`guards`
+`timeout`/`onTimeout`, `onError`, `onSnapshot`, `onRejection`, guarded `reject` branches, state and transition `input`, root `actions`/`guards`
 maps, built-in `@xstate.raise`/`cancel`/`log`/`emit`/`assign` actions, and `@xstate.stateIn`/`@xstate.not`
 guards. Unknown keys throw with their JSON path (relax with `JsonConfigOptions.IgnoreUnknownKeys`).
 Keys v6 defines but the port cannot honour (`route`, `matches`, `@expr`, non-empty `schemas`)

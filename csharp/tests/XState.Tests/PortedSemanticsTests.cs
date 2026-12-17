@@ -541,13 +541,15 @@ public class PortedSemanticsTests
     // B. Parallel states (parallel.test.ts)
     // ======================================================================
 
-    [Fact] // 'source parallel region should not be exited when a transition within it targets another parallel region (parallel root)'
-    public void A_transition_into_another_region_does_not_exit_the_source_region()
+    [Fact] // 'reenters the parallel root when a transition crosses regions'
+    public void A_transition_into_another_region_reenters_the_parallel_root()
     {
         var tracked = new List<string>();
 
         var machine = Machine.Create("regions")
-            .Root(r => r.AsParallel())
+            .Root(r => r.AsParallel()
+                .Entry(_ => tracked.Add("enter: __root__"))
+                .Exit(_ => tracked.Add("exit: __root__")))
             .State("Operation", s => s
                 .Entry(_ => tracked.Add("enter: Operation"))
                 .Exit(_ => tracked.Add("exit: Operation"))
@@ -572,7 +574,12 @@ public class PortedSemanticsTests
         tracked.Clear();
         actor.Send(Ev("TOGGLE_MODE"));
 
-        Assert.Equal(["exit: Mode.Normal", "enter: Mode.Demo"], tracked);
+        Assert.Equal(
+            [
+                "exit: Mode.Normal", "exit: Operation.Waiting", "exit: Operation", "exit: __root__",
+                "enter: __root__", "enter: Operation", "enter: Operation.Waiting", "enter: Mode.Demo"
+            ],
+            tracked);
     }
 
     [Fact] // 'targetless transition on a parallel state should not enter nor exit any states'

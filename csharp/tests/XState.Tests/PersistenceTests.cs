@@ -139,7 +139,10 @@ public class PersistenceTests
         var state = machine.GetInitialState().State with { Children = [new ChildRecord("s", null, "0")] };
 
         var error = Assert.Throws<InvalidOperationException>(() => machine.Persist(state));
-        Assert.Equal("An inline child actor cannot be persisted.", error.Message);
+        Assert.Equal(
+            "An inline child actor cannot be persisted. Register the actor logic with " +
+            "Actor(\"key\", logic) on the machine builder and spawn it with SpawnAction(logic, Src: \"key\").",
+            error.Message);
 
         var persisted = machine.Persist(
             state,

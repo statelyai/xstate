@@ -62,7 +62,11 @@ public interface IDurableHost
     /// <summary>An event was rejected at the actor boundary and never delivered.</summary>
     ValueTask DeadLetter(DurableEffect effect, DeadLetterEffect deadLetter) => throw Unsupported(nameof(DeadLetter));
 
-    /// <summary>Emits an event to the actor's subscribers.</summary>
+    /// <summary>
+    /// Emits an event to the actor's subscribers. Required if the machine emits events or has
+    /// <c>Reject</c> transitions: a rejected event is reported as an <see cref="EmitEffect"/>
+    /// carrying a <see cref="RejectionEvent"/>.
+    /// </summary>
     ValueTask EmitEvent(DurableEffect effect, EmitEffect emit) => throw Unsupported(nameof(EmitEvent));
 
     /// <summary>

@@ -91,6 +91,13 @@ public sealed class DeterministicInterpreter
         /// (<see cref="SpawnEffect.SyncSnapshot"/> / xstate v6 <c>syncSnapshot</c>).
         /// </summary>
         public bool SyncSnapshot { get; init; }
+
+        /// <summary>
+        /// Whether the parent observes this child's rejections
+        /// (<see cref="SpawnEffect.RelayRejections"/> / xstate v6 <c>_relayRejections</c>).
+        /// </summary>
+        public bool RelayRejections { get; init; }
+
         public ISnapshot? Snapshot { get; set; }
         public bool Alive { get; set; } = true;
 
@@ -351,11 +358,13 @@ public sealed class DeterministicInterpreter
         Actor? parent,
         string? incarnation,
         object? input,
-        bool syncSnapshot = false)
+        bool syncSnapshot = false,
+        bool relayRejections = false)
     {
         var actor = new Actor
         {
             SyncSnapshot = syncSnapshot,
+            RelayRejections = relayRejections,
             Id = id,
             SessionId = $"x:{_sessionCounter++}",
             Address = parent is null
@@ -448,6 +457,22 @@ public sealed class DeterministicInterpreter
         }
 
         parent.Mailbox.Enqueue(new SnapshotEvent(actor.Id, snapshot, actor.Incarnation));
+    }
+
+    /// <summary>
+    /// Relays a child's <c>xstate.rejection</c> to its parent as <c>xstate.rejection.actor</c>
+    /// when the parent's invoke declared <c>onRejection</c> (xstate v6 <c>systemTransition</c>).
+    /// </summary>
+    private static void RelayRejection(Actor actor, MachineEvent emitted)
+    {
+        if (emitted is not RejectionEvent rejection || !actor.RelayRejections ||
+            actor.Parent is not { Alive: true } parent)
+        {
+            return;
+        }
+
+        parent.Mailbox.Enqueue(
+            new RejectionActorEvent(actor.Id, rejection.Event, rejection.Rejections, actor.Incarnation));
     }
 
     private void PumpPostTransitionEvents(Actor actor)
@@ -594,6 +619,7 @@ public sealed class DeterministicInterpreter
 
                 case EmitEffect emit:
                     _emitted.Add(emit.Event);
+                    RelayRejection(actor, emit.Event);
                     break;
 
                 case DeadLetterEffect dead:
@@ -714,7 +740,7 @@ public sealed class DeterministicInterpreter
             ? machine
             : SpawnAdapter?.Invoke(spawn) ?? spawn.Logic;
 
-        CreateActor(logic, spawn.Id, parent, spawn.Incarnation, spawn.Input, spawn.SyncSnapshot);
+        CreateActor(logic, spawn.Id, parent, spawn.Incarnation, spawn.Input, spawn.SyncSnapshot, spawn.RelayRejections);
     }
 
     private void Start(Actor parent, string childId)

@@ -47,7 +47,9 @@ public sealed partial class StateMachine<TContext>
             // there is no portable name for what to re-create.
             if (child.Src is null && !invokedIds.Contains(child.Id) && !options.AllowInlineActors)
             {
-                throw new InvalidOperationException("An inline child actor cannot be persisted.");
+                throw new InvalidOperationException(
+                    "An inline child actor cannot be persisted. Register the actor logic with " +
+                    "Actor(\"key\", logic) on the machine builder and spawn it with SpawnAction(logic, Src: \"key\").");
             }
 
             var embed = options.EmbedChildren;
@@ -76,6 +78,7 @@ public sealed partial class StateMachine<TContext>
                 Address = ActorAddress.Child(rootAddress, child.Id),
                 Src = child.Src,
                 SyncSnapshot = child.SyncSnapshot,
+                RelayRejections = child.RelayRejections,
                 Incarnation = child.Incarnation,
                 Snapshot = childSnapshot,
                 Remote = !embed
@@ -202,7 +205,7 @@ public sealed partial class StateMachine<TContext>
 
                 restored = new ChildToRestore(
                     persisted.Id, persisted.Src, address, incarnation, persisted.Snapshot, null, Remote: true,
-                    persisted.SyncSnapshot);
+                    persisted.SyncSnapshot, persisted.RelayRejections);
             }
             else
             {
@@ -220,7 +223,7 @@ public sealed partial class StateMachine<TContext>
 
                 restored = new ChildToRestore(
                     persisted.Id, persisted.Src, address, incarnation, persisted.Snapshot, logic, Remote: false,
-                    persisted.SyncSnapshot);
+                    persisted.SyncSnapshot, persisted.RelayRejections);
             }
 
             children.Add(restored);
@@ -353,12 +356,16 @@ public sealed partial class StateMachine<TContext>
             NextTimerId = nextTimerId,
             NextTimerOccurrence = nextTimerOccurrence,
             NextIncarnation = snapshot.NextIncarnation,
-            Children = [.. children.Select(c => new ChildRecord(c.Id, c.Src, c.Incarnation, c.SyncSnapshot))],
+            Children = [.. children.Select(c =>
+                new ChildRecord(c.Id, c.Src, c.Incarnation, c.SyncSnapshot, c.RelayRejections))],
             Timers = [.. timers],
             StateInputs = snapshot.StateInputs is null
                 ? ImmutableDictionary.Create<string, object?>(StringComparer.Ordinal)
                 : snapshot.StateInputs.ToImmutableDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal)
         };
+
+        // v6 persist/index.ts: a restored snapshot must satisfy the machine's invariants.
+        AssertInvariants(state, null);
 
         return new RestoreResult<TContext>(state, children, timers);
     }

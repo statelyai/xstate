@@ -442,6 +442,14 @@ internal sealed class JsonMachineReader<TContext>
                 "transitions by event type and guard, not by event-payload matching.");
         }
 
+        // An explicit `reject: null` is malformed, not absent: read the raw property.
+        if (element.TryGetProperty("reject", out var reject))
+        {
+            var reasons = ReadRejectReasons(element, reject, path);
+            draft.Reject = _ => reasons;
+            draft.StaticRejectReasons = reasons;
+        }
+
         if (JsonConfig.TryProp(element, "target", out var target))
         {
             foreach (var id in target.ValueKind is JsonValueKind.Array
@@ -491,6 +499,49 @@ internal sealed class JsonMachineReader<TContext>
         }
 
         return draft;
+    }
+
+    /// <summary>
+    /// A guarded <c>reject</c> branch's reasons (machineFromJSON.ts): a nonempty array of objects
+    /// with a string <c>type</c>, each read as a <see cref="NamedEvent"/> whose data is the whole
+    /// object. A rejecting branch cannot also change anything.
+    /// </summary>
+    private IReadOnlyList<MachineEvent> ReadRejectReasons(JsonElement transition, JsonElement reject, string path)
+    {
+        string[] forbidden = ["target", "context", "actions", "input", "reenter"];
+        if (forbidden.Any(key => JsonConfig.TryProp(transition, key, out _)))
+        {
+            throw new InvalidOperationException(
+                $"Rejecting transition at {path} in machine '{_machineId}' cannot have target, context, " +
+                "actions, input, or reenter.");
+        }
+
+        if (reject.ValueKind is not JsonValueKind.Array || reject.GetArrayLength() == 0)
+        {
+            throw new InvalidOperationException(
+                $"'reject' at {path} in machine '{_machineId}' requires a nonempty array of rejection " +
+                "objects with a nonempty string type.");
+        }
+
+        var reasons = new List<MachineEvent>();
+        var index = 0;
+        foreach (var reason in reject.EnumerateArray())
+        {
+            var reasonPath = $"{path}.reject[{index++}]";
+            JsonConfig.RejectExpression(reason, reasonPath, _machineId);
+            if (reason.ValueKind is not JsonValueKind.Object || JsonConfig.GetString(reason, "type") is not { Length: > 0 } type)
+            {
+                throw new InvalidOperationException(
+                    $"'reject' at {path} in machine '{_machineId}' requires a nonempty array of rejection " +
+                    "objects with a nonempty string type.");
+            }
+
+            JsonConfig.RejectExpressionDeep(reason, reasonPath, _machineId);
+
+            reasons.Add(new NamedEvent(type, reason.Clone()));
+        }
+
+        return reasons;
     }
 
     /// <summary>
@@ -942,6 +993,11 @@ internal sealed class JsonMachineReader<TContext>
             draft.OnSnapshot.AddRange(ReadTransitions(onSnapshot, $"{path}.onSnapshot", null));
         }
 
+        if (JsonConfig.TryProp(element, "onRejection", out var onRejection))
+        {
+            draft.OnRejection.AddRange(ReadTransitions(onRejection, $"{path}.onRejection", null));
+        }
+
         state.Invokes.Add(draft);
     }
 
@@ -1003,23 +1059,20 @@ internal sealed class JsonMachineReader<TContext>
                 path = $"{path}.duration";
             }
 
-            _configDelays[entry.Name] = ReadDuration(value, path);
+            // v6 fc8933c: a saved delay value is not read as shorthand, so "5m" keeps its meaning.
+            _configDelays[entry.Name] = ReadDuration(value, path, allowShorthand: false);
         }
     }
 
     /// <summary>
-    /// A literal duration: milliseconds, "500ms"/"1.5s"/ISO-8601, or the name of a delay the
-    /// implementations provide. An expression has no evaluator here and is rejected.
+    /// A duration: milliseconds, the name of a delay the implementations or the config's
+    /// <c>delays</c> provide, or a duration string ("500ms", "1.5s", ISO-8601, "1h10m"). A
+    /// configured name takes precedence over parsing (v6 <c>resolveDelay</c>). An expression has
+    /// no evaluator here and is rejected.
     /// </summary>
-    private DelayRef<TContext> ReadDuration(JsonElement element, string path)
+    private DelayRef<TContext> ReadDuration(JsonElement element, string path, bool allowShorthand = true)
     {
         JsonConfig.RejectExpression(element, path, _machineId);
-
-        if (JsonConfig.TryDuration(element, out var literal))
-        {
-            return new DelayRef<TContext>(_ => literal, literal.TotalMilliseconds.ToString(
-                System.Globalization.CultureInfo.InvariantCulture));
-        }
 
         if (element.ValueKind is JsonValueKind.String && element.GetString() is { } name)
         {
@@ -1032,24 +1085,31 @@ internal sealed class JsonMachineReader<TContext>
             {
                 return configured;
             }
+        }
 
-            _missing.Add($"delay '{name}' (at {path})");
-            return new DelayRef<TContext>(_ => TimeSpan.Zero, name);
+        if (JsonConfig.TryDuration(element, out var literal, allowShorthand))
+        {
+            return new DelayRef<TContext>(_ => literal, literal.TotalMilliseconds.ToString(
+                System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        if (element.ValueKind is JsonValueKind.String && element.GetString() is { } missing)
+        {
+            _missing.Add($"delay '{missing}' (at {path})");
+            return new DelayRef<TContext>(_ => TimeSpan.Zero, missing);
         }
 
         throw new InvalidOperationException(
             $"The duration at {path} in machine '{_machineId}' must be a number of milliseconds, a " +
-            "duration string (\"500ms\", \"1.5s\", ISO-8601), or the name of a provided delay.");
+            "duration string (\"500ms\", \"1.5s\", \"1h10m\", ISO-8601), or the name of a provided delay.");
     }
 
-    /// <summary>Resolves an `after` key: literal ms/duration, a provided delay, then the config's `delays`.</summary>
+    /// <summary>
+    /// Resolves an `after` key: a provided delay, the config's `delays`, then a literal ms/duration.
+    /// A configured name takes precedence over parsing (v6 <c>resolveDelay</c>).
+    /// </summary>
     private DelayRef<TContext> ResolveDelay(string key, string path)
     {
-        if (JsonConfig.TryDuration(key, out var literal))
-        {
-            return new DelayRef<TContext>(_ => literal, key);
-        }
-
         if (_impls.Delays.TryGetValue(key, out var provided))
         {
             return new DelayRef<TContext>(provided.Resolve, key);
@@ -1058,6 +1118,11 @@ internal sealed class JsonMachineReader<TContext>
         if (_configDelays.TryGetValue(key, out var configured))
         {
             return new DelayRef<TContext>(configured.Resolve, key);
+        }
+
+        if (JsonConfig.TryDuration(key, out var literal))
+        {
+            return new DelayRef<TContext>(_ => literal, key);
         }
 
         _missing.Add($"delay '{key}' (at {path})");

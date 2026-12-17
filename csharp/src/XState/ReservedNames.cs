@@ -3,6 +3,12 @@ namespace XState;
 /// <summary>Checks that keep user names out of the built-in <c>xstate.</c> / <c>@xstate.</c> namespaces.</summary>
 internal static class ReservedNames
 {
+    /// <summary>The built-in emitted event that reports a refused event (v6 <c>XSTATE_REJECTION</c>).</summary>
+    internal const string Rejection = "xstate.rejection";
+
+    /// <summary>The lifecycle event that relays an invoked child's rejection to its parent.</summary>
+    internal const string RejectionActor = "xstate.rejection.actor";
+
     /// <summary>
     /// utils.ts <c>assertUnreservedSourceName</c>: throws when a user source name (action, guard,
     /// actor or delay) enters the <c>xstate.</c> / <c>@xstate.</c> namespaces, which are reserved
@@ -23,6 +29,7 @@ internal static class ReservedNames
         "xstate.done.actor",
         "xstate.error.actor",
         "xstate.snapshot.actor",
+        RejectionActor,
         "xstate.done.state",
         "xstate.after",
         "xstate.timeout.state",
@@ -55,7 +62,7 @@ internal static class ReservedNames
         string[] suffixed =
         [
             "xstate.done.actor", "xstate.error.actor", "xstate.done.state", "xstate.after",
-            "xstate.timeout.actor", "xstate.snapshot", "xstate.timeout",
+            "xstate.timeout.actor", "xstate.snapshot", "xstate.timeout", RejectionActor,
         ];
 
         foreach (var prefix in suffixed)

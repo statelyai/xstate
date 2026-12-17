@@ -27,7 +27,7 @@ public sealed record PersistedMachineIdentity(
 /// <summary>
 /// One entry of a persisted snapshot's child ledger. On the wire (<see cref="SnapshotJson"/>)
 /// <c>children</c> is an object keyed by <see cref="Id"/>, each entry
-/// <c>{ address, src?, registryKey?, syncSnapshot?, snapshot? | remote: true, incarnation? }</c>
+/// <c>{ address, src?, registryKey?, syncSnapshot?, relayRejections?, snapshot? | remote: true, incarnation? }</c>
 /// — v6 <c>persisted-snapshot/v1</c>.
 /// </summary>
 [JsonConverter(typeof(PersistedChildConverter))]
@@ -58,6 +58,12 @@ public sealed record PersistedChild
 
     /// <summary>Whether the parent observes this child's snapshots (v6 <c>syncSnapshot</c>).</summary>
     public bool SyncSnapshot { get; init; }
+
+    /// <summary>
+    /// Whether the parent observes this child's rejections through an invoke's <c>onRejection</c>
+    /// (v6 <c>relayRejections</c>, written only when true).
+    /// </summary>
+    public bool RelayRejections { get; init; }
 
     /// <summary>
     /// The incarnation token the parent minted for this child (<see cref="ChildRecord.Incarnation"/>).

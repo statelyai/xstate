@@ -281,10 +281,22 @@ internal static class MachineResolver
                 transitions.Add(t);
             }
 
+            var onRejection = new List<TransitionDefinition<TContext>>(draft.OnRejection.Count);
+            foreach (var d in draft.OnRejection)
+            {
+                var t = BuildTransition(
+                    machine, node, d,
+                    new EventDescriptor.ByPredicate(evt => evt is RejectionActorEvent e && e.ActorId == invokeId),
+                    order++, missing);
+                onRejection.Add(t);
+                transitions.Add(t);
+            }
+
             invoke.OnDone = onDone;
             invoke.OnError = onError;
             invoke.OnTimeout = onTimeout;
             invoke.OnSnapshot = onSnapshot;
+            invoke.OnRejection = onRejection;
             invokes.Add(invoke);
         }
         node.Invokes = invokes;
@@ -309,6 +321,7 @@ internal static class MachineResolver
         if (node.Type is StateNodeType.Compound)
         {
             var draft = builder.InitialDraft;
+            ValidateDefaultTransition(draft, node, "initial");
             IReadOnlyList<StateNode<TContext>> targets = draft is { TargetIds.Count: > 0 }
                 ? [.. draft.TargetIds.Select(t => ResolveRelative(machine, node, t))]
                 : [node.Children.FirstOrDefault(c => c.Type is not StateNodeType.History)
@@ -328,6 +341,7 @@ internal static class MachineResolver
         if (node.Type is StateNodeType.History)
         {
             var draft = builder.HistoryDefaultDraft;
+            ValidateDefaultTransition(draft, node, "history default");
             var targetKeys = draft is { TargetIds.Count: > 0 }
                 ? draft.TargetIds
                 : builder.HistoryDefaultTarget is { } single ? [single] : (IReadOnlyList<string>)[];
@@ -387,6 +401,13 @@ internal static class MachineResolver
             }
 
             var draft = builder.RouteDraft!;
+            if (draft.Reject is not null)
+            {
+                throw new InvalidOperationException(
+                    $"The route of '#{node.Id}' declares a rejection. A route always targets its state; " +
+                    "use Reject on an event transition.");
+            }
+
             var to = $"#{builder.ExplicitId}";
             var declared = draft.Guard;
 
@@ -406,6 +427,7 @@ internal static class MachineResolver
             };
             routed.TargetIds.Add(to);
             routed.Actions.AddRange(draft.Actions);
+            routed.Ensures.AddRange(draft.Ensures);
 
             var transition = BuildTransition(machine, rootNode, routed, descriptor, order++, missing);
 
@@ -569,6 +591,27 @@ internal static class MachineResolver
         return keys;
     }
 
+    /// <summary>
+    /// Initial and history default transitions are entered as part of their state, not taken by a
+    /// microstep, so a postcondition declared on one would never run, and there is no event to reject.
+    /// </summary>
+    private static void ValidateDefaultTransition<TContext>(TransitionDraft<TContext>? draft, StateNode<TContext> node, string kind)
+    {
+        if (draft is { Ensures.Count: > 0 })
+        {
+            throw new InvalidOperationException(
+                $"The {kind} transition of '#{node.Id}' declares postconditions, which never run: the " +
+                "transition is entered with its state, not taken by a microstep.");
+        }
+
+        if (draft is { Reject: not null })
+        {
+            throw new InvalidOperationException(
+                $"The {kind} transition of '#{node.Id}' declares a rejection. Default transitions have " +
+                "no event to reject; use Reject on an event transition.");
+        }
+    }
+
     private static TransitionDefinition<TContext> BuildTransition<TContext>(
         StateMachine<TContext> machine,
         StateNode<TContext> source,
@@ -577,6 +620,16 @@ internal static class MachineResolver
         int order,
         List<string> missing)
     {
+        // rejections.ts `assertRejectionResult`: a rejection changes nothing, so it cannot also
+        // carry anything that would.
+        if (draft.Reject is not null &&
+            (draft.TargetIds.Count > 0 || draft.Actions.Count > 0 || draft.InputResolver is not null ||
+             draft.Reenter || draft.Domain is not null || draft.Ensures.Count > 0))
+        {
+            throw new InvalidOperationException(
+                $"A rejecting transition on state '#{source.Id}' cannot have a target, actions, input, reenter, or ensures.");
+        }
+
         var transition = new TransitionDefinition<TContext>
         {
             Source = source,
@@ -590,7 +643,10 @@ internal static class MachineResolver
             Meta = draft.Meta,
             Description = draft.Description,
             Actions = ResolveActions(machine, draft.Actions, $"#{source.Id} transition", missing),
-            Order = order
+            Reject = draft.Reject,
+            StaticRejectReasons = draft.StaticRejectReasons,
+            Order = order,
+            Ensures = [.. draft.Ensures]
         };
 
         if (draft.GuardName is { } guardName)

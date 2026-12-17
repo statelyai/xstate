@@ -28,6 +28,7 @@ public sealed class MachineBuilder<TContext>
     private readonly Dictionary<string, ActionDefinition<TContext>> _actions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Guard<TContext>> _guards = new(StringComparer.Ordinal);
     private readonly HashSet<string> _internalEvents = new(StringComparer.Ordinal);
+    private readonly List<MachineInvariant<TContext>> _invariants = [];
 
     public string Id { get; }
 
@@ -144,6 +145,28 @@ public sealed class MachineBuilder<TContext>
         return this;
     }
 
+    /// <summary>
+    /// Declares a named machine invariant (xstate v6 <c>invariants</c>). The predicate is checked,
+    /// in declaration order, on the initial snapshot, on every restored snapshot, and after the
+    /// microsteps for an event settle, so an eventless transition can repair an intermediate
+    /// snapshot first. Stopping the machine skips the check. A false result, or an exception,
+    /// throws <see cref="ContractViolationError"/> instead of returning the snapshot. Experimental:
+    /// the contract API may change in a minor release.
+    /// </summary>
+    public MachineBuilder<TContext> Invariant(string name, Func<ContractSnapshot<TContext>, bool> predicate)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentNullException.ThrowIfNull(predicate);
+        if (_invariants.Any(i => i.Name == name))
+        {
+            throw new InvalidOperationException(
+                $"{StatePath.DescribeMachineStart(Id)} already declares an invariant named '{name}'.");
+        }
+
+        _invariants.Add(new MachineInvariant<TContext>(name, predicate));
+        return this;
+    }
+
     public MachineBuilder<TContext> Context(Func<object?, TContext> factory)
     {
         _contextFactory = factory;
@@ -219,7 +242,7 @@ public sealed class MachineBuilder<TContext>
             throw new InvalidOperationException(
                 $"{StatePath.DescribeMachineStart(Id)} has context type {typeof(TContext).Name} but no .Context(...) factory.");
 
-        return MachineResolver.Resolve(
+        var machine = MachineResolver.Resolve(
             Id,
             _root,
             _contextFactory ?? (_ => default!),
@@ -232,5 +255,7 @@ public sealed class MachineBuilder<TContext>
             _actions,
             _guards,
             _internalEvents);
+        machine.Invariants = [.. _invariants];
+        return machine;
     }
 }

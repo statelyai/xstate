@@ -31,10 +31,10 @@ internal static class JsonSchemaKeys
     ];
 
     internal static readonly string[] TransitionObject =
-        ["target", "actions", "context", "matches", "guard", "input", "description", "reenter", "meta"];
+        ["reject", "target", "actions", "context", "matches", "guard", "input", "description", "reenter", "meta"];
 
     internal static readonly string[] InvokeObject =
-        ["id", "registryKey", "src", "input", "onDone", "onError", "onSnapshot", "onTimeout", "timeout"];
+        ["id", "registryKey", "src", "input", "onDone", "onError", "onSnapshot", "onRejection", "onTimeout", "timeout"];
 
     internal static readonly string[] GuardObject = ["type", "params"];
 

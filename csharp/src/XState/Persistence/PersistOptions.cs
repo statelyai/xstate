@@ -49,6 +49,7 @@ public sealed record PersistOptions
 /// (no <paramref name="Src"/>), the logic of the active invoke definition with this id.
 /// </param>
 /// <param name="SyncSnapshot">Whether the parent observes this child's snapshots.</param>
+/// <param name="RelayRejections">Whether the parent observes this child's rejections.</param>
 public sealed record ChildToRestore(
     string Id,
     string? Src,
@@ -57,7 +58,8 @@ public sealed record ChildToRestore(
     PersistedSnapshot? Snapshot,
     IActorLogic? Logic,
     bool Remote,
-    bool SyncSnapshot = false);
+    bool SyncSnapshot = false,
+    bool RelayRejections = false);
 
 /// <summary>
 /// What <see cref="StateMachine{TContext}.Restore"/> hands back: the rebuilt snapshot, plus the

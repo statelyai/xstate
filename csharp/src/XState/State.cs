@@ -68,7 +68,16 @@ public sealed record LogicalTimer(
 /// Whether the parent observes this child's snapshots (<see cref="SpawnEffect.SyncSnapshot"/>);
 /// persisted as v6 <c>syncSnapshot</c>.
 /// </param>
-public sealed record ChildRecord(string Id, string? Src, string Incarnation, bool SyncSnapshot = false);
+/// <param name="RelayRejections">
+/// Whether the parent observes this child's rejections (<see cref="SpawnEffect.RelayRejections"/>);
+/// persisted as v6 <c>relayRejections</c>.
+/// </param>
+public sealed record ChildRecord(
+    string Id,
+    string? Src,
+    string Incarnation,
+    bool SyncSnapshot = false,
+    bool RelayRejections = false);
 
 /// <summary>
 /// An immutable machine snapshot: configuration + context + status, plus the durable ledgers

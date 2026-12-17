@@ -97,7 +97,7 @@ public sealed partial class StateMachine<TContext>
         Microstep(run, [initialTransition], initEvent, isInitial: true);
         Settle(run, initEvent);
 
-        return Complete(run);
+        return CheckInvariants(Complete(run), initEvent);
     }
 
     public partial TransitionResult<TContext> Transition(State<TContext> state, MachineEvent evt)
@@ -141,7 +141,7 @@ public sealed partial class StateMachine<TContext>
         // (stateUtils.ts `matchesActorSession`): drop it whole, snapshot unchanged.
         if (IsStaleActorEvent(run, evt))
         {
-            return new TransitionResult<TContext>(state, []);
+            return CheckInvariants(new TransitionResult<TContext>(state, []), evt);
         }
 
         if (evt is TimerEvent timer)
@@ -165,27 +165,68 @@ public sealed partial class StateMachine<TContext>
 
         ApplyInvokeEventHooks(run, evt);
 
-        var transitions = SelectTransitions(run, evt);
+        var transitions = SelectTransitions(run, evt, out var rejections);
 
         // stateUtils.ts `macrostep` (`isErrorEvent`): an `xstate.error.*` event nobody handles
         // fails the actor rather than being silently swallowed. Every other unhandled event is
         // discarded. The failed snapshot is the *incoming* one with a terminal status — the
         // error path exits no states and releases nothing; only the termination effect is
-        // emitted, and the host tears the actor down.
-        if (transitions.Count == 0 && !IgnoreUnhandledErrors && IsErrorEvent(evt))
+        // emitted, and the host tears the actor down. A rejected error event is handled.
+        if (transitions.Count == 0 && rejections.Count == 0 && !IgnoreUnhandledErrors && IsErrorEvent(evt))
         {
             var error = ErrorOf(evt);
             var errored = state with { Status = SnapshotStatus.Error, Error = error };
 
-            return new TransitionResult<TContext>(
-                errored,
-                [new TerminateEffect(SnapshotStatus.Error, null, error)]);
+            return CheckInvariants(
+                new TransitionResult<TContext>(
+                    errored,
+                    [new TerminateEffect(SnapshotStatus.Error, null, error)]),
+                evt);
         }
 
         Microstep(run, transitions, evt, isInitial: false);
+        EmitRejection(run, evt, rejections);
         Settle(run, evt);
 
-        return Complete(run);
+        return CheckInvariants(Complete(run), evt);
+    }
+
+    /// <summary>
+    /// Whether the machine would accept <paramref name="evt"/> in <paramref name="state"/>
+    /// (xstate v6 <c>snapshot.check(event)</c>). Runs transition selection only: no action runs,
+    /// no effect is produced, and <paramref name="state"/> is not changed. A snapshot that is not
+    /// active returns <see cref="TransitionCheckStatus.Unhandled"/>.
+    /// </summary>
+    public TransitionCheck Check(State<TContext> state, MachineEvent evt)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(evt);
+
+        if (state.Status is not SnapshotStatus.Active)
+        {
+            return TransitionCheck.Unhandled;
+        }
+
+        // A rejecting transition has no targets, so its exit set is empty: conflict resolution
+        // never removes it, and never removes every accepting transition (StateMachine.ts
+        // `_checkTransition`).
+        var accepted = SelectTransitions(NewRun(state), evt, out var rejections).Count > 0;
+
+        return rejections.Count > 0
+            ? new TransitionCheck(accepted ? TransitionCheckStatus.Partial : TransitionCheckStatus.Rejected, rejections)
+            : accepted ? TransitionCheck.Accepted : TransitionCheck.Unhandled;
+    }
+
+    /// <summary>
+    /// Reports the rejection groups of a refused event as the built-in <c>xstate.rejection</c>
+    /// emitted event, after the event's own microstep (stateUtils.ts `createRejectionEffect`).
+    /// </summary>
+    private static void EmitRejection(Run run, MachineEvent evt, List<TransitionRejection> rejections)
+    {
+        if (rejections.Count > 0)
+        {
+            Emit(run, new EmitEffect(new RejectionEvent(evt, [.. rejections])));
+        }
     }
 
     /// <summary>
@@ -203,13 +244,15 @@ public sealed partial class StateMachine<TContext>
             evt.Key.Matches(t) && (evt.Occurrence is null || t.Occurrence == evt.Occurrence));
         if (timer is null)
         {
-            return new TransitionResult<TContext>(state, []);
+            return CheckInvariants(new TransitionResult<TContext>(state, []), evt);
         }
 
         run.Timers.Remove(timer);
 
+        MachineEvent? delayedEvent = null;
         if (timer.Kind is TimerKind.Raise)
         {
+            delayedEvent = timer.Event;
             run.InternalQueue.Add(timer.Event);
         }
         else
@@ -217,9 +260,9 @@ public sealed partial class StateMachine<TContext>
             Emit(run, new SendToEffect(timer.Target ?? EffectTarget.Self, timer.Event));
         }
 
-        Settle(run, evt);
+        Settle(run, evt, delayedEvent);
 
-        return Complete(run);
+        return CheckInvariants(Complete(run), evt);
     }
 
     /// <summary>
@@ -236,12 +279,22 @@ public sealed partial class StateMachine<TContext>
             ErrorActorEvent errored => (errored.ActorId, errored.SessionId),
             ActorTimeoutEvent timedOut => (timedOut.ActorId, timedOut.SessionId),
             SnapshotEvent snapshot => (snapshot.ActorId, snapshot.SessionId),
+            RejectionActorEvent rejected => (rejected.ActorId, rejected.SessionId),
             _ => (null, null)
         };
 
-        return sessionId is not null &&
-               run.Children.FirstOrDefault(c => c.Id == actorId) is { } child &&
-               child.Incarnation != sessionId;
+        if (sessionId is null)
+        {
+            return false;
+        }
+
+        var child = run.Children.FirstOrDefault(c => c.Id == actorId);
+
+        // A rejection is only relayed from a running child. Once that child is stopped, a report
+        // still queued for it is stale even though the invoking state may remain active.
+        return evt is RejectionActorEvent
+            ? child is null || child.Incarnation != sessionId
+            : child is not null && child.Incarnation != sessionId;
     }
 
     /// <summary>utils.ts <c>isErrorEvent</c>.</summary>
@@ -354,7 +407,11 @@ public sealed partial class StateMachine<TContext>
 
     // --- Macrostep loop (stateUtils.ts `macrostep`) ---
 
-    private void Settle(Run run, MachineEvent evt)
+    /// <param name="delayedEvent">
+    /// The event of a delayed raise this timer delivered. Its rejections are reported against it;
+    /// rejections of ordinary raised events are not reported (stateUtils.ts `macrostep`).
+    /// </param>
+    private void Settle(Run run, MachineEvent evt, MachineEvent? delayedEvent = null)
     {
         var nextEvent = evt;
         // A timer notification must not run eventless transitions before its delayed event is
@@ -363,6 +420,7 @@ public sealed partial class StateMachine<TContext>
         var iterations = 0;
         // The last few state values visited, for the infinite-loop error (stateUtils.ts macrostep).
         var recentStates = new List<object>();
+        List<TransitionRejection>? delayedRejections = null;
 
         while (run.Status is SnapshotStatus.Active)
         {
@@ -385,10 +443,22 @@ public sealed partial class StateMachine<TContext>
 
                 nextEvent = run.InternalQueue[0];
                 run.InternalQueue.RemoveAt(0);
-                enabled = SelectTransitions(run, nextEvent);
+                enabled = SelectTransitions(run, nextEvent, out var rejections);
+
+                if (delayedEvent is not null && ReferenceEquals(nextEvent, delayedEvent))
+                {
+                    delayedEvent = null;
+                    delayedRejections = rejections;
+                }
             }
 
             Microstep(run, enabled, nextEvent, isInitial: false);
+
+            if (delayedRejections is not null)
+            {
+                EmitRejection(run, nextEvent, delayedRejections);
+                delayedRejections = null;
+            }
 
             recentStates.Add(StateValueOf(run.Nodes.OrderBy(n => n.Order).Select(n => n.Id)));
             if (recentStates.Count > 5)
@@ -415,33 +485,73 @@ public sealed partial class StateMachine<TContext>
     }
 
     /// <summary>Emits the <see cref="SpawnEffect"/>s for one node's <c>invoke</c>s, in document order.</summary>
-    private static void StartInvocations(Run run, StateNode<TContext> node, MachineEvent evt)
+    private static void StartInvocations(Run run, StateNode<TContext> node, MachineEvent evt) =>
+        ResolveInvocations(run, node, evt, ReserveInvocations(run, node));
+
+    /// <summary>
+    /// Emits one <see cref="SpawnEffect"/> per <c>invoke</c>, with its input still unresolved, so
+    /// the children are addressable from the state's entry actions. Returns each spawn's position
+    /// in <see cref="Run.Effects"/> for <see cref="ResolveInvocations"/>.
+    /// </summary>
+    private static List<(int Index, InvokeDefinition<TContext> Invoke)> ReserveInvocations(
+        Run run,
+        StateNode<TContext> node)
     {
+        var reserved = new List<(int, InvokeDefinition<TContext>)>();
+
         foreach (var invoke in node.Invokes)
         {
-            // The invoke's input resolver reads the *state* input of the state it belongs to and
-            // returns the *actor* input (stateUtils.ts:1904-1913).
-            var args = ArgsFor(run, evt, null, node.Id);
-            object? input;
-            try
-            {
-                input = invoke.InputResolver?.Invoke(args);
-            }
-            catch (SpawnAbortedException)
-            {
-                // The resolver refused the invocation: no child, no timeout (SCXML §6.4).
-                continue;
-            }
-
-            var spawned = (SpawnEffect)Emit(
+            Emit(
                 run,
                 new SpawnEffect(
                     invoke.Id,
                     invoke.Logic,
-                    input,
+                    null,
                     invoke.Src,
                     Incarnation: "",
-                    SyncSnapshot: invoke.OnSnapshot.Count > 0));
+                    SyncSnapshot: invoke.OnSnapshot.Count > 0,
+                    RelayRejections: invoke.OnRejection.Count > 0));
+            reserved.Add((run.Effects.Count - 1, invoke));
+        }
+
+        return reserved;
+    }
+
+    /// <summary>
+    /// Resolves the input of each reserved spawn. Runs after the state's entry actions, so the
+    /// input resolver sees the context they produced (xstate v6 #5907).
+    /// </summary>
+    private static void ResolveInvocations(
+        Run run,
+        StateNode<TContext> node,
+        MachineEvent evt,
+        List<(int Index, InvokeDefinition<TContext> Invoke)> reserved)
+    {
+        var aborted = new List<int>();
+
+        foreach (var (index, invoke) in reserved)
+        {
+            var spawned = (SpawnEffect)run.Effects[index];
+
+            // The invoke's input resolver reads the *state* input of the state it belongs to and
+            // returns the *actor* input (stateUtils.ts `microstep`).
+            var args = ArgsFor(run, evt, null, node.Id);
+            try
+            {
+                run.Effects[index] = spawned with { Input = invoke.InputResolver?.Invoke(args) };
+            }
+            catch (SpawnAbortedException)
+            {
+                // The resolver refused the invocation: no child, no timeout (SCXML §6.4).
+                aborted.Add(index);
+                // An entry action may have stopped this child and spawned a replacement under the
+                // same id; that replacement keeps its pending start.
+                if (run.Children.RemoveAll(c => c.Id == spawned.Id && c.Incarnation == spawned.Incarnation) > 0)
+                {
+                    run.DeferredStarts.Remove(spawned.Id);
+                }
+                continue;
+            }
 
             if (invoke.Timeout is null)
             {
@@ -455,6 +565,11 @@ public sealed partial class StateMachine<TContext>
                 new ActorTimeoutEvent(invoke.Id, spawned.Incarnation),
                 null,
                 invoke.Timeout.Resolve(args)));
+        }
+
+        for (var i = aborted.Count - 1; i >= 0; i--)
+        {
+            run.Effects.RemoveAt(aborted[i]);
         }
     }
 
@@ -482,6 +597,12 @@ public sealed partial class StateMachine<TContext>
         }
 
         var filtered = RemoveConflictingTransitions(transitions, run);
+        var before = filtered.Any(t => t.Ensures.Count > 0) ? ContractSnapshotOf(run) : null;
+
+        // Entry resolves transition domains from the history before this microstep's exits, and
+        // enters history targets from the history those exits record (stateUtils.ts
+        // `computeEntrySet`).
+        var domainHistory = run.History;
 
         if (!isInitial)
         {
@@ -514,7 +635,12 @@ public sealed partial class StateMachine<TContext>
             ApplyTransitionInput(run, transition, evt);
         }
 
-        EnterStates(run, filtered, evt, isInitial);
+        EnterStates(run, filtered, evt, isInitial, domainHistory);
+
+        if (before is not null)
+        {
+            AssertPostconditions(filtered, before, ContractSnapshotOf(run), evt);
+        }
     }
 
     private void ExitStates(Run run, List<TransitionDefinition<TContext>> transitions, MachineEvent evt)
@@ -661,7 +787,8 @@ public sealed partial class StateMachine<TContext>
                 var stamped = spawn with { Incarnation = incarnation };
                 effect = stamped;
 
-                run.Children.Add(new ChildRecord(stamped.Id, stamped.Src, incarnation, stamped.SyncSnapshot));
+                run.Children.Add(new ChildRecord(
+                    stamped.Id, stamped.Src, incarnation, stamped.SyncSnapshot, stamped.RelayRejections));
                 run.DeferredStarts.Add(stamped.Id);
                 break;
 
@@ -836,7 +963,8 @@ public sealed partial class StateMachine<TContext>
         Run run,
         List<TransitionDefinition<TContext>> transitions,
         MachineEvent evt,
-        bool isInitial)
+        bool isInitial,
+        ImmutableDictionary<string, ImmutableArray<string>> domainHistory)
     {
         var statesToEnter = new HashSet<StateNode<TContext>>();
         var statesForDefaultEntry = new HashSet<StateNode<TContext>>();
@@ -899,16 +1027,16 @@ public sealed partial class StateMachine<TContext>
                     var defaultTransition = ResolveHistoryDefaultTransition(node);
 
                     // The history state's default transition is *content* the parent runs when the
-                    // default is taken (xstate v6 `_historyDefaultTransition`,
-                    // stateUtils.ts:1740-1767): it is keyed by the history node's parent and the
-                    // parent joins `statesForDefaultEntry`, so the parent's own initial content
-                    // runs first and the history default's second.
+                    // default is taken (xstate v6 `_historyDefaultTransition`, stateUtils.ts
+                    // `computeEntrySet`): it is keyed by the history node's parent. The parent's
+                    // own initial transition runs only when it is the default selected here.
                     if (node.Parent is { } historyParent)
                     {
-                        statesForDefaultEntry.Add(historyParent);
-
-                        if (!ReferenceEquals(defaultTransition, historyParent.InitialTransition) &&
-                            defaultTransition.Actions.Count > 0)
+                        if (ReferenceEquals(defaultTransition, historyParent.InitialTransition))
+                        {
+                            statesForDefaultEntry.Add(historyParent);
+                        }
+                        else if (defaultTransition.Actions.Count > 0)
                         {
                             if (!historyDefaults.TryGetValue(historyParent, out var list))
                             {
@@ -950,9 +1078,14 @@ public sealed partial class StateMachine<TContext>
                     if (initialState.Type is not StateNodeType.History)
                     {
                         statesToEnter.Add(initialState);
-                        statesForDefaultEntry.Add(initialState);
                     }
                 }
+
+                // stateUtils.ts `addTargetsToEnter(..., defaultEntryNode)`: the compound state whose
+                // initial transition is taken is the one marked for default entry, so its initial
+                // actions and input run however it was reached (target, parallel sibling, or region
+                // restarted by a cross-region transition).
+                statesForDefaultEntry.Add(node);
 
                 foreach (var initialState in initialStates)
                 {
@@ -989,13 +1122,23 @@ public sealed partial class StateMachine<TContext>
                 continue;
             }
 
-            var domain = GetTransitionDomain(transition, run);
+            var domain = GetTransitionDomain(transition, domainHistory);
             var reenter = transition.Reenter;
             reenterCurrent = reenter;
 
             foreach (var targetNode in transition.Targets)
             {
+                // A descendant targeting the still-active root without `reenter` resets the root's
+                // children but leaves the root itself active: only its initial transition runs
+                // (stateUtils.ts `computeEntrySet`).
                 if (targetNode.Type is not StateNodeType.History &&
+                    ReferenceEquals(targetNode, domain) &&
+                    targetNode.Parent is null &&
+                    run.Nodes.Contains(targetNode))
+                {
+                    statesForDefaultEntry.Add(targetNode);
+                }
+                else if (targetNode.Type is not StateNodeType.History &&
                     (!ReferenceEquals(transition.Source, targetNode) ||
                      !ReferenceEquals(transition.Source, domain) ||
                      reenter))
@@ -1007,7 +1150,7 @@ public sealed partial class StateMachine<TContext>
                 AddDescendantStatesToEnter(targetNode);
             }
 
-            foreach (var s in GetEffectiveTargetStates(transition, run))
+            foreach (var s in GetEffectiveTargetStates(transition, run.History))
             {
                 var ancestors = ProperAncestors(s, domain);
                 if (domain?.Type is StateNodeType.Parallel)
@@ -1031,16 +1174,50 @@ public sealed partial class StateMachine<TContext>
             statesForDefaultEntry.Add(Root);
         }
 
+        // Default-entry content, in v6's order: the node's own initial transition first, then any
+        // history default transition rooted at this node (stateUtils.ts `microstep`).
+        void RunDefaultEntryContent(StateNode<TContext> node)
+        {
+            if (statesForDefaultEntry.Contains(node) && node.InitialTransition is { } initial)
+            {
+                ApplyTransitionInput(run, initial, evt, defaultEntry: true);
+                RunActions(run, initial.Actions, evt, node.Id);
+            }
+
+            if (historyDefaults.TryGetValue(node, out var defaults))
+            {
+                foreach (var defaultTransition in defaults)
+                {
+                    ApplyTransitionInput(run, defaultTransition, evt, defaultEntry: true);
+                    RunActions(run, defaultTransition.Actions, evt, node.Id);
+                }
+            }
+        }
+
         var completedNodes = new HashSet<StateNode<TContext>>();
 
-        foreach (var node in statesToEnter.OrderBy(n => n.Order))
+        // The root stays active when it only runs default-entry content (a root target without
+        // `reenter`, or a history default rooted at it): it is visited for that content, with no
+        // entry actions, invocations or timers (stateUtils.ts `microstep`, `defaultOnlyRoot`).
+        var defaultOnlyRoot =
+            (statesForDefaultEntry.Contains(Root) || historyDefaults.ContainsKey(Root)) &&
+            !statesToEnter.Contains(Root);
+
+        foreach (var node in statesToEnter.Concat(defaultOnlyRoot ? [Root] : []).OrderBy(n => n.Order))
         {
+            if (!statesToEnter.Contains(node))
+            {
+                RunDefaultEntryContent(node);
+                continue;
+            }
+
             run.Nodes.Add(node);
 
             // Invoked actors are spawned *before* the entry actions run (xstate v6 order), so
-            // an entry action can already address the child by id — unless the machine defers
-            // invocations to the end of the macrostep (SCXML order), in which case the node is
-            // only queued here.
+            // an entry action can already address the child by id, and their input is resolved
+            // *after*, so it sees the entry actions' context. A machine that defers invocations to
+            // the end of the macrostep (SCXML order) only queues the node here.
+            List<(int Index, InvokeDefinition<TContext> Invoke)>? reserved = null;
             if (DeferInvokes)
             {
                 if (node.Invokes.Count > 0)
@@ -1050,30 +1227,16 @@ public sealed partial class StateMachine<TContext>
             }
             else
             {
-                StartInvocations(run, node, evt);
+                reserved = ReserveInvocations(run, node);
             }
 
             RunActions(run, node.Entry, evt, node.Id);
 
-            if (statesForDefaultEntry.Contains(node))
+            if (reserved is not null)
             {
-                // Default-entry content, in v6's order: the node's own initial transition first,
-                // then any history default transition rooted at this node (stateUtils.ts:1963-1999).
-                if (node.InitialTransition is { } initial)
-                {
-                    ApplyTransitionInput(run, initial, evt, defaultEntry: true);
-                    RunActions(run, initial.Actions, evt, node.Id);
-                }
-
-                if (historyDefaults.TryGetValue(node, out var defaults))
-                {
-                    foreach (var defaultTransition in defaults)
-                    {
-                        ApplyTransitionInput(run, defaultTransition, evt, defaultEntry: true);
-                        RunActions(run, defaultTransition.Actions, evt, node.Id);
-                    }
-                }
+                ResolveInvocations(run, node, evt, reserved);
             }
+            RunDefaultEntryContent(node);
 
             // Delays resolve against the context the entry actions just produced (xstate v6 #5756);
             // cancel-on-exit order is unchanged.
@@ -1443,43 +1606,49 @@ public sealed partial class StateMachine<TContext>
 
     // --- Transition selection ---
 
-    private List<TransitionDefinition<TContext>> SelectTransitions(Run run, MachineEvent evt)
-    {
-        var inPredicate = MakeInPredicate(run);
-        return TransitionNode(Root, run, evt, inPredicate) ?? [];
-    }
-
-    /// <summary>stateUtils.ts `transitionNode`: child transitions win over ancestors.</summary>
-    private List<TransitionDefinition<TContext>>? TransitionNode(
-        StateNode<TContext> node,
+    /// <summary>
+    /// stateUtils.ts `selectEventTransitions`: each active leaf, in document order, searches
+    /// itself and then its ancestors for an enabled transition. A node already searched by an
+    /// earlier leaf is not searched again, so a shared ancestor's transition is selected once.
+    /// A selected rejecting transition ends the search too, so it blocks parent fallback; it is
+    /// returned as a rejection group in <paramref name="rejections"/>, not as a transition.
+    /// </summary>
+    private List<TransitionDefinition<TContext>> SelectTransitions(
         Run run,
         MachineEvent evt,
-        Func<string, bool> inPredicate)
+        out List<TransitionRejection> rejections)
     {
-        var activeChildren = node.Children.Where(run.Nodes.Contains).ToList();
+        var inPredicate = MakeInPredicate(run);
+        var transitions = new List<TransitionDefinition<TContext>>();
+        var checkedNodes = new HashSet<StateNode<TContext>>();
+        rejections = [];
 
-        if (activeChildren.Count > 0)
+        foreach (var leaf in run.Nodes
+                     .Where(n => !n.Children.Any(run.Nodes.Contains))
+                     .OrderBy(n => n.Order))
         {
-            var inner = new List<TransitionDefinition<TContext>>();
-            foreach (var child in activeChildren)
+            for (var node = leaf; node is not null && checkedNodes.Add(node); node = node.Parent)
             {
-                var result = TransitionNode(child, run, evt, inPredicate);
-                if (result is not null)
+                if (Next(node, run, evt, inPredicate) is { } selected)
                 {
-                    inner.AddRange(result);
-                }
-            }
+                    if (selected.Reject is null)
+                    {
+                        transitions.Add(selected);
+                    }
+                    else
+                    {
+                        rejections.Add(ResolveRejection(run, selected, evt, inPredicate));
+                    }
 
-            if (inner.Count > 0)
-            {
-                return inner;
+                    break;
+                }
             }
         }
 
-        return Next(node, run, evt, inPredicate);
+        return transitions;
     }
 
-    private static List<TransitionDefinition<TContext>>? Next(
+    private static TransitionDefinition<TContext>? Next(
         StateNode<TContext> node,
         Run run,
         MachineEvent evt,
@@ -1489,12 +1658,22 @@ public sealed partial class StateMachine<TContext>
         {
             if (PassesGuard(candidate, run, evt, inPredicate))
             {
-                return [candidate];
+                return candidate;
             }
         }
 
         return null;
     }
+
+    /// <summary>Resolves a selected rejecting transition's reasons against the current context.</summary>
+    private static TransitionRejection ResolveRejection(
+        Run run,
+        TransitionDefinition<TContext> transition,
+        MachineEvent evt,
+        Func<string, bool> inPredicate) =>
+        new(
+            transition.Source.Id,
+            Rejections.Validate(transition.Reject!(ArgsFor(run, evt, inPredicate, transition.Source.Id))));
 
     /// <summary>stateUtils.ts `selectEventlessTransitions`.</summary>
     private List<TransitionDefinition<TContext>> SelectEventlessTransitions(Run run, MachineEvent evt)
@@ -1521,7 +1700,12 @@ public sealed partial class StateMachine<TContext>
                 {
                     if (PassesGuard(transition, run, evt, inPredicate))
                     {
-                        if (!enabled.Contains(transition))
+                        // A rejecting eventless transition blocks fallback and is not reported.
+                        if (transition.Reject is not null)
+                        {
+                            ResolveRejection(run, transition, evt, inPredicate);
+                        }
+                        else if (!enabled.Contains(transition))
                         {
                             enabled.Add(transition);
                         }
@@ -1702,7 +1886,7 @@ public sealed partial class StateMachine<TContext>
                 continue;
             }
 
-            var domain = GetTransitionDomain(transition, run);
+            var domain = GetTransitionDomain(transition, run.History);
             var reenter = transition.Reenter;
 
             if (reenter && ReferenceEquals(transition.Source, domain))
@@ -1722,9 +1906,11 @@ public sealed partial class StateMachine<TContext>
         return [.. statesToExit];
     }
 
-    private StateNode<TContext>? GetTransitionDomain(TransitionDefinition<TContext> transition, Run run)
+    private StateNode<TContext>? GetTransitionDomain(
+        TransitionDefinition<TContext> transition,
+        ImmutableDictionary<string, ImmutableArray<string>> history)
     {
-        var targetStates = GetEffectiveTargetStates(transition, run);
+        var targetStates = GetEffectiveTargetStates(transition, history);
         var reenter = transition.Reenter;
 
         // An explicit domain (xstate v6 `_transitionDomain`, set by the SCXML compiler from
@@ -1769,6 +1955,16 @@ public sealed partial class StateMachine<TContext>
         {
             if (tail.All(sn => IsDescendant(sn, ancestor)))
             {
+                // SCXML includes the parallel state in the exit set when a transition crosses its
+                // regions, so the domain is its nearest compound ancestor (stateUtils.ts
+                // `getTransitionDomain`).
+                if (ancestor.Type is StateNodeType.Parallel &&
+                    ReferenceEquals(NarrowParallelDomain(ancestor, all), ancestor))
+                {
+                    return ProperAncestors(ancestor, null)
+                        .FirstOrDefault(parent => parent.Type is StateNodeType.Compound);
+                }
+
                 return reenter ? ancestor : NarrowParallelDomain(ancestor, targetStates);
             }
         }
@@ -1799,7 +1995,7 @@ public sealed partial class StateMachine<TContext>
 
     private List<StateNode<TContext>> GetEffectiveTargetStates(
         TransitionDefinition<TContext> transition,
-        Run run)
+        ImmutableDictionary<string, ImmutableArray<string>> history)
     {
         var result = new List<StateNode<TContext>>();
 
@@ -1814,7 +2010,7 @@ public sealed partial class StateMachine<TContext>
                 continue;
             }
 
-            if (run.History.TryGetValue(target.Id, out var recorded) && !recorded.IsDefaultOrEmpty)
+            if (history.TryGetValue(target.Id, out var recorded) && !recorded.IsDefaultOrEmpty)
             {
                 foreach (var node in NodesOf(recorded))
                 {
@@ -1826,7 +2022,7 @@ public sealed partial class StateMachine<TContext>
             }
             else
             {
-                foreach (var node in GetEffectiveTargetStates(ResolveHistoryDefaultTransition(target), run))
+                foreach (var node in GetEffectiveTargetStates(ResolveHistoryDefaultTransition(target), history))
                 {
                     if (!result.Contains(node))
                     {

@@ -53,6 +53,31 @@ internal static partial class JsonConfig
         }
     }
 
+    /// <summary><see cref="RejectExpression"/> applied to every object and array element below <paramref name="element"/>.</summary>
+    internal static void RejectExpressionDeep(JsonElement element, string path, string machineId)
+    {
+        RejectExpression(element, path, machineId);
+
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var property in element.EnumerateObject())
+                {
+                    RejectExpressionDeep(property.Value, $"{path}.{property.Name}", machineId);
+                }
+
+                break;
+            case JsonValueKind.Array:
+                var index = 0;
+                foreach (var item in element.EnumerateArray())
+                {
+                    RejectExpressionDeep(item, $"{path}[{index++}]", machineId);
+                }
+
+                break;
+        }
+    }
+
     /// <summary>
     /// Shallow-merges <paramref name="patch"/> into <paramref name="target"/>, mirroring the
     /// <c>Object.assign</c> that v6's <c>@xstate.assign</c> and transition <c>context</c> perform.
@@ -99,72 +124,136 @@ internal static partial class JsonConfig
         return document.RootElement.Clone();
     }
 
-    internal static bool TryDuration(JsonElement element, out TimeSpan value)
+    internal static bool TryDuration(JsonElement element, out TimeSpan value, bool allowShorthand = true)
     {
         if (element.ValueKind is JsonValueKind.Number && element.TryGetDouble(out var ms))
         {
-            value = TimeSpan.FromMilliseconds(ms);
-            return true;
+            return TryMilliseconds(ms, out value);
         }
 
         if (element.ValueKind is JsonValueKind.String)
         {
-            return TryDuration(element.GetString()!, out value);
+            return TryDuration(element.GetString()!, out value, allowShorthand);
         }
 
         value = default;
         return false;
     }
 
-    /// <summary>Mirrors delay.ts <c>parseDelayToMilliseconds</c>: plain ms, "500ms", "1.5s", ISO-8601.</summary>
-    internal static bool TryDuration(string text, out TimeSpan value)
+    /// <summary>
+    /// Mirrors delay.ts <c>parseDurationToMilliseconds</c>: plain ms, "500ms", "1.5s", ISO-8601,
+    /// and, when <paramref name="allowShorthand"/> is set, compound shorthand such as "1h10m10s".
+    /// </summary>
+    internal static bool TryDuration(string text, out TimeSpan value, bool allowShorthand = true)
     {
         var trimmed = text.Trim();
 
         if (double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var plain))
         {
-            value = TimeSpan.FromMilliseconds(plain);
-            return true;
+            return TryMilliseconds(plain, out value);
         }
 
         if (MillisecondsPattern().Match(trimmed) is { Success: true } ms)
         {
-            value = TimeSpan.FromMilliseconds(int.Parse(ms.Groups[1].Value, CultureInfo.InvariantCulture));
-            return true;
+            return TryMilliseconds(double.Parse(ms.Groups[1].Value, CultureInfo.InvariantCulture), out value);
         }
 
-        if (SecondsPattern().Match(trimmed) is { Success: true } seconds)
+        // v6 337d346: "s" and ".s" have no digits and are not durations.
+        if (SecondsPattern().Match(trimmed) is { Success: true } seconds &&
+            (seconds.Groups[1].Length > 0 || seconds.Groups[3].Length > 0))
         {
             var whole = seconds.Groups[1].Value is { Length: > 0 } w
-                ? int.Parse(w, CultureInfo.InvariantCulture)
+                ? double.Parse(w, CultureInfo.InvariantCulture)
                 : 0;
             var fraction = seconds.Groups[2].Value.Length > 0 && seconds.Groups[3].Value is { Length: > 0 } f
                 ? int.Parse(f.PadRight(3, '0')[..3], CultureInfo.InvariantCulture)
                 : 0;
-            value = TimeSpan.FromMilliseconds(whole * 1000 + fraction);
-            return true;
+            return TryMilliseconds(whole * 1000 + fraction, out value);
         }
 
-        if (Iso8601Pattern().Match(trimmed) is { Success: true } iso &&
-            iso.Groups.Cast<Group>().Skip(1).Any(g => g.Success))
+        if (Iso8601Pattern().Match(trimmed) is { Success: true } iso)
         {
+            if (!iso.Groups.Cast<Group>().Skip(1).Any(g => g.Success))
+            {
+                value = default;
+                return false;
+            }
+
             static double Part(Match match, string name) =>
                 match.Groups[name].Success
                     ? double.Parse(match.Groups[name].Value.Replace(',', '.'), CultureInfo.InvariantCulture)
                     : 0;
 
-            value = TimeSpan.FromMilliseconds(
+            return TryMilliseconds(
                 Part(iso, "weeks") * 7 * 24 * 60 * 60 * 1000 +
                 Part(iso, "days") * 24 * 60 * 60 * 1000 +
                 Part(iso, "hours") * 60 * 60 * 1000 +
                 Part(iso, "minutes") * 60 * 1000 +
-                Part(iso, "seconds") * 1000);
+                Part(iso, "seconds") * 1000,
+                out value);
+        }
+
+        value = default;
+        return allowShorthand && TryShorthand(text, out value);
+    }
+
+    /// <summary>
+    /// v6 fc8933c: units in descending order (h, m, s, ms), with a decimal only on the last part.
+    /// The untrimmed text is matched, so surrounding whitespace is rejected.
+    /// </summary>
+    private static bool TryShorthand(string text, out TimeSpan value)
+    {
+        value = default;
+        var previous = double.PositiveInfinity;
+        var total = 0d;
+        var index = 0;
+
+        while (index < text.Length)
+        {
+            var match = ShorthandSegmentPattern().Match(text, index);
+            if (!match.Success || match.Index != index)
+            {
+                return false;
+            }
+
+            var amount = match.Groups[1].Value;
+            var multiplier = match.Groups[2].Value switch
+            {
+                "h" => 3_600_000d,
+                "m" => 60_000d,
+                "s" => 1_000d,
+                _ => 1d
+            };
+            index += match.Length;
+
+            if (multiplier >= previous || (amount.Contains('.') && index < text.Length))
+            {
+                return false;
+            }
+
+            total += double.Parse(amount, CultureInfo.InvariantCulture) * multiplier;
+            previous = multiplier;
+        }
+
+        return !double.IsPositiveInfinity(previous) && TryMilliseconds(total, out value);
+    }
+
+    /// <summary>v6 returns <c>undefined</c> for a non-finite result; a TimeSpan also has a range.</summary>
+    private static bool TryMilliseconds(double milliseconds, out TimeSpan value)
+    {
+        if (double.IsFinite(milliseconds) &&
+            Math.Abs(milliseconds) < TimeSpan.MaxValue.TotalMilliseconds)
+        {
+            value = TimeSpan.FromMilliseconds(milliseconds);
             return true;
         }
 
         value = default;
         return false;
     }
+
+    [GeneratedRegex(@"\G([0-9]+(?:\.[0-9]+)?|\.[0-9]+)(ms|h|m|s)", RegexOptions.CultureInvariant)]
+    private static partial Regex ShorthandSegmentPattern();
 
     [GeneratedRegex(@"^(\d+)ms$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex MillisecondsPattern();

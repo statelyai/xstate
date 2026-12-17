@@ -3,6 +3,7 @@ using System.Xml.Linq;
 using Jint;
 using Jint.Native;
 using Jint.Runtime;
+using XState.Json;
 
 namespace XState.Scxml;
 
@@ -608,8 +609,22 @@ internal static class ScxmlExecutableContent
         return true;
     }
 
-    /// <summary>CSS2 time values: <c>"1s"</c>, <c>"1.5s"</c>, <c>"100ms"</c>; a bare number is milliseconds.</summary>
+    /// <summary>
+    /// CSS2 time values: <c>"1s"</c>, <c>"1.5s"</c>, <c>"100ms"</c>; a bare number is milliseconds.
+    /// Like v6 <c>@xstate/scxml</c>, any other non-negative core duration ("1h10m", ISO-8601) is
+    /// accepted too.
+    /// </summary>
     public static bool TryParseDelay(string text, out TimeSpan delay)
+    {
+        if (TryParseCss2Delay(text, out delay))
+        {
+            return true;
+        }
+
+        return JsonConfig.TryDuration(text, out delay) && delay >= TimeSpan.Zero;
+    }
+
+    private static bool TryParseCss2Delay(string text, out TimeSpan delay)
     {
         delay = default;
         var value = text.Trim();

@@ -918,6 +918,96 @@ public class JsonImportTests
     }
 
     [Fact]
+    public void A_transition_assign_keeps_the_context_its_exit_actions_assigned()
+    {
+        // v6 5adbadf.
+        var machine = MachineConfig.FromJson(
+            """
+            {
+              "id": "exit",
+              "context": { "exited": false, "transitioned": false },
+              "initial": "active",
+              "states": {
+                "active": {
+                  "exit": [{ "type": "@xstate.assign", "context": { "exited": true } }],
+                  "on": {
+                    "NEXT": {
+                      "target": "done",
+                      "actions": [{ "type": "@xstate.assign", "context": { "transitioned": true } }]
+                    }
+                  }
+                },
+                "done": {}
+              }
+            }
+            """);
+
+        var next = machine.Transition(machine.GetInitialState().State, Ev("NEXT")).State;
+
+        Assert.True(next.Context.GetProperty("exited").GetBoolean());
+        Assert.True(next.Context.GetProperty("transitioned").GetBoolean());
+    }
+
+    [Fact]
+    public void Transition_assigns_in_parallel_regions_all_keep_their_context()
+    {
+        var machine = MachineConfig.FromJson(
+            """
+            {
+              "id": "regions",
+              "type": "parallel",
+              "context": { "left": false, "right": false },
+              "states": {
+                "left": { "on": { "UPDATE": { "actions": [{ "type": "@xstate.assign", "context": { "left": true } }] } } },
+                "right": { "on": { "UPDATE": { "actions": [{ "type": "@xstate.assign", "context": { "right": true } }] } } }
+              }
+            }
+            """);
+
+        var next = machine.Transition(machine.GetInitialState().State, Ev("UPDATE")).State;
+
+        Assert.True(next.Context.GetProperty("left").GetBoolean());
+        Assert.True(next.Context.GetProperty("right").GetBoolean());
+    }
+
+    [Fact]
+    public void A_transition_context_is_applied_before_its_actions_in_order()
+    {
+        var machine = MachineConfig.FromJson(
+            """
+            {
+              "id": "ordered",
+              "context": { "exited": false, "count": 0 },
+              "actions": { "three": { "type": "@xstate.assign", "context": { "count": 3 } } },
+              "initial": "active",
+              "states": {
+                "active": {
+                  "exit": [{ "type": "@xstate.assign", "context": { "exited": true } }],
+                  "on": {
+                    "NEXT": {
+                      "target": "done",
+                      "context": { "count": 2, "explicit": true },
+                      "actions": [
+                        { "type": "@xstate.assign", "context": { "direct": true } },
+                        { "type": "three" }
+                      ]
+                    }
+                  }
+                },
+                "done": {}
+              }
+            }
+            """);
+
+        var context = machine.Transition(machine.GetInitialState().State, Ev("NEXT")).State.Context;
+
+        Assert.True(context.GetProperty("exited").GetBoolean());
+        Assert.True(context.GetProperty("explicit").GetBoolean());
+        Assert.True(context.GetProperty("direct").GetBoolean());
+        Assert.Equal(3, context.GetProperty("count").GetInt32());
+    }
+
+    [Fact]
     public void The_built_in_log_action_carries_its_args_as_log_params()
     {
         var machine = MachineConfig.FromJson(
@@ -1308,6 +1398,128 @@ public class JsonImportTests
 
         var raise = Assert.Single(machine.GetInitialState().Effects.OfType<RaiseEffect>());
         Assert.Equal(TimeSpan.FromMilliseconds(1500), raise.Delay);
+    }
+
+    [Theory]
+    [InlineData("1h10m10s", 4210000)]
+    [InlineData("60m", 3600000)]
+    [InlineData("1h05m", 3900000)]
+    [InlineData("0.0005h", 1800)]
+    [InlineData("0.5h", 1800000)]
+    [InlineData("1m0.5s", 60500)]
+    [InlineData("2s0.5ms", 2000.5)]
+    [InlineData("PT1H10M10S", 4210000)]
+    public void An_after_key_accepts_compound_duration_shorthand(string key, double milliseconds)
+    {
+        // v6 fc8933c.
+        var machine = MachineConfig.FromJson(
+            $$"""
+            {
+              "id": "shorthand",
+              "initial": "waiting",
+              "states": { "waiting": { "after": { "{{key}}": "late" } }, "late": {} }
+            }
+            """);
+
+        var raise = Assert.Single(machine.GetInitialState().Effects.OfType<RaiseEffect>());
+        Assert.Equal(TimeSpan.FromMilliseconds(milliseconds), raise.Delay);
+    }
+
+    [Theory]
+    [InlineData("10s1m")]
+    [InlineData("1m2m")]
+    [InlineData("1.5h10m")]
+    [InlineData("1h 10m")]
+    [InlineData("1h10mx")]
+    [InlineData(" 5m ")]
+    [InlineData("5M")]
+    [InlineData("0.5hr")]
+    [InlineData("1e3m")]
+    [InlineData("-1m")]
+    [InlineData("s")]
+    [InlineData(".s")]
+    [InlineData(" S ")]
+    [InlineData(" .S ")]
+    public void A_malformed_duration_is_not_a_literal(string text)
+    {
+        // v6 fc8933c, 337d346: units descend, only the last part has a decimal, and seconds need digits.
+        Assert.False(JsonConfig.TryDuration(text, out _));
+        Assert.False(JsonConfig.TryDuration(new string('9', 309) + "h", out _));
+    }
+
+    [Theory]
+    [InlineData("0s", 0)]
+    [InlineData(".0s", 0)]
+    [InlineData("0.s", 0)]
+    [InlineData("1.5s", 1500)]
+    [InlineData(".5s", 500)]
+    [InlineData(" 1.025S ", 1025)]
+    [InlineData("250ms", 250)]
+    [InlineData("500", 500)]
+    public void A_numeric_duration_still_parses(string text, double milliseconds)
+    {
+        Assert.True(JsonConfig.TryDuration(text, out var value));
+        Assert.Equal(TimeSpan.FromMilliseconds(milliseconds), value);
+    }
+
+    [Theory]
+    [InlineData("s")]
+    [InlineData(".s")]
+    [InlineData("1h10m10s")]
+    [InlineData("PT1H10M10S")]
+    public void A_configured_delay_name_takes_precedence_over_parsing(string name)
+    {
+        foreach (var inline in new[] { false, true })
+        {
+            var delays = inline ? $$"""{ "{{name}}": 0 }""" : "{}";
+            var machine = MachineConfig.FromJson(
+                $$"""
+                {
+                  "id": "named",
+                  "delays": {{delays}},
+                  "initial": "waiting",
+                  "states": { "waiting": { "after": { "{{name}}": "late" } }, "late": {} }
+                }
+                """,
+                inline ? null : new MachineImplementations<JsonElement>().Delay(name, TimeSpan.Zero));
+
+            var raise = Assert.Single(machine.GetInitialState().Effects.OfType<RaiseEffect>());
+            Assert.Equal(TimeSpan.Zero, raise.Delay);
+        }
+    }
+
+    [Fact]
+    public void A_seconds_key_without_digits_is_a_missing_delay()
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => MachineConfig.FromJson(
+            """
+            {
+              "id": "digits",
+              "initial": "waiting",
+              "states": { "waiting": { "after": { "s": "late" } }, "late": {} }
+            }
+            """));
+
+        Assert.Contains("delay 's'", error.Message);
+    }
+
+    [Fact]
+    public void A_saved_delay_value_is_not_read_as_shorthand()
+    {
+        // v6 parses `delays` values without shorthand, so a saved "5m" keeps its old meaning. The
+        // port has no `parseFloat` fallback: "5m" stays a delay name, as it was before shorthand.
+        var error = Assert.Throws<InvalidOperationException>(() => MachineConfig.FromJson(
+            """
+            {
+              "id": "saved",
+              "delays": { "saved": "5m" },
+              "initial": "waiting",
+              "states": { "waiting": { "after": { "saved": "late", "5m": "late" } }, "late": {} }
+            }
+            """));
+
+        Assert.Contains("delay '5m' (at $.delays.saved)", error.Message);
+        Assert.DoesNotContain("$.states.waiting.after.5m", error.Message);
     }
 
     [Fact]

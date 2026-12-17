@@ -26,6 +26,7 @@ public class PersistedSnapshotJsonTests
                 Address = "job/w",
                 Src = "worker",
                 SyncSnapshot = true,
+                RelayRejections = true,
                 Incarnation = "0",
                 Snapshot = new PersistedSnapshot { Status = PersistedStatus.Active, Value = "busy", Context = null }
             },
@@ -62,7 +63,7 @@ public class PersistedSnapshotJsonTests
     private const string GoldenJson =
         "{\"status\":\"active\",\"value\":{\"shop\":\"cart\"}," +
         "\"historyValue\":{\"job.shop.hist\":[{\"id\":\"job.shop.cart\"}]},\"context\":{\"count\":1}," +
-        "\"children\":{\"w\":{\"address\":\"job/w\",\"src\":\"worker\",\"syncSnapshot\":true,\"snapshot\":{\"status\":\"active\",\"value\":\"busy\",\"historyValue\":{},\"context\":null,\"children\":{},\"timers\":[],\"nextTimerId\":0,\"nextIncarnation\":0},\"localIncarnation\":\"0\"}," +
+        "\"children\":{\"w\":{\"address\":\"job/w\",\"src\":\"worker\",\"syncSnapshot\":true,\"relayRejections\":true,\"snapshot\":{\"status\":\"active\",\"value\":\"busy\",\"historyValue\":{},\"context\":null,\"children\":{},\"timers\":[],\"nextTimerId\":0,\"nextIncarnation\":0},\"localIncarnation\":\"0\"}," +
         "\"r\":{\"address\":\"job/r\",\"src\":\"remote\",\"remote\":true,\"incarnation\":\"1\"}}," +
         "\"timers\":[{\"occurrence\":0,\"seq\":0,\"delay\":500,\"type\":\"@xstate.sendTo\",\"event\":{\"type\":\"ping\",\"@event\":\"NamedEvent\",\"Name\":\"ping\",\"Data\":null},\"target\":{\"type\":\"parent\"},\"scheduledAt\":1234}," +
         "{\"occurrence\":1,\"delay\":5000,\"type\":\"@xstate.raise\",\"event\":{\"type\":\"xstate.after\",\"@event\":\"AfterEvent\",\"Delay\":\"5000\",\"StateId\":\"job.shop\"},\"target\":\"self\"}]," +

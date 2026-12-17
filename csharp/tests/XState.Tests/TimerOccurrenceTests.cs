@@ -327,18 +327,34 @@ public class TimerOccurrenceTests
 
         await execution.RearmTimers(restored.Timers);
 
-        var (effect, _) = Assert.Single(host.Scheduled);
+        var (effect, _, _) = Assert.Single(host.Scheduled);
         Assert.Equal(1, effect.Descriptor.Occurrence);
         Assert.Equal(1, Assert.IsType<RaiseEffect>(effect.Effect).Occurrence);
     }
 
+    [Fact]
+    public async Task A_rearmed_timer_keeps_its_deadline_when_the_host_clock_is_behind()
+    {
+        // v6 bdd5b7c: the remaining delay is `deadline - now`, not capped at the declared delay.
+        var machine = Restartable();
+        var restored = machine.Restore(machine.Persist(machine.GetInitialState().State));
+        var scheduledAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 60_000;
+        var host = new RecordingHost();
+
+        await new DurableExecution<Unit>(machine, host)
+            .RearmTimers([restored.Timers[0] with { ScheduledAt = scheduledAt }]);
+
+        var delay = Assert.Single(host.Scheduled).Delay;
+        Assert.InRange(delay, TimeSpan.FromSeconds(59), TimeSpan.FromMilliseconds(60_100));
+    }
+
     private sealed class RecordingHost : IDurableHost
     {
-        public List<(DurableEffect Effect, TimerKey Key)> Scheduled { get; } = [];
+        public List<(DurableEffect Effect, TimerKey Key, TimeSpan Delay)> Scheduled { get; } = [];
 
         public ValueTask ScheduleTimer(DurableEffect effect, TimerKey key, TimeSpan delay)
         {
-            Scheduled.Add((effect, key));
+            Scheduled.Add((effect, key, delay));
             return default;
         }
 

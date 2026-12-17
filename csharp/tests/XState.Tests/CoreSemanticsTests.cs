@@ -364,15 +364,14 @@ public class CoreSemanticsTests
         Assert.True(direct.State.Matches("defaults.outer.second"));
         Assert.Empty(log);
 
-        // A history state with nothing recorded takes its default transition. xstate v6 puts the
-        // history node's *parent* into `statesForDefaultEntry` (stateUtils.ts:1744) and keys the
-        // default's content by that parent, so the parent's own initial content runs first and the
-        // history default's second — even though the initial target itself is not entered.
+        // A history state with nothing recorded takes its default transition. xstate v6 keys the
+        // default's content by the history node's parent (stateUtils.ts `computeEntrySet`); the
+        // parent's own initial content runs only when the initial transition is the default.
         log.Clear();
         var restored = machine.Transition(initial.State, new Next());
         RunEffects(restored);
         Assert.True(restored.State.Matches("defaults.outer.second"));
-        Assert.Equal(["initial", "historyDefault"], log);
+        Assert.Equal(["historyDefault"], log);
     }
 
     // ------------------------------------------------------------------

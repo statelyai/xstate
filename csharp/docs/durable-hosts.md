@@ -93,7 +93,7 @@ and leaves the rest throwing. It suits tests and hosts whose actions are genuine
 | `ScheduleTimer` | `scheduleTimer` | Arm a logical timer on an actor. |
 | `CancelTimer` | `cancelTimer` | Cancel one. |
 | `DeadLetter` | `deadLetter` | An event was rejected at the actor boundary and never delivered. |
-| `EmitEvent` | `emitEvent` | Emit an event to the actor's subscribers. |
+| `EmitEvent` | `emitEvent` | Emit an event to the actor's subscribers. Required if the machine emits events or has `Reject` transitions, which emit `xstate.rejection`. |
 | `ExecuteAction` | `executeAction` | Run one action. Required. |
 | `WaitForEvent` | `waitForEvent` | Park until the next root event. Required. |
 
@@ -178,7 +178,8 @@ to `LogicalTimer.ScheduledAt` — and hand it back on restore:
 timer with what is left (clamped at zero). `DurableExecution<TContext>.Restore` returns the same
 re-arms as effects, using `ScheduledAt` when present; use one or the other. Each re-armed effect carries the restored timer's
 occurrence, so the host echoes it as for any other scheduling. Without a `remainingDelay`, a timer carrying
-`ScheduledAt` re-arms with `ScheduledAt + Delay - now`; any other timer restarts from its full
+`ScheduledAt` re-arms with `ScheduledAt + Delay - now`, clamped at zero but not capped at the declared
+delay, so a host clock that is behind `ScheduledAt` keeps the deadline; any other timer restarts from its full
 declared delay on every restore, so a worker that crashes repeatedly would postpone it
 indefinitely.
 
@@ -312,7 +313,7 @@ completed during that batch is not restarted on restore, so its completion would
 Inbox event payloads are stored as they are and must be serializable data, like timer events in a
 persisted snapshot. Child snapshot updates (`SnapshotEvent`) are not stored: a restored
 `SyncSnapshot` child must report its current snapshot again when the host re-attaches it.
-Completion, error and timeout events for a child that is no longer in the snapshot, or whose
+Completion, error, timeout and rejection events for a child that is no longer in the snapshot, or whose
 incarnation no longer matches the event's `SessionId` because a later transition replaced it, are
 dropped.
 

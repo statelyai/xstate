@@ -134,7 +134,9 @@ public static class SnapshotJson
         typeof(TimeoutEvent),
         typeof(ActorTimeoutEvent),
         typeof(TimerEvent),
-        typeof(ErrorPlatformEvent)
+        typeof(ErrorPlatformEvent),
+        typeof(RejectionEvent),
+        typeof(RejectionActorEvent)
     ];
 
     /// <summary>
@@ -209,6 +211,24 @@ public static class SnapshotJson
                     GetString(element, nameof(ErrorActorEvent.SessionId)));
             }
 
+            // A rejection's rejected event and reasons are events themselves, so they are read
+            // with the polymorphic options rather than the payload options.
+            if (clrType == typeof(RejectionEvent))
+            {
+                var (evt, rejections) = ReadRejection(element, options);
+                return new RejectionEvent(evt, rejections);
+            }
+
+            if (clrType == typeof(RejectionActorEvent))
+            {
+                var (evt, rejections) = ReadRejection(element, options);
+                return new RejectionActorEvent(
+                    GetString(element, nameof(RejectionActorEvent.ActorId)) ?? "",
+                    evt,
+                    rejections,
+                    GetString(element, nameof(RejectionActorEvent.SessionId)));
+            }
+
             return (MachineEvent)element.Deserialize(clrType, payloadOptions)!;
         }
 
@@ -218,7 +238,20 @@ public static class SnapshotJson
             writer.WriteString(TypeProperty, value.Type);
             writer.WriteString(Discriminator, value.GetType().Name);
 
-            if (value is ErrorActorEvent error)
+            if (value is RejectionEvent emitted)
+            {
+                WriteRejection(writer, emitted.Event, emitted.Rejections, options);
+            }
+            else if (value is RejectionActorEvent rejected)
+            {
+                writer.WriteString(nameof(RejectionActorEvent.ActorId), rejected.ActorId);
+                WriteRejection(writer, rejected.Event, rejected.Rejections, options);
+                if (rejected.SessionId is { } session)
+                {
+                    writer.WriteString(nameof(RejectionActorEvent.SessionId), session);
+                }
+            }
+            else if (value is ErrorActorEvent error)
             {
                 writer.WriteString(nameof(ErrorActorEvent.ActorId), error.ActorId);
                 writer.WriteString(nameof(ErrorActorEvent.Error), error.Error.Message);
@@ -237,6 +270,82 @@ public static class SnapshotJson
             }
 
             writer.WriteEndObject();
+        }
+
+        private static void WriteRejection(
+            Utf8JsonWriter writer,
+            MachineEvent evt,
+            IReadOnlyList<TransitionRejection> rejections,
+            JsonSerializerOptions options)
+        {
+            writer.WritePropertyName(nameof(RejectionEvent.Event));
+            JsonSerializer.Serialize(writer, evt, options);
+            writer.WriteStartArray(nameof(RejectionEvent.Rejections));
+            foreach (var rejection in rejections)
+            {
+                writer.WriteStartObject();
+                writer.WriteString(nameof(TransitionRejection.Source), rejection.Source);
+                writer.WriteStartArray(nameof(TransitionRejection.Reasons));
+                foreach (var reason in rejection.Reasons)
+                {
+                    JsonSerializer.Serialize(writer, reason, options);
+                }
+
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+        }
+
+        private static (MachineEvent Event, List<TransitionRejection> Rejections) ReadRejection(
+            JsonElement element,
+            JsonSerializerOptions options)
+        {
+            MachineEvent ReadEvent(JsonElement e) =>
+                e.Deserialize<MachineEvent>(options)
+                ?? throw new InvalidSnapshotException("A rejected event cannot be null.");
+
+            // Restore holds a reason to the same invariant `Reject(...)` does: every reason has a
+            // type. An unregistered type still reads back as a `NamedEvent`.
+            MachineEvent ReadReason(JsonElement e)
+            {
+                var reason = ReadEvent(e);
+                return string.IsNullOrEmpty(reason.Type)
+                    ? throw new InvalidSnapshotException("Each persisted rejection reason requires a type.")
+                    : reason;
+            }
+
+            var rejections = new List<TransitionRejection>();
+            if (element.TryGetProperty(nameof(RejectionEvent.Rejections), out var groups))
+            {
+                if (groups.ValueKind is not JsonValueKind.Array)
+                {
+                    throw new InvalidSnapshotException("A persisted rejection event's 'Rejections' must be an array.");
+                }
+
+                foreach (var group in groups.EnumerateArray())
+                {
+                    if (group.ValueKind is not JsonValueKind.Object ||
+                        !group.TryGetProperty(nameof(TransitionRejection.Reasons), out var r) ||
+                        r.ValueKind is not JsonValueKind.Array ||
+                        r.GetArrayLength() == 0)
+                    {
+                        throw new InvalidSnapshotException(
+                            "Each persisted rejection requires a nonempty 'Reasons' array.");
+                    }
+
+                    var reasons = r.EnumerateArray().Select(ReadReason).ToList();
+                    rejections.Add(new TransitionRejection(
+                        GetString(group, nameof(TransitionRejection.Source)) ?? "",
+                        reasons));
+                }
+            }
+
+            var evt = element.TryGetProperty(nameof(RejectionEvent.Event), out var e)
+                ? ReadEvent(e)
+                : throw new InvalidSnapshotException("A persisted rejection event requires an 'Event'.");
+            return (evt, rejections);
         }
 
         private static string? GetString(JsonElement element, string name) =>
@@ -415,13 +524,23 @@ internal sealed class PersistedChildMapConverter : JsonConverter<IReadOnlyList<P
 }
 
 /// <summary>
-/// One <c>children</c> entry: <c>{ address, src?, registryKey?, syncSnapshot?, snapshot? | remote:
+/// One <c>children</c> entry: <c>{ address, src?, registryKey?, syncSnapshot?, relayRejections?, snapshot? | remote:
 /// true, incarnation? }</c>, plus the port's <c>localIncarnation</c> for an embedded child.
 /// The id is the entry's key, filled in by <see cref="PersistedChildMapConverter"/>.
 /// </summary>
 internal sealed class PersistedChildConverter : JsonConverter<PersistedChild>
 {
     private const string LocalIncarnation = "localIncarnation";
+
+    private const string RelayRejectionsKey = "relayRejections";
+
+    /// <summary>v6 <c>persistedSnapshot.schema.json</c>: <c>relayRejections</c> is <c>const: true</c>.</summary>
+    private static bool ReadRelayRejections(JsonElement e) =>
+        e.TryGetProperty(RelayRejectionsKey, out var v) &&
+        (v.ValueKind is JsonValueKind.True
+            ? true
+            : throw new InvalidSnapshotException(
+                $"Persisted field '{RelayRejectionsKey}' must be true when present, not {v.GetRawText()}."));
 
     public override PersistedChild Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
@@ -440,6 +559,7 @@ internal sealed class PersistedChildConverter : JsonConverter<PersistedChild>
             Src = JsonField.String(e, "src"),
             RegistryKey = JsonField.String(e, "registryKey"),
             SyncSnapshot = JsonField.Bool(e, "syncSnapshot"),
+            RelayRejections = ReadRelayRejections(e),
             Snapshot = e.TryGetProperty("snapshot", out var snapshot) && snapshot.ValueKind is not JsonValueKind.Null
                 ? snapshot.Deserialize<PersistedSnapshot>(options)
                 : null,
@@ -465,6 +585,11 @@ internal sealed class PersistedChildConverter : JsonConverter<PersistedChild>
         if (value.SyncSnapshot)
         {
             writer.WriteBoolean("syncSnapshot", true);
+        }
+
+        if (value.RelayRejections)
+        {
+            writer.WriteBoolean(RelayRejectionsKey, true);
         }
 
         if (value.Remote)
