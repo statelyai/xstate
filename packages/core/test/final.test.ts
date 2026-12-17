@@ -37,7 +37,7 @@ describe('final states', () => {
           onDone: ({ context, event }) => ({
             context: {
               ...context,
-              log: `${context.log}|done:${event.output.y}`
+              log: `${context.log}|done:${(event.output as { y: boolean }).y}`
             }
           })
         }
