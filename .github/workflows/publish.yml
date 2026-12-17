@@ -120,8 +120,6 @@ jobs:
     runs-on: ubuntu-latest
     environment: npm
     timeout-minutes: 20
-    outputs:
-      published: ${{ steps.publish.outputs.published }}
     permissions:
       contents: write # to create release (changesets/action)
       id-token: write # to use OpenID Connect token for trusted publishing (changesets/action)
@@ -194,29 +192,3 @@ jobs:
           if [ "$release_tag" = beta ]; then
             pnpm check:release-tags --tag beta
           fi
-
-  sync-docs:
-    name: Sync docs site
-    needs: [select-mode, publish]
-    # Runs after a successful publish, including a recovery publish, so
-    # stately.ai/docs shows the docs of the commit that was released. A partial
-    # publish fails the publish job (or its beta tag verification), so it does
-    # not sync until a recovery publish completes the release.
-    if: ${{ needs.publish.result == 'success' && needs.publish.outputs.published == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {} # uses DOCS_SYNC_TOKEN, not the workflow token
-    steps:
-      - name: Ask statelyai/docs to sync the released docs
-        env:
-          GH_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
-          SOURCE_SHA: ${{ needs.select-mode.outputs.source-sha }}
-          RELEASE_REF: ${{ github.ref_name }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::DOCS_SYNC_TOKEN is not set, so the docs site was not asked to sync. Run the 'Sync XState docs' workflow in statelyai/docs by hand."
-            exit 0
-          fi
-          jq -n --arg sha "$SOURCE_SHA" --arg ref "$RELEASE_REF" \
-            '{event_type: "xstate-release", client_payload: {sha: $sha, ref: $ref}}' |
-            gh api repos/statelyai/docs/dispatches --input -
