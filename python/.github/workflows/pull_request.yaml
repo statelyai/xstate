@@ -16,9 +16,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: python -m pip install '.[test,pykka]'
+      - run: python -m pip install '.[test,pykka]' -r tests/requirements-scxml.txt
       - run: npm install --prefix "$RUNNER_TEMP/reference" --ignore-scripts xstate@6.0.0-beta.12
+      - run: sh tests/upstream/fetch.sh
       - run: XSTATE_JS="$RUNNER_TEMP/reference/node_modules/xstate" python -m pytest
+        env:
+          SCXML_TESTS: .audit/scion/package/test
       - run: ruff check
       - run: ruff format --check
   integrations:

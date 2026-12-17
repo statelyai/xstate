@@ -1,0 +1,102 @@
+{
+  "machine": {
+    "initial": "not_loaded",
+    "states": {
+      "not_loaded": {
+        "on": {
+          "INSERT_CD": {
+            "target": "loaded"
+          }
+        }
+      },
+      "loaded": {
+        "initial": "stopped",
+        "on": {
+          "EJECT": {
+            "target": "not_loaded"
+          }
+        },
+        "states": {
+          "stopped": {
+            "on": {
+              "PLAY": {
+                "target": "playing"
+              }
+            }
+          },
+          "playing": {
+            "on": {
+              "STOP": {
+                "target": "stopped"
+              },
+              "EXPIRED_END": {
+                "target": "stopped"
+              },
+              "EXPIRED_MID": {
+                "target": "playing"
+              },
+              "PAUSE": {
+                "target": "paused"
+              }
+            }
+          },
+          "paused": {
+            "initial": "not_blank",
+            "states": {
+              "blank": {
+                "on": {
+                  "TIMER": {
+                    "target": "not_blank"
+                  }
+                }
+              },
+              "not_blank": {
+                "on": {
+                  "TIMER": {
+                    "target": "blank"
+                  }
+                }
+              }
+            },
+            "on": {
+              "PAUSE": {
+                "target": "playing"
+              },
+              "PLAY": {
+                "target": "playing"
+              },
+              "STOP": {
+                "target": "stopped"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "cases": [
+    ["not_loaded","not_loaded","INSERT_CD","loaded.stopped"],
+    ["not_loaded","not_loaded","FAKE","not_loaded"],
+    ["loaded",{"loaded":"stopped"},"EJECT","not_loaded"],
+    ["loaded",{"loaded":"stopped"},"FAKE",{"loaded":"stopped"}],
+    ["{\"loaded\":\"stopped\"}",{"loaded":"stopped"},"PLAY","loaded.playing"],
+    ["{\"loaded\":\"stopped\"}",{"loaded":"stopped"},"EJECT","not_loaded"],
+    ["{\"loaded\":\"stopped\"}",{"loaded":"stopped"},"FAKE",{"loaded":"stopped"}],
+    ["{\"loaded\":\"playing\"}",{"loaded":"playing"},"EXPIRED_MID","loaded.playing"],
+    ["{\"loaded\":\"playing\"}",{"loaded":"playing"},"EXPIRED_END","loaded.stopped"],
+    ["{\"loaded\":\"playing\"}",{"loaded":"playing"},"STOP","loaded.stopped"],
+    ["{\"loaded\":\"playing\"}",{"loaded":"playing"},"EJECT","not_loaded"],
+    ["{\"loaded\":\"playing\"}",{"loaded":"playing"},"PAUSE","loaded.paused.not_blank"],
+    ["{\"loaded\":\"playing\"}",{"loaded":"playing"},"FAKE",{"loaded":"playing"}],
+    ["{\"loaded\":\"paused\"}",{"loaded":{"paused":"not_blank"}},"PAUSE","loaded.playing"],
+    ["{\"loaded\":\"paused\"}",{"loaded":{"paused":"not_blank"}},"PLAY","loaded.playing"],
+    ["{\"loaded\":\"paused\"}",{"loaded":{"paused":"not_blank"}},"TIMER","loaded.paused.blank"],
+    ["{\"loaded\":\"paused\"}",{"loaded":{"paused":"not_blank"}},"EJECT","not_loaded"],
+    ["{\"loaded\":\"paused\"}",{"loaded":{"paused":"not_blank"}},"STOP","loaded.stopped"],
+    ["{\"loaded\":{\"paused\": \"blank\"}}",{"loaded":{"paused":"blank"}},"PAUSE","loaded.playing"],
+    ["{\"loaded\":{\"paused\": \"blank\"}}",{"loaded":{"paused":"blank"}},"PLAY","loaded.playing"],
+    ["{\"loaded\":{\"paused\": \"blank\"}}",{"loaded":{"paused":"blank"}},"TIMER","loaded.paused.not_blank"],
+    ["{\"loaded\":{\"paused\": \"blank\"}}",{"loaded":{"paused":"blank"}},"EJECT","not_loaded"],
+    ["{\"loaded\":{\"paused\": \"blank\"}}",{"loaded":{"paused":"blank"}},"STOP","loaded.stopped"]
+  ]
+}

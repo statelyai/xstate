@@ -20,6 +20,19 @@ def cases():
     yield region, ["toggle", "unknown"]
     yield (
         {
+            "id": "p",
+            "type": "parallel",
+            "states": {"left": region, "right": region},
+            "on": {
+                "LEFT": {"target": "#p.left.on"},
+                "RIGHT": {"target": "#p.right.on"},
+                "RESET": {"target": "#p.left.off", "reenter": True},
+            },
+        },
+        ["LEFT", "RIGHT", "RESET", "toggle"],
+    )
+    yield (
+        {
             "id": "lights",
             "type": "parallel",
             "states": {"a": region, "b": region, "c": {}},

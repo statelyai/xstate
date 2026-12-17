@@ -352,6 +352,14 @@ class _Turn:
         reenter = result.get("reenter", False)
         if all(under(t, source) for t in targets):
             domain = source
+            # A local target in one region leaves sibling regions active.
+            while not reenter and self.chart.kind[domain] == "parallel":
+                region = targets[0][: len(domain) + 1]
+                if region not in self.chart.children[domain] or not all(
+                    under(t, region) for t in targets
+                ):
+                    break
+                domain = region
         else:
             domain = next(
                 (
@@ -363,8 +371,10 @@ class _Turn:
                 (),
             )
         exits = {p for p in self.active if p != domain and under(p, domain)}
-        if reenter and domain == source:
-            exits.add(source)
+        # A direct region target restarts the region itself. Targeting
+        # a descendant keeps the region's input, timers and children.
+        if (reenter and domain == source) or (domain != source and domain in targets):
+            exits.add(domain)
         return _Move(source, result, targets, exits)
 
     def take(self, moves):
@@ -392,10 +402,14 @@ class _Turn:
             self.leave(p)
             self.active.remove(p)
             name = self.chart.names[p]
-            self.generations[name] = self.generations.get(name, 0) + 1
             self.inputs.pop(name, None)
             for parent in ancestors(p):
-                self.outputs.pop(self.chart.names[parent], None)
+                owner = self.chart.names[parent]
+                self.outputs.pop(owner, None)
+                # Exiting a final state also invalidates queued completion
+                # events for ancestors that remain active during a reset.
+                if parent == p or self.chart.kind[p] == "final":
+                    self.generations[owner] = self.generations.get(owner, 0) + 1
         targets = {}
         for move, scope in zip(moves, scopes):
             self.source = self.chart.names[move.source]

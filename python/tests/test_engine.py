@@ -493,3 +493,122 @@ def test_stale_done_event_cannot_finish_replacement_activation():
     result = machine.run(["go"])
     assert result.value == {"phase": "waiting"}
     assert result.status == "active"
+
+
+def test_parallel_assignments_include_targetless_transition_in_document_order():
+    """Python equivalent of SCION targetless-transition/test3."""
+
+    def region(name, update):
+        first, second = name + "1", name + "2"
+        return {
+            "initial": first,
+            "states": {
+                first: {"on": {"foo": {"target": second, "context": update}}},
+                second: {},
+            },
+        }
+
+    def finish(scope, enq):
+        if scope.context["i"] == 100:
+            return {"target": "done"}
+
+    machine = Machine(
+        {
+            "context": {"i": 1},
+            "initial": "p",
+            "states": {
+                "p": {
+                    "type": "parallel",
+                    "states": {
+                        "a": region("a", lambda s: {"i": s.context["i"] * 2}),
+                        "b": region("b", lambda s: {"i": s.context["i"] ** 3}),
+                        "c": {"on": {"foo": {"context": lambda s: {"i": s.context["i"] - 3}}}},
+                    },
+                    "on": {"bar": {"context": lambda s: {"i": s.context["i"] * 20}}},
+                    "always": finish,
+                },
+                "done": {},
+            },
+        }
+    )
+    after_foo = machine.run(["foo"])
+    assert after_foo.value == {"p": {"a": "a2", "b": "b2", "c": {}}}
+    assert after_foo.context == {"i": 5}
+    after_bar, _ = machine.transition(after_foo, "bar")
+    assert after_bar.value == "done"
+    assert after_bar.context == {"i": 100}
+
+
+def test_parallel_history_target_restores_both_regions():
+    def region():
+        return {
+            "initial": "idle",
+            "states": {"idle": {"on": {"go": {"target": "busy"}}}, "busy": {}},
+        }
+
+    machine = Machine(
+        {
+            "type": "parallel",
+            "on": {"resume": {"target": ".memory"}},
+            "states": {
+                "left": region(),
+                "right": region(),
+                "memory": {"history": "deep", "target": ["left.busy", "right.busy"]},
+            },
+        }
+    )
+    assert machine.run(["resume"]).value == {"left": "busy", "right": "busy"}
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_parallel_region_completion_after_local_reset(reset):
+    def complete(scope, enq):
+        if reset:
+            enq.raise_event("reset")
+
+    machine = Machine(
+        {
+            "type": "parallel",
+            "on": {"reset": {"target": ".work.idle"}},
+            "states": {
+                "work": {
+                    "initial": "idle",
+                    "states": {
+                        "idle": {"on": {"finish": {"target": "complete"}}},
+                        "complete": {"type": "final", "entry": complete},
+                        "accepted": {},
+                    },
+                    "onDone": {"target": ".accepted"},
+                },
+                "other": {},
+            },
+        }
+    )
+    result = machine.run(["finish"])
+    assert result.value == {"work": "idle" if reset else "accepted", "other": {}}
+
+
+@pytest.mark.parametrize("target", [".work", ".work.idle"])
+def test_parallel_region_input_and_timer_lifetime(target):
+    machine = Machine(
+        {
+            "id": "p",
+            "type": "parallel",
+            "on": {"reset": {"target": target, "input": {"n": 2}}},
+            "states": {
+                "work": {
+                    "initial": "idle",
+                    "after": {100: {"target": ".expired"}},
+                    "states": {"idle": {}, "expired": {}},
+                },
+                "sibling": {"entry": lambda scope, enq: enq("start_sibling")},
+            },
+        }
+    )
+    start, _ = machine.initial()
+    result, effects = machine.transition(start, "reset")
+    assert result.inputs == {"p" + target: {"n": 2}}
+    if target == ".work":
+        assert [effect.kind for effect in effects] == ["cancel", "schedule"]
+    else:
+        assert not effects
