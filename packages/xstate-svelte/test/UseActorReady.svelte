@@ -10,3 +10,4 @@
 </script>
 
 <div data-testid="value">{$snapshot.value}</div>
+<div data-testid="status">{$snapshot.status}</div>
