@@ -30,6 +30,7 @@ import {
   XSTATE_TIMER
 } from './constants.ts';
 import {
+  defineOwnProperty,
   describeMachine,
   fail,
   getEventOutput,
@@ -320,7 +321,11 @@ export function getStateValue(
 
     const stateValue: StateValue = {};
     for (const childStateNode of childStateNodes) {
-      stateValue[childStateNode.key] = getValueFromAdj(childStateNode);
+      defineOwnProperty(
+        stateValue,
+        childStateNode.key,
+        getValueFromAdj(childStateNode)
+      );
     }
 
     return stateValue;

@@ -64,10 +64,10 @@ export function matchesState(
     return isStr(parent) && child === parent;
   }
   if (isStr(parent)) {
-    return parent in child;
+    return Object.hasOwn(child, parent);
   }
   return Object.keys(parent).every(
-    (k) => k in child && matchesState(parent[k]!, child[k]!)
+    (k) => Object.hasOwn(child, k) && matchesState(parent[k]!, child[k]!)
   );
 }
 
@@ -133,8 +133,9 @@ function toStateValue(stateValue: StateLike<any> | StateValue): StateValue {
   const value: StateValue = {};
   let marker = value;
   for (let i = 0; i < path.length - 1; i++) {
-    marker = marker[path[i]] =
-      i === path.length - 2 ? path[i + 1] : ({} as any);
+    const next: any = i === path.length - 2 ? path[i + 1] : {};
+    defineOwnProperty(marker, path[i], next);
+    marker = next;
   }
   return value;
 }
