@@ -615,6 +615,31 @@ it('computed atoms can use their previous value in the getter', () => {
   expect(accumulated.get()).toBe(6); // 3 + 3 = 6
 });
 
+it('calls getters, comparators, and listeners without a `this` value', () => {
+  const thisValues: unknown[] = [];
+  const count = createAtom(1);
+  const doubled = createAtom(
+    function (this: unknown) {
+      thisValues.push(this);
+      return count.get() * 2;
+    },
+    {
+      compare: function (this: unknown, a: number, b: number) {
+        thisValues.push(this);
+        return a === b;
+      }
+    }
+  );
+
+  doubled.subscribe(function (this: unknown) {
+    thisValues.push(this);
+  });
+  count.set(2);
+
+  // Getter (initial), then getter, comparator, and listener after `set`.
+  expect(thisValues).toEqual([undefined, undefined, undefined, undefined]);
+});
+
 describe('reducer atoms', () => {
   it('updates from current state and sent event', () => {
     const counter = createReducerAtom(0, (state, event: number) =>
@@ -1042,4 +1067,49 @@ describe('async atoms', () => {
 
     expect(log).toHaveBeenCalledTimes(2);
   });
+});
+
+it('does not grow the dirty-check stack when a shared getter keeps throwing', async () => {
+  vi.resetModules();
+  const { createAtom } = await import('../src/index.ts');
+  const leaf = createAtom(0);
+  const projection = createAtom(() => leaf.get());
+  let fail = false;
+  const middle = createAtom(() => {
+    const value = projection.get();
+    if (fail) {
+      throw new Error('middle');
+    }
+    return value;
+  });
+  const left = createAtom(() => middle.get());
+  const right = createAtom(() => middle.get());
+  left.get();
+  right.get();
+  fail = true;
+
+  // Detect a write to a stack slot that only a leaked cursor reaches.
+  const slot = '4';
+  let reached = false;
+  Object.defineProperty(Array.prototype, slot, {
+    configurable: true,
+    set(this: unknown[], value: unknown) {
+      reached = true;
+      Object.defineProperty(this, slot, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+    }
+  });
+  try {
+    for (let i = 1; i <= 8; i++) {
+      leaf.set(i);
+      expect(() => left.get()).toThrow('middle');
+    }
+  } finally {
+    delete (Array.prototype as any)[slot];
+  }
+  expect(reached).toBe(false);
 });
