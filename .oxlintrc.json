@@ -158,6 +158,24 @@
   },
   "overrides": [
     {
+      // The root `effect` barrel loads every Effect module in builds that do
+      // not tree-shake (dev servers, native dev bundles). Import by subpath.
+      "files": ["packages/xstate-effect/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "effect",
+                "message": "Import the module by subpath, e.g. `import * as Effect from 'effect/Effect'`."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
       "rules": {
         "constructor-super": "off",
