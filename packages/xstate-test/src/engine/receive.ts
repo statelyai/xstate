@@ -1,3 +1,4 @@
+import { hostClearTimeout, hostSetTimeout } from './hostTimers.ts';
 import type { EventObject } from 'xstate';
 
 export const implicitInputTypes = Symbol('implicitInputTypes');
@@ -62,14 +63,14 @@ export class SutReceiver<TEvent extends EventObject> {
       return await Promise.race([
         pending.result,
         new Promise<Result<TEvent>>((resolve) => {
-          timer = setTimeout(() => {
+          timer = hostSetTimeout(() => {
             resolve({ type: 'error', cause: timeout });
             pending.controller.abort(timeout);
           }, receiveTimeoutMs);
         })
       ]);
     } finally {
-      clearTimeout(timer);
+      hostClearTimeout(timer);
     }
   }
 
