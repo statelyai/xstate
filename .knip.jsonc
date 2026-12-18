@@ -53,7 +53,9 @@
     // peer dependencies that may be needed but not directly imported
     "@angular/compiler-cli",
     "@sveltejs/vite-plugin-svelte",
-    "@testing-library/svelte"
+    "@testing-library/svelte",
+    // CLI invoked directly (`npx nx ...`), configured by nx.json
+    "nx"
   ],
   "vitest": {
     "config": ["vitest.config.mts", "vitest.config.**.mts"],
