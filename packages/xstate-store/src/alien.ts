@@ -20,11 +20,6 @@ export interface Link {
   nextDep: Link | undefined;
 }
 
-interface Stack<T> {
-  value: T;
-  prev: Stack<T> | undefined;
-}
-
 export const enum ReactiveFlags {
   None = 0,
   Mutable = 1,
@@ -35,6 +30,12 @@ export const enum ReactiveFlags {
   Pending = 32
 }
 
+const FLAG_CLEAN_MASK =
+  ReactiveFlags.RecursedCheck |
+  ReactiveFlags.Recursed |
+  ReactiveFlags.Dirty |
+  ReactiveFlags.Pending;
+
 export function createReactiveSystem({
   update,
   notify,
@@ -44,25 +45,46 @@ export function createReactiveSystem({
   notify(sub: ReactiveNode): void;
   unwatched(sub: ReactiveNode): void;
 }) {
+  const propStack: (Link | undefined)[] = [];
+  let propStackTop = 0;
+  const checkStack: (Link | undefined)[] = [];
+  let checkStackTop = 0;
+
   return {
     link,
     unlink,
     propagate,
+    propagateRoot,
     checkDirty,
     shallowPropagate
   };
 
   function link(dep: ReactiveNode, sub: ReactiveNode, version: number): void {
     const prevDep = sub.depsTail;
-    if (prevDep !== undefined && prevDep.dep === dep) {
-      return;
+    let nextDep: Link | undefined;
+    if (prevDep !== undefined) {
+      if (prevDep.dep === dep) {
+        return;
+      }
+      nextDep = prevDep.nextDep;
+    } else {
+      nextDep = sub.deps;
     }
-    const nextDep = prevDep !== undefined ? prevDep.nextDep : sub.deps;
     if (nextDep !== undefined && nextDep.dep === dep) {
       nextDep.version = version;
       sub.depsTail = nextDep;
       return;
     }
+    linkSlow(dep, sub, version, prevDep, nextDep);
+  }
+
+  function linkSlow(
+    dep: ReactiveNode,
+    sub: ReactiveNode,
+    version: number,
+    prevDep: Link | undefined,
+    nextDep: Link | undefined
+  ): void {
     const prevSub = dep.subsTail;
     if (
       prevSub !== undefined &&
@@ -71,18 +93,16 @@ export function createReactiveSystem({
     ) {
       return;
     }
-    const newLink =
-      (sub.depsTail =
-      dep.subsTail =
-        {
-          version,
-          dep,
-          sub,
-          prevDep,
-          nextDep,
-          prevSub,
-          nextSub: undefined
-        });
+    const newLink: Link = {
+      version,
+      dep,
+      sub,
+      prevDep,
+      nextDep,
+      prevSub,
+      nextSub: undefined
+    };
+    sub.depsTail = dep.subsTail = newLink;
     if (nextDep !== undefined) {
       nextDep.prevDep = newLink;
     }
@@ -129,21 +149,14 @@ export function createReactiveSystem({
 
   function propagate(link: Link): void {
     let next = link.nextSub;
-    let stack: Stack<Link | undefined> | undefined;
+    const stackBase = propStackTop;
+    let top = stackBase;
 
-    top: do {
+    do {
       const sub = link.sub;
       let flags = sub.flags;
 
-      if (
-        !(
-          flags &
-          (ReactiveFlags.RecursedCheck |
-            ReactiveFlags.Recursed |
-            ReactiveFlags.Dirty |
-            ReactiveFlags.Pending)
-        )
-      ) {
+      if (!(flags & FLAG_CLEAN_MASK)) {
         sub.flags = flags | ReactiveFlags.Pending;
       } else if (
         !(flags & (ReactiveFlags.RecursedCheck | ReactiveFlags.Recursed))
@@ -170,7 +183,9 @@ export function createReactiveSystem({
         if (subSubs !== undefined) {
           const nextSub = (link = subSubs).nextSub;
           if (nextSub !== undefined) {
-            stack = { value: next, prev: stack };
+            if (next !== undefined) {
+              propStack[top++] = next;
+            }
             next = nextSub;
           }
           continue;
@@ -182,21 +197,104 @@ export function createReactiveSystem({
         continue;
       }
 
-      while (stack !== undefined) {
-        link = stack.value!;
-        stack = stack.prev;
-        if (link !== undefined) {
-          next = link.nextSub;
-          continue top;
-        }
+      if (top > stackBase) {
+        link = propStack[--top]!;
+        propStack[top] = undefined;
+        next = link.nextSub;
+        continue;
       }
 
       break;
     } while (true);
   }
 
+  /**
+   * Single-pass root propagation for a source signal whose value just changed.
+   * Marks direct subscribers Dirty (equivalent to `propagate(subs); shallowPropagate(subs)`)
+   * and propagates Pending to indirect subscribers without a second traversal.
+   */
+  function propagateRoot(link: Link): void {
+    let root: Link | undefined = link;
+    do {
+      const sub = root.sub;
+      const flags = sub.flags;
+
+      if (!(flags & FLAG_CLEAN_MASK)) {
+        sub.flags = flags | ReactiveFlags.Dirty;
+        if (flags & ReactiveFlags.Watching) {
+          notify(sub);
+        }
+        if (flags & ReactiveFlags.Mutable) {
+          const subSubs = sub.subs;
+          if (subSubs !== undefined) {
+            propagate(subSubs);
+          }
+        }
+      } else {
+        propagateRootSlow(root, sub, flags);
+      }
+    } while ((root = root.nextSub) !== undefined);
+  }
+
+  function propagateRootSlow(
+    root: Link,
+    sub: ReactiveNode,
+    flags: ReactiveFlags
+  ): void {
+    if (!(flags & (ReactiveFlags.RecursedCheck | ReactiveFlags.Recursed))) {
+      if (
+        (flags & (ReactiveFlags.Pending | ReactiveFlags.Dirty)) ===
+        ReactiveFlags.Pending
+      ) {
+        sub.flags = flags | ReactiveFlags.Dirty;
+        if (flags & ReactiveFlags.Watching) {
+          notify(sub);
+        }
+      }
+    } else if (!(flags & ReactiveFlags.RecursedCheck)) {
+      sub.flags = (flags & ~ReactiveFlags.Recursed) | ReactiveFlags.Dirty;
+      if (flags & ReactiveFlags.Watching) {
+        notify(sub);
+      }
+      if (flags & ReactiveFlags.Mutable) {
+        const subSubs = sub.subs;
+        if (subSubs !== undefined) {
+          propagate(subSubs);
+        }
+      }
+    } else if (
+      !(flags & (ReactiveFlags.Dirty | ReactiveFlags.Pending)) &&
+      isValidLink(root, sub)
+    ) {
+      sub.flags = flags | (ReactiveFlags.Recursed | ReactiveFlags.Dirty);
+      if (flags & ReactiveFlags.Mutable) {
+        const subSubs = sub.subs;
+        if (subSubs !== undefined) {
+          propagate(subSubs);
+        }
+      }
+    } else if (
+      (flags & (ReactiveFlags.Pending | ReactiveFlags.Dirty)) ===
+      ReactiveFlags.Pending
+    ) {
+      sub.flags = flags | ReactiveFlags.Dirty;
+    }
+  }
+
+  function safeUpdate(node: ReactiveNode, stackBase: number): boolean {
+    try {
+      return update(node);
+    } catch (err) {
+      while (checkStackTop > stackBase) {
+        checkStack[--checkStackTop] = undefined;
+      }
+      throw err;
+    }
+  }
+
   function checkDirty(link: Link, sub: ReactiveNode): boolean {
-    let stack: Stack<Link> | undefined;
+    const stackBase = checkStackTop;
+    let top = stackBase;
     let checkDepth = 0;
     let dirty = false;
 
@@ -210,7 +308,12 @@ export function createReactiveSystem({
         (flags & (ReactiveFlags.Mutable | ReactiveFlags.Dirty)) ===
         (ReactiveFlags.Mutable | ReactiveFlags.Dirty)
       ) {
-        if (update(dep)) {
+        // Publish the cursor so nested checks keep saved frames and a throw
+        // cannot leave it above this traversal's base.
+        checkStackTop = top;
+        const updated =
+          top > stackBase ? safeUpdate(dep, stackBase) : update(dep);
+        if (updated) {
           const subs = dep.subs!;
           if (subs.nextSub !== undefined) {
             shallowPropagate(subs);
@@ -222,7 +325,7 @@ export function createReactiveSystem({
         (ReactiveFlags.Mutable | ReactiveFlags.Pending)
       ) {
         if (link.nextSub !== undefined || link.prevSub !== undefined) {
-          stack = { value: link, prev: stack };
+          checkStack[top++] = link;
         }
         link = dep.deps!;
         sub = dep;
@@ -242,13 +345,16 @@ export function createReactiveSystem({
         const firstSub = sub.subs!;
         const hasMultipleSubs = firstSub.nextSub !== undefined;
         if (hasMultipleSubs) {
-          link = stack!.value;
-          stack = stack!.prev;
+          link = checkStack[--top]!;
+          checkStack[top] = undefined;
         } else {
           link = firstSub;
         }
         if (dirty) {
-          if (update(sub)) {
+          checkStackTop = top;
+          const updated =
+            top > stackBase ? safeUpdate(sub, stackBase) : update(sub);
+          if (updated) {
             if (hasMultipleSubs) {
               shallowPropagate(firstSub);
             }
@@ -267,6 +373,7 @@ export function createReactiveSystem({
         }
       }
 
+      checkStackTop = stackBase;
       return dirty;
     } while (true);
   }
