@@ -46,6 +46,7 @@ Pick based on what you need:
 - **[`@xstate/store`](#xstate-store)**: simple event-based state management and reactive atoms, with great TypeScript inference, similar in spirit to Redux/Zustand. Start here if you just need a store.
 - **[`@xstate/effect`](https://github.com/statelyai/xstate/tree/main/packages/xstate-effect)**: Effect 4 integration for XState v6 actors, schemas, typed requirements/errors, streams, and Effect actions.
 - **[`@xstate/webmcp`](https://github.com/statelyai/xstate/tree/next/packages/xstate-webmcp)**: expose XState actors and `@xstate/store` stores as WebMCP tools for browser agents.
+- **[`@statelyai/test`](https://github.com/statelyai/test)**: test any app with a model. Generates event sequences from a machine and checks a React app, web page, API, or CLI against it, with shrinking, coverage, and replayable failures. Formerly `@xstate/test`.
 - **[`xstate/fsm`](docs/fsm.md)**: tiny pure flat finite state machines with context and TypeScript support.
 - **[`xstate`](#super-quick-start)**: state machines, statecharts, actors, effects, and orchestration for complex app logic.
 
@@ -263,10 +264,11 @@ Read [📽 the slides](http://slides.com/davidkpiano/finite-state-machines) ([�
 
 | Package                                                                                     | Description                                                                                                                  |
 | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| 🤖 `xstate`                                                                                 | Core finite state machine and statecharts library + interpreter, including graph traversal and model-based testing utilities |
+| 🤖 `xstate`                                                                                 | Core finite state machine and statecharts library + interpreter, including graph traversal and path generation               |
 | [🏪 `@xstate/store`](https://github.com/statelyai/xstate/tree/main/packages/xstate-store)   | Simple event-based state management and reactive atoms — standalone, works with or without `xstate`                                      |
 | [✨ `@xstate/effect`](https://github.com/statelyai/xstate/tree/main/packages/xstate-effect)  | Effect 4 integration for XState v6 actors, schemas, typed requirements/errors, streams, and Effect actions                   |
 | [🧰 `@xstate/webmcp`](https://github.com/statelyai/xstate/tree/next/packages/xstate-webmcp)  | Expose XState actors and `@xstate/store` stores as WebMCP tools for browser agents                                           |
+| [🧪 `@statelyai/test`](https://github.com/statelyai/test) | Test any app with a model: model-based and property-based testing built on fast-check (formerly `@xstate/test`)              |
 | [⚛️ `@xstate/react`](https://github.com/statelyai/xstate/tree/main/packages/xstate-react)   | React hooks and utilities for using XState in React applications                                                             |
 | [💚 `@xstate/vue`](https://github.com/statelyai/xstate/tree/main/packages/xstate-vue)       | Vue composition functions and utilities for using XState in Vue applications                                                 |
 | [🎷 `@xstate/svelte`](https://github.com/statelyai/xstate/tree/main/packages/xstate-svelte) | Svelte utilities for using XState in Svelte applications                                                                     |

@@ -129,9 +129,9 @@ state, not that the state is proven unreachable.
 ### Generate examples from schemas
 
 Add `generate` to the checks file to sample the JSON Schemas in
-`machine.json`. The CLI uses `@xstate/test/effect-schema` to generate the
+`machine.json`. The CLI uses `@statelyai/test/effect-schema` to generate the
 examples. If your export omitted runtime schemas, add their JSON Schema
-forms to the definition. Install the matching `@xstate/test` beta, Effect 4, and fast-check 4
+forms to the definition. Install the matching `@statelyai/test` beta, Effect 4, and fast-check 4
 in the project where you run the CLI. The other modes need no generator
 packages.
 
@@ -189,7 +189,7 @@ A forbidden-state failure contains `error.details.fixture`. Save that object and
 pass it to `replay`. It includes the concrete events and input, so replay needs
 no schema generator. Its definition hash and XState version prevent accidental
 replay against another model. Replay reports a property violation again while the
-same assertion still fails. These CLI fixtures are separate from `@xstate/test`
+same assertion still fails. These CLI fixtures are separate from `@statelyai/test`
 fixtures. Use [model-based testing](model-based-testing.md) for PBT, payload
 shrinking, service outcomes, concurrency testing and comparison with an actual
 system under test.

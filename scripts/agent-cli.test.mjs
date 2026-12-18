@@ -46,15 +46,20 @@ function fixture(run, { generators = false } = {}) {
   };
   try {
     if (generators) {
-      const testPackage = fileURLToPath(
+      // 'legacy' installs only the deprecated `@xstate/test` re-export.
+      const legacyPackage = fileURLToPath(
         new URL('../packages/xstate-test', import.meta.url)
       );
+      const [scope, testPackage] =
+        generators === 'legacy'
+          ? ['@xstate', legacyPackage]
+          : ['@statelyai', join(legacyPackage, 'node_modules/@statelyai/test')];
       const modules = join(directory, 'node_modules');
-      mkdirSync(join(modules, '@xstate'), { recursive: true });
-      symlinkSync(testPackage, join(modules, '@xstate', 'test'), 'junction');
+      mkdirSync(join(modules, scope), { recursive: true });
+      symlinkSync(testPackage, join(modules, scope, 'test'), 'junction');
       for (const name of ['effect', 'fast-check']) {
         symlinkSync(
-          join(testPackage, 'node_modules', name),
+          join(legacyPackage, 'node_modules', name),
           join(modules, name),
           'junction'
         );
@@ -255,65 +260,67 @@ test('schema generation supplies seeded event examples and a replayable input', 
     { generators: true }
   ));
 
-test('explicit cases override generated cases and wildcard schemas fill concrete events', () =>
-  fixture(
-    ({ write, invoke }) => {
-      const file = write('machine', {
-        ...machine,
-        schemas: {
-          input: { not: {} },
-          events: {
-            APPROVE: { type: 'string', pattern: 'unsupported' },
-            'review.*': {
-              $schema: 'https://json-schema.org/draft/2020-12/schema#',
-              type: 'object',
-              properties: {
-                level: { const: 2 },
-                pair: {
-                  type: 'array',
-                  prefixItems: [{ const: 'a' }, { const: 'b' }],
-                  minItems: 2,
-                  items: false
-                }
-              },
-              required: ['level', 'pair'],
-              additionalProperties: false
-            }
-          }
-        },
-        states: {
-          ...machine.states,
-          pending: {
-            on: {
-              APPROVE: { matches: { level: 1 }, target: 'approved' },
-              'review.reject': { matches: { level: 2 }, target: 'rejected' },
-              'review.*': { target: 'bypassed' }
+const explicitCasesOverrideGeneratedCases = ({ write, invoke }) => {
+  const file = write('machine', {
+    ...machine,
+    schemas: {
+      input: { not: {} },
+      events: {
+        APPROVE: { type: 'string', pattern: 'unsupported' },
+        'review.*': {
+          $schema: 'https://json-schema.org/draft/2020-12/schema#',
+          type: 'object',
+          properties: {
+            level: { const: 2 },
+            pair: {
+              type: 'array',
+              prefixItems: [{ const: 'a' }, { const: 'b' }],
+              minItems: 2,
+              items: false
             }
           },
-          bypassed: { type: 'final' }
+          required: ['level', 'pair'],
+          additionalProperties: false
         }
-      });
-      const result = invoke(
-        'test',
-        file,
-        write('checks', {
-          generate: {},
-          input: 'fixed',
-          events: { APPROVE: [{ level: 1 }] },
-          reachable: ['#review.approved', '#review.rejected'],
-          never: ['#review.bypassed']
-        })
-      );
-      assert.equal(result.ok, true, JSON.stringify(result));
-      assert.equal(result.result.input, 'fixed');
-      assert.deepEqual(result.result.generation.eventTypes, ['review.reject']);
-      assert.deepEqual(result.result.representativeEvents, {
-        'review.reject': [{ level: 2, pair: ['a', 'b'] }],
-        APPROVE: [{ level: 1 }]
-      });
+      }
     },
-    { generators: true }
-  ));
+    states: {
+      ...machine.states,
+      pending: {
+        on: {
+          APPROVE: { matches: { level: 1 }, target: 'approved' },
+          'review.reject': { matches: { level: 2 }, target: 'rejected' },
+          'review.*': { target: 'bypassed' }
+        }
+      },
+      bypassed: { type: 'final' }
+    }
+  });
+  const result = invoke(
+    'test',
+    file,
+    write('checks', {
+      generate: {},
+      input: 'fixed',
+      events: { APPROVE: [{ level: 1 }] },
+      reachable: ['#review.approved', '#review.rejected'],
+      never: ['#review.bypassed']
+    })
+  );
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.result.input, 'fixed');
+  assert.deepEqual(result.result.generation.eventTypes, ['review.reject']);
+  assert.deepEqual(result.result.representativeEvents, {
+    'review.reject': [{ level: 2, pair: ['a', 'b'] }],
+    APPROVE: [{ level: 1 }]
+  });
+};
+
+test('explicit cases override generated cases and wildcard schemas fill concrete events', () =>
+  fixture(explicitCasesOverrideGeneratedCases, { generators: true }));
+
+test('schema generation falls back to the deprecated @xstate/test package', () =>
+  fixture(explicitCasesOverrideGeneratedCases, { generators: 'legacy' }));
 
 test('schema generation reports invalid options and missing project dependencies', () =>
   fixture(({ write, invoke }) => {
