@@ -2916,7 +2916,9 @@ function selectEventlessTransitions(
       stateNode;
       stateNode = stateNode.parent
     ) {
-      if (!stateNode.always) continue;
+      // Final states are inert: they take no transitions, including eventless
+      // ones, and the done event for their parent was already raised.
+      if (stateNode.type === 'final' || !stateNode.always) continue;
       for (const transition of stateNode.always) {
         if (
           evaluateCandidate(
