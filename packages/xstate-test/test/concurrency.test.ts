@@ -1,4 +1,7 @@
 import * as fc from 'fast-check';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createMachine, types } from 'xstate';
 import {
@@ -527,7 +530,9 @@ it('counts the step in coverage when an invariant fails after an ambiguous round
     context: { now: 0, stamp: 0 },
     on: {
       STAMP: ({ context }) => ({ context: { ...context, stamp: context.now } }),
-      TICK: ({ context }) => ({ context: { ...context, now: context.now + 1 } })
+      TICK: ({ context }) => ({
+        context: { ...context, now: context.now + 1 }
+      })
     }
   });
   const failure = await failureOf(
@@ -559,4 +564,120 @@ it('counts the step in coverage when an invariant fails after an ambiguous round
   expect(Object.values(counts).reduce((sum, count) => sum + count, 0)).toBe(
     coverage.steps
   );
+});
+
+describe('roundOrder', () => {
+  // A register: SET stores its value, so the last SET of a round wins.
+  const registerMachine = createMachine({
+    schemas: { events: { SET: types<{ value: number }>() } },
+    context: { value: 0 },
+    on: { SET: ({ event }) => ({ context: { value: event.value } }) }
+  });
+
+  // An in-process register, called in send order. The buggy one keeps the
+  // first SET of a tick and drops the rest; some other order explains that.
+  function registerSut(options: { keepsFirst: boolean }) {
+    return {
+      create: () => {
+        let value = 0;
+        let setThisTick = false;
+        return {
+          send: (event: { type: 'SET'; value: number }) => {
+            if (options.keepsFirst && setThisTick) return;
+            value = event.value;
+            setThisTick = true;
+            queueMicrotask(() => {
+              setThisTick = false;
+            });
+          },
+          read: () => value
+        };
+      },
+      projectModel: (snapshot: { context: { value: number } }) =>
+        snapshot.context.value
+    };
+  }
+
+  const setEvents = {
+    SET: fc.record({ value: fc.integer({ min: 1, max: 9 }) })
+  };
+
+  it("accepts any order by default, so it can't see a dropped later call", async () => {
+    await expect(
+      propertyTest(registerMachine, {
+        seed: 1,
+        numRuns: 100,
+        concurrency: 2,
+        events: setEvents,
+        sut: registerSut({ keepsFirst: true })
+      })
+    ).resolves.toBeDefined();
+  });
+
+  it("with 'sent', only the send order explains a round", async () => {
+    const failure = await failureOf(
+      propertyTest(registerMachine, {
+        seed: 1,
+        numRuns: 100,
+        concurrency: 2,
+        roundOrder: 'sent',
+        events: setEvents,
+        sut: registerSut({ keepsFirst: true })
+      })
+    );
+    expect(failure.message).toMatch(/Round \[SET \| SET\] matches no order/);
+    expect(failure.fixture!.roundOrder).toBe('sent');
+    await expect(
+      replayTest(registerMachine, failure.fixture!, {
+        sut: registerSut({ keepsFirst: true })
+      })
+    ).rejects.toThrow(/Round \[SET \| SET\] matches no order/);
+  });
+
+  it("passes with 'sent' when the SUT handles calls in send order", async () => {
+    const result = await propertyTest(registerMachine, {
+      seed: 1,
+      numRuns: 100,
+      concurrency: 2,
+      roundOrder: 'sent',
+      events: setEvents,
+      sut: registerSut({ keepsFirst: false })
+    });
+    expect(result.coverage.sutComparisons).toBeGreaterThan(0);
+  });
+
+  it("keeps 'sent' failures out of the default store key of 'any' campaigns", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xstate-test-round-order-'));
+    try {
+      const options = {
+        seed: 1,
+        numRuns: 100,
+        concurrency: 2,
+        events: setEvents,
+        sut: registerSut({ keepsFirst: true }),
+        failures: { dir }
+      };
+      await failureOf(
+        propertyTest(registerMachine, { ...options, roundOrder: 'sent' })
+      );
+      // The saved 'sent' failure is not replayed under the default order.
+      await expect(
+        propertyTest(registerMachine, options)
+      ).resolves.toBeDefined();
+      expect(readdirSync(dir)).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects values other than 'any' and 'sent'", async () => {
+    await expect(
+      propertyTest(registerMachine, {
+        seed: 1,
+        concurrency: 2,
+        roundOrder: 'reversed' as never,
+        events: setEvents
+      })
+    ).rejects.toThrow(/roundOrder must be 'any' or 'sent'/);
+  });
 });

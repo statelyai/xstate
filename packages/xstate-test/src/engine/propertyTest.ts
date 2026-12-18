@@ -320,6 +320,8 @@ export interface TestFixture {
   readonly stubs?: readonly string[];
   /** Input types used to distinguish output-only states during live runs. */
   readonly receiveInputTypes?: readonly string[];
+  /** Set when the run's rounds only accepted their send order. See `roundOrder`. */
+  readonly roundOrder?: 'sent';
 }
 
 interface LegacyPortablePropertyReplayFixture {
@@ -931,6 +933,8 @@ export interface TestTrace<
   readonly outcomes?: readonly TestOutcomeRecord[];
   /** Input event types used when the live run received SUT outputs. */
   readonly receiveInputTypes?: readonly string[];
+  /** Set when the run's rounds only accepted their send order. See `roundOrder`. */
+  readonly roundOrder?: 'sent';
 }
 
 /**
@@ -1830,6 +1834,20 @@ export class PropertyScenarioRunner<
     this.offModelRatio = ratio;
   }
 
+  private roundOrder: 'any' | 'sent' = 'any';
+
+  /** Which orders of a round may explain the SUT. See `roundOrder`. */
+  public setRoundOrder(order: 'any' | 'sent'): void {
+    this.roundOrder = order;
+  }
+
+  /** The orders of a round of `n` events the model considers. */
+  private roundOrders(n: number): number[][] {
+    return this.roundOrder === 'sent'
+      ? [Array.from({ length: n }, (_, index) => index)]
+      : permutations(n);
+  }
+
   private formatOptions: TestFailureFormatOptions<TSnapshot> | undefined;
 
   /** Sets how failure messages render snapshots. See `formatSnapshot`. */
@@ -2304,7 +2322,7 @@ export class PropertyScenarioRunner<
     if (events.length < 2 && !this.alternatives.length) return undefined;
     let unsafe: number | undefined;
     const starts = this.possibleStates();
-    for (const order of permutations(events.length)) {
+    for (const order of this.roundOrders(events.length)) {
       for (const start of starts) {
         let snapshot: TSnapshot | undefined = start;
         for (const index of order) {
@@ -2523,7 +2541,7 @@ export class PropertyScenarioRunner<
   ): Promise<{ order: number[]; end: TSnapshot }[]> {
     const sut = this.sut;
     const found: { order: number[]; end: TSnapshot }[] = [];
-    for (const order of permutations(events.length)) {
+    for (const order of this.roundOrders(events.length)) {
       let snapshot = start;
       let explains = true;
       for (const index of order) {
@@ -3296,6 +3314,7 @@ export class PropertyScenarioRunner<
       swarm: this.swarmCaseIds,
       seed: this.runSeed,
       ...(this.receiver ? { receiveInputTypes: [...this.receiveInputs] } : {}),
+      ...(this.roundOrder === 'sent' ? { roundOrder: 'sent' as const } : {}),
       ...(this.execution || this.executionOutcomes
         ? {
             mode: 'executed' as const,
@@ -3997,6 +4016,7 @@ export class PropertyScenarioRunner<
       failedAt,
       temporalFailure,
       ...(this.receiver ? { receiveInputTypes: [...this.receiveInputs] } : {}),
+      ...(this.roundOrder === 'sent' ? { roundOrder: 'sent' as const } : {}),
       ...(this.swarmCaseIds ? { swarm: this.swarmCaseIds } : {}),
       seed: this.runSeed,
       ...(this.execution
@@ -4294,6 +4314,14 @@ interface PropertyOptions<
    * whether the model accepted the event at that point. Defaults to `1`.
    */
   readonly concurrency?: number;
+  /**
+   * Which orders of a round's events may explain the SUT. `'any'` (the
+   * default) accepts every order, for a SUT that may reorder concurrent
+   * calls (requests, workers, a network). `'sent'` accepts only the order
+   * the events were sent in, for a SUT that handles calls in the order it
+   * receives them, such as an in-process object called in one tick.
+   */
+  readonly roundOrder?: 'any' | 'sent';
   /**
    * Stops the campaign as soon as the condition holds. Coverage is
    * re-evaluated between batches of `batchRuns` runs. Without `until` (and
@@ -4728,7 +4756,11 @@ function getDefaultFailureKey(
     sut: !!options.sut,
     reference: !!options.reference,
     states: Object.keys(options.states ?? {}).sort(),
-    mode: options.mode ?? 'pure'
+    mode: options.mode ?? 'pure',
+    // Only set for 'sent', so suites with the default keep their saved failures.
+    ...((options as { roundOrder?: string }).roundOrder === 'sent'
+      ? { roundOrder: 'sent' }
+      : {})
   });
   const id = (logic as { id?: unknown }).id;
   return `${typeof id === 'string' && id ? id : 'machine'}-${fnv1a(signature)
@@ -4919,6 +4951,13 @@ export async function propertyTest<
   }
   if (concurrency > 1 && (options.mode ?? 'pure') !== 'pure') {
     throw new Error("concurrency rounds need mode: 'pure'");
+  }
+  if (
+    options.roundOrder !== undefined &&
+    options.roundOrder !== 'any' &&
+    options.roundOrder !== 'sent'
+  ) {
+    throw new Error("roundOrder must be 'any' or 'sent'");
   }
   const swarmOptions: PropertySwarmOptions | null = options.swarm
     ? options.swarm === true
@@ -5175,6 +5214,9 @@ export async function propertyTest<
         }
         if (options.offModelRatio !== undefined) {
           runner.setOffModelRatio(options.offModelRatio);
+        }
+        if (options.roundOrder === 'sent') {
+          runner.setRoundOrder('sent');
         }
         runner.setReceiveInputs(receiveInputs, derivedInputs);
         runner.setFormatSnapshot(options.formatSnapshot);
@@ -5766,6 +5808,9 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
   runner.setFormatSnapshot(options.formatSnapshot);
   if (fixture.formatVersion === 2 && fixture.seed !== undefined) {
     runner.setRunSeed(fixture.seed);
+  }
+  if (fixture.formatVersion === 2 && fixture.roundOrder === 'sent') {
+    runner.setRoundOrder('sent');
   }
   const timeline = normalizeFixtureTimeline(fixture);
   const receivedInputs =

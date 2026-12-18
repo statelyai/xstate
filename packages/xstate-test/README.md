@@ -1553,6 +1553,28 @@ round steps with `[round N]`, and `replayTest()` replays a round's events in
 the order they were sent. Unlike `runParallelPropertyCommands()`, rounds come from the
 normal generators, so shrinking, coverage, and fixtures work as usual.
 
+By default any order of a round may explain it, because a concurrent SUT
+(requests to a server, workers) may handle calls in a different order than they
+were sent. When the SUT handles each call at the moment it is made, such as an
+in-process object whose methods change its state synchronously, only the send
+order is real. Set `roundOrder: 'sent'` to check just that order. A SUT that
+drops or reorders calls within a tick is then caught, even when some other
+order would explain it:
+
+```ts
+await propertyTest(cacheMachine, {
+  concurrency: 3,
+  roundOrder: 'sent', // fetch() and cancel() act when they are called
+  events,
+  sut
+});
+```
+
+Use it only when every send acts synchronously. An `async` send that awaits
+before it changes the SUT lets the later sends of its round act first, so the
+send order no longer describes what happened. Fixtures record the setting,
+and `replayTest()` uses it.
+
 ### Steer exploration
 
 These `propertyTest()` options change which sequences a campaign generates.
@@ -1858,6 +1880,7 @@ In addition to the shared options:
 | `swarm` | `false` | `true`, or `{ minCases?, seed? }`. |
 | `offModelRatio` | none | Share of off-model steps (0 to 1) each run steers toward. See [Events](#events). |
 | `concurrency` | `1` | Most events per concurrent round (2 to 4). Needs `mode: 'pure'`. See [Test concurrency](#test-concurrency). |
+| `roundOrder` | `'any'` | Which orders of a round may explain the SUT: `'any'`, or `'sent'` for a SUT that acts on each call when it is made. See [Test concurrency](#test-concurrency). |
 | `adapter` | fast-check | Replaces the generator engine. |
 
 Without `until` and without `frontiers: 'auto'` or `{ strategy: 'target' }`,

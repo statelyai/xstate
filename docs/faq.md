@@ -35,7 +35,7 @@ Keep each actor, its snapshots, and its framework binding with the core version 
 
 ## Do v5 persisted snapshots work in v6?
 
-No. The internal snapshot shape changed and v5 persisted snapshots are not binary-compatible with v6, so drain or migrate stored state during your rollout. For migrations between your own v6 machine versions, stamp a `version` on the machine and use `machineVersions(...)` with `migrateSnapshot(...)`. See [persistence](persistence.md) and [persist and restore actors](persist-and-restore-actors.md).
+No. The internal snapshot shape changed and v5 persisted snapshots are not binary-compatible with v6, so drain or migrate stored state during your rollout. For migrations between your own v6 machine versions, stamp a `version` on the machine and use `machineVersions(...)` with `migrateSnapshot(...)`. See [version machines and migrate snapshots](machine-versions.md).
 
 ## Why is my event ignored?
 
