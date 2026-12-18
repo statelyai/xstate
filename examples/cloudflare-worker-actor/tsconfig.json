@@ -4,7 +4,7 @@
     "module": "ESNext",
     // `DOM` is here only so that the timer signatures XState's source uses
     // line up with the Workers globals; the code itself uses no DOM APIs.
-    "lib": ["ES2022", "DOM"],
+    "lib": ["ES2023", "DOM"],
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
@@ -13,5 +13,5 @@
     "strict": true,
     "types": ["@cloudflare/workers-types"]
   },
-  "include": ["src"]
+  "include": ["src", "test/worker.ts"]
 }
