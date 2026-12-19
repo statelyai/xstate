@@ -1253,9 +1253,11 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       return addSub((this.observers ??= new Set()), observer);
     }
     const snap = this._snapshot as Snapshot<unknown>;
-    if (snap.status === 'done') {
+    if (snap.status !== 'error') {
+      // A stopped actor completed its observers when it stopped; a late
+      // observer is told the same.
       safeCall(observer.complete);
-    } else if (snap.status === 'error' && observer.error) {
+    } else if (observer.error) {
       if (!observer.passive) {
         this._errorObserved = true;
       }
@@ -1428,6 +1430,10 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       if (this._processingStatus === ProcessingStatus.NotStarted) {
         this._processingStatus = ProcessingStatus.Stopped;
         notifyAskUnstartedStop(this);
+        for (const observer of this.observers ?? emptyInspectionRecords) {
+          safeCall(observer.complete);
+        }
+        this.observers?.clear();
       } else {
         this._send({ type: XSTATE_STOP } as EventFromLogic<TLogic>);
       }

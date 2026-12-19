@@ -403,4 +403,40 @@ describe('waitFor', () => {
       expect(spy).toHaveBeenCalledTimes(1);
     }
   });
+
+  it('should reject when the actor was already stopped', async () => {
+    const machine = createMachine({
+      initial: 'a',
+      states: { a: {}, b: {} }
+    });
+    const actor = createActor(machine).start();
+    actor.stop();
+
+    await expect(
+      waitFor(actor, (state) => state.matches('b'), { timeout: 100 })
+    ).rejects.toMatchInlineSnapshot(
+      `[Error: Actor terminated without satisfying predicate]`
+    );
+  });
+
+  it('should reject when an actor that never started is stopped', async () => {
+    const machine = createMachine({
+      initial: 'a',
+      states: { a: {}, b: {} }
+    });
+    const actor = createActor(machine);
+    const waiting = waitFor(actor, (state) => state.matches('b'), {
+      timeout: 100
+    });
+    actor.stop();
+
+    await expect(waiting).rejects.toMatchInlineSnapshot(
+      `[Error: Actor terminated without satisfying predicate]`
+    );
+    await expect(
+      waitFor(actor, (state) => state.matches('b'), { timeout: 100 })
+    ).rejects.toMatchInlineSnapshot(
+      `[Error: Actor terminated without satisfying predicate]`
+    );
+  });
 });
