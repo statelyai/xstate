@@ -427,6 +427,22 @@ it('should handle mixed undoable and non-undoable events', () => {
   expect(store.getSnapshot().context.logs).toEqual([]);
 });
 
+it('keeps redo history when a skipped event updates the context', () => {
+  const store = createStore({
+    context: { count: 0, cursor: 0 },
+    on: {
+      inc: (ctx) => ({ ...ctx, count: ctx.count + 1 }),
+      move: (ctx) => ({ ...ctx, cursor: ctx.cursor + 1 })
+    }
+  }).with(undoRedo({ skipEvent: (event) => event.type === 'move' }));
+
+  store.trigger.inc();
+  store.trigger.undo();
+  store.trigger.move();
+  store.trigger.redo();
+  expect(store.getSnapshot().context).toEqual({ count: 1, cursor: 1 });
+});
+
 it('should not replay emitted events for skipped events during undo/redo', () => {
   const store = createStore({
     context: { count: 0 },
