@@ -1252,10 +1252,19 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     if (this._processingStatus !== ProcessingStatus.Stopped) {
       return addSub((this.observers ??= new Set()), observer);
     }
+    // A stopped actor notified its observers when it stopped; a late
+    // observer is told the same.
+    this._notifyStopped(observer);
+    return { unsubscribe: noop };
+  }
+
+  /**
+   * Tells an observer that this actor is stopped: the stored error for an
+   * error snapshot, `complete` otherwise.
+   */
+  private _notifyStopped(observer: Observer<any>): void {
     const snap = this._snapshot as Snapshot<unknown>;
     if (snap.status !== 'error') {
-      // A stopped actor completed its observers when it stopped; a late
-      // observer is told the same.
       safeCall(observer.complete);
     } else if (observer.error) {
       if (!observer.passive) {
@@ -1263,7 +1272,6 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       }
       safeCall(observer.error, snap.error);
     }
-    return { unsubscribe: noop };
   }
 
   /**
@@ -1431,7 +1439,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
         this._processingStatus = ProcessingStatus.Stopped;
         notifyAskUnstartedStop(this);
         for (const observer of this.observers ?? emptyInspectionRecords) {
-          safeCall(observer.complete);
+          this._notifyStopped(observer);
         }
         this.observers?.clear();
       } else {

@@ -439,4 +439,21 @@ describe('waitFor', () => {
       `[Error: Actor terminated without satisfying predicate]`
     );
   });
+
+  it('should reject with the stored error when an actor that failed to initialize is stopped before starting', async () => {
+    const machine = createMachine({
+      context: () => {
+        throw new Error('init failed');
+      },
+      initial: 'a',
+      states: { a: {}, b: {} }
+    });
+    const actor = createActor(machine);
+    const waiting = waitFor(actor, (state) => state.matches('b'), {
+      timeout: 100
+    });
+    actor.stop();
+
+    await expect(waiting).rejects.toEqual(new Error('init failed'));
+  });
 });
