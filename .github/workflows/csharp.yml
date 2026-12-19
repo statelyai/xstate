@@ -1,13 +1,24 @@
-name: CI
+name: C# port
+
+# XState for .NET (csharp). Runs only when the port or this workflow changes.
 
 permissions:
   contents: read
 
 on:
   push:
-    branches: [main]
+    branches: [next]
+    paths:
+      - 'csharp/**'
+      - '.github/workflows/csharp.yml'
   pull_request:
-    branches: [main]
+    paths:
+      - 'csharp/**'
+      - '.github/workflows/csharp.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   DOTNET_NOLOGO: true
@@ -18,6 +29,9 @@ jobs:
   build:
     name: Build, test, pack
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: csharp
 
     steps:
       - uses: actions/checkout@v4
@@ -73,6 +87,6 @@ jobs:
         with:
           name: nupkg
           path: |
-            artifacts/*.nupkg
-            artifacts/*.snupkg
+            csharp/artifacts/*.nupkg
+            csharp/artifacts/*.snupkg
           if-no-files-found: error

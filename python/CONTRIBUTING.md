@@ -1,6 +1,8 @@
 # Development
 
-Use Python 3.11 or later. Run commands from the repository root.
+This library lives in the `python/` folder of the [XState monorepo](https://github.com/statelyai/xstate).
+Use Python 3.11 or later. Run the commands below from `python/`.
+CI (`.github/workflows/python.yml` at the repository root) runs on every PR that touches `python/`.
 
 ```sh
 python -m venv .venv
@@ -45,3 +47,13 @@ Use Python 3.12 for the optional dependencies. Ray starts a local cluster. The T
 python -m pip install -e '.[test,pykka,ray,temporal]'
 XSTATE_TEST_TEMPORAL=1 python -m pytest
 ```
+
+## Release
+
+Python releases are separate from the Changesets flow that publishes the npm packages.
+
+1. Bump `version` in `pyproject.toml` and merge to `next`.
+2. Publish a GitHub release tagged `python-v<version>`, for example `python-v1.0.1`.
+3. `.github/workflows/python-release.yml` runs the tests, builds, and publishes `xstate` to PyPI with Trusted Publishing.
+
+Releases up to 1.0.0 were tagged `v<version>` in the former [statelyai/xstate-python](https://github.com/statelyai/xstate-python) repository.

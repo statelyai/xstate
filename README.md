@@ -273,6 +273,15 @@ Read [📽 the slides](http://slides.com/davidkpiano/finite-state-machines) ([�
 | [🥏 `@xstate/solid`](https://github.com/statelyai/xstate/tree/main/packages/xstate-solid)   | Solid hooks and utilities for using XState in Solid applications                                                             |
 | [🔍 `@statelyai/sdk/inspect`](docs/migrate-inspector.md)                             | Inspection utilities for XState                                                                                              |
 
+### Other languages
+
+These implementations follow XState v6 semantics and release on their own schedules, separate from the npm packages.
+
+| Language                                                                      | Package                                                 | Description                                                    |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------- |
+| [🐍 Python](https://github.com/statelyai/xstate/tree/next/python) | [`xstate` on PyPI](https://pypi.org/project/xstate/)    | Statecharts and actors for Python                              |
+| [🟣 C# / .NET](https://github.com/statelyai/xstate/tree/next/csharp) | [`XState` on NuGet](https://www.nuget.org/packages/XState) | Statecharts and actors for .NET, with an SCXML package          |
+
 ## Finite State Machines
 
 <table>

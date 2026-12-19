@@ -13,7 +13,7 @@ license = "MIT"
 authors = [{name = "David Khourshid"}]
 
 [project.urls]
-Repository = "https://github.com/statelyai/xstate-python"
+Repository = "https://github.com/statelyai/xstate/tree/next/python"
 
 [project.optional-dependencies]
 pykka = ["pykka>=4"]

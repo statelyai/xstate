@@ -1,18 +1,22 @@
-name: Release Please
+name: C# port release please
 
-# On every push to main, Release Please reads conventional commits (feat:, fix:, feat!: ...)
-# and keeps a release PR open that bumps <Version> in Directory.Build.props and CHANGELOG.md.
-# Merging that PR creates a *draft* GitHub release; release.yml then builds, tests, runs the
+# On every push to next that touches csharp, Release Please reads the conventional commits
+# (feat:, fix:, feat!: ...) that touch csharp and keeps a release PR open that bumps
+# <Version> in csharp/Directory.Build.props and csharp/CHANGELOG.md. It does not
+# touch the npm packages, which Changesets releases.
+# Merging that PR creates a *draft* GitHub release; csharp-release.yml then builds, tests, runs the
 # W3C gate, publishes to NuGet, and only then publishes the release (which creates the tag).
 # So a failed publish never leaves a public release or tag behind.
 #
 # Optional: set a RELEASE_PLEASE_TOKEN secret (fine-grained PAT, contents + pull-requests
 # write) so the release PR is opened as a user and CI runs on it. With the default
-# GITHUB_TOKEN, PRs opened by Actions do not trigger pull_request workflows; release.yml
+# GITHUB_TOKEN, PRs opened by Actions do not trigger pull_request workflows; csharp-release.yml
 # re-runs the full suite before publishing, so this is a convenience, not a gate.
 on:
   push:
-    branches: [main]
+    branches: [next]
+    paths:
+      - 'csharp/**'
 
 permissions:
   contents: write
@@ -30,10 +34,13 @@ jobs:
         id: rp
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          target-branch: next
+          config-file: csharp/release-please-config.json
+          manifest-file: csharp/.release-please-manifest.json
 
   # A tag created with GITHUB_TOKEN does not fire `on: push: tags`, so dispatch the release
   # workflow directly. It runs as its own top-level workflow (not workflow_call) so that
-  # release.yml can request id-token: write and the NuGet OIDC token names release.yml.
+  # csharp-release.yml can request id-token: write and the NuGet OIDC token names csharp-release.yml.
   publish:
     needs: release-please
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
@@ -41,10 +48,10 @@ jobs:
     permissions:
       actions: write
     steps:
-      - name: Dispatch release.yml
+      - name: Dispatch csharp-release.yml
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main \
+          gh workflow run csharp-release.yml --repo "$GITHUB_REPOSITORY" --ref next \
             -f tag="${{ needs.release-please.outputs.tag_name }}" \
             -f sha="${{ needs.release-please.outputs.sha }}"

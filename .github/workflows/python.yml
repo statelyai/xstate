@@ -1,7 +1,29 @@
-name: Test
-on: [push, pull_request]
+name: Python port
+
+# XState for Python (python). Runs only when the port or this workflow changes,
+# so JavaScript-only PRs never wait on Python, and Python-only PRs never build the JS packages.
+on:
+  push:
+    branches: [next]
+    paths:
+      - 'python/**'
+      - '.github/workflows/python.yml'
+  pull_request:
+    paths:
+      - 'python/**'
+      - '.github/workflows/python.yml'
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: python
+
 jobs:
   test:
     runs-on: ubuntu-latest

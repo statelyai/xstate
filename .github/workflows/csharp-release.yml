@@ -1,18 +1,20 @@
-name: Release
+name: C# port release
 
 permissions:
   contents: write # publish the draft GitHub release after NuGet push
   id-token: write # NuGet Trusted Publishing (OIDC)
 
-# Normally dispatched by release-please.yml after a release PR is merged. Pushing a
-# `v<Version>` tag by hand (Version lives in Directory.Build.props) also works.
+# Publishes csharp to NuGet. Kept separate from Changesets, which only releases
+# the npm packages. Normally dispatched by csharp-release-please.yml after a release PR is
+# merged. Pushing a `csharp-v<Version>` tag by hand (Version lives in
+# csharp/Directory.Build.props) also works.
 on:
   push:
-    tags: ['v*']
+    tags: ['csharp-v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag, e.g. v0.1.0-alpha
+        description: Release tag, e.g. csharp-v0.1.0-beta.2
         required: true
         type: string
       sha:
@@ -28,6 +30,9 @@ jobs:
   publish:
     name: Pack and publish to NuGet
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: csharp
 
     steps:
       - uses: actions/checkout@v4
@@ -46,7 +51,7 @@ jobs:
         run: |
           tag="${{ inputs.tag || github.ref_name }}"
           version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -1)
-          if [ "v$version" != "$tag" ]; then
+          if [ "csharp-v$version" != "$tag" ]; then
             echo "::error::Tag '$tag' does not match <Version>$version</Version> in Directory.Build.props."
             exit 1
           fi
@@ -85,22 +90,22 @@ jobs:
         with:
           name: nupkg
           path: |
-            artifacts/*.nupkg
-            artifacts/*.snupkg
+            csharp/artifacts/*.nupkg
+            csharp/artifacts/*.snupkg
           if-no-files-found: error
 
-      # Trusted Publishing: nuget.org has a policy for statelyai/xstate-csharp + release.yml
-      # (owner davidkpiano, packages XState*). NuGet/login exchanges the GitHub OIDC token
+      # Trusted Publishing: the nuget.org policy must name statelyai/xstate +
+      # csharp-release.yml (owner davidkpiano, packages XState*). NuGet/login exchanges the GitHub OIDC token
       # for a short-lived API key; no stored secret.
       - name: NuGet login (OIDC)
         id: nuget-login
-        if: ${{ github.repository == 'statelyai/xstate-csharp' }}
+        if: ${{ github.repository == 'statelyai/xstate' }}
         uses: NuGet/login@v1
         with:
           user: davidkpiano
 
       - name: Push to NuGet
-        if: ${{ github.repository == 'statelyai/xstate-csharp' }}
+        if: ${{ github.repository == 'statelyai/xstate' }}
         run: |
           dotnet nuget push "artifacts/*.nupkg" \
             --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" \

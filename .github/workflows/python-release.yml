@@ -1,12 +1,24 @@
-name: Release
+name: Python port release
+
+# Publishes python to PyPI as `xstate`. Kept separate from Changesets, which only
+# releases the npm packages. To release: bump `version` in python/pyproject.toml,
+# merge, then publish a GitHub release tagged `python-v<version>` (for example python-v1.0.1).
+# Changesets also publishes GitHub releases (tagged `<package>@<version>`); the tag check
+# below skips those.
 on:
   release:
     types: [published]
+
 permissions:
   contents: read
+
 jobs:
   build:
+    if: startsWith(github.event.release.tag_name, 'python-v')
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: python
     steps:
       - uses: actions/checkout@v4
         with:
@@ -15,6 +27,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Check package name and release tag
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           python - <<'PY'
           import os, tomllib
@@ -23,8 +37,8 @@ jobs:
           if project["name"] != "xstate":
               raise SystemExit("Expected the xstate distribution")
           version = project["version"]
-          if os.environ["GITHUB_REF_NAME"] != f"v{version}":
-              raise SystemExit(f"Expected tag v{version}")
+          if os.environ["RELEASE_TAG"] != f"python-v{version}":
+              raise SystemExit(f"Expected tag python-v{version}")
           PY
       - run: python -m pip install build '.[test]'
       - run: python -m pytest
@@ -32,11 +46,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: distributions
-          path: dist/
+          path: python/dist/
           if-no-files-found: error
   publish:
     needs: build
     runs-on: ubuntu-latest
+    # PyPI Trusted Publishing: the pypi.org publisher must name statelyai/xstate,
+    # workflow python-release.yml and environment pypi.
     environment: pypi
     permissions:
       id-token: write
