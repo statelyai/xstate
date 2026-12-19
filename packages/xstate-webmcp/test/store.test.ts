@@ -86,6 +86,18 @@ describe('store tools', () => {
     });
   });
 
+  it('rejects the state tool promise when output throws', async () => {
+    const error = new Error('Failed to read the todo list.');
+    const webMCP = createWebMCP(createTodoStore(), {
+      events: [],
+      output: () => {
+        throw error;
+      }
+    });
+
+    await expect(webMCP.tools[0].execute({})).rejects.toBe(error);
+  });
+
   it('rejects invalid input without sending', async () => {
     const store = createTodoStore();
     const modelContext = createMockModelContext();
@@ -549,6 +561,20 @@ describe('cancellation', () => {
 
     await expect(call).rejects.toThrow(/aborted/);
     expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('does not read state for an already aborted call', async () => {
+    const store = createTodoStore();
+    const output = vi.fn();
+    const webMCP = createWebMCP(store, { events: [], output });
+    const getSnapshot = vi.spyOn(store, 'getSnapshot');
+    const reason = new Error('Cancelled');
+
+    await expect(
+      webMCP.tools[0].execute({}, { signal: AbortSignal.abort(reason) })
+    ).rejects.toBe(reason);
+    expect(getSnapshot).not.toHaveBeenCalled();
+    expect(output).not.toHaveBeenCalled();
   });
 
   it('rejects an already aborted call', async () => {
