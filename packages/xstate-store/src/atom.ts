@@ -213,6 +213,9 @@ function updateComputed(atom: SignalNode): boolean {
   const prevSub = activeSub;
   activeSub = atom;
   ++cycle;
+  // Computed atoms are created without `Mutable`, so only the first run skips
+  // the comparison; a computed `undefined` is compared like any other value.
+  const hasValue = atom.flags & ReactiveFlags.Mutable;
   atom.depsTail = undefined;
   atom.flags = ReactiveFlags.Mutable | ReactiveFlags.RecursedCheck;
   let changed = false;
@@ -223,7 +226,7 @@ function updateComputed(atom: SignalNode): boolean {
     const compare: ((a: any, b: any) => boolean) | undefined = atom._compare;
     const newValue = getter(oldValue);
     if (
-      oldValue === undefined ||
+      !hasValue ||
       (compare === undefined
         ? !Object.is(oldValue, newValue)
         : !compare(oldValue, newValue))
@@ -461,7 +464,7 @@ function createComputedAtomInternal<T>(
   compare: ((previous: T, next: T) => boolean) | undefined
 ): { node: SignalNode; atom: ReadonlyAtom<T> } {
   const node = new SignalNode(
-    ReactiveFlags.Mutable | ReactiveFlags.Dirty,
+    ReactiveFlags.Dirty,
     undefined,
     getter,
     compare === Object.is ? undefined : compare
@@ -566,7 +569,7 @@ function setSlow<T>(
         typeof valueOrFn === 'function'
           ? (valueOrFn as (snapshot: T) => T)(oldValue)
           : valueOrFn;
-      changed = oldValue === undefined || !compare(oldValue, newValue);
+      changed = !compare(oldValue, newValue);
     } finally {
       activeSub = prevSub;
     }
@@ -631,7 +634,7 @@ export function createAtom<T>(
     set(valueOrFn: T | ((prev: T) => T)): void {
       if (typeof valueOrFn !== 'function' && isDefaultCompare) {
         const oldValue = node._value;
-        if (oldValue === undefined || !Object.is(oldValue, valueOrFn)) {
+        if (!Object.is(oldValue, valueOrFn)) {
           node._value = valueOrFn;
           const subs = node.subs;
           if (subs !== undefined) {

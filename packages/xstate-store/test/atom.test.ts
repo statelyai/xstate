@@ -552,6 +552,98 @@ it('uses Object.is as default equality function', () => {
   expect(log).toHaveBeenCalledTimes(2);
 });
 
+it('does not notify when a writable atom stays undefined', () => {
+  const log = vi.fn();
+  const atom = createAtom<number | undefined>(undefined);
+  const customAtom = createAtom<number | undefined>(undefined, {
+    compare: (prev, next) => prev === next
+  });
+
+  atom.subscribe(log);
+  customAtom.subscribe(log);
+
+  atom.set(undefined);
+  atom.set((prev) => prev);
+  customAtom.set(undefined);
+  expect(log).not.toHaveBeenCalled();
+
+  atom.set(1);
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(log).toHaveBeenLastCalledWith(1);
+});
+
+it('does not notify or recompute dependents when a computed atom stays undefined', () => {
+  const log = vi.fn();
+  const source = createAtom<{ count: number; name?: string }>({ count: 0 });
+  const name = createAtom(() => source.get().name);
+  const getLength = vi.fn(() => name.get()?.length ?? 0);
+  const length = createAtom(getLength);
+
+  name.subscribe(log);
+  length.subscribe(() => {});
+  expect(getLength).toHaveBeenCalledTimes(1);
+
+  source.set({ count: 1 });
+  source.set({ count: 2 });
+  expect(log).not.toHaveBeenCalled();
+  expect(getLength).toHaveBeenCalledTimes(1);
+
+  source.set({ count: 3, name: 'David' });
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(log).toHaveBeenLastCalledWith('David');
+  expect(length.get()).toBe(5);
+});
+
+it('uses the compare option when a computed atom value is undefined', () => {
+  const log = vi.fn();
+  const source = createAtom(0);
+  const compare = vi.fn(
+    (
+      prev: { even: boolean } | undefined,
+      next: { even: boolean } | undefined
+    ) => prev?.even === next?.even
+  );
+  const parity = createAtom(
+    () => (source.get() > 0 ? { even: source.get() % 2 === 0 } : undefined),
+    { compare }
+  );
+
+  parity.subscribe(log);
+  expect(compare).not.toHaveBeenCalled();
+
+  source.set(-1);
+  expect(compare).toHaveBeenCalledWith(undefined, undefined);
+  expect(log).not.toHaveBeenCalled();
+
+  source.set(2);
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(log).toHaveBeenLastCalledWith({ even: true });
+});
+
+it('does not notify store selections that stay undefined', () => {
+  const log = vi.fn();
+  const store = createStore({
+    context: { count: 0, selectedId: undefined as string | undefined },
+    on: {
+      increment: (context) => ({ ...context, count: context.count + 1 }),
+      setSelectedId: (context, event: { id: string }) => ({
+        ...context,
+        selectedId: event.id
+      })
+    }
+  });
+
+  store.select((context) => context.selectedId).subscribe(log);
+
+  store.trigger.increment();
+  store.trigger.increment();
+  expect(log).not.toHaveBeenCalled();
+
+  store.trigger.setSelectedId({ id: 'a' });
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(log).toHaveBeenLastCalledWith('a');
+});
+
 it('Atom-specific properties should not be exposed', () => {
   const atom = createAtom(0);
 
