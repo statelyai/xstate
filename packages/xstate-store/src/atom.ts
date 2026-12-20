@@ -187,6 +187,10 @@ function atomOperation<T>(fn: () => T): T {
   }
 }
 
+// Set on a computed atom once its getter has returned, so only the first run
+// skips the comparison. `alien.ts` never reads this bit.
+const HasValue = 64 as ReactiveFlags;
+
 const queuedEffects: (SignalNode | undefined)[] = [];
 let cycle = 0;
 const { link, unlink, propagateRoot, checkDirty, shallowPropagate } =
@@ -199,7 +203,8 @@ const { link, unlink, propagateRoot, checkDirty, shallowPropagate } =
     unwatched(atom: SignalNode): void {
       if (atom.depsTail !== undefined) {
         atom.depsTail = undefined;
-        atom.flags = ReactiveFlags.Mutable | ReactiveFlags.Dirty;
+        atom.flags =
+          ReactiveFlags.Mutable | ReactiveFlags.Dirty | (atom.flags & HasValue);
         purgeDeps(atom);
       }
     }
@@ -213,11 +218,9 @@ function updateComputed(atom: SignalNode): boolean {
   const prevSub = activeSub;
   activeSub = atom;
   ++cycle;
-  // Computed atoms are created without `Mutable`, so only the first run skips
-  // the comparison; a computed `undefined` is compared like any other value.
-  const hasValue = atom.flags & ReactiveFlags.Mutable;
+  const hasValue = atom.flags & HasValue;
   atom.depsTail = undefined;
-  atom.flags = ReactiveFlags.Mutable | ReactiveFlags.RecursedCheck;
+  atom.flags = ReactiveFlags.Mutable | ReactiveFlags.RecursedCheck | hasValue;
   let changed = false;
   try {
     const oldValue = atom._value;
@@ -232,6 +235,7 @@ function updateComputed(atom: SignalNode): boolean {
         : !compare(oldValue, newValue))
     ) {
       atom._value = newValue;
+      atom.flags |= HasValue;
       changed = true;
     }
   } finally {
@@ -464,7 +468,7 @@ function createComputedAtomInternal<T>(
   compare: ((previous: T, next: T) => boolean) | undefined
 ): { node: SignalNode; atom: ReadonlyAtom<T> } {
   const node = new SignalNode(
-    ReactiveFlags.Dirty,
+    ReactiveFlags.Mutable | ReactiveFlags.Dirty,
     undefined,
     getter,
     compare === Object.is ? undefined : compare

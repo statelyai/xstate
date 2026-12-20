@@ -620,6 +620,32 @@ it('uses the compare option when a computed atom value is undefined', () => {
   expect(log).toHaveBeenLastCalledWith({ even: true });
 });
 
+it('does not call the compare option after a computed atom first throws', () => {
+  const source = createAtom(0);
+  const compare = vi.fn(
+    (prev: { id: number }, next: { id: number }) => prev.id === next.id
+  );
+  const item = createAtom(
+    () => {
+      if (source.get() === 0) {
+        throw new Error('not ready');
+      }
+      return { id: source.get() };
+    },
+    { compare }
+  );
+
+  expect(() => item.get()).toThrow('not ready');
+
+  source.set(1);
+  expect(item.get()).toEqual({ id: 1 });
+  expect(compare).not.toHaveBeenCalled();
+
+  source.set(2);
+  expect(item.get()).toEqual({ id: 2 });
+  expect(compare).toHaveBeenCalledWith({ id: 1 }, { id: 2 });
+});
+
 it('does not notify store selections that stay undefined', () => {
   const log = vi.fn();
   const store = createStore({
