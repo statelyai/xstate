@@ -1,0 +1,22 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "draft": true,
+  "include-component-in-tag": true,
+  "bump-minor-pre-major": true,
+  "bump-patch-for-minor-pre-major": true,
+  "prerelease": true,
+  "prerelease-type": "beta",
+  "versioning": "prerelease",
+  "last-release-sha": "1666802e81a4ef4c40ee934ff7c1011e7a683485",
+  "packages": {
+    "csharp": {
+      "component": "csharp",
+      "package-name": "xstate-csharp",
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        { "type": "xml", "path": "Directory.Build.props", "xpath": "//Version" }
+      ]
+    }
+  }
+}

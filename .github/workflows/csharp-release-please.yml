@@ -1,0 +1,58 @@
+name: C# release please
+
+# On every push to next that touches csharp, Release Please reads the conventional commits
+# (feat:, fix:, feat!: ...) that touch csharp and keeps a release PR open that bumps
+# <Version> in csharp/Directory.Build.props and csharp/CHANGELOG.md. It does not
+# touch the npm packages, which Changesets releases.
+# Merging that PR creates a *draft* GitHub release; csharp-release.yml then builds, tests, runs the
+# W3C gate, publishes to NuGet, and only then publishes the release (which creates the tag).
+# So a failed publish never leaves a public release or tag behind.
+#
+# Optional: set a RELEASE_PLEASE_TOKEN secret (fine-grained PAT, contents + pull-requests
+# write) so the release PR is opened as a user and CI runs on it. With the default
+# GITHUB_TOKEN, PRs opened by Actions do not trigger pull_request workflows; csharp-release.yml
+# re-runs the full suite before publishing, so this is a convenience, not a gate.
+on:
+  push:
+    branches: [next]
+    paths:
+      - 'csharp/**'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.rp.outputs['csharp--release_created'] }}
+      tag_name: ${{ steps.rp.outputs['csharp--tag_name'] }}
+      sha: ${{ steps.rp.outputs['csharp--sha'] }}
+    steps:
+      # csharp/ is a subpath package, so its outputs are prefixed with `csharp--`.
+      - uses: googleapis/release-please-action@v4
+        id: rp
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          target-branch: next
+          config-file: csharp/release-please-config.json
+          manifest-file: csharp/.release-please-manifest.json
+
+  # A tag created with GITHUB_TOKEN does not fire `on: push: tags`, so dispatch the release
+  # workflow directly. It runs as its own top-level workflow (not workflow_call) so that
+  # csharp-release.yml can request id-token: write and the NuGet OIDC token names csharp-release.yml.
+  publish:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch csharp-release.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run csharp-release.yml --repo "$GITHUB_REPOSITORY" --ref next \
+            -f tag="${{ needs.release-please.outputs.tag_name }}" \
+            -f sha="${{ needs.release-please.outputs.sha }}"
