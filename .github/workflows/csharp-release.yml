@@ -1,10 +1,10 @@
-name: C# port release
+name: C# release
 
 permissions:
   contents: write # publish the draft GitHub release after NuGet push
   id-token: write # NuGet Trusted Publishing (OIDC)
 
-# Publishes csharp to NuGet. Kept separate from Changesets, which only releases
+# Publishes csharp/ to NuGet. Kept separate from Changesets, which only releases
 # the npm packages. Normally dispatched by csharp-release-please.yml after a release PR is
 # merged. Pushing a `csharp-v<Version>` tag by hand (Version lives in
 # csharp/Directory.Build.props) also works.
@@ -112,7 +112,7 @@ jobs:
             --source https://api.nuget.org/v3/index.json \
             --skip-duplicate
 
-      # Called from release-please.yml: the release is still a draft (no tag yet). Publishing it
+      # Called from csharp-release-please.yml: the release is still a draft (no tag yet). Publishing it
       # creates the tag, so a failed build/test/push above leaves nothing public behind.
       - name: Publish GitHub release
         if: ${{ inputs.tag != '' }}

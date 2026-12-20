@@ -1,6 +1,6 @@
-name: Python port
+name: Python
 
-# XState for Python (python). Runs only when the port or this workflow changes,
+# XState for Python (python/). Runs only when python/ or this workflow changes,
 # so JavaScript-only PRs never wait on Python, and Python-only PRs never build the JS packages.
 on:
   push:

@@ -1,4 +1,4 @@
-name: C# port release please
+name: C# release please
 
 # On every push to next that touches csharp, Release Please reads the conventional commits
 # (feat:, fix:, feat!: ...) that touch csharp and keeps a release PR open that bumps
@@ -26,10 +26,11 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     outputs:
-      release_created: ${{ steps.rp.outputs.release_created }}
-      tag_name: ${{ steps.rp.outputs.tag_name }}
-      sha: ${{ steps.rp.outputs.sha }}
+      release_created: ${{ steps.rp.outputs['csharp--release_created'] }}
+      tag_name: ${{ steps.rp.outputs['csharp--tag_name'] }}
+      sha: ${{ steps.rp.outputs['csharp--sha'] }}
     steps:
+      # csharp/ is a subpath package, so its outputs are prefixed with `csharp--`.
       - uses: googleapis/release-please-action@v4
         id: rp
         with:

@@ -1,6 +1,6 @@
-name: C# port
+name: C#
 
-# XState for .NET (csharp). Runs only when the port or this workflow changes.
+# XState for .NET (csharp/). Runs only when csharp/ or this workflow changes.
 
 permissions:
   contents: read

@@ -1,6 +1,6 @@
-name: Python port release
+name: Python release
 
-# Publishes python to PyPI as `xstate`. Kept separate from Changesets, which only
+# Publishes python/ to PyPI as `xstate`. Kept separate from Changesets, which only
 # releases the npm packages. To release: bump `version` in python/pyproject.toml,
 # merge, then publish a GitHub release tagged `python-v<version>` (for example python-v1.0.1).
 # Changesets also publishes GitHub releases (tagged `<package>@<version>`); the tag check
