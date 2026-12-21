@@ -102,7 +102,7 @@ checkout.subscribe((snapshot) => {
 
 ## 4. Keep old snapshots working
 
-Discarding an old snapshot is the right default for a cart or a wizard. When users must not lose their place, migrate instead of discarding: register the machine versions you retain and convert stored snapshots to the current one with [`machineVersions(...)`](persistence.md#migrate-machine-versions).
+Discarding an old snapshot is the right default for a cart or a wizard. When users must not lose their place, migrate instead of discarding: give the machine a `version` and convert stored snapshots to the current one. See [version machines and migrate snapshots](machine-versions.md).
 
 Two rules apply to either choice:
 
@@ -119,6 +119,7 @@ Save a running actor before calling `stop()`. With the default clock, pending ti
 
 ## Next steps
 
+- [Version machines and migrate snapshots](machine-versions.md) to change a machine without losing stored progress.
 - [Persistence](persistence.md) for the full API, snapshot migration and event adaptation.
 - [Run backend workflows](backend-workflows.md) to resume a workflow per request.
 - [Serialization](serialization.md) for what can be stored in context.

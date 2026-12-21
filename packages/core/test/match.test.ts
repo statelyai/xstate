@@ -92,6 +92,12 @@ describe('matchesState()', () => {
   it('should mix/match string state values and object state values', () => {
     expect(matchesState('a.b.c', { a: { b: 'c' } })).toBeTruthy();
   });
+
+  it('does not match keys inherited from Object.prototype', () => {
+    expect(matchesState('toString', { foo: 'bar' })).toBe(false);
+    expect(matchesState({ constructor: 'x' }, { foo: 'bar' })).toBe(false);
+    expect(matchesState({ foo: 'bar' }, { foo: 'bar' })).toBe(true);
+  });
 });
 
 describe('matches() method', () => {
@@ -119,5 +125,28 @@ describe('matches() method', () => {
     expect(initialState.matches({ foo: 'bar' })).toBeTruthy();
     // @ts-expect-error 'fake' is not a state of this machine
     expect(initialState.matches('fake')).toBeFalsy();
+  });
+});
+
+describe('__proto__ state names', () => {
+  const machine = createMachine({
+    initial: '__proto__',
+    states: {
+      ['__proto__']: { initial: 'active', states: { active: {} } },
+      other: { initial: 'x', states: { x: {} } }
+    }
+  });
+
+  it('matches an active __proto__ state in a snapshot', () => {
+    const snapshot = createActor(machine).getSnapshot();
+    expect(snapshot.matches('__proto__')).toBe(true);
+    expect(snapshot.matches('__proto__.active')).toBe(true);
+    expect(snapshot.matches('other')).toBe(false);
+  });
+
+  it('matches dotted __proto__ paths with matchesState()', () => {
+    expect(matchesState('__proto__', '__proto__.active')).toBe(true);
+    expect(matchesState('__proto__.active', '__proto__.active')).toBe(true);
+    expect(matchesState('__proto__', 'other.x')).toBe(false);
   });
 });

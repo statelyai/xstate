@@ -107,12 +107,19 @@ function undoRedoFromLogic<
   TEvent | { type: 'undo' } | { type: 'redo' },
   TEmitted
 > {
-  const historyLimit =
-    options?.strategy === 'snapshot'
-      ? (options.historyLimit ?? Infinity)
-      : Infinity;
+  const eventTypes = appendInternalEventTypes(
+    logic.eventTypes,
+    ['undo', 'redo'],
+    'undoRedo'
+  );
 
   if (options?.strategy === 'snapshot') {
+    const historyLimit = options.historyLimit ?? Infinity;
+    function trimHistory(past: unknown[]) {
+      const excess = past.length - historyLimit;
+      if (excess > 0) past.splice(0, excess);
+    }
+
     const restore = (
       snapshot: any,
       historicalSnapshot: StoreSnapshot<TContext>,
@@ -164,83 +171,45 @@ function undoRedoFromLogic<
     // Snapshot strategy
     const enhancedLogic: AnyStoreLogic = {
       ...logic,
-      eventTypes: appendInternalEventTypes(
-        logic.eventTypes,
-        ['undo', 'redo'],
-        'undoRedo'
-      ),
+      eventTypes,
       getInitialSnapshot: () => ({
         ...logic.getInitialSnapshot(),
         past: [],
         future: []
       }),
       transition: (snapshot, event) => {
-        if (event.type === 'undo') {
-          if (!snapshot.past.length) {
-            return [snapshot, []];
+        if (event.type === 'undo' || event.type === 'redo') {
+          const undo = event.type === 'undo';
+          const source = undo ? snapshot.past : snapshot.future;
+          if (!source.length) return [snapshot, []];
+
+          // Restore the far end of the transaction and save the current
+          // snapshot on the opposite stack. Only undefined means ungrouped.
+          let index = undo ? source.length - 1 : 0;
+          const { transactionId } = source[index];
+          const step = undo ? -1 : 1;
+          while (
+            transactionId !== undefined &&
+            source[index + step]?.transactionId === transactionId
+          ) {
+            index += step;
           }
-
-          const past = snapshot.past.slice();
-          const future = snapshot.future.slice();
-          const currentSnapshot = pickSnapshot(snapshot);
-          const lastTransactionId = past[past.length - 1].transactionId;
-
-          let newSnapshot;
-
-          if (lastTransactionId === undefined) {
-            newSnapshot = past.pop()!.snapshot;
+          const past = snapshot.past.slice(0, undo ? index : undefined);
+          const future = snapshot.future.slice(undo ? 0 : index + 1);
+          const current = { snapshot: pickSnapshot(snapshot), transactionId };
+          if (undo) {
+            future.unshift(current);
           } else {
-            while (
-              past.length > 0 &&
-              past[past.length - 1].transactionId === lastTransactionId
-            ) {
-              newSnapshot = past.pop()!.snapshot;
-            }
+            past.push(current);
+            trimHistory(past);
           }
-
-          future.unshift({
-            snapshot: currentSnapshot,
-            transactionId: lastTransactionId
-          });
-
-          return restore(snapshot, newSnapshot, 'undo', past, future);
-        }
-
-        if (event.type === 'redo') {
-          if (!snapshot.future.length) {
-            return [snapshot, []];
-          }
-
-          const past = snapshot.past.slice();
-          const future = snapshot.future.slice();
-          const firstTransactionId = future[0].transactionId;
-          const currentSnapshot = pickSnapshot(snapshot);
-
-          let newSnapshot;
-          if (firstTransactionId === undefined) {
-            newSnapshot = future.shift()!.snapshot;
-          } else {
-            while (
-              future.length > 0 &&
-              future[0].transactionId === firstTransactionId
-            ) {
-              newSnapshot = future.shift()!.snapshot;
-            }
-          }
-
-          // Both stacks hold the snapshot that preceded the change, so a redo
-          // pushes the snapshot it is moving away from, not the one it restores.
-          past.push({
-            snapshot: currentSnapshot,
-            transactionId: firstTransactionId
-          });
-
-          const excessCount = past.length - historyLimit;
-          if (excessCount > 0) {
-            past.splice(0, excessCount);
-          }
-
-          return restore(snapshot, newSnapshot, 'redo', past, future);
+          return restore(
+            snapshot,
+            source[index].snapshot,
+            event.type,
+            past,
+            future
+          );
         }
 
         const [state, effects] = logic.transition(snapshot, event);
@@ -271,11 +240,7 @@ function undoRedoFromLogic<
           transactionId: options?.getTransactionId?.(event as TEvent, snapshot)
         });
 
-        const excessCount = past.length - historyLimit;
-        if (excessCount > 0) {
-          past.splice(0, excessCount);
-        }
-
+        trimHistory(past);
         return [{ ...state, past, future: [] }, effects];
       }
     };
@@ -283,14 +248,10 @@ function undoRedoFromLogic<
   }
 
   // Event strategy (default)
-  type UndoEventItem = { event: TEvent; transactionId?: string };
+  type UndoEventItem = { event: TEvent; transactionId?: string | null };
   const enhancedLogic: AnyStoreLogic = {
     ...logic,
-    eventTypes: appendInternalEventTypes(
-      logic.eventTypes,
-      ['undo', 'redo'],
-      'undoRedo'
-    ),
+    eventTypes,
     getInitialSnapshot: () => ({
       ...logic.getInitialSnapshot(),
       events: [] as UndoEventItem[],
@@ -305,23 +266,13 @@ function undoRedoFromLogic<
         const events = snapshot.events.slice();
         const undoStack = snapshot.undoStack.slice();
 
-        const lastTransactionId = events[events.length - 1].transactionId;
-
-        if (lastTransactionId === undefined) {
-          const ev = events.pop()!;
-          undoStack.push(ev);
-        } else {
-          while (true) {
-            const ev = events.pop()!;
-            undoStack.push(ev);
-            if (
-              !events.length ||
-              events[events.length - 1].transactionId !== lastTransactionId
-            ) {
-              break;
-            }
-          }
-        }
+        const transactionId = events[events.length - 1].transactionId;
+        do {
+          undoStack.push(events.pop()!);
+        } while (
+          transactionId !== undefined &&
+          events[events.length - 1]?.transactionId === transactionId
+        );
 
         let state = logic.getInitialSnapshot();
         for (let i = 0; i < events.length; i++) {
@@ -339,31 +290,19 @@ function undoRedoFromLogic<
         const events = snapshot.events.slice();
         const undoStack = snapshot.undoStack.slice();
 
-        const lastTransactionId = undoStack[undoStack.length - 1].transactionId;
+        const transactionId = undoStack[undoStack.length - 1].transactionId;
         let state = snapshot;
-        const allEffects: any[] = [];
-
-        if (lastTransactionId === undefined) {
-          const undoEvent = undoStack.pop()!;
-          events.push(undoEvent);
-          const [newState, effects] = logic.transition(state, undoEvent.event);
-          state = newState;
+        const allEffects: StoreEffect<TEmitted>[] = [];
+        do {
+          const item = undoStack.pop()!;
+          events.push(item);
+          const [next, effects] = logic.transition(state, item.event);
+          state = next;
           allEffects.push(...effects);
-        } else {
-          while (
-            undoStack.length > 0 &&
-            undoStack[undoStack.length - 1].transactionId === lastTransactionId
-          ) {
-            const undoEvent = undoStack.pop()!;
-            events.push(undoEvent);
-            const [newState, effects] = logic.transition(
-              state,
-              undoEvent.event
-            );
-            state = newState;
-            allEffects.push(...effects);
-          }
-        }
+        } while (
+          transactionId !== undefined &&
+          undoStack[undoStack.length - 1]?.transactionId === transactionId
+        );
 
         return [{ ...state, events, undoStack }, allEffects];
       }
@@ -383,7 +322,6 @@ function undoRedoFromLogic<
       return [{ ...state, events, undoStack: [] }, effects];
     }
   };
-
   return enhancedLogic;
 }
 

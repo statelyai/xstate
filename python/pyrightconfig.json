@@ -1,0 +1,17 @@
+{
+  "typeCheckingMode": "strict",
+  "pythonVersion": "3.11",
+  "include": [
+    "xstate/checkout.py",
+    "tests/typing/valid.py",
+    "xstate/model.py",
+    "xstate/effects.py",
+    "xstate/machine.py",
+    "xstate/testing.py",
+    "xstate/_codec.py",
+    "xstate/authoring.py",
+    "xstate/durable.py",
+    "xstate/docs.py",
+    "xstate/actor.py"
+  ]
+}

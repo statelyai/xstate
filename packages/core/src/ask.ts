@@ -1,6 +1,6 @@
 import isDevelopment from '#is-development';
 import { createCallbackLogic } from './actors/callback.ts';
-import { createActor } from './createActor.ts';
+import { createActor, ProcessingStatus } from './createActor.ts';
 import type { StandardSchemaV1 } from './schema.types.ts';
 import type { AnyActorSystem } from './system.ts';
 import type {
@@ -318,10 +318,6 @@ export function validateReply(
   });
 }
 
-// Mirrors `ProcessingStatus` in createActor.ts (imported there, so not here).
-const NOT_STARTED = 0;
-const STOPPED = 2;
-
 const unstartedStops = new WeakMap<AnyActor, Set<() => void>>();
 
 /**
@@ -334,9 +330,7 @@ export function onAskUnstartedStop(
   actor: AnyActor,
   onStop: () => void
 ): { unsubscribe: () => void } {
-  if (
-    (actor as { _processingStatus?: number })._processingStatus !== NOT_STARTED
-  ) {
+  if (actor._processingStatus !== ProcessingStatus.NotStarted) {
     return { unsubscribe: () => {} };
   }
   let stops = unstartedStops.get(actor);
@@ -359,7 +353,7 @@ export function notifyAskUnstartedStop(actor: AnyActor): void {
 
 function observeActorError(
   actor: AnyActor,
-  processingStatus: number | undefined
+  processingStatus: ProcessingStatus | undefined
 ): void {
   const markErrorObserved = (actor as { _markErrorObserved?: () => void })
     ._markErrorObserved;
@@ -371,7 +365,7 @@ function observeActorError(
     }
     return;
   }
-  if (processingStatus !== NOT_STARTED) {
+  if (processingStatus !== ProcessingStatus.NotStarted) {
     try {
       actor.subscribe?.({ error: noop })?.unsubscribe();
     } catch {
@@ -395,9 +389,11 @@ export function getInactiveAskTargetError(
   if (!actor) {
     return new ActorStoppedError(event);
   }
-  const processingStatus = (actor as { _processingStatus?: number })
-    ._processingStatus;
-  if (snapshot?.status !== 'active' || processingStatus === STOPPED) {
+  const processingStatus = actor._processingStatus;
+  if (
+    snapshot?.status !== 'active' ||
+    processingStatus === ProcessingStatus.Stopped
+  ) {
     if (snapshot?.status === 'error') {
       observeActorError(actor, processingStatus);
       return new ActorStoppedError(event, { cause: snapshot.error });

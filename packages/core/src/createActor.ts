@@ -75,7 +75,6 @@ import type {
   Readable,
   ActorLogicTransitionResult,
   LogicalTimer,
-  RejectionActorEvent,
   SerializedActorRef
 } from './types.ts';
 import { getTimerKey } from './timerKey.ts';
@@ -272,7 +271,6 @@ function stopProcedure(a: any): void {
   a.system.cancelAllTimers(a);
   a.mailbox?.clear();
   a.mailbox = undefined;
-  a._boundProcess = undefined;
   a._mailboxStarted = false;
   a._processingStatus = ProcessingStatus.Stopped;
   a.system._unregister(a);
@@ -322,9 +320,9 @@ function tryRecover(
         a.logic.transition(snapshot, errorEvent, a)
       )
     );
-    const [rejectedEvent, rejections] = takeRejection(a, effects, errorEvent);
+    const rejection = takeRejection(a, effects);
     commitTransition(a, nextSnapshot, effects, errorEvent);
-    reportRejections(a, rejectedEvent, rejections);
+    reportRejections(a, rejection);
     return true;
   } catch (error) {
     return error instanceof ContractViolationError ? error : false;
@@ -353,68 +351,38 @@ function recoverOrError(
  */
 function takeRejection(
   a: any,
-  effects: readonly unknown[],
-  fallback: EventObject
-): [EventObject, TransitionRejection<EventObject>[] | undefined] {
-  const effect = (effects as ExecutableEffect[]).find(
+  effects: readonly unknown[]
+): RejectionEmittedEvent | undefined {
+  const effect = (effects as readonly ExecutableEffect[]).find(
     (fx) => fx.kind === 'emit' && fx.type === XSTATE_REJECTION
-  ) as { event: { event: EventObject; rejections: any[] } } | undefined;
+  ) as { event: RejectionEmittedEvent } | undefined;
   a._collectedRejections = effect?.event.rejections;
-  return effect
-    ? [effect.event.event, effect.event.rejections]
-    : [fallback, undefined];
+  if (!effect) return;
+  // Capture before emitted-event listeners run during commit.
+  const { event, rejections } = effect.event;
+  return { type: XSTATE_REJECTION, event, rejections };
 }
 
 function reportRejections(
   a: any,
-  event: EventObject,
-  rejections: TransitionRejection<EventObject>[] | undefined
+  rejection: RejectionEmittedEvent | undefined
 ): void {
-  if (!rejections?.length) return;
+  if (!rejection?.rejections?.length) return;
+  const { event, rejections } = rejection;
   if (a.options.onRejection) {
     safeCall(() => a.options.onRejection(event, rejections, a._snapshot));
   }
-  for (const listener of a._rejectionListeners ?? []) {
-    safeCall(() => listener(event, rejections));
-  }
-}
-
-/** Observes the rejections an actor reports, for parent `onRejection` relays. */
-function addRejectionListener(
-  actor: AnyActorRef,
-  listener: (
-    event: EventObject,
-    rejections: TransitionRejection<EventObject>[]
-  ) => void
-): () => void {
-  const listeners: Set<typeof listener> = ((
-    actor as any
-  )._rejectionListeners ??= new Set());
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-/**
- * Turns an invoked child's relay of its rejections to the parent's invoke
- * `onRejection` on or off.
- *
- * @internal
- */
-export function setRejectionRelay(a: any, enabled: boolean): void {
-  a.options = { ...a.options, _relayRejections: enabled };
-  a._unrelayRejections?.();
-  a._unrelayRejections = undefined;
-  const parent = a._parent;
-  if (!enabled || !parent) return;
-  a._unrelayRejections = addRejectionListener(a, (event, rejections) => {
-    relayChildLifecycleEvent(a, parent, {
-      type: 'xstate.rejection.actor',
-      actorId: a.id,
-      sessionId: a.sessionId,
-      event,
-      rejections: rejections as unknown as RejectionActorEvent['rejections']
+  if (a.options._relayRejections && a._parent) {
+    safeCall(() => {
+      relayChildLifecycleEvent(a, a._parent, {
+        type: 'xstate.rejection.actor',
+        actorId: a.id,
+        sessionId: a.sessionId,
+        event,
+        rejections
+      });
     });
-  });
+  }
 }
 
 function updateActor(a: any, snapshot: any, event: EventObject): void {
@@ -619,7 +587,7 @@ function simulateChildDone(a: any, id: string, output: unknown): void {
 function enqueueMailbox(a: any, item: ActorMailboxEvent<any>): void {
   let mailbox = a.mailbox;
   if (!mailbox) {
-    a._boundProcess ??= (ev: ActorMailboxEvent<any>) => {
+    mailbox = a.mailbox = new Mailbox((ev: ActorMailboxEvent<any>) => {
       const prevIn = a._inTransition;
       const prevBox = a._processingMailbox;
       a._processingMailbox = a.mailbox;
@@ -631,8 +599,7 @@ function enqueueMailbox(a: any, item: ActorMailboxEvent<any>): void {
         a._inTransition = prevIn;
         a._processingMailbox = prevBox;
       }
-    };
-    mailbox = a.mailbox = new Mailbox(a._boundProcess);
+    });
     if (a._mailboxStarted) {
       mailbox.start();
     }
@@ -646,8 +613,7 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
   const prev = a._snapshot;
   let snap = prev;
   let computed = false;
-  let rejections: TransitionRejection<EventObject>[] | undefined;
-  let rejectedEvent: EventObject | undefined;
+  let rejection: RejectionEmittedEvent | undefined;
   try {
     const res = finalizeTransitionResult(
       a,
@@ -689,11 +655,9 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
       }
     }
     snap = next;
-    const [reported, taken] = takeRejection(a, effects, event);
-    rejections = taken;
-    rejectedEvent = reported;
+    rejection = takeRejection(a, effects);
     commitTransition(a, snap, effects, event);
-    reportRejections(a, reported, rejections);
+    reportRejections(a, rejection);
   } catch (err) {
     if (!computed) {
       clearCollected(a);
@@ -714,10 +678,10 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
       )
     ) {
       // Recovery failed: the original event's inspection keeps its reasons.
-      a._collectedRejections = rejections;
+      a._collectedRejections = rejection?.rejections;
       a._inspectTransition(a._snapshot, event);
-    } else if (rejectedEvent) {
-      reportRejections(a, rejectedEvent, rejections);
+    } else if (rejection) {
+      reportRejections(a, rejection);
     }
     return;
   }
@@ -878,9 +842,6 @@ function initActor(a: any, options?: ActorOptions<any>): void {
   a._parent = parent;
   a._syncSnapshot = syncSnapshot;
   a.options = opts;
-  if (opts._relayRejections && parent) {
-    setRejectionRelay(a, true);
-  }
   a.src = opts.src ?? a.logic;
   if (opts.simulate === true) {
     a.simulate = {
@@ -1033,9 +994,6 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   /** The unique identifier for this actor relative to its parent. */
   public id!: string;
 
-  private _boundProcess?: (
-    item: ActorMailboxEvent<EventFromLogic<TLogic>>
-  ) => void;
   private mailbox?: Mailbox<ActorMailboxEvent<EventFromLogic<TLogic>>>;
   private _processingMailbox?: Mailbox<
     ActorMailboxEvent<EventFromLogic<TLogic>>

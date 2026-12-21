@@ -64,10 +64,10 @@ export function matchesState(
     return isStr(parent) && child === parent;
   }
   if (isStr(parent)) {
-    return parent in child;
+    return Object.hasOwn(child, parent);
   }
   return Object.keys(parent).every(
-    (k) => k in child && matchesState(parent[k]!, child[k]!)
+    (k) => Object.hasOwn(child, k) && matchesState(parent[k]!, child[k]!)
   );
 }
 
@@ -133,10 +133,25 @@ function toStateValue(stateValue: StateLike<any> | StateValue): StateValue {
   const value: StateValue = {};
   let marker = value;
   for (let i = 0; i < path.length - 1; i++) {
-    marker = marker[path[i]] =
-      i === path.length - 2 ? path[i + 1] : ({} as any);
+    const next: any = i === path.length - 2 ? path[i + 1] : {};
+    defineOwnProperty(marker, path[i], next);
+    marker = next;
   }
   return value;
+}
+
+/** @internal Define an own data property even for keys such as `__proto__`. */
+export function defineOwnProperty(
+  target: object,
+  key: string,
+  value: unknown
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true
+  });
 }
 
 export function mapValues<P, O extends Record<string, unknown>>(
@@ -159,12 +174,7 @@ export function mapValues(
     const key = collectionKeys[i];
     const value = iteratee(collection[key], key, collection, i);
     if (key === '__proto__') {
-      Object.defineProperty(result, key, {
-        value,
-        enumerable: true,
-        configurable: true,
-        writable: true
-      });
+      defineOwnProperty(result, key, value);
     } else {
       result[key] = value;
     }

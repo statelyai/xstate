@@ -1,5 +1,11 @@
 # @xstate/svelte
 
+## 6.0.0-beta.1
+
+### Patch Changes
+
+- 81e454b: Update Svelte actor snapshot stores and selectors when an actor enters the error state, without intercepting unhandled actor errors.
+
 ## 6.0.0-beta.0
 
 ### Minor Changes

@@ -1,0 +1,60 @@
+name: Python
+
+# XState for Python (python/). Runs only when python/ or this workflow changes,
+# so JavaScript-only PRs never wait on Python, and Python-only PRs never build the JS packages.
+on:
+  push:
+    branches: [next]
+    paths:
+      - 'python/**'
+      - '.github/workflows/python.yml'
+  pull_request:
+    paths:
+      - 'python/**'
+      - '.github/workflows/python.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: python
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11', '3.12', '3.13', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install '.[test,pykka]' -r tests/requirements-scxml.txt
+      - run: npm install --prefix "$RUNNER_TEMP/reference" --ignore-scripts xstate@6.0.0-beta.12
+      - run: sh tests/upstream/fetch.sh
+      - run: XSTATE_JS="$RUNNER_TEMP/reference/node_modules/xstate" python -m pytest
+        env:
+          SCXML_TESTS: .audit/scion/package/test
+      - run: ruff check
+      - run: ruff format --check
+  integrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install '.[test,pykka,ray,temporal,typing,validation]'
+      - run: python tests/typing/check.py
+      - run: python -m pytest tests/test_typed.py
+      - run: mypy xstate --ignore-missing-imports --follow-imports=silent --check-untyped-defs
+      - run: XSTATE_TEST_TEMPORAL=1 python -m pytest tests/test_adapters.py tests/test_temporal.py

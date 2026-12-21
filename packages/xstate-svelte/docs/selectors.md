@@ -62,6 +62,8 @@ Custom comparison also covers domain-level sameness, such as treating names that
 <!-- subscription refresh from ../src/useSelector.ts and ../src/useActor.ts -->
 The `snapshot` readable returned by `useActor(...)` and selections from `useSelector(...)` show the actor's current value when the UI subscribes, including updates sent while the UI was hidden.
 
+If the actor fails, both stores reflect the error snapshot. For example, `useSelector(actorRef, (snapshot) => snapshot.status)` updates to `'error'`. Reading the snapshot or a selection does not handle the actor's error; use a separate `actorRef.subscribe({ error: ... })` handler if needed.
+
 Dropping to zero subscribers unsubscribes from the actor but does not stop it. The actor's lifetime belongs to `useActorRef(...)`, not to the store.
 
 ## Selecting from child actors

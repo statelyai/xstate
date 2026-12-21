@@ -8,8 +8,7 @@ import {
 import { deliverEvent } from '../runtimeHelpers.ts';
 import {
   attachSnapshotActorRef,
-  createInertActorScope,
-  setInertActorScopeSnapshot
+  createInertActorScope
 } from '../inertActorScope.ts';
 import { isRemoteActorRef } from '../remoteActorRef.ts';
 import { createStartEffect, createTimerEffect } from '../transitionActions.ts';
@@ -954,7 +953,6 @@ export function createDurable<TLogic extends AnyActorLogic>(
             persistedSnapshot,
             scope
           );
-          setInertActorScopeSnapshot(scope, snapshot, false);
           return {
             snapshot: installSystemRuntime(
               attachSnapshotActorRef(scope, snapshot),

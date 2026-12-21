@@ -8,6 +8,7 @@
  * and other non-data runtime values are omitted.
  */
 
+import { defineOwnProperty } from './utils.ts';
 import type { MachineJSON } from './machineFromJSON.ts';
 import type { AnyStateMachine } from './types.ts';
 
@@ -232,12 +233,7 @@ function valueToJSON(value: unknown): unknown {
     if (v !== undefined) {
       const jsonValue = valueToJSON(v);
       if (jsonValue !== undefined) {
-        Object.defineProperty(result, key, {
-          value: jsonValue,
-          enumerable: true,
-          writable: true,
-          configurable: true
-        });
+        defineOwnProperty(result, key, jsonValue);
       }
     }
   }

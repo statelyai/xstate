@@ -1,3 +1,5 @@
+import type { StandardSchemaV1 } from './schema.types.ts';
+import { matchesEventDescriptor } from './utils.ts';
 import { XSTATE_INIT } from './constants.ts';
 import {
   ActorTimeoutEvent,
@@ -113,4 +115,23 @@ export function createErrorPlatformEvent(
 
 export function createInitEvent(input: unknown) {
   return { type: XSTATE_INIT, input } as const;
+}
+
+/** @internal */
+export function findEventSchema(
+  schemas: Record<string, StandardSchemaV1> | undefined,
+  eventType: string
+): StandardSchemaV1 | undefined {
+  if (!schemas) {
+    return undefined;
+  }
+
+  if (Object.hasOwn(schemas, eventType)) {
+    return schemas[eventType];
+  }
+
+  const descriptor = Object.keys(schemas).find((key) =>
+    matchesEventDescriptor(eventType, key)
+  );
+  return descriptor === undefined ? undefined : schemas[descriptor];
 }

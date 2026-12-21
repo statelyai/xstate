@@ -10,11 +10,10 @@ import { createInvokeTimeoutEvent } from '../eventUtils.ts';
 import {
   attachSnapshotActorRef,
   createInertActorScope,
-  isInertActorScope,
-  setInertActorScopeSnapshot
+  isInertActorScope
 } from '../inertActorScope.ts';
 import { setSnapshotActorRef } from '../snapshotActorRef.ts';
-import { describeMachine } from '../utils.ts';
+import { defineOwnProperty, describeMachine } from '../utils.ts';
 import { xstateError } from '../xstateError.ts';
 import {
   InvalidSnapshotError,
@@ -310,12 +309,7 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
         resolvedActorScope.system._set(actorData.registryKey, handle);
       }
       // defineProperty keeps ids like `__proto__` as own data properties.
-      Object.defineProperty(children, actorId, {
-        value: handle,
-        writable: true,
-        enumerable: true,
-        configurable: true
-      });
+      defineOwnProperty(children, actorId, handle);
       continue;
     }
 
@@ -349,12 +343,7 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     }
 
     // defineProperty keeps ids like `__proto__` as own data properties.
-    Object.defineProperty(children, actorId, {
-      value: actor,
-      writable: true,
-      enumerable: true,
-      configurable: true
-    });
+    defineOwnProperty(children, actorId, actor);
     const childSnapshot = actor.getSnapshot();
     if (
       childState === undefined &&
@@ -528,12 +517,7 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
       );
       for (const key of Object.keys(value)) {
         // defineProperty keeps keys like `__proto__` as own data properties.
-        Object.defineProperty(copy, key, {
-          value: reviveContext(value[key]),
-          writable: true,
-          enumerable: true,
-          configurable: true
-        });
+        defineOwnProperty(copy, key, reviveContext(value[key]));
       }
     }
     return copy;
@@ -579,7 +563,6 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
   }
 
   if (usesInertScope) {
-    setInertActorScopeSnapshot(resolvedActorScope, restoredSnapshot, false);
     return attachSnapshotActorRef(
       resolvedActorScope,
       restoredSnapshot

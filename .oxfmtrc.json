@@ -10,5 +10,12 @@
   "jsdoc": false,
   "tsdoc": true,
   "sortPackageJson": false,
-  "ignorePatterns": ["pnpm-lock.yaml", "/docs", "*.md", "*.mdx"]
+  "ignorePatterns": [
+    "pnpm-lock.yaml",
+    "/docs",
+    "/python",
+    "/csharp",
+    "*.md",
+    "*.mdx"
+  ]
 }

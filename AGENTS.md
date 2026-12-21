@@ -14,6 +14,11 @@ This is a monorepo containing XState, @xstate/store, and related packages.
 - Before making a PR, run `pnpm changeset` to create a changeset with a short description of the changes, and a code example if applicable. Do not include implementation details; only pertinent details for developers using the package.
 - For every new feature or behavior change, audit the relevant docs and READMEs and fix missing or inaccurate guidance in the same PR.
 
+## Python and C# (`python/`, `csharp/`)
+
+- `python/` (PyPI `xstate`) and `csharp/` (NuGet `XState`) are not pnpm packages. Do not add changesets for them; follow their own CONTRIBUTING.md for commands and releases.
+- Commits that touch `csharp/` should use Conventional Commit titles: Release Please reads them for C# versions.
+
 ## XState v6 (alpha)
 
 - v6 alpha syntax differs from v5 — do not assume v5 patterns (e.g. `{ onDone: { actions } }` invoke config is wrong in v6). Verify against the current types/source in `packages/core` before writing machine configs.

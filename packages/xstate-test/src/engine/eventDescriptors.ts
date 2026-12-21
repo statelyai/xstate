@@ -31,7 +31,8 @@ export function isEventDescriptorObject(value: unknown): boolean {
     'case' in value ||
     'when' in value ||
     'resolve' in value ||
-    'weight' in value
+    'weight' in value ||
+    'offModel' in value
   ) {
     return true;
   }
@@ -79,6 +80,7 @@ export interface AnyTestEventDescriptor<
     readonly snapshot: TSnapshot;
     readonly generated: unknown;
   }) => object | undefined;
+  readonly offModel?: 'ignored' | 'rejected' | 'unsendable';
 }
 
 /**

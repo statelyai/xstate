@@ -1,5 +1,68 @@
 # @xstate/test
 
+## 2.0.0-beta.9
+
+### Minor Changes
+
+- 43e9bb6: `propertyTest()` accepts `roundOrder: 'sent'` for concurrency rounds. By default any order of a round's events may explain what the SUT did; with `'sent'`, only the order the events were sent in does. Use it for a SUT that acts on each call when it is made, such as an in-process object, to catch one that drops or reorders calls made in the same tick.
+  
+  ```ts
+  await propertyTest(cacheMachine, {
+    concurrency: 3,
+    roundOrder: "sent",
+    events,
+    sut,
+  });
+  ```
+
+## 2.0.0-beta.8
+
+### Minor Changes
+
+- 18849a6: `propertyTest()` can now check the SUT's replies and run events concurrently.
+  
+  - `sut.accepted(result, event)` reads `send()`'s result and must return `true` for events the model handles and `false` for off-model ones. A SUT that says `ok` to a forbidden request (or refuses an allowed one) now fails, even when its state does not change.
+  - `concurrency: 2` (up to 4, `mode: 'pure'`) generates rounds of events sent in the same tick. A round passes when some order of its events explains the replies and the observation, which finds races such as check-then-write.
+  
+  ```ts
+  await propertyTest(bookingMachine, {
+    mode: 'pure',
+    concurrency: 2,
+    events,
+    sut: {
+      create: () => {
+        const service = createBookingService();
+        return {
+          send: (event) => service[event.type](event), // returns { ok, reason? }
+          read: () => service.view()
+        };
+      },
+      accepted: (result) => (result as { ok: boolean }).ok,
+      projectModel: (snapshot) => project(snapshot.context)
+    }
+  });
+  ```
+- 18849a6: `propertyTest()` now reports steps that send an event the model would not accept as off-model. When the SUT has `read` and `projectModel`, these steps check that its observation does not change, so it ignores the event too. Failure traces mark them `(off-model)`, and `coverage.offModelSteps` counts them.
+  
+  A new per-event `offModel` option says how the SUT handles such an event:
+  
+  ```ts
+  await propertyTest(machine, {
+    events: {
+      STOP: fc.constant({}), // 'ignored' (default): the send succeeds and nothing changes
+      CHECKOUT: { generate: fc.constant({}), offModel: 'rejected' }, // the send may throw; nothing may change
+      PAY: { generate: fc.constant({}), offModel: 'unsendable' } // never sent off-model (e.g. a disabled button)
+    },
+    sut
+  });
+  ```
+  
+  To set how many generated steps are off-model, pass `offModelRatio` (0 to 1):
+  
+  ```ts
+  await propertyTest(machine, { offModelRatio: 0.3, maxCommands: 60, events, sut });
+  ```
+
 ## 2.0.0-beta.7
 
 ### Minor Changes
