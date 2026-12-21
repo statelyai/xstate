@@ -1,5 +1,32 @@
 # xstate
 
+## 6.0.0-beta.14
+
+### Patch Changes
+
+- f7ecaa3: The bundled docs add a guide to versioning machines and migrating persisted snapshots between versions, with either the machine's `migrate` option or `machineVersions()`:
+  
+  ```ts
+  const checkoutVersions = machineVersions([checkoutV1, checkoutV2]);
+  const snapshot = await checkoutVersions.migrateSnapshot(stored, {
+    to: '2',
+    migrations: {
+      '1': (snapshot) => ({
+        ...snapshot,
+        value: snapshot.value === 'payment' ? 'paying' : 'cart',
+        context: { quantity: snapshot.context.count, coupon: null }
+      })
+    }
+  });
+  ```
+- 067f9c4: `matchesState()` and `snapshot.matches()` no longer match keys inherited from `Object.prototype`. Previously a compound state value matched any such name:
+  
+  ```ts
+  matchesState('toString', { foo: 'bar' }); // was true, now false
+  ```
+  
+  State values are now built with own properties, so a state named `__proto__` still matches correctly.
+
 ## 6.0.0-beta.13
 
 ### Minor Changes
