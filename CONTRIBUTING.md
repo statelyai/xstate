@@ -67,16 +67,16 @@ One check reads the built output on purpose: `pnpm typecheck:adapter-consumers` 
 
 ### Nx task caching
 
-[Nx](https://nx.dev) runs the workspace's existing `package.json` scripts and caches their results locally in `.nx/cache`. The `pnpm` commands above remain the supported way to build, test and check the repository; Nx is optional. It caches `build`, `typecheck`, `check`, `svelte-check`, `build:demo`, `test` and `lint` (see `nx.json`).
+You can use [Nx](https://nx.dev) to cache task results locally. Run these commands from the repository root.
 
-- `npx nx run-many -t build` runs the `build` script of every project that has one. Run it again with unchanged inputs and the results come from the cache.
-- `npx nx run <project>:<target>` runs one task, for example `npx nx run @xstate/example-counter:build`.
-- `npx nx affected -t <target>` runs a target only for projects changed relative to `next`.
-- `npx nx graph` opens the project graph, built from workspace `package.json` dependencies.
+- `pnpm exec nx run xstate:test` runs `pnpm test:core` and reuses the result when the inputs match.
+- `pnpm exec nx run-many -t build` builds all examples with a build script. `pnpm exec nx affected -t build` builds only examples affected by changes relative to `next`.
+- `pnpm exec nx graph` shows workspace dependencies.
+- `pnpm exec nx reset` clears the local cache.
 
-Library packages in `packages/` have no per-package `build` script; `pnpm build` builds them all at once with preconstruct. As a result, `nx run-many -t build` and `nx affected -t build` build only the examples, never the libraries.
+Run `pnpm build` before building or typechecking examples. It builds all libraries together with Preconstruct. The libraries have no individual Nx build targets.
 
-Example `build` and `typecheck` scripts resolve workspace packages through their `dist` files, so run `pnpm build` first, as for `pnpm check:examples`. Against the development redirects, some examples fail to typecheck library sources with their own compiler settings. Nx does not include those gitignored `dist` files in its cache keys, so after switching between `pnpm build` and `pnpm postinstall`, pass `--skip-nx-cache` to rerun tasks instead of reusing earlier results.
+Nx includes the files and symbolic links in `packages/*/dist` in its cache keys. Switching between compiled libraries (`pnpm build`) and source redirects (`pnpm postinstall`) changes the keys automatically.
 
 ### Bundle measurements
 

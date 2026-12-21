@@ -1,0 +1,10 @@
+{
+  "name": "xstate",
+  "targets": {
+    "test": {
+      "command": "pnpm test:core",
+      "inputs": ["default", "{workspaceRoot}/**/*"],
+      "outputs": []
+    }
+  }
+}
