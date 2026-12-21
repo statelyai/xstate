@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.0-beta.3](https://github.com/statelyai/xstate/compare/csharp-v0.1.0-beta.2...csharp-v0.1.0-beta.3) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* sync with xstate v6 beta.12 (statelyai/xstate-csharp#11)
+
+### Features
+
+* sync with xstate v6 beta.12 (statelyai/xstate-csharp[#11](https://github.com/statelyai/xstate/issues/11)) ([c7a5f8e](https://github.com/statelyai/xstate/commit/c7a5f8e227f5d03b234f32e3fca428ff1114447c))
+
 ## [0.1.0-beta.2](https://github.com/statelyai/xstate/compare/csharp-v0.1.0-beta.1...csharp-v0.1.0-beta.2) (2026-12-20)
 
 
