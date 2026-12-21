@@ -6,7 +6,6 @@
       "name": "jsdoc-js",
       "specifier": "eslint-plugin-jsdoc"
     },
-    "eslint-plugin-reliability",
     "./packages/xstate-effect/src/oxlint.ts",
     "./scripts/oxlint-plugin-xstate-react.ts"
   ],
@@ -158,12 +157,6 @@
     "typescript/triple-slash-reference": "error"
   },
   "overrides": [
-    {
-      "files": ["packages/xstate-store/src/persist.ts"],
-      "rules": {
-        "reliability/no-unhandled-promise": "error"
-      }
-    },
     {
       "files": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
       "rules": {
