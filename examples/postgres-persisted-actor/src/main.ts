@@ -95,6 +95,9 @@ for await (const line of input) {
   actor.send({ type });
 }
 
-await pool.end();
-
-inspector?.destroy();
+// Stdin closed. Close the pool from the queue so that snapshot writes that
+// are still pending finish first.
+taskQueue.addTask(async () => {
+  await pool.end();
+  inspector?.destroy();
+});
