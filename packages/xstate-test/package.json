@@ -32,7 +32,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
-    "effect": "4.0.6",
+    "effect": "4.2.1",
     "fast-check": "^4.9.0",
     "vitest": "^3.2.7",
     "xstate": "workspace:^",
