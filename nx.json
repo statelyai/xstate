@@ -1,0 +1,45 @@
+{
+  "$schema": "./node_modules/nx/schemas/nx-schema.json",
+  "targetDefaults": {
+    "build": {
+      "cache": true,
+      "inputs": ["default", "^default"]
+    },
+    "typecheck": {
+      "cache": true,
+      "inputs": ["default", "^default"]
+    },
+    "check": {
+      "cache": true,
+      "inputs": ["default", "^default"]
+    },
+    "svelte-check": {
+      "cache": true,
+      "inputs": ["default", "^default"]
+    },
+    "build:demo": {
+      "cache": true,
+      "outputs": ["{projectRoot}/demo/dist"],
+      "inputs": ["default", "^default"]
+    },
+    "test": {
+      "cache": true,
+      "inputs": ["default", "^default"]
+    },
+    "lint": {
+      "cache": true,
+      "inputs": ["default", "^default"]
+    }
+  },
+  "defaultBase": "next",
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "{workspaceRoot}/pnpm-lock.yaml",
+      "{workspaceRoot}/package.json",
+      {
+        "runtime": "node scripts/hash-library-dist.mjs"
+      }
+    ]
+  }
+}

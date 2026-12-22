@@ -65,6 +65,19 @@ We are using [preconstruct](https://preconstruct.tools/) to build our packages. 
 
 One check reads the built output on purpose: `pnpm typecheck:adapter-consumers` compiles a consumer against the adapters' generated declarations with `exactOptionalPropertyTypes: true`, which is how it catches type problems that only published types expose. It needs `pnpm build` first and tells you so if the declarations are missing or older than the sources. It is not part of `pnpm typecheck` for that reason; CI runs it directly after the build. Run `pnpm postinstall` afterwards to restore the redirecting files.
 
+### Nx task caching
+
+You can use [Nx](https://nx.dev) to cache task results locally. Run these commands from the repository root.
+
+- `pnpm exec nx run xstate:test` runs `pnpm test:core` and reuses the result when the inputs match.
+- `pnpm exec nx run-many -t build` builds all examples with a build script. `pnpm exec nx affected -t build` builds only examples affected by changes relative to `next`.
+- `pnpm exec nx graph` shows workspace dependencies.
+- `pnpm exec nx reset` clears the local cache.
+
+Run `pnpm build` before building or typechecking examples. It builds all libraries together with Preconstruct. The libraries have no individual Nx build targets.
+
+Nx includes the files and symbolic links in `packages/*/dist` in its cache keys. Switching between compiled libraries (`pnpm build`) and source redirects (`pnpm postinstall`) changes the keys automatically.
+
 ### Bundle measurements
 
 `pnpm bench:size` bundles representative XState, store, and adapter entry points from source and prints their minified and min+gzip sizes in bytes, for both esbuild and Terser. Pass `--profile=<name>` to measure one profile, `--why` to attribute bytes to modules, or `--json` for machine-readable output. The script only measures; it has no thresholds and CI does not run it.
