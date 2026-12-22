@@ -125,6 +125,13 @@ function toScxmlXmlJSON(element: XMLElement): ScxmlXmlJSON {
   };
 }
 
+function getTextContent(element: XMLElement): string {
+  return (element.elements ?? [])
+    .filter((child) => child.type === 'text' || child.type === 'cdata')
+    .map((child) => String(child.text ?? child.cdata ?? ''))
+    .join('');
+}
+
 function getContentDescriptor(element: XMLElement): ScxmlContentJSON {
   if (element.attributes?.expr !== undefined) {
     return { expr: String(element.attributes.expr) };
@@ -133,12 +140,7 @@ function getContentDescriptor(element: XMLElement): ScxmlContentJSON {
   if (xml) {
     return { xml: toScxmlXmlJSON(xml) };
   }
-  return {
-    text: (element.elements ?? [])
-      .filter((child) => child.type === 'text' || child.type === 'cdata')
-      .map((child) => String(child.text ?? child.cdata ?? ''))
-      .join('')
-  };
+  return { text: getTextContent(element) };
 }
 
 function delayToMs(delay?: string | number): number | undefined {
@@ -383,10 +385,7 @@ function mapAction(
           )
         };
       }
-      // Get the script text content
-      const textElement = element.elements?.find((el) => el.type === 'text');
-      const code = (textElement?.text as string) || '';
-      return { type: 'scxml.script', code: code.trim() };
+      return { type: 'scxml.script', code: getTextContent(element).trim() };
     }
     default:
       throw new Error(
@@ -464,11 +463,7 @@ function getDataDescriptors(
             src !== undefined
               ? resolveResource(options, String(src), 'data')
               : undefined;
-          const text = (data.elements ?? [])
-            .filter((child) => child.type === 'text' || child.type === 'cdata')
-            .map((child) => String(child.text ?? child.cdata ?? ''))
-            .join('')
-            .trim();
+          const text = getTextContent(data).trim();
           const xml = data.elements?.find((child) => child.name);
           let resourceXml: XMLElement | undefined;
           if (resolvedSource !== undefined) {
@@ -589,12 +584,7 @@ function toStateNodeJSON(
           if (child.attributes?.expr) {
             contentExpr = child.attributes.expr as string;
           } else if (child.elements) {
-            const textEl = child.elements.find(
-              (el) => el.type === 'text' || el.type === 'cdata'
-            );
-            contentText = textEl
-              ? String(textEl.text ?? textEl.cdata ?? '').trim()
-              : '';
+            contentText = getTextContent(child).trim();
           }
         }
       }

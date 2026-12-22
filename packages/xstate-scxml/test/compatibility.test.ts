@@ -366,3 +366,48 @@ it('allows an SCXML script to mutate a declared ECMAScript array', () => {
   expect(actor.getSnapshot().context.items).toEqual(['item']);
   actor.stop();
 });
+
+it.each([
+  ['plain text', 'count = 2;'],
+  ['a CDATA section', '<![CDATA[if (count < 1 && true) { count = 2; }]]>'],
+  ['text around a comment', 'count = 1; <!-- note --> count = count + 1;']
+])('runs a script written as %s', (_, code) => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="active">
+      <datamodel><data id="count" expr="0" /></datamodel>
+      <state id="active">
+        <onentry>
+          <script>
+            ${code}
+          </script>
+        </onentry>
+      </state>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+
+  expect(actor.getSnapshot().context.count).toBe(2);
+  actor.stop();
+});
+
+it('keeps all the text of <donedata> content', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="active">
+      <datamodel><data id="result" /></datamodel>
+      <state id="active" initial="done">
+        <transition event="done.state.active" target="end">
+          <assign location="result" expr="_event.data" />
+        </transition>
+        <final id="done">
+          <donedata><content>one <!-- note --> two</content></donedata>
+        </final>
+      </state>
+      <state id="end" />
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+
+  expect(actor.getSnapshot().value).toBe('end');
+  expect(actor.getSnapshot().context.result).toMatch(/^one\s+two$/);
+  actor.stop();
+});
