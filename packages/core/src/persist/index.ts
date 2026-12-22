@@ -447,7 +447,7 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
         node.type === 'choice' ||
         node.always?.some(
           (transition) =>
-            !transition._isJoin && !transition.target?.[0]?._waitingFor
+            !transition._join && !transition.target?.[0]?._waitingFor
         )
     );
     if (eventlessNode) {

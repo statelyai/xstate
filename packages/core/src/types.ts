@@ -1771,8 +1771,10 @@ export interface TransitionDefinition<
   eventType: EventDescriptor<TEvent>;
   /** @internal Additional runtime matching for generated transitions. */
   _eventMatcher?: (event: EventObject, snapshot: AnyMachineSnapshot) => boolean;
-  /** @internal The transition that leaves a join. */
-  _isJoin?: boolean;
+  /** @internal The static target that a generated `to` function returns. */
+  _wrappedTarget?: string | readonly string[];
+  /** @internal On the transition that leaves a join: that join. */
+  _join?: AnyStateNode;
   to?: ((...args: any[]) => any) | undefined;
   input?:
     | Record<string, unknown>

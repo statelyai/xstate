@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   createActor,
+  createAsyncLogic,
   createCallbackLogic,
   createMachine,
   getMicrosteps,
@@ -83,6 +84,21 @@ describe('fork states', () => {
         states: { f: { type: 'fork', target } as any, a: {}, b: {} }
       })
     ).toThrow(message);
+  });
+
+  it('rejects a fork that is a region', () => {
+    expect(() =>
+      createMachine({
+        type: 'parallel',
+        states: {
+          f: { type: 'fork', target: ['#x', '#y'] },
+          p: {
+            type: 'parallel',
+            states: { a: { id: 'x' }, b: { id: 'y' } }
+          }
+        }
+      } as any)
+    ).toThrow('cannot be a region of a parallel state');
   });
 
   it('rejects state behavior', () => {
@@ -556,6 +572,188 @@ describe('join states', () => {
     actor.send({ type: 'B' });
     expect(actor.getSnapshot().value).toBe('done');
     expect(actor.getSnapshot().context).toEqual({ paid: true });
+  });
+
+  const joinedBy = (a: object, b: object, extra: object = {}) =>
+    createMachine({
+      context: { approved: true },
+      initial: 'p',
+      states: {
+        p: { type: 'parallel', states: { a, b, ...extra } },
+        j: { id: 'j', type: 'join', target: 'done', regions: ['a', 'b'] },
+        done: {}
+      }
+    } as any);
+
+  it('restarts the regions when it targets deep history of its own regions', () => {
+    const region = (event: string) => ({
+      initial: 'one',
+      states: { one: { on: { [event]: { target: '#j' } } } }
+    });
+    const machine = createMachine({
+      options: { maxIterations: 20 },
+      initial: 'p',
+      states: {
+        p: {
+          type: 'parallel',
+          states: {
+            a: region('A'),
+            b: region('B'),
+            c: {
+              initial: 'one',
+              states: { one: { on: { C: { target: 'two' } } }, two: {} }
+            },
+            hist: {
+              type: 'history',
+              history: 'deep',
+              target: ['a.one', 'b.one']
+            }
+          }
+        },
+        j: { id: 'j', type: 'join', target: 'p.hist' }
+      }
+    } as any);
+    const actor = createActor(machine).start();
+    for (const type of ['C', 'A', 'B']) actor.send({ type } as any);
+    expect(actor.getSnapshot().status).toBe('active');
+    expect(actor.getSnapshot().value).toEqual({
+      p: { a: 'one', b: 'one', c: 'two' }
+    });
+  });
+
+  it('keeps every source in place when a conflict cancels an arrival', () => {
+    const machine = joinedBy(
+      {
+        initial: 'card',
+        states: {
+          card: { on: { PAID: { target: 'paid' } } },
+          paid: {
+            on: { REFUND: { target: 'card' } },
+            always: { target: '#j' }
+          }
+        }
+      },
+      {
+        initial: 'nested',
+        always: ({ context }: any) =>
+          context.approved ? { target: '#j' } : undefined,
+        states: {
+          nested: {
+            type: 'parallel',
+            states: {
+              x: {
+                initial: 'one',
+                states: {
+                  one: {
+                    on: { PAID: { target: 'two' } }
+                  },
+                  two: {
+                    always: { target: 'three', context: { approved: false } }
+                  },
+                  three: {}
+                }
+              },
+              y: { initial: 'idle', states: { idle: {} } }
+            }
+          }
+        }
+      }
+    );
+    const actor = createActor(machine).start();
+    actor.send({ type: 'PAID' } as any);
+    expect(actor.getSnapshot().value).toEqual({
+      p: { a: 'paid', b: { nested: { x: 'three', y: 'idle' } } }
+    });
+    actor.send({ type: 'REFUND' } as any);
+    expect((actor.getSnapshot().value as any).p.a).toBe('card');
+  });
+
+  it('does not spawn from a waiting transition until the join is taken', () => {
+    const started = vi.fn();
+    const machine = joinedBy(
+      {
+        initial: 'paid',
+        states: {
+          paid: {
+            always: (_: any, enq: any) => {
+              enq.spawn(createCallbackLogic(started));
+              return { target: '#j' };
+            }
+          }
+        }
+      },
+      { initial: 'one', states: { one: { on: { B: { target: '#j' } } } } }
+    );
+    const actor = createActor(machine).start();
+    expect(actor.getSnapshot().value).toEqual({ p: { a: 'paid', b: 'one' } });
+    expect(started).not.toHaveBeenCalled();
+    actor.send({ type: 'B' } as any);
+    expect(actor.getSnapshot().value).toBe('done');
+    expect(started).toHaveBeenCalledOnce();
+  });
+
+  it('allows empty targets elsewhere in the machine', () => {
+    const effect = vi.fn();
+    const machine = joinedBy(
+      {
+        initial: 'one',
+        states: {
+          one: {
+            on: { A: { target: 'two' } },
+            always: ({ context }: any, enq: any) => {
+              if (!context.approved) return;
+              enq(effect);
+              return { target: [], context: { approved: false } };
+            }
+          },
+          two: { always: { target: '#j' } }
+        }
+      },
+      { initial: 'one', states: { one: { on: { B: { target: '#j' } } } } }
+    );
+    const actor = createActor(machine).start();
+    expect(actor.getSnapshot().status).toBe('active');
+    expect(effect).toHaveBeenCalledOnce();
+  });
+
+  it('infers a region from a timed invocation', async () => {
+    const region = (event: string) => ({
+      initial: 'one',
+      states: { one: { on: { [event]: { target: '#j' } } } }
+    });
+    const machine = createMachine({
+      initial: 'p',
+      states: {
+        p: {
+          type: 'parallel',
+          states: {
+            a: {
+              initial: 'loading',
+              states: {
+                loading: {
+                  invoke: {
+                    src: createAsyncLogic({ run: async () => 1 }),
+                    timeout: 1000,
+                    onTimeout: { target: 'late' },
+                    onDone: { target: '#j' }
+                  }
+                },
+                late: {}
+              }
+            },
+            b: region('B')
+          }
+        },
+        j: { id: 'j', type: 'join', target: 'done' },
+        done: {}
+      }
+    } as any);
+    const actor = createActor(machine).start();
+    await vi.waitFor(() =>
+      expect(actor.getSnapshot().value).toEqual({ p: { a: 'j', b: 'one' } })
+    );
+    actor.send({ type: 'B' } as any);
+    expect(actor.getSnapshot().value).toBe('done');
   });
 
   describe('validation', () => {

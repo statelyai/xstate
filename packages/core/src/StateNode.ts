@@ -442,6 +442,13 @@ function validateForkOrJoinConfig(stateNode: AnyStateNode) {
         : xstateError(81, stateNode.id)
     );
   }
+  if (isFork && stateNode.parent.type === 'parallel') {
+    fail(
+      isDevelopment
+        ? `Fork "${stateNode.id}" cannot be a region of a parallel state. Declare it beside the parallel state it enters.`
+        : xstateError(81, stateNode.id)
+    );
+  }
   const valid = isFork
     ? Array.isArray(config.target) &&
       config.target.length > 1 &&
@@ -615,6 +622,7 @@ function formatTransitions<
     const { target, to, reenter, ...rest } = transitionConfig;
     return formatTransition(stateNode, descriptor, {
       ...rest,
+      _wrappedTarget: to ? undefined : target,
       reenter,
       to: (args: any, enq: any) => {
         if (to) {

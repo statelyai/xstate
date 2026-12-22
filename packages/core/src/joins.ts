@@ -77,13 +77,16 @@ export function formatJoins(root: AnyStateNode): void {
       ...[...node.transitions.values()].flat(),
       ...(node.always ?? [])
     ]) {
-      const join = transition.target?.find((target) => target.type === 'join');
+      const targets =
+        transition.target ??
+        resolveTarget(node, normalizeTarget(transition._wrappedTarget));
+      const join = targets?.find((target) => target.type === 'join');
       if (!join) continue;
-      if (transition.target!.length > 1) {
+      if (targets!.length > 1) {
         invalidJoin(join, 'a transition to a join cannot have other targets.');
       }
       addSource(join, node);
-      edges.push(transition);
+      if (transition.target) edges.push(transition);
     }
   }
   for (const [join, target] of outgoing) {
@@ -172,7 +175,7 @@ export function formatJoins(root: AnyStateNode): void {
       _eventMatcher: (_: unknown, snapshot: AnyMachineSnapshot) =>
         waiting.every((node) => snapshot.nodes.includes(node))
     } as any);
-    transition._isJoin = true;
+    transition._join = join;
     owner.always = [...(owner.always ?? []), transition];
   }
 }

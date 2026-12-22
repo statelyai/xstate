@@ -65,6 +65,8 @@ The machine never rests in the fork or the join itself. Subscribers see the stat
 
 A fork declares `type: 'fork'` and a `target` array with one state in each region it enters. Regions that are not listed start at their `initial` state. The targets must be in different regions of the same parallel state, or machine creation throws.
 
+A fork cannot itself be a region of a parallel state. Declare it beside the parallel state it enters.
+
 A transition can also list the same targets directly. See [targeting several regions at once](parallel-states.md#targeting-several-regions-at-once). Use a fork when several transitions share the targets, or when the fork should appear in a diagram.
 
 ## Joins
@@ -142,6 +144,8 @@ Machine creation throws when any of these rules is broken.
 Forks and joins accept `id`, `description`, `meta` and `order`. They cannot declare behavior such as `on`, `entry`, `invoke` or `states`.
 
 A join can target a fork, a [choice state](choice-states.md), a [history state](history-states.md) or another join. A join nested inside a region can target a join beside the outer parallel state.
+
+[Deep history](history-states.md) restores a region that was waiting when the parallel state was left another way. Once a join is taken, history records its waiting regions at their `initial` states, so restoring them does not take the join again.
 
 ## Persistence
 
