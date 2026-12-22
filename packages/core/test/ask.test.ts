@@ -1655,6 +1655,24 @@ describe('ask: delivery edge cases', () => {
     expect(reportedUnhandledErrors).toEqual([]);
   });
 
+  it('observes a startup error handled through a forwarding proxy', async () => {
+    const boom = new Error('init boom');
+    const failing = createMachine({
+      context: () => {
+        throw boom;
+      }
+    });
+    const ref = new Proxy(createActor(failing), {});
+    const error = vi.fn();
+
+    ref.start();
+    ref.subscribe({ error });
+
+    expect(error).toHaveBeenCalledWith(boom);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reportedUnhandledErrors).toEqual([]);
+  });
+
   it('handles read-only proxies and frozen refs wrapping unsubscribed errored actors in actor.ask and enq.ask', async () => {
     const boom = new Error('proxy boom');
     const failing = createMachine({

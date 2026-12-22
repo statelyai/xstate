@@ -476,9 +476,11 @@ function errorActor(
     reportError ||= !handled;
     a.observers.clear();
   }
-  if (reportError && !observedErrorActors.has(a)) {
+  // A forwarding proxy can call start(), but _markErrorObserved captures the original actor.
+  const actor = a.ref;
+  if (reportError && !observedErrorActors.has(actor)) {
     setTimeout(() => {
-      if (!observedErrorActors.has(a)) {
+      if (!observedErrorActors.has(actor)) {
         reportUnhandledError(err);
       }
     });
