@@ -694,6 +694,42 @@ describe('join states', () => {
     expect(started).toHaveBeenCalledOnce();
   });
 
+  it('keeps a source in place when another region stops waiting', () => {
+    const machine = joinedBy(
+      {
+        initial: 'paid',
+        states: { paid: { always: { target: '#j' } } }
+      },
+      {
+        initial: 'one',
+        always: ({ value }: any) =>
+          value.p.b === 'j' ? { target: '.other' } : undefined,
+        states: { one: { on: { B: { target: '#j' } } }, other: {} }
+      }
+    );
+    const actor = createActor(machine).start();
+    actor.send({ type: 'B' } as any);
+    expect(actor.getSnapshot().value).toEqual({ p: { a: 'paid', b: 'other' } });
+  });
+
+  it('runs functions that read a spawned reference with the real one', () => {
+    const child = createMachine({ context: { count: 42 } });
+    const read = (target: string) => (_: any, enq: any) => {
+      const ref = enq.spawn(child);
+      return { target, context: { count: ref.getSnapshot().context.count } };
+    };
+    const machine = joinedBy(
+      {
+        initial: 'one',
+        states: { one: { always: read('two') }, two: {} }
+      },
+      { initial: 'one', states: { one: {} } }
+    );
+    const actor = createActor(machine).start();
+    expect(actor.getSnapshot().value).toEqual({ p: { a: 'two', b: 'one' } });
+    expect((actor.getSnapshot().context as any).count).toBe(42);
+  });
+
   it('allows empty targets elsewhere in the machine', () => {
     const effect = vi.fn();
     const machine = joinedBy(

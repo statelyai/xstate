@@ -82,7 +82,7 @@ The transition into the join decides what a region does while it waits.
 
 In the example, `paid` uses `always`. After `PAID`, the region stays in `paid` until stock is reserved, so `REFUND` still works. `checking` uses an event, so after `RESERVED` the value of `stock` is `'ready'`.
 
-The actions and context updates of an `always` transition run when the join is taken, not when the region starts to wait. Those of a triggered transition run with its event.
+The actions and context updates of an `always` transition run when the join is taken, not when the region starts to wait. Those of a triggered transition run with its event. An `always` function that leads to a join must not read from an actor reference returned by `enq.spawn(...)`, because the actor does not exist until the join is taken. If it does, the region leaves its state and waits at the join.
 
 Invocations declared on the region itself keep running while the region waits. They stop when the parallel state is left.
 

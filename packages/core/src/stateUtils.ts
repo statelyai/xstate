@@ -2992,8 +2992,25 @@ function getAwaitedJoin(
   transition: AnyTransitionDefinition,
   resolveTransition: TransitionResultResolver
 ): AnyStateNode | undefined {
-  if (transition._join || transition.source.type === 'choice') return;
-  return resolveTransition(transition).targets?.[0]?._waitingFor;
+  const { source } = transition;
+  if (transition._join || source.type === 'choice') return;
+  if (!transition.to) return transition.target?.[0]?._waitingFor;
+  // Resolving the target can run the function again, so it is limited to the
+  // regions of a join.
+  const isInJoinRegion = [
+    source,
+    ...getProperAncestors(source, undefined)
+  ].some((node) =>
+    Object.values(node.states).some((child) => child._waitingFor)
+  );
+  if (!isInJoinRegion) return;
+  try {
+    return resolveTransition(transition).targets?.[0]?._waitingFor;
+  } catch {
+    // The function read an actor reference that does not exist yet. Taking the
+    // transition runs it with a real one, and reports any other error.
+    return;
+  }
 }
 
 /**
@@ -3136,8 +3153,8 @@ function selectEventlessTransitions(
 
   if (!snapshot.machine._hasJoins) return select();
 
-  // A conflicting transition can remove an arrival that a join needs. That join
-  // is then blocked for this microstep, so that its other regions stay in place.
+  // A selected transition can remove an arrival that a join needs, by conflicting
+  // with it or by leaving the waiting state. That join is then blocked for this microstep, so that its other regions stay in place.
   const blockedJoins = new Set<AnyStateNode>();
   while (true) {
     const readyJoins = getReadyJoins(
@@ -3150,16 +3167,28 @@ function selectEventlessTransitions(
       blockedJoins
     );
     const transitions = select(readyJoins);
-    const incomplete = [...readyJoins].find((join) =>
-      [...join._joinRegions!].some(
-        ([region, waiting]) =>
-          !snapshot.nodes.includes(waiting) &&
-          !transitions.some(
-            (transition) =>
-              getAwaitedJoin(transition, resolveTransition) === join &&
-              getJoinRegion(transition.source, join) === region
-          )
-      )
+    const nodeSet = new Set(snapshot.nodes);
+    const activeChildren = indexActiveChildren(nodeSet);
+    const incomplete = [...readyJoins].find(
+      (join) =>
+        !transitions.some((transition) => transition._join === join) &&
+        [...join._joinRegions!].some(([region, waiting]) =>
+          nodeSet.has(waiting)
+            ? transitions.some((transition) =>
+                computeExitSet(
+                  [transition],
+                  nodeSet,
+                  activeChildren,
+                  snapshot,
+                  resolveTransition
+                ).includes(waiting)
+              )
+            : !transitions.some(
+                (transition) =>
+                  getAwaitedJoin(transition, resolveTransition) === join &&
+                  getJoinRegion(transition.source, join) === region
+              )
+        )
     );
     if (!incomplete) return transitions;
     blockedJoins.add(incomplete);
