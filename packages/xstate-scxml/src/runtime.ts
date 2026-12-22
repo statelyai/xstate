@@ -889,7 +889,8 @@ function evaluateExpr(
   const fnBody = `
 ${self ? (scxmlScriptEnvironments.get(self)?.declarations.join('\n') ?? '') : ''}
 with (context) {
-  return (${normalizedExpr});
+  return (${normalizedExpr}
+  );
 }
   `.trim();
   // eslint-disable-next-line @typescript-eslint/no-implied-eval

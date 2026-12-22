@@ -1166,7 +1166,9 @@ describe('SCXML In() conditions', () => {
     "In('a.done') &amp;&amp; In('b-done')",
     "(In('a.done') &amp;&amp; In('b-done'))",
     "In('b-done') &amp;&amp; !In('a.start')",
-    "!In('a.start') &amp;&amp; !In('b-start')"
+    "!In('a.start') &amp;&amp; !In('b-start')",
+    "In('a.done') // comment",
+    "!In('a.start') // comment"
   ])('evaluates the condition %s against the active states', (cond) => {
     const machine = createMachineFromSCXML(`
       <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="p">
