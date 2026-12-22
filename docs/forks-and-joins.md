@@ -114,6 +114,8 @@ rejected: { id: 'rejected', type: 'join', target: 'editing' }
 
 A region that waits at one join after an event cannot also arrive at another. Use `always` when a region can satisfy more than one join, or handle an event on the parallel state to leave early.
 
+Once every region is waiting, the join is taken before any `always` transition on the parallel state itself.
+
 ## Joins and completion
 
 A region that waits at a join is not done, so the `onDone` of the parallel state does not run. Use `onDone` when every region ends in a [final state](final-states.md). Use a join when only some regions matter, when regions should stay responsive while they wait, or when different combinations lead to different states.
@@ -150,6 +152,8 @@ A join can target a fork, a [choice state](choice-states.md), a [history state](
 ## Persistence
 
 A waiting region is part of the state value, so a [persisted snapshot](persistence.md) needs no extra field. Renaming a join changes the value of regions that wait at it, so treat its key like any other state key when you migrate snapshots.
+
+The [Python and C# packages](https://github.com/statelyai/xstate) do not support forks and joins, so they reject machine JSON that contains them.
 
 ## TypeScript
 

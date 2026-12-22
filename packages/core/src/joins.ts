@@ -162,7 +162,9 @@ export function formatJoins(root: AnyStateNode): void {
     );
   }
 
-  for (const join of joins) {
+  // In reverse, since each is placed first: a taken join comes before the parallel
+  // state's own eventless transitions, and joins keep their document order.
+  for (const join of [...joins].reverse()) {
     const waiting = [...join._joinRegions!.values()];
     const owner = waiting[0].parent!.parent!;
     const target = outgoing.get(join)!;
@@ -176,6 +178,6 @@ export function formatJoins(root: AnyStateNode): void {
         waiting.every((node) => snapshot.nodes.includes(node))
     } as any);
     transition._join = join;
-    owner.always = [...(owner.always ?? []), transition];
+    owner.always = [transition, ...(owner.always ?? [])];
   }
 }

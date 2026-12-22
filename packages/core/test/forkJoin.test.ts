@@ -730,6 +730,49 @@ describe('join states', () => {
     expect((actor.getSnapshot().context as any).count).toBe(42);
   });
 
+  it('takes the join before an eventless transition of the parallel state', () => {
+    const child = createMachine({ context: { count: 42 } });
+    const create = (always: any) =>
+      createMachine({
+        context: { paid: false },
+        initial: 'p',
+        states: {
+          p: {
+            type: 'parallel',
+            always,
+            states: {
+              a: {
+                initial: 'one',
+                states: {
+                  one: { always: { target: '#j', context: { paid: true } } }
+                }
+              },
+              b: {
+                initial: 'one',
+                states: { one: { on: { B: { target: '#j' } } } }
+              }
+            }
+          },
+          j: { id: 'j', type: 'join', target: 'done' },
+          done: {},
+          elsewhere: {}
+        }
+      } as any);
+    for (const always of [
+      ({ context }: any) =>
+        context.paid ? { target: 'elsewhere' } : undefined,
+      ({ context }: any, enq: any) => {
+        if (!context.paid) return;
+        enq.spawn(child).getSnapshot().context.count;
+        return { target: 'elsewhere' };
+      }
+    ]) {
+      const actor = createActor(create(always)).start();
+      actor.send({ type: 'B' } as any);
+      expect(actor.getSnapshot().value).toBe('done');
+    }
+  });
+
   it('allows empty targets elsewhere in the machine', () => {
     const effect = vi.fn();
     const machine = joinedBy(

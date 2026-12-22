@@ -3169,9 +3169,17 @@ function selectEventlessTransitions(
     const transitions = select(readyJoins);
     const nodeSet = new Set(snapshot.nodes);
     const activeChildren = indexActiveChildren(nodeSet);
-    const incomplete = [...readyJoins].find(
-      (join) =>
-        !transitions.some((transition) => transition._join === join) &&
+    const incomplete = [...readyJoins].find((join) => {
+      const arrivedRegions = new Set(
+        transitions
+          .filter(
+            (transition) =>
+              getAwaitedJoin(transition, resolveTransition) === join
+          )
+          .map((transition) => getJoinRegion(transition.source, join))
+      );
+      return (
+        arrivedRegions.size > 0 &&
         [...join._joinRegions!].some(([region, waiting]) =>
           nodeSet.has(waiting)
             ? transitions.some((transition) =>
@@ -3183,13 +3191,10 @@ function selectEventlessTransitions(
                   resolveTransition
                 ).includes(waiting)
               )
-            : !transitions.some(
-                (transition) =>
-                  getAwaitedJoin(transition, resolveTransition) === join &&
-                  getJoinRegion(transition.source, join) === region
-              )
+            : !arrivedRegions.has(region)
         )
-    );
+      );
+    });
     if (!incomplete) return transitions;
     blockedJoins.add(incomplete);
   }
