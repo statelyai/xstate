@@ -52,7 +52,10 @@ function validatePersistedStateValue(
   path: string[]
 ): void {
   if (typeof stateValue === 'string') {
-    if (!Object.hasOwn(node.states, stateValue)) {
+    if (
+      !Object.hasOwn(node.states, stateValue) ||
+      node.states[stateValue].type === 'join'
+    ) {
       throw new InvalidSnapshotError(
         isDevelopment
           ? `Persisted snapshot references state '${path.concat(stateValue).join('.')}' which does not exist on ${describeMachine(machine.id)}.`

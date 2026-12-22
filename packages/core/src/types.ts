@@ -608,6 +608,8 @@ export type StateTypes =
   | 'parallel'
   | 'final'
   | 'choice'
+  | 'fork'
+  | 'join'
   | 'history'
   | ({} & string);
 
@@ -1236,6 +1238,8 @@ export interface AnyStateMachine extends AnyActorLogic {
   root: AnyStateNode;
   /** @internal */
   _hasEventlessTransitions?: boolean;
+  /** @internal */
+  _hasJoins?: boolean;
   /**
    * Adapter hooks for actor-local transition evaluation state. Used by
    * `@xstate/scxml`; not part of the stable API.
@@ -1767,6 +1771,8 @@ export interface TransitionDefinition<
   eventType: EventDescriptor<TEvent>;
   /** @internal Additional runtime matching for generated transitions. */
   _eventMatcher?: (event: EventObject, snapshot: AnyMachineSnapshot) => boolean;
+  /** @internal The transition that leaves a join. */
+  _isJoin?: boolean;
   to?: ((...args: any[]) => any) | undefined;
   input?:
     | Record<string, unknown>
@@ -3132,6 +3138,7 @@ export type StateSchema = {
   after?: unknown;
   always?: unknown;
   choice?: unknown;
+  regions?: unknown;
   meta?: unknown;
   output?: unknown;
   tags?: unknown;
@@ -3340,7 +3347,7 @@ type _GroupStateKeys<
   T extends StateSchema,
   S extends keyof T['states']
 > = S extends any
-  ? T['states'][S] extends { type: 'history' }
+  ? T['states'][S] extends { type: 'history' | 'fork' | 'join' }
     ? [never, never]
     : T extends { type: 'parallel' }
       ? [S, never]
@@ -3355,7 +3362,20 @@ type GroupStateKeys<T extends StateSchema, S extends keyof T['states']> = {
 };
 
 /** @public */
-export type ToStateValue<T extends StateSchema> = T extends {
+export type ToStateValue<T extends StateSchema> = StateValueOf<T, never>;
+
+/** The keys of the joins that are children of `T`. */
+type JoinKeys<T extends StateSchema> = {
+  [K in keyof T['states'] & string]: T['states'][K] extends { type: 'join' }
+    ? K
+    : never;
+}[keyof T['states'] & string];
+
+/**
+ * `TJoins` is the keys of the joins beside a parallel state. Each of its regions
+ * can wait at one, which shows as the value of the region.
+ */
+type StateValueOf<T extends StateSchema, TJoins> = T extends {
   states: Record<infer S, any>;
 }
   ? IsNever<S> extends true
@@ -3365,14 +3385,19 @@ export type ToStateValue<T extends StateSchema> = T extends {
         | (IsNever<GroupStateKeys<T, S>['nonLeaf']> extends false
             ? T extends { type: 'parallel' }
               ? {
-                  [K in GroupStateKeys<T, S>['nonLeaf']]: ToStateValue<
-                    T['states'][K]
-                  >;
+                  [K in GroupStateKeys<T, S>['nonLeaf']]:
+                    | StateValueOf<T['states'][K], never>
+                    | (T['states'][K] extends { initial: any }
+                        ? TJoins
+                        : never);
                 }
               : Compute<
                   Values<{
                     [K in GroupStateKeys<T, S>['nonLeaf']]: {
-                      [StateKey in K]: ToStateValue<T['states'][K]>;
+                      [StateKey in K]: StateValueOf<
+                        T['states'][K],
+                        JoinKeys<T>
+                      >;
                     };
                   }>
                 >

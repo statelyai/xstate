@@ -138,6 +138,8 @@ Every non-root state node accepts the following. All are optional.
 
 A [choice state](choice-states.md) is a different shape: it requires `type: 'choice'` and a `choice` function, and accepts only `id`, `tags`, `meta`, `description` and `route`. It cannot have `states`, `on`, `entry`, `exit`, `invoke`, `after`, `always` or `output`.
 
+[Forks and joins](forks-and-joins.md) also differ. A fork requires `type: 'fork'` and a `target` array. A join requires `type: 'join'` and one `target`, and accepts `regions`. Both accept only `id`, `meta`, `description` and `order` besides these.
+
 ```ts
 const machine = createMachine({
   initial: 'uploading',

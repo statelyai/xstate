@@ -390,6 +390,14 @@ active: {
 }
 on: { reset: { target: ['playback.stopped', 'volume.audible'] } }
 
+// fork: enter chosen states in several regions
+begin: { type: 'fork', target: ['checkout.payment.card', 'checkout.stock.checking'] }
+
+// join: leave the parallel state once each participating region is ready
+ready: { id: 'ready', type: 'join', target: 'shipping' }
+paid: { always: { target: '#ready' } } // stays in `paid` while it waits
+checking: { on: { RESERVED: { target: '#ready' } } } // waits at the join
+
 // choice state: pass-through branch point, must resolve to a target
 routing: {
   type: 'choice',
@@ -430,7 +438,7 @@ s.createMachine({
 
 State contracts can declare schemas without `type` or `initial` metadata.
 
-See [final](final-states.md), [history](history-states.md), [parallel](parallel-states.md), [choice](choice-states.md), [route](route-states.md) and [state input](state-input.md).
+See [final](final-states.md), [history](history-states.md), [parallel](parallel-states.md), [forks and joins](forks-and-joins.md), [choice](choice-states.md), [route](route-states.md) and [state input](state-input.md).
 
 ## Internal events
 

@@ -441,8 +441,14 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
   if (isDevelopment && snapshotData.status === 'active') {
     // Restored snapshots are opaque: eventless transitions are not
     // re-evaluated on restore. Detected structurally; guards never run.
+    // Waiting at a join is a stable state, so it needs no warning.
     const eventlessNode = nodes.find(
-      (node) => node.always?.length || node.type === 'choice'
+      (node) =>
+        node.type === 'choice' ||
+        node.always?.some(
+          (transition) =>
+            !transition._isJoin && !transition.target?.[0]?._waitingFor
+        )
     );
     if (eventlessNode) {
       console.warn(

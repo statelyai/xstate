@@ -54,6 +54,11 @@ const CHOICE_CONFIG_KEYS =
     ' '
   );
 
+const FORK_JOIN_CONFIG_KEYS =
+  'invoke after on entry exit always states initial onDone onError timeout onTimeout history output choice route tags'.split(
+    ' '
+  );
+
 interface StateNodeOptions<
   TStateMeta extends MetaObject,
   TTransitionMeta extends MetaObject
@@ -85,6 +90,8 @@ export class StateNode<
    * - `'parallel'` - orthogonal nested child state nodes (AND)
    * - `'history'` - history state node
    * - `'choice'` - pure routing decision state node
+   * - `'fork'` - pass-through state that enters several parallel regions
+   * - `'join'` - pass-through state that waits for several parallel regions
    * - `'final'` - final state node
    */
   public type:
@@ -93,7 +100,9 @@ export class StateNode<
     | 'parallel'
     | 'final'
     | 'history'
-    | 'choice';
+    | 'choice'
+    | 'fork'
+    | 'join';
   /** The string path from the root machine node to this node. */
   public path: string[];
   /** The child state nodes. */
@@ -161,6 +170,18 @@ export class StateNode<
   public after!: Array<DelayedTransitionDefinition<any, any, TTransitionMeta>>;
   public events!: Array<EventDescriptor<any>>;
   public ownEvents!: Array<EventDescriptor<any>>;
+  /**
+   * On a join: the waiting state of each participating region.
+   *
+   * @internal
+   */
+  public _joinRegions?: Map<AnyStateNode, AnyStateNode>;
+  /**
+   * On a waiting state: the join that its region waits at.
+   *
+   * @internal
+   */
+  public _waitingFor?: AnyStateNode;
   private _candidateCache?: Map<string, AnyTransitionDefinition[]>;
 
   constructor(
@@ -273,6 +294,13 @@ export class StateNode<
     this.transitions = formatTransitions(this) as typeof this.transitions;
     if (this.type === 'choice') {
       this.always = formatChoiceTransitions(this) as typeof this.always;
+    } else if (this.type === 'fork') {
+      this.always = [
+        formatTransition(this, NULL_EVENT, {
+          target: this.config.target,
+          description: this.config.description
+        } as AnyTransitionConfig)
+      ] as typeof this.always;
     } else if (this.config.always) {
       this.always = mapTransitionConfigs(
         this,
@@ -373,6 +401,11 @@ function validateStateNodeConfig(stateNode: AnyStateNode) {
     }
   }
 
+  if (stateNode.type === 'fork' || stateNode.type === 'join') {
+    validateForkOrJoinConfig(stateNode);
+    return;
+  }
+
   if (stateNode.type !== 'choice') {
     if (isDevelopment && config.choice !== undefined) {
       fail(
@@ -394,6 +427,41 @@ function validateStateNodeConfig(stateNode: AnyStateNode) {
     for (const key of CHOICE_CONFIG_KEYS) {
       if (config[key] !== undefined) {
         fail(`Choice state "${stateNode.id}" cannot declare \`${key}\`.`);
+      }
+    }
+  }
+}
+
+function validateForkOrJoinConfig(stateNode: AnyStateNode) {
+  const config = stateNode.config as any;
+  const isFork = stateNode.type === 'fork';
+  if (!stateNode.parent) {
+    fail(
+      isDevelopment
+        ? `A machine cannot have \`type: '${stateNode.type}'\`.`
+        : xstateError(81, stateNode.id)
+    );
+  }
+  const valid = isFork
+    ? Array.isArray(config.target) &&
+      config.target.length > 1 &&
+      config.target.every((t: unknown) => isStr(t) && t.trim())
+    : isStr(config.target) && config.target.trim();
+  if (!valid) {
+    fail(
+      isDevelopment
+        ? isFork
+          ? `Fork "${stateNode.id}" must declare a \`target\` array with at least two targets, one for each parallel region it enters.`
+          : `Join "${stateNode.id}" must declare one \`target\` string. To enter several regions, target a fork.`
+        : xstateError(81, stateNode.id)
+    );
+  }
+  if (isDevelopment) {
+    for (const key of FORK_JOIN_CONFIG_KEYS.concat(isFork ? 'regions' : [])) {
+      if (config[key] !== undefined) {
+        fail(
+          `${isFork ? 'Fork' : 'Join'} "${stateNode.id}" cannot declare \`${key}\`.`
+        );
       }
     }
   }
