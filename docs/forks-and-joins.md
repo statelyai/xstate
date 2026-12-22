@@ -105,16 +105,16 @@ ready: {
 
 ## Several joins
 
-A parallel state can have several joins, such as one for success and one for failure. The join whose regions are all ready is taken. If more than one is ready, the first in document order is taken.
+A parallel state can have several joins, such as one for success and one for failure. The join whose regions are all ready is taken. If more than one is ready, a join that every region has already reached comes first, then document order decides.
 
 ```ts
 approved: { id: 'approved', type: 'join', target: 'publishing' },
 rejected: { id: 'rejected', type: 'join', target: 'editing' }
 ```
 
-A region that waits at one join after an event cannot also arrive at another. Use `always` when a region can satisfy more than one join, or handle an event on the parallel state to leave early.
+A region that waits at one join after an event has left its state, so it does not count toward another join. A transition declared on the region itself can still move it to another join or back to one of its states, and the first join then loses that arrival. Use `always` when a region can satisfy more than one join, or handle an event on the parallel state to leave early.
 
-Once every participating region is waiting, the join is taken before any other `always` transition on the parallel state or inside it.
+Once every participating region has taken its transition to the join, the join is taken before any other `always` transition on the parallel state or inside it. Until then, a region that is held back by an `always` transition can still leave through another one.
 
 ## Joins and completion
 
