@@ -309,6 +309,19 @@ function extractSerializableDelays(
   return result;
 }
 
+/**
+ * Looks up a named source by own key only, so names like `toString` or
+ * `constructor` aren't found on `Object.prototype`.
+ */
+function getOwnSource<R extends Record<string, unknown>>(
+  record: R | undefined,
+  key: string
+): R[string] | undefined {
+  return record && Object.hasOwn(record, key)
+    ? (record[key] as R[string])
+    : undefined;
+}
+
 function mergeSources(
   json: MachineJSON,
   sources: MachineSources
@@ -334,7 +347,7 @@ function createExpressionResolver(
     if (!lang) {
       throw new Error(`Missing @exprLang for expression at ${path}`);
     }
-    const evaluator = sources.evaluators[lang];
+    const evaluator = getOwnSource(sources.evaluators, lang);
     if (!evaluator) {
       throw new Error(`Missing evaluator for @lang '${lang}' at ${path}`);
     }
@@ -534,20 +547,21 @@ function assertMachineJSON(
       return;
     }
     assertResolvable(condition.params, `${path}.params`);
-    if (json.guards?.[condition.type]) {
+    const declarativeGuard = getOwnSource(json.guards, condition.type);
+    if (declarativeGuard) {
       if (stack.includes(condition.type)) {
         throw new Error(
           `Circular guard reference: ${stack.concat(condition.type).join(' -> ')}`
         );
       }
       assertCondition(
-        json.guards[condition.type].when,
+        declarativeGuard.when,
         `$.guards.${condition.type}.when`,
         stack.concat(condition.type)
       );
       return;
     }
-    if (resolvedSources.guards[condition.type]) {
+    if (getOwnSource(resolvedSources.guards, condition.type)) {
       return;
     }
     const params = condition.params as Record<string, unknown> | undefined;
@@ -593,7 +607,7 @@ function assertMachineJSON(
       assertResolvable(action, path);
       return;
     }
-    const definition = json.actions?.[action.type];
+    const definition = getOwnSource(json.actions, action.type);
     if (definition) {
       if (stack.includes(action.type)) {
         throw new Error(
@@ -610,7 +624,7 @@ function assertMachineJSON(
       );
       return;
     }
-    if (!resolvedSources.actions[action.type]) {
+    if (!getOwnSource(resolvedSources.actions, action.type)) {
       throw new Error(`Missing action source "${action.type}"`);
     }
   }
@@ -722,7 +736,7 @@ function assertMachineJSON(
       const invokes = Array.isArray(node.invoke) ? node.invoke : [node.invoke];
       invokes.forEach((invoke, index) => {
         const invokePath = `${path}.invoke${Array.isArray(node.invoke) ? `[${index}]` : ''}`;
-        if (!resolvedSources.actors[invoke.src]) {
+        if (!getOwnSource(resolvedSources.actors, invoke.src)) {
           throw new Error(`Missing actor source "${invoke.src}"`);
         }
         assertResolvable(invoke.input, `${invokePath}.input`);
@@ -744,11 +758,11 @@ function assertMachineJSON(
         if (
           Number.isNaN(Number(delay)) &&
           parseDelayToMilliseconds(delay) === undefined &&
-          !json.delays?.[delay] &&
-          !resolvedSources.delays[delay] &&
-          json.delays?.[delay] !== 0 &&
-          (json.delays?.[delay] !== undefined ||
-            resolvedSources.delays[delay] !== 0)
+          !getOwnSource(json.delays, delay) &&
+          !getOwnSource(resolvedSources.delays, delay) &&
+          getOwnSource(json.delays, delay) !== 0 &&
+          (getOwnSource(json.delays, delay) !== undefined ||
+            getOwnSource(resolvedSources.delays, delay) !== 0)
         ) {
           throw new Error(`Missing delay source "${delay}"`);
         }
@@ -864,7 +878,7 @@ export function machineFromJSON(
         makeScope(args),
         `${path}.params`
       );
-      const declarativeGuard = json.guards?.[condition.type];
+      const declarativeGuard = getOwnSource(json.guards, condition.type);
       if (declarativeGuard) {
         const guard = resolveCondition(
           declarativeGuard.when,
@@ -873,7 +887,7 @@ export function machineFromJSON(
         );
         return !!guard?.({ ...args, params });
       }
-      const guardImpl = args.guards?.[condition.type];
+      const guardImpl = getOwnSource(args.guards, condition.type);
       if (!guardImpl) {
         throw new Error(
           getMissingGuardMessage(condition.type, args.guards ?? {})
@@ -1028,7 +1042,7 @@ export function machineFromJSON(
         makeScope(current(), { params: x.params }),
         `${actionPath}.params`
       );
-      const definition = json.actions?.[action.type];
+      const definition = getOwnSource(json.actions, action.type);
       if (!definition) {
         enq(x.actions[action.type], params);
         continue;
