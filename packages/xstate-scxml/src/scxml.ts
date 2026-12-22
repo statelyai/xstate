@@ -413,9 +413,9 @@ function mapActions(
 }
 
 function createGuard(cond: string): GuardJSON {
-  // Handle In() predicate
+  // Handle a lone In() predicate; compound conditions are evaluated at runtime
   if (cond.startsWith('In')) {
-    const inMatch = cond.trim().match(/^In\('(.*)'\)/);
+    const inMatch = cond.trim().match(/^In\('([^']*)'\)$/);
     if (inMatch) {
       return {
         type: '@xstate.stateIn',
@@ -424,9 +424,9 @@ function createGuard(cond: string): GuardJSON {
     }
   }
 
-  // Handle !In() predicate
+  // Handle a lone !In() predicate
   if (cond.startsWith('!In')) {
-    const notInMatch = cond.trim().match(/^!In\('(.*)'\)/);
+    const notInMatch = cond.trim().match(/^!In\('([^']*)'\)$/);
     if (notInMatch) {
       return {
         type: '@xstate.not',

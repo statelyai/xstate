@@ -249,3 +249,53 @@ it('evaluates In during transition content after exits and before entry', () => 
   expect(trace).toEqual([false, false, true]);
   actor.stop();
 });
+
+it.each([
+  ["In('left') && count > 5", 'rejected'],
+  ["In('left') && In('right')", 'accepted'],
+  ["In('other') || count == 0", 'accepted'],
+  ["!In('left') || count == 0", 'accepted'],
+  ["!In('other') && count > 5", 'rejected'],
+  ["In('left') == false", 'rejected']
+])('evaluates the whole condition %s', (cond, expected) => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="active">
+      <datamodel><data id="count" expr="0" /></datamodel>
+      <parallel id="active">
+        <transition event="GO" cond="${cond.replaceAll('&', '&amp;')}" target="accepted" />
+        <transition event="GO" target="rejected" />
+        <state id="left" />
+        <state id="right" />
+      </parallel>
+      <state id="accepted" />
+      <state id="rejected" />
+      <state id="other" />
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+
+  actor.send({ type: 'GO' });
+
+  expect(actor.getSnapshot().value).toBe(expected);
+  actor.stop();
+});
+
+it.each(["In('b')", "In('b') && count == 0", "count == 0 && In('b')"])(
+  'checks eventless condition %s against the state just entered',
+  (cond) => {
+    const machine = createMachineFromSCXML(`
+      <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="a">
+        <datamodel><data id="count" expr="0" /></datamodel>
+        <state id="a"><transition event="GO" target="b" /></state>
+        <state id="b"><transition cond="${cond.replaceAll('&', '&amp;')}" target="c" /></state>
+        <state id="c" />
+      </scxml>
+    `);
+    const actor = createActor(machine).start();
+
+    actor.send({ type: 'GO' });
+
+    expect(actor.getSnapshot().value).toBe('c');
+    actor.stop();
+  }
+);

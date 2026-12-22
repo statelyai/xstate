@@ -5,6 +5,7 @@ import {
   type AnyActorLogic,
   type AnyActorRef,
   type AnyEventObject,
+  type AnyMachineSnapshot,
   type AnyStateMachine,
   type AnyTransitionDefinition,
   type EventObject,
@@ -878,7 +879,8 @@ function evaluateExpr(
   context: MachineContext,
   expr: string,
   event: AnyEventObject | null,
-  self?: AnyActorRef
+  self?: AnyActorRef,
+  guardSnapshot?: AnyMachineSnapshot
 ): unknown {
   const normalizedExpr = expr.replace(/;+\s*$/, '');
   const sessionId = (self as any)?.sessionId ?? 'session_scxml';
@@ -905,7 +907,10 @@ with (context) {
   const In = (stateId: string) => {
     if (!self) return false;
     const sanitized = stateId.replace(/\./g, '$');
-    const transitionStates = scxmlTransitionStates.get(self);
+    // Between microsteps, the actor's own snapshot is older than the guard's.
+    const transitionStates =
+      guardSnapshot?.nodes.map((node) => node.id) ??
+      scxmlTransitionStates.get(self);
     if (transitionStates) {
       return transitionStates.some(
         (id) => id === sanitized || id.endsWith('.' + sanitized)
@@ -2353,12 +2358,12 @@ export function createMachineFromSCXMLConfig(
 
   // Register SCXML guard sources
   const providedGuards: Record<string, (args: any, params: any) => boolean> = {
-    'scxml.cond': ({ context, event, self }: any, params: any) => {
+    'scxml.cond': ({ context, event, self, _snapshot }: any, params: any) => {
       const scratch = getScratch(self);
       const expr = params?.expr as string;
       if (!expr) return true;
       try {
-        return !!evaluateExpr(context, expr, event, self);
+        return !!evaluateExpr(context, expr, event, self, _snapshot);
       } catch (err) {
         // Per SCXML spec, a cond that fails to evaluate is treated as false
         // AND raises error.execution. We can't enqueue from a guard, so
