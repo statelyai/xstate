@@ -773,6 +773,52 @@ describe('join states', () => {
     }
   });
 
+  it('takes the join before eventless transitions inside the parallel state', () => {
+    const always = ({ context }: any) =>
+      context.arrived ? { target: '#left' } : undefined;
+    const create = (exits: { a?: any; c?: any }) =>
+      createMachine({
+        context: { arrived: false },
+        initial: 'p',
+        states: {
+          p: {
+            type: 'parallel',
+            states: {
+              a: {
+                initial: 'one',
+                always: exits.a,
+                states: {
+                  one: { on: { GO: { target: 'two' } } },
+                  two: {
+                    always: { target: '#j', context: { arrived: true } }
+                  }
+                }
+              },
+              b: {
+                initial: 'one',
+                states: { one: { always: { target: '#j' } } }
+              },
+              c: {
+                initial: 'idle',
+                states: { idle: { always: exits.c } }
+              }
+            }
+          },
+          j: { id: 'j', type: 'join', target: 'joined' },
+          joined: {},
+          left: { id: 'left' }
+        }
+      } as any);
+
+    // `a` waits at the join, and `c` does not take part in it.
+    for (const exits of [{ a: always }, { c: always }]) {
+      const actor = createActor(create(exits)).start();
+      actor.send({ type: 'GO' } as any);
+      expect(actor.getSnapshot().value).toBe('joined');
+      expect(actor.getSnapshot().context).toEqual({ arrived: true });
+    }
+  });
+
   it('allows empty targets elsewhere in the machine', () => {
     const effect = vi.fn();
     const machine = joinedBy(

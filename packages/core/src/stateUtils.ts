@@ -3083,6 +3083,27 @@ function getReadyJoins(
   return ready;
 }
 
+/**
+ * The outermost parallel state around a state node with a join whose regions are
+ * all waiting.
+ */
+function getCompletedJoinOwner(
+  stateNode: AnyStateNode,
+  snapshot: AnyMachineSnapshot
+): AnyStateNode | undefined {
+  return getProperAncestors(stateNode, undefined)
+    .reverse()
+    .find((ancestor) =>
+      ancestor.always?.some(
+        (transition) =>
+          transition._join &&
+          [...transition._join._joinRegions!.values()].every((waiting) =>
+            snapshot.nodes.includes(waiting)
+          )
+      )
+    );
+}
+
 function selectEventlessTransitions(
   snapshot: AnyMachineSnapshot,
   event: AnyEventObject,
@@ -3107,7 +3128,11 @@ function selectEventlessTransitions(
     const enabledTransitionSet: Set<AnyTransitionDefinition> = new Set();
     for (const atomicStateNode of atomicStates) {
       loop: for (
-        let stateNode: AnyStateNode | undefined = atomicStateNode;
+        // Once every region of a join is waiting, nothing inside the parallel
+        // state can pre-empt it, since the effects of the arrivals already ran.
+        let stateNode: AnyStateNode | undefined =
+          (readyJoins && getCompletedJoinOwner(atomicStateNode, snapshot)) ??
+          atomicStateNode;
         stateNode;
         stateNode = stateNode.parent
       ) {

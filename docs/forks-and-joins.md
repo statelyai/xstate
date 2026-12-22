@@ -114,7 +114,7 @@ rejected: { id: 'rejected', type: 'join', target: 'editing' }
 
 A region that waits at one join after an event cannot also arrive at another. Use `always` when a region can satisfy more than one join, or handle an event on the parallel state to leave early.
 
-Once every region is waiting, the join is taken before any `always` transition on the parallel state itself.
+Once every participating region is waiting, the join is taken before any other `always` transition on the parallel state or inside it.
 
 ## Joins and completion
 
