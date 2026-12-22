@@ -5,7 +5,6 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@effect/platform-node@4.0.6>@effect/platform-node-shared': 4.0.6
   stylus: 0.64.0
   esbuild@>=0.28.0 <0.28.1: 0.28.1
   '@babel/core@>=7.0.0 <7.29.1': 7.29.7
@@ -1073,8 +1072,8 @@ importers:
   examples/effect-workflows:
     dependencies:
       '@effect/atom-react':
-        specifier: 4.0.6
-        version: 4.0.6(effect@4.0.6)(react@19.1.0)(scheduler@0.27.0)
+        specifier: 4.2.1
+        version: 4.2.1(effect@4.2.1)(react@19.1.0)(scheduler@0.27.0)
       '@statelyai/sdk':
         specifier: ^0.20.1
         version: 0.20.3(zod@4.4.3)
@@ -1085,8 +1084,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/xstate-react
       effect:
-        specifier: 4.0.6
-        version: 4.0.6
+        specifier: 4.2.1
+        version: 4.2.1
       react:
         specifier: 19.1.0
         version: 19.1.0
@@ -1098,11 +1097,11 @@ importers:
         version: link:../../packages/core
     devDependencies:
       '@effect/platform-node':
-        specifier: 4.0.6
-        version: 4.0.6(effect@4.0.6)(redis@4.7.1)
+        specifier: 4.2.1
+        version: 4.2.1(effect@4.2.1)(redis@4.7.1)
       '@effect/sql-sqlite-node':
-        specifier: 4.0.6
-        version: 4.0.6(effect@4.0.6)
+        specifier: 4.2.1
+        version: 4.2.1(effect@4.2.1)
       '@testing-library/react':
         specifier: ^16.2.0
         version: 16.3.0(@testing-library/dom@10.4.0)(@types/react-dom@19.2.4(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
@@ -3127,8 +3126,8 @@ importers:
         specifier: workspace:^
         version: link:../xstate-test
       effect:
-        specifier: 4.0.6
-        version: 4.0.6
+        specifier: 4.2.1
+        version: 4.2.1
       fast-check:
         specifier: 4.10.2
         version: 4.10.2
@@ -3441,8 +3440,8 @@ importers:
         specifier: ^1.65.1
         version: 1.65.1
       effect:
-        specifier: 4.0.6
-        version: 4.0.6
+        specifier: 4.2.1
+        version: 4.2.1
       fast-check:
         specifier: ^4.9.0
         version: 4.10.2
@@ -4367,30 +4366,30 @@ packages:
     resolution: {integrity: sha512-Vd/9EVDiu6PPJt9yAh6roZP6El1xHrdvIVGjyBsHR0RYwNHgL7FJPyIIW4fANJNG6FtyZfvlRPpFI4ZM/lubvw==, tarball: https://registry.npmjs.org/@csstools/css-tokenizer/-/css-tokenizer-3.0.4.tgz}
     engines: {node: '>=18'}
 
-  '@effect/atom-react@4.0.6':
-    resolution: {integrity: sha512-DpbuEdaJl+2/GW4KkrKtRD8YVPT+I29bh/TFE7JCGkB4YNiHWNE5q69EagDeK/QXi4RlSb+iR+rNGkORJ9qB/A==, tarball: https://registry.npmjs.org/@effect/atom-react/-/atom-react-4.0.6.tgz}
+  '@effect/atom-react@4.2.1':
+    resolution: {integrity: sha512-xM80ymZEG6ZfH3xyGnYZS+haJ2gL6ywkcF7o2bUhXb8/Buh5mGthNM8UDsH07R7L2RFixJu+rWDQtCt1QKGZjQ==}
     peerDependencies:
-      effect: ^4.0.6
+      effect: ^4.2.1
       react: '>=19.0.0 <20.0.0'
       scheduler: '>=0.25.0 <0.29.0'
 
-  '@effect/platform-node-shared@4.0.6':
-    resolution: {integrity: sha512-0PhyC4uG30xGtsajnxjkcBWfTjNRzUh4ZKl1Kvo/MNyCTb+W2O+fBzf7wCRCoqt+nLudiq4V7vX40Q8XIBuMaQ==, tarball: https://registry.npmjs.org/@effect/platform-node-shared/-/platform-node-shared-4.0.6.tgz}
-    engines: {node: '>=18.0.0'}
+  '@effect/platform-node-shared@4.2.1':
+    resolution: {integrity: sha512-c2dtjIuXQZ9O5NfizsFnV5ecIDGx/AekcS8dMXT1WVAf+hreBypVyYnpWYjkKqCxaJUqBfFkByJWsm8yruzsMQ==}
+    engines: {node: '>=22.19.0'}
     peerDependencies:
-      effect: ^4.0.6
+      effect: ^4.2.1
 
-  '@effect/platform-node@4.0.6':
-    resolution: {integrity: sha512-gXvGHAy0/8PZbWvMMguloDUyeSP+rzYEo3FSEqUuGduxo9ORcGioDxPI+GOLCIFfam7VuNkmSUxBOiRMIrMrBw==, tarball: https://registry.npmjs.org/@effect/platform-node/-/platform-node-4.0.6.tgz}
-    engines: {node: '>=18.0.0'}
+  '@effect/platform-node@4.2.1':
+    resolution: {integrity: sha512-CnhbuIoM8oxEzgsRznv7cCyaQtN8XBMoDuUtd7z/V759GlJOBZccu6L84Su5LQb+i1ywoZQ+K2laF8ZX9v7rHQ==}
+    engines: {node: '>=22.19.0'}
     peerDependencies:
-      effect: ^4.0.6
-      redis: '>=5.0.0 <7.0.0'
+      effect: ^4.2.1
+      redis: '>=5.1.0 <7.0.0'
 
-  '@effect/sql-sqlite-node@4.0.6':
-    resolution: {integrity: sha512-mYWr1Ppoz3/XrY+ZBnYfdvZvdcAYJTO6VcWoNetBX5n2c0VKHqg9S8WO6EpgtV5WiR8/yHHmu3qkfAGHJmalcA==, tarball: https://registry.npmjs.org/@effect/sql-sqlite-node/-/sql-sqlite-node-4.0.6.tgz}
+  '@effect/sql-sqlite-node@4.2.1':
+    resolution: {integrity: sha512-0GB2+aieNykbrC2IDNURRm1elicgk7TVxXRK0kIB1c50RCrE7XaVUKtzisXFsBt5+GY92gqwx7f32h8eNjb/0Q==}
     peerDependencies:
-      effect: ^4.0.6
+      effect: ^4.2.1
 
   '@emnapi/core@1.11.0':
     resolution: {integrity: sha512-l9Oo58x0HOP5znGzVhYW9U3e5wVuA4LAZU2AGezTmkhO1CgQRFDhDg4nneHsu/t3WniXg9QrG2nIXL/ZS8ln8Q==, tarball: https://registry.npmjs.org/@emnapi/core/-/core-1.11.0.tgz}
@@ -8493,8 +8492,8 @@ packages:
   ee-first@1.1.1:
     resolution: {integrity: sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==, tarball: https://registry.npmjs.org/ee-first/-/ee-first-1.1.1.tgz}
 
-  effect@4.0.6:
-    resolution: {integrity: sha512-Tc3mkzuLR6t6P9dhLt0D2GrxYtmU5td4XEJEiXCmILz53IRIfJyHsKZWjTA3xEjiwpNTtXBgI4iqYPxMztBDrw==, tarball: https://registry.npmjs.org/effect/-/effect-4.0.6.tgz}
+  effect@4.2.1:
+    resolution: {integrity: sha512-8iAVVp7ERkoZ/UnvdLryTMv84qJZTdcBHDJgKuPWsfZNrIvcE+otuWtFeEXvobvCmJqoJ++V18Va7ZjNbF2+xw==}
 
   electron-to-chromium@1.5.427:
     resolution: {integrity: sha512-n14zb3FdsChZ2BNobqNHAJMcP3ifFv4paox2LvCrfVAQcqGiSURgbJl+PfMpHVCNFkStnNc+RRVtPBTVW5PDgw==, tarball: https://registry.npmjs.org/electron-to-chromium/-/electron-to-chromium-1.5.427.tgz}
@@ -11057,8 +11056,8 @@ packages:
     resolution: {integrity: sha512-IDxfleLmmbSskfWSUATiN1nfn2rDuvnMOqb5CWR92iIfojA0Ud+ulOAAEQ57LPr9rWmsreUyf5lwyao+7GNNVw==, tarball: https://registry.npmjs.org/undici/-/undici-7.29.0.tgz}
     engines: {node: '>=20.18.1'}
 
-  undici@8.13.1:
-    resolution: {integrity: sha512-Kt7EaPjh0s93lJH/PmW3d5rhkcpUa6fS3jqZ7+YGxNd9L7Xy/i827xe4C2uhhq+pJebM4tQOl5AgHmW11G5Skg==, tarball: https://registry.npmjs.org/undici/-/undici-8.13.1.tgz}
+  undici@8.14.1:
+    resolution: {integrity: sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==}
     engines: {node: '>=22.19.0'}
 
   unenv@2.0.0-rc.24:
@@ -11557,6 +11556,18 @@ packages:
 
   ws@8.23.0:
     resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==, tarball: https://registry.npmjs.org/ws/-/ws-8.23.0.tgz}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -12729,34 +12740,34 @@ snapshots:
 
   '@csstools/css-tokenizer@3.0.4': {}
 
-  '@effect/atom-react@4.0.6(effect@4.0.6)(react@19.1.0)(scheduler@0.27.0)':
+  '@effect/atom-react@4.2.1(effect@4.2.1)(react@19.1.0)(scheduler@0.27.0)':
     dependencies:
-      effect: 4.0.6
+      effect: 4.2.1
       react: 19.1.0
       scheduler: 0.27.0
 
-  '@effect/platform-node-shared@4.0.6(effect@4.0.6)':
+  '@effect/platform-node-shared@4.2.1(effect@4.2.1)':
     dependencies:
       '@types/ws': 8.18.2
-      effect: 4.0.6
-      ws: 8.23.0
+      effect: 4.2.1
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@effect/platform-node@4.0.6(effect@4.0.6)(redis@4.7.1)':
+  '@effect/platform-node@4.2.1(effect@4.2.1)(redis@4.7.1)':
     dependencies:
-      '@effect/platform-node-shared': 4.0.6(effect@4.0.6)
-      effect: 4.0.6
+      '@effect/platform-node-shared': 4.2.1(effect@4.2.1)
+      effect: 4.2.1
       redis: 4.7.1
-      undici: 8.13.1
+      undici: 8.14.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@effect/sql-sqlite-node@4.0.6(effect@4.0.6)':
+  '@effect/sql-sqlite-node@4.2.1(effect@4.2.1)':
     dependencies:
-      effect: 4.0.6
+      effect: 4.2.1
 
   '@emnapi/core@1.11.0':
     dependencies:
@@ -16221,7 +16232,7 @@ snapshots:
 
   ee-first@1.1.1: {}
 
-  effect@4.0.6: {}
+  effect@4.2.1: {}
 
   electron-to-chromium@1.5.427: {}
 
@@ -19241,7 +19252,7 @@ snapshots:
 
   undici@7.29.0: {}
 
-  undici@8.13.1: {}
+  undici@8.14.1: {}
 
   unenv@2.0.0-rc.24:
     dependencies:
@@ -19696,6 +19707,8 @@ snapshots:
   ws@8.21.3: {}
 
   ws@8.23.0: {}
+
+  ws@8.23.4: {}
 
   xml-name-validator@5.0.0: {}
 

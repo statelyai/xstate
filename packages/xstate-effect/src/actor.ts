@@ -1,4 +1,8 @@
-import { Cause, Duration, Effect, Queue, Stream } from 'effect';
+import * as Cause from 'effect/Cause';
+import * as Duration from 'effect/Duration';
+import * as Effect from 'effect/Effect';
+import * as Queue from 'effect/Queue';
+import * as Stream from 'effect/Stream';
 import { dual } from 'effect/Function';
 import type {
   Actor,

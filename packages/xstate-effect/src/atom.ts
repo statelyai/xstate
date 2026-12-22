@@ -1,4 +1,5 @@
-import { Cause, type Effect } from 'effect';
+import * as Cause from 'effect/Cause';
+import type * as Effect from 'effect/Effect';
 import { AsyncResult, Atom } from 'effect/reactivity';
 import {
   StateMachine,

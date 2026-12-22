@@ -1,4 +1,4 @@
-import type { Effect } from 'effect';
+import type * as Effect from 'effect/Effect';
 import type { AnyActorLogic, EventFromLogic, SnapshotFrom } from 'xstate';
 import type { EffectActor } from './effectActor.ts';
 import type { ActorStoppedError, EventRejectedError } from './errors.ts';
