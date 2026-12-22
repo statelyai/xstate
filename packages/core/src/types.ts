@@ -3388,7 +3388,7 @@ type StateValueOf<T extends StateSchema, TJoins> = T extends {
             ? T extends { type: 'parallel' }
               ? {
                   [K in GroupStateKeys<T, S>['nonLeaf']]:
-                    | StateValueOf<T['states'][K], never>
+                    | StateValueOf<T['states'][K], JoinKeys<T>>
                     | (T['states'][K] extends { initial: any }
                         ? TJoins
                         : never);

@@ -179,15 +179,17 @@ describe('join states', () => {
     }
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
-    const invalid = restoreActor(machine, {
-      ...(createActor(machine).start().getPersistedSnapshot() as any),
-      value: 'ready'
-    });
-    invalid.subscribe({ error: () => {} });
-    invalid.start();
-    expect((invalid.getSnapshot().error as Error).message).toContain(
-      "references state 'ready' which does not exist"
-    );
+    for (const value of ['ready', { ready: {} }]) {
+      const invalid = restoreActor(machine, {
+        ...(createActor(machine).start().getPersistedSnapshot() as any),
+        value
+      });
+      invalid.subscribe({ error: () => {} });
+      invalid.start();
+      expect((invalid.getSnapshot().error as Error)?.message).toContain(
+        "references state 'ready' which does not exist"
+      );
+    }
   });
 
   it('runs actions and context updates of incoming transitions once', () => {
@@ -885,6 +887,65 @@ describe('fork and join types', () => {
     } else {
       value satisfies 'shipping' | 'cancelled';
     }
+  });
+
+  it('types a waiting region when the join is inside a parallel state', () => {
+    const machine = createMachine({
+      type: 'parallel',
+      states: {
+        p: {
+          type: 'parallel',
+          states: {
+            a: {
+              initial: 'one',
+              states: { one: { on: { A: { target: '#j' } } } }
+            },
+            b: {
+              initial: 'one',
+              states: { one: { on: { B: { target: '#j' } } } }
+            }
+          }
+        },
+        j: { id: 'j', type: 'join', target: '#two' },
+        q: { initial: 'one', states: { one: {}, two: { id: 'two' } } }
+      }
+    });
+    const actor = createActor(machine).start();
+    actor.send({ type: 'A' });
+    const a: 'one' | 'j' = actor.getSnapshot().value.p.a;
+    expect(a).toBe('j');
+    // @ts-expect-error a join is not a region
+    void actor.getSnapshot().value.j;
+    // The comparison is a type error unless the value includes the join key.
+    expect(actor.getSnapshot().value.p.a === 'j').toBe(true);
+    actor.send({ type: 'B' });
+    expect(actor.getSnapshot().value).toEqual({
+      p: { a: 'one', b: 'one' },
+      q: 'two'
+    });
+  });
+
+  it('persists a region that waits at a join named `__proto__`', () => {
+    const region = (event: string) => ({
+      initial: 'one',
+      states: { one: { on: { [event]: { target: '#j' } } } }
+    });
+    const machine = createMachine({
+      initial: 'p',
+      states: {
+        p: { type: 'parallel', states: { a: region('A'), b: region('B') } },
+        ['__proto__']: { id: 'j', type: 'join', target: 'done' },
+        done: {}
+      }
+    } as any);
+    const actor = createActor(machine).start();
+    actor.send({ type: 'A' } as any);
+    const restored = restoreActor(
+      machine,
+      actor.getPersistedSnapshot() as any
+    ).start();
+    restored.send({ type: 'B' } as any);
+    expect(restored.getSnapshot().value).toBe('done');
   });
 
   it('rejects invalid configs', () => {

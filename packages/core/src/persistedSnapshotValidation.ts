@@ -89,7 +89,7 @@ function validatePersistedStateValue(
   }
   for (const key of keys) {
     const childNode = node.states[key];
-    if (!childNode) {
+    if (!childNode || childNode.type === 'join') {
       throw new InvalidSnapshotError(
         isDevelopment
           ? `Persisted snapshot references state '${path.concat(key).join('.')}' which does not exist on ${describeMachine(machine.id)}.`

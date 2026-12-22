@@ -14,7 +14,7 @@ import type {
   AnyStateNode,
   AnyTransitionDefinition
 } from './types.ts';
-import { fail, normalizeTarget, toArray } from './utils.ts';
+import { defineOwnProperty, fail, normalizeTarget, toArray } from './utils.ts';
 import { xstateError } from './xstateError.ts';
 
 /**
@@ -149,7 +149,7 @@ export function formatJoins(root: AnyStateNode): void {
       waiting.order = waiting._lastOrder =
         region.order + (Object.keys(region.states).length + 1) / 1e6;
       waiting._waitingFor = join;
-      region.states[join.key] = waiting;
+      defineOwnProperty(region.states, join.key, waiting);
       waiting._initialize();
       join._joinRegions.set(region, waiting);
     }
