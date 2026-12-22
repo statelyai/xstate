@@ -1158,3 +1158,36 @@ describe('SCXML done event descriptors', () => {
     expect(next.value).toBe('right');
   });
 });
+
+describe('SCXML In() conditions', () => {
+  it.each([
+    "In('a.done')",
+    "(In('a.done'))",
+    "In('a.done') &amp;&amp; In('b-done')",
+    "(In('a.done') &amp;&amp; In('b-done'))",
+    "In('b-done') &amp;&amp; !In('a.start')",
+    "!In('a.start') &amp;&amp; !In('b-start')"
+  ])('evaluates the condition %s against the active states', (cond) => {
+    const machine = createMachineFromSCXML(`
+      <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="p">
+        <parallel id="p">
+          <transition cond="${cond}" target="joined"/>
+          <state id="a">
+            <state id="a.start"><transition event="A" target="a.done"/></state>
+            <state id="a.done"/>
+          </state>
+          <state id="b">
+            <state id="b-start"><transition event="B" target="b-done"/></state>
+            <state id="b-done"/>
+          </state>
+        </parallel>
+        <state id="joined"/>
+      </scxml>
+    `);
+    const [initial] = initialTransition(machine);
+    const [afterB] = transition(machine, initial, { type: 'B' });
+    expect(afterB.value).not.toBe('joined');
+    const [afterA] = transition(machine, afterB, { type: 'A' });
+    expect(afterA.value).toBe('joined');
+  });
+});

@@ -2353,11 +2353,19 @@ export function createMachineFromSCXMLConfig(
 
   // Register SCXML guard sources
   const providedGuards: Record<string, (args: any, params: any) => boolean> = {
-    'scxml.cond': ({ context, event, self }: any, params: any) => {
+    'scxml.cond': ({ context, event, self, _snapshot }: any, params: any) => {
       const scratch = getScratch(self);
       const expr = params?.expr as string;
       if (!expr) return true;
+      const previousStates = scxmlTransitionStates.get(self);
       try {
+        // `In(...)` must see this microstep's states, not the last published ones.
+        if (_snapshot) {
+          scxmlTransitionStates.set(
+            self,
+            _snapshot.nodes.map((node: any) => node.id)
+          );
+        }
         return !!evaluateExpr(context, expr, event, self);
       } catch (err) {
         // Per SCXML spec, a cond that fails to evaluate is treated as false
@@ -2377,6 +2385,9 @@ export function createMachineFromSCXMLConfig(
           reason: message
         });
         return false;
+      } finally {
+        if (previousStates) scxmlTransitionStates.set(self, previousStates);
+        else scxmlTransitionStates.delete(self);
       }
     }
   };
