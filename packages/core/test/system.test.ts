@@ -342,6 +342,126 @@ describe('system', () => {
     expect(actor.system.get('test2')).toBeUndefined();
   });
 
+  it.each([undefined, 'worker'])(
+    'reuses a stopped child registry key (id: %s)',
+    (id) => {
+      const stopped = vi.fn();
+      const started = vi.fn(() => stopped);
+      const worker = createCallbackLogic(started);
+      const options = {
+        registryKey: 'worker',
+        ...(id !== undefined && { id })
+      };
+      const machine = createMachine({
+        actors: { worker },
+        context: ({ spawn, actors }) => ({
+          ref: spawn(actors.worker, options)
+        }),
+        on: {
+          restart: ({ context }, enq) => {
+            enq.stop(context.ref);
+            return { context: { ref: enq.spawn(worker, options) } };
+          },
+          duplicate: (_, enq) => {
+            enq.spawn(worker, { registryKey: 'worker' });
+          }
+        }
+      });
+      const error = vi.fn();
+      const actor = createActor(machine);
+      actor.subscribe({ error });
+      actor.start();
+      try {
+        const initial = actor.getSnapshot();
+        const [planned] = transition(machine, initial, { type: 'restart' });
+        expect(planned.context.ref).not.toBe(initial.context.ref);
+        expect(actor.system.get('worker')).toBe(initial.context.ref);
+        expect(started).toHaveBeenCalledTimes(1);
+        expect(stopped).not.toHaveBeenCalled();
+
+        for (let i = 0; i < 2; i++) {
+          const original = actor.getSnapshot().context.ref;
+          expect(actor.system.get('worker')).toBe(original);
+          actor.send({ type: 'restart' });
+          expect(error).not.toHaveBeenCalled();
+          const replacement = actor.getSnapshot().context.ref;
+          expect(actor.getSnapshot().status).toBe('active');
+          expect(replacement).not.toBe(original);
+          expect(actor.system.get('worker')).toBe(replacement);
+          expect(Object.values(actor.getSnapshot().children)).toEqual([
+            replacement
+          ]);
+          expect(original.getSnapshot().status).toBe('stopped');
+          expect(started).toHaveBeenCalledTimes(i + 2);
+          expect(stopped).toHaveBeenCalledTimes(i + 1);
+        }
+
+        actor.send({ type: 'duplicate' });
+        expect(error).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message: expect.stringContaining(
+              "registry key 'worker' already exists"
+            )
+          })
+        );
+        expect(actor.getSnapshot().status).toBe('error');
+      } finally {
+        actor.stop();
+      }
+    }
+  );
+
+  it('keeps registry keys reserved when a conflicting transition only plans a stop', () => {
+    const worker = createCallbackLogic(() => {});
+    const machine = createMachine({
+      context: ({ spawn }) => ({
+        ref: spawn(worker, { registryKey: 'worker' })
+      }),
+      initial: 'both',
+      states: {
+        both: {
+          type: 'parallel',
+          states: {
+            first: {
+              on: {
+                GO: (_, enq) => {
+                  enq.spawn(worker, { registryKey: 'worker' });
+                  return { target: '#out' };
+                }
+              }
+            },
+            second: {
+              on: {
+                GO: ({ context }, enq) => {
+                  enq.stop(context.ref);
+                  enq.spawn(worker, { registryKey: 'worker' });
+                  return { target: '#out' };
+                }
+              }
+            }
+          }
+        },
+        out: { id: 'out' }
+      }
+    });
+    const error = vi.fn();
+    const actor = createActor(machine);
+    actor.subscribe({ error });
+    actor.start();
+    try {
+      actor.send({ type: 'GO' });
+      expect(error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining(
+            "registry key 'worker' already exists"
+          )
+        })
+      );
+    } finally {
+      actor.stop();
+    }
+  });
+
   it('should throw an error if an actor with the registry key already exists', () => {
     const machine = createMachine({
       initial: 'inactive',

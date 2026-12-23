@@ -103,6 +103,12 @@ export function createChildActorRef(
 ): AnyActor {
   const allocation = getAllocation(actorScope, localAllocation);
   try {
+    const existing =
+      options.registryKey && actorScope.system.get(options.registryKey);
+    if (existing && allocation.stopped.has(existing)) {
+      // A queued stop has released this child's key for the replacement.
+      actorScope.system._unregister(existing);
+    }
     const actor = actorScope.system.createActorRef(logic, options);
     allocation.actors.push(actor);
     if (options.id !== undefined) {
