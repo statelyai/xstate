@@ -812,13 +812,13 @@ describe('interpreter', () => {
   });
 
   it('should throw an error if the initial state is an inherited property name', () => {
-    const snapshot = createActor(
-      createMachine({
-        id: 'fetchMachine',
-        initial: 'toString',
-        states: { idle: {} }
-      })
-    ).getSnapshot();
+    const invalidMachine = {
+      id: 'fetchMachine',
+      initial: 'toString',
+      states: { idle: {} }
+    };
+
+    const snapshot = createActor(createMachine(invalidMachine)).getSnapshot();
 
     expect(snapshot.status).toBe('error');
     expect(snapshot.error).toMatchInlineSnapshot(
