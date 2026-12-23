@@ -73,7 +73,7 @@ An actor's address is the `/`-joined path of actor ids from the root, such as `o
 
 ## Persist timers
 
-With the default actor clock, a timer persisted from a running actor includes its start time (`scheduledAt`). `restoreActor(...).start()` schedules the remaining duration toward the original deadline, including time while the application was offline. A timer past its deadline is scheduled with a zero delay. Its event is delivered asynchronously by the clock, rather than synchronously during restoration. Timer delivery can occur later if the event loop is busy.
+With the default actor clock, a timer persisted from a running actor includes its start time (`scheduledAt`). `restoreActor(...).start()` schedules the remaining duration toward the original deadline, including time while the application was offline. A timer past its deadline is scheduled with a zero delay. Its event is delivered asynchronously by the clock, rather than synchronously during restoration. When several of an actor's timers are past their deadlines, they are scheduled earliest deadline first. Timer delivery can occur later if the event loop is busy.
 
 For a 10-second timer started at t=0, saved and stopped at t=4, and restored at t=7:
 
