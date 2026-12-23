@@ -212,6 +212,27 @@ describe('v5 config diagnostics', () => {
     ).toThrowError("Child state 'nonexistent' does not exist");
   });
 
+  it.each(['toString', 'constructor', 'hasOwnProperty'])(
+    'throws on a sibling target named after the inherited property %s',
+    (name) => {
+      expect(() =>
+        createMachine({
+          initial: 'a',
+          states: { a: { on: { go: { target: name } } } }
+        } as any)
+      ).toThrowError(`Child state '${name}' does not exist`);
+    }
+  );
+
+  it('throws on a child target named after an inherited property', () => {
+    expect(() =>
+      createMachine({
+        initial: 'a',
+        states: { a: { on: { go: { target: '.toString' } } } }
+      } as any)
+    ).toThrowError("Child state 'toString' does not exist");
+  });
+
   it('throws on suffixed lifecycle event keys', () => {
     expect(() =>
       createMachine({
