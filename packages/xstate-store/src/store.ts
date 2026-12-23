@@ -347,7 +347,9 @@ function createStoreCore<
         typeof observerOrFn === 'function'
           ? { next: observerOrFn }
           : observerOrFn;
-      (inspectionObservers ??= new Set()).add(observer);
+      inspectionObservers ??= new Set();
+      const wasRegistered = inspectionObservers.has(observer);
+      inspectionObservers.add(observer);
 
       try {
         observer.next?.({
@@ -358,10 +360,9 @@ function createStoreCore<
           rootId: store.sessionId
         });
       } catch (error) {
-        // The caller never received a subscription handle, so it has no way to
-        // unsubscribe. Drop the observer before rethrowing instead of keeping a
-        // listener that throws on every later transition.
-        inspectionObservers.delete(observer);
+        if (!wasRegistered) {
+          inspectionObservers.delete(observer);
+        }
         throw error;
       }
 

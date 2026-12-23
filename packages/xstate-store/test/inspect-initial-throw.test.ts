@@ -19,3 +19,28 @@ it('does not keep an inspector that throws on its initial notification', () => {
   expect(() => store.trigger.inc()).not.toThrow();
   expect(calls).toEqual(['called']);
 });
+
+it('keeps the first subscription when registering the same observer throws', () => {
+  const store = createStore({
+    context: { count: 0 },
+    on: { inc: (context) => ({ count: context.count + 1 }) }
+  });
+  let calls = 0;
+  const observer = {
+    next() {
+      if (++calls === 2) {
+        throw new Error('second registration failed');
+      }
+    }
+  };
+
+  const subscription = store.inspect(observer);
+  expect(() => store.inspect(observer)).toThrow('second registration failed');
+
+  store.trigger.inc();
+  expect(calls).toBe(3);
+
+  subscription.unsubscribe();
+  store.trigger.inc();
+  expect(calls).toBe(3);
+});
