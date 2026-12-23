@@ -23,6 +23,52 @@ export function assertRegistryKeyAvailable(
   }
 }
 
+// Only keys actually claimed during replacement allocation are transferred.
+const stoppedRegistryActors = new WeakMap<
+  AnyActor['system'],
+  ReadonlySet<AnyActor>
+>();
+
+/** @internal */
+export function withStoppedRegistryActors<T>(
+  system: AnyActor['system'],
+  stopped: readonly AnyActor[],
+  allocate: () => T
+): T {
+  if (!stopped.length) return allocate();
+  const previous = stoppedRegistryActors.get(system);
+  stoppedRegistryActors.set(system, new Set([...(previous ?? []), ...stopped]));
+  try {
+    return allocate();
+  } finally {
+    if (previous) stoppedRegistryActors.set(system, previous);
+    else stoppedRegistryActors.delete(system);
+  }
+}
+
+/** @internal */
+export function releaseStoppedRegistryActor(
+  system: AnyActor['system'],
+  existing: AnyActor | undefined,
+  actor: AnyActor
+): AnyActor | undefined {
+  if (!existing || existing === actor) return existing;
+  const stopped = stoppedRegistryActors.get(system);
+  if (stopped) {
+    for (
+      let ancestor: AnyActor | undefined = existing;
+      ancestor;
+      ancestor = ancestor._parent
+    ) {
+      if (stopped.has(ancestor)) {
+        system._unregister(existing);
+        return undefined;
+      }
+    }
+  }
+  return existing;
+}
+
 /** Snapshot-scoped actor identity and system view. @internal */
 export interface SnapshotActorRef {
   actor: AnyActor;
@@ -200,7 +246,11 @@ export function createSnapshotSystem(
         markSystemSnapshotDirty(system);
       },
       _set: (registryKey: PropertyKey, actor: AnyActor) => {
-        const existing = keyedActors.get(registryKey);
+        const existing = releaseStoppedRegistryActor(
+          system,
+          keyedActors.get(registryKey),
+          actor
+        );
         assertRegistryKeyAvailable(registryKey, existing, actor);
         if (existing !== actor) {
           committedKeys ??= new Map(keyedActors);

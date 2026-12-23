@@ -1,6 +1,6 @@
 import isDevelopment from '#is-development';
-import { isMachineSnapshot } from './State.ts';
-import { ProcessingStatus, type InternalActorOptions } from './createActor.ts';
+import type { InternalActorOptions } from './createActor.ts';
+import { withStoppedRegistryActors } from './snapshotActorRef.ts';
 import { xstateError } from './xstateError.ts';
 import { fail } from './utils.ts';
 import { getActorIdPrefix, parseGeneratedActorId } from './system.ts';
@@ -104,17 +104,19 @@ export function createChildActorRef(
 ): AnyActor {
   const allocation = getAllocation(actorScope, localAllocation);
   try {
-    for (const stopped of allocation.stopped) {
-      if (
-        stopped._parent === actorScope.self ||
-        Object.values(
-          getWorkingSnapshotOf(actorScope)?.children ?? {}
-        ).includes(stopped)
-      ) {
-        releaseRegistryKeys(actorScope, stopped);
-      }
-    }
-    const actor = actorScope.system.createActorRef(logic, options);
+    const actor = allocation.stopped.size
+      ? withStoppedRegistryActors(
+          actorScope.system,
+          [...allocation.stopped].filter(
+            (stopped) =>
+              stopped._parent === actorScope.self ||
+              Object.values(
+                getWorkingSnapshotOf(actorScope)?.children ?? {}
+              ).includes(stopped)
+          ),
+          () => actorScope.system.createActorRef(logic, options)
+        )
+      : actorScope.system.createActorRef(logic, options);
     allocation.actors.push(actor);
     if (options.id !== undefined) {
       allocation.claimed.set(options.id, actor);
@@ -282,27 +284,6 @@ export function recordStoppedChild(
   allocation.stopped.add(actor);
   if (allocation.claimed.get(actor.id) === actor) {
     allocation.claimed.delete(actor.id);
-  }
-}
-
-// Release registered descendants in the candidate registry before a replacement initializes.
-function releaseRegistryKeys(actorScope: AnyActorScope, actor: AnyActor): void {
-  // Aborted allocations may have been discarded before initialization.
-  if (actor._processingStatus === ProcessingStatus.Stopped) return;
-  const { registryKey } = actor;
-  if (registryKey && actorScope.system.get(registryKey) === actor) {
-    actorScope.system._unregister(actor);
-  }
-  const snapshot = actor.getSnapshot();
-  if (isMachineSnapshot(snapshot)) {
-    for (const child of Object.values(snapshot.children ?? {}) as (
-      | AnyActor
-      | undefined
-    )[]) {
-      if (child?._parent === actor) {
-        releaseRegistryKeys(actorScope, child);
-      }
-    }
   }
 }
 

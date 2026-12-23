@@ -462,6 +462,69 @@ describe('system', () => {
     }
   });
 
+  it.each([undefined, 'reserved'])(
+    'can stop a reserved invoke before allocating another child (key: %s)',
+    (key) => {
+      const started = vi.fn();
+      const reserved = createCallbackLogic(started);
+      const replacement = createCallbackLogic(started);
+      const machine = createMachine({
+        invoke: { id: 'reserved', src: reserved, registryKey: 'reserved' },
+        entry: ({ children }, enq) => {
+          enq.stop(children.reserved);
+          enq.spawn(replacement, {
+            id: 'other',
+            ...(key && { registryKey: key })
+          });
+        }
+      });
+      const error = vi.fn();
+      const actor = createActor(machine);
+      actor.subscribe({ error });
+      actor.start();
+      try {
+        expect(error).not.toHaveBeenCalled();
+        expect(actor.getSnapshot().status).toBe('active');
+        expect(actor.getSnapshot().children.other).toBeDefined();
+        expect(actor.system.get('reserved')).toBe(
+          key ? actor.getSnapshot().children.other : undefined
+        );
+        expect(started).toHaveBeenCalledTimes(1);
+      } finally {
+        actor.stop();
+      }
+    }
+  );
+
+  it('keeps an unclaimed descendant key available until its parent stops', () => {
+    const leaf = createMachine({});
+    const worker = createMachine({
+      invoke: { src: leaf, registryKey: 'leaf' }
+    });
+    const observed = vi.fn();
+    const machine = createMachine({
+      context: ({ spawn }) => ({ ref: spawn(worker) }),
+      on: {
+        replace: ({ context, system }, enq) => {
+          enq(() => observed(system.get('leaf')));
+          enq.stop(context.ref);
+          enq.spawn(leaf, { id: 'other' });
+        }
+      }
+    });
+    const actor = createActor(machine).start();
+    try {
+      const original = actor.system.get('leaf');
+      expect(original).toBeDefined();
+      actor.send({ type: 'replace' });
+      expect(observed).toHaveBeenCalledExactlyOnceWith(original);
+      expect(actor.system.get('leaf')).toBeUndefined();
+      expect(actor.getSnapshot().status).toBe('active');
+    } finally {
+      actor.stop();
+    }
+  });
+
   it('should throw an error if an actor with the registry key already exists', () => {
     const machine = createMachine({
       initial: 'inactive',

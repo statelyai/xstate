@@ -62,6 +62,8 @@ Queued effects execute after the next snapshot is resolved, in the order they we
 - spawned and invoked child actors for the new state exist
 - the effect still runs even if the state it was queued in has already been exited
 
+If a synchronous queued effect throws during an event transition and a state `onError` recovers, XState reconciles unfinished child lifecycle effects with the recovered snapshot. It stops removed children and starts pending children retained by recovery. Other queued effects after the failure are skipped.
+
 Events raised with `enq.raise(...)` are processed before the actor handles the next external event. Events emitted with `enq.emit(...)` reach [`actor.on(...)`](emitted-events.md) handlers after the transition is applied, so a handler that reads the snapshot sees the state the transition produced.
 
 ## Which transition runs
