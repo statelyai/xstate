@@ -47,7 +47,7 @@ Registration happens as soon as the actor reference exists, so keys resolve befo
 
 Keys are unique within a system. Registering a second actor under a key already in use errors the actor.
 
-Entries are removed when their actor stops, whether the invocation's state is exited or the actor is stopped with `enq.stop(...)`. A parent can stop a registered child and spawn its replacement with the same key in one transition.
+Entries are removed when their actor stops, whether the invocation's state is exited or the actor is stopped with `enq.stop(...)`. A parent can stop a registered child and spawn its replacement with the same key in one transition. Registry keys belonging to the stopped child and its descendants are available to the replacement.
 
 ```ts
 actor.system.get('worker'); // ActorRef

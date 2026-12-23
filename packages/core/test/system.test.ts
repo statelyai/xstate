@@ -861,48 +861,83 @@ describe('system', () => {
     expect(actor.system.getAll()).toEqual({});
   });
 
-  it.skip('should unregister nested child registryKeys when stopping a parent actor', () => {
-    const subchild = createMachine({});
-
-    const child = createMachine({
-      actors: {
-        subchild
-      },
-      id: 'childSystem',
-      invoke: {
-        src: ({ actors }) => actors.subchild,
-        registryKey: 'subchild'
-      }
-    });
-
-    const parent = createMachine({
-      actors: { child },
-
-      // entry: spawnChild('child', { id: 'childId' }),
-      entry: ({ actors }, enq) => {
-        enq.spawn(actors.child, { id: 'childId' });
-      },
-      on: {
-        // restart: {
-        //   actions: [
-        //     stopChild('childId'),
-        //     spawnChild('child', { id: 'childId' })
-        //   ]
-        // }
-        restart: ({ children, actors }, enq) => {
-          enq.stop(children.childId);
-          enq.spawn(actors.child, { id: 'childId' });
+  it.each([undefined, 'worker'])(
+    'releases registered descendants when replacing a stopped child (key: %s)',
+    (registryKey) => {
+      const leaf = createMachine({});
+      const branch = createMachine({
+        invoke: { src: leaf, id: 'leaf', registryKey: 'leaf' }
+      });
+      const worker = createMachine({
+        invoke: { src: branch, id: 'branch' }
+      });
+      const options = { id: 'worker', ...(registryKey && { registryKey }) };
+      const checked = vi.fn(() => true);
+      const observed = vi.fn();
+      const parent = createMachine({
+        actors: { worker },
+        context: ({ spawn, actors }) => ({
+          ref: spawn(actors.worker, options)
+        }),
+        invoke: { src: leaf, registryKey: 'other' },
+        on: {
+          restart: ({ context }, enq) => {
+            enq.stop(context.ref);
+            return {
+              context: { ref: enq.spawn(worker, options) },
+              ensures: { registry: checked }
+            };
+          }
         }
+      });
+      const error = vi.fn();
+      const root = createActor(parent);
+      root.subscribe({ error });
+      root.start();
+      checked.mockImplementation(() => {
+        observed(root.system.get('leaf'), root.system.get('other'));
+        return true;
+      });
+      try {
+        const initial = root.getSnapshot();
+        const original = root.system.get('leaf');
+        const other = root.system.get('other');
+        expect(original).toBeDefined();
+        expect(other).toBeDefined();
+        const [planned] = transition(parent, initial, { type: 'restart' });
+        expect(planned.context.ref).not.toBe(initial.context.ref);
+        expect(root.system.get('leaf')).toBe(original);
+        expect(root.system.get('other')).toBe(other);
+
+        root.send({ type: 'restart' });
+        expect(error).not.toHaveBeenCalled();
+        const replacement = root.getSnapshot().context.ref;
+        expect(root.getSnapshot().status).toBe('active');
+        expect(replacement).not.toBe(initial.context.ref);
+        const newLeaf = replacement.getSnapshot().children.branch?.getSnapshot()
+          .children.leaf;
+        expect(newLeaf).toBeDefined();
+        expect(root.system.get('leaf')).toBe(newLeaf);
+        expect(newLeaf).not.toBe(original);
+        expect(original?.getSnapshot().status).toBe('stopped');
+        expect(root.system.get('other')).toBe(other);
+        if (registryKey) expect(root.system.get(registryKey)).toBe(replacement);
+        expect(observed).toHaveBeenLastCalledWith(original, other);
+
+        checked.mockImplementation(() => {
+          observed(root.system.get('leaf'), root.system.get('other'));
+          return false;
+        });
+        root.send({ type: 'restart' });
+        expect(error).toHaveBeenCalledWith(
+          expect.objectContaining({ kind: 'ensures', assertion: 'registry' })
+        );
+        expect(observed).toHaveBeenLastCalledWith(newLeaf, other);
+        expect(root.system.get('leaf')).toBeUndefined();
+        expect(root.system.get('other')).toBeUndefined();
+      } finally {
+        root.stop();
       }
-    });
-
-    const root = createActor(parent).start();
-
-    expect(root.system.get('subchild')).toBeDefined();
-
-    // This should not throw "Actor with registry key 'subchild' already exists"
-    expect(() => root.send({ type: 'restart' })).not.toThrow();
-
-    expect(root.system.get('subchild')).toBeDefined();
-  });
+    }
+  );
 });
