@@ -987,7 +987,6 @@ with (context) {
 const ECMASCRIPT_IDENTIFIER_START = /[$_\p{ID_Start}]/u;
 const ECMASCRIPT_IDENTIFIER_PART = /[$_\u200C\u200D\p{ID_Continue}]/u;
 const REGEX_PREFIX_KEYWORDS = new Set([
-  'await',
   'case',
   'delete',
   'do',
@@ -995,12 +994,10 @@ const REGEX_PREFIX_KEYWORDS = new Set([
   'in',
   'instanceof',
   'new',
-  'of',
   'return',
   'throw',
   'typeof',
-  'void',
-  'yield'
+  'void'
 ]);
 
 function isJsIdentifierStart(source: string, index: number): boolean {
@@ -1369,10 +1366,14 @@ function parseAssignLocation(
   return segments;
 }
 
-function cloneAssignContainer(container: object): Record<string, unknown> {
+function cloneAssignContainer(
+  container: object,
+  workingObjects?: WeakSet<object>
+): Record<string, unknown> {
   const clone = Array.isArray(container)
     ? new Array(container.length)
     : Object.create(Object.getPrototypeOf(container));
+  workingObjects?.add(clone);
   for (const key of Object.keys(container)) {
     Object.defineProperty(clone, key, {
       value: (container as Record<string, unknown>)[key],
@@ -1389,7 +1390,8 @@ function assignAtLocation(
   sourceContext: MachineContext,
   location: string,
   path: string[],
-  value: unknown
+  value: unknown,
+  workingObjects?: WeakSet<object>
 ): void {
   const root = path[0]!;
   if (path.length === 1) {
@@ -1400,14 +1402,14 @@ function assignAtLocation(
   if (!rootValue || typeof rootValue !== 'object') {
     throw new Error(`Invalid assign location: ${location}`);
   }
-  const clonedRoot = cloneAssignContainer(rootValue);
+  const clonedRoot = cloneAssignContainer(rootValue, workingObjects);
   let target = clonedRoot;
   for (const segment of path.slice(1, -1)) {
     const child = target[segment];
     if (!child || typeof child !== 'object') {
       throw new Error(`Invalid assign location: ${location}`);
     }
-    const clonedChild = cloneAssignContainer(child);
+    const clonedChild = cloneAssignContainer(child, workingObjects);
     target[segment] = clonedChild;
     target = clonedChild;
   }
@@ -1415,44 +1417,106 @@ function assignAtLocation(
   targetContext[root] = clonedRoot;
 }
 
-function datamodelValuesEqual(
+interface DatamodelComparison {
+  previousToNext: Map<object, object>;
+  nextToPrevious: Map<object, object>;
+}
+
+function compareDatamodelValues(
   a: unknown,
   b: unknown,
-  seen = new WeakMap<object, object>()
+  seen: DatamodelComparison,
+  added: Array<[object, object]>
 ): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) {
     return false;
   }
+
+  const mappedNext = seen.previousToNext.get(a);
+  if (mappedNext !== undefined) return mappedNext === b;
+  const mappedPrevious = seen.nextToPrevious.get(b);
+  if (mappedPrevious !== undefined) return mappedPrevious === a;
+
+  const mapPair = () => {
+    seen.previousToNext.set(a, b);
+    seen.nextToPrevious.set(b, a);
+    added.push([a, b]);
+  };
+
+  if (a instanceof Date || b instanceof Date) {
+    if (!(a instanceof Date) || !(b instanceof Date)) return false;
+    mapPair();
+    return a.getTime() === b.getTime();
+  }
+  if (a instanceof RegExp || b instanceof RegExp) {
+    if (!(a instanceof RegExp) || !(b instanceof RegExp)) return false;
+    mapPair();
+    return (
+      a.source === b.source &&
+      a.flags === b.flags &&
+      a.lastIndex === b.lastIndex
+    );
+  }
+  if (a instanceof Map || b instanceof Map) {
+    if (!(a instanceof Map) || !(b instanceof Map)) return false;
+    if (a.size !== b.size) return false;
+    mapPair();
+    const aEntries = a.entries();
+    const bEntries = b.entries();
+    for (let index = 0; index < a.size; index++) {
+      const aEntry = aEntries.next().value as [unknown, unknown];
+      const bEntry = bEntries.next().value as [unknown, unknown];
+      if (
+        !compareDatamodelValues(aEntry[0], bEntry[0], seen, added) ||
+        !compareDatamodelValues(aEntry[1], bEntry[1], seen, added)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (a instanceof Set || b instanceof Set) {
+    if (!(a instanceof Set) || !(b instanceof Set)) return false;
+    if (a.size !== b.size) return false;
+    mapPair();
+    const aValues = a.values();
+    const bValues = b.values();
+    for (let index = 0; index < a.size; index++) {
+      const aValue = aValues.next().value;
+      const bValue = bValues.next().value;
+      if (!compareDatamodelValues(aValue, bValue, seen, added)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   const aIsArray = Array.isArray(a);
   const bIsArray = Array.isArray(b);
+  if (aIsArray !== bIsArray) return false;
   const aPrototype = Object.getPrototypeOf(a);
   const bPrototype = Object.getPrototypeOf(b);
-  const aCloneable =
-    aIsArray || aPrototype === Object.prototype || aPrototype === null;
-  const bCloneable =
-    bIsArray || bPrototype === Object.prototype || bPrototype === null;
-  if (!aCloneable || !bCloneable) return false;
-  if (aIsArray !== bIsArray || aPrototype !== bPrototype) return false;
-  if (
-    aIsArray &&
-    bIsArray &&
-    (a as unknown[]).length !== (b as unknown[]).length
-  ) {
+  if (aPrototype !== bPrototype) return false;
+  if (!aIsArray && aPrototype !== Object.prototype && aPrototype !== null) {
     return false;
   }
-  if (seen.get(a) === b) return true;
-  seen.set(a, b);
+  if (aIsArray && (a as unknown[]).length !== (b as unknown[]).length) {
+    return false;
+  }
+
+  mapPair();
   const aKeys = Object.keys(a);
   const bKeys = Object.keys(b);
   if (aKeys.length !== bKeys.length) return false;
   for (const key of aKeys) {
     if (
       !Object.prototype.hasOwnProperty.call(b, key) ||
-      !datamodelValuesEqual(
-        (a as Record<string, unknown>)[key],
-        (b as Record<string, unknown>)[key],
-        seen
+      !compareDatamodelValues(
+        Reflect.get(a, key),
+        Reflect.get(b, key),
+        seen,
+        added
       )
     ) {
       return false;
@@ -1461,27 +1525,158 @@ function datamodelValuesEqual(
   return true;
 }
 
+function datamodelValuesEqual(
+  a: unknown,
+  b: unknown,
+  seen: DatamodelComparison
+): boolean {
+  const added: Array<[object, object]> = [];
+  const equal = compareDatamodelValues(a, b, seen, added);
+  if (!equal) {
+    for (const [previous, next] of added) {
+      seen.previousToNext.delete(previous);
+      seen.nextToPrevious.delete(next);
+    }
+  }
+  return equal;
+}
+
+function resolveCommittedValue(
+  value: unknown,
+  seen: DatamodelComparison,
+  workingObjects: WeakSet<object>,
+  resolved: WeakMap<object, unknown>
+): unknown {
+  if (!value || typeof value !== 'object') return value;
+  if (seen.nextToPrevious.has(value)) {
+    return seen.nextToPrevious.get(value);
+  }
+  if (!workingObjects.has(value)) return value;
+  if (resolved.has(value)) return resolved.get(value);
+  if (value instanceof Date) {
+    const copy = new Date(value.getTime());
+    resolved.set(value, copy);
+    return copy;
+  }
+  if (value instanceof RegExp) {
+    const copy = new RegExp(value.source, value.flags);
+    copy.lastIndex = value.lastIndex;
+    resolved.set(value, copy);
+    return copy;
+  }
+  if (value instanceof Map) {
+    const copy = new Map<unknown, unknown>();
+    resolved.set(value, copy);
+    for (const [key, entryValue] of value) {
+      copy.set(
+        resolveCommittedValue(key, seen, workingObjects, resolved),
+        resolveCommittedValue(entryValue, seen, workingObjects, resolved)
+      );
+    }
+    return copy;
+  }
+  if (value instanceof Set) {
+    const copy = new Set<unknown>();
+    resolved.set(value, copy);
+    for (const entry of value) {
+      copy.add(resolveCommittedValue(entry, seen, workingObjects, resolved));
+    }
+    return copy;
+  }
+  const isArray = Array.isArray(value);
+  const prototype = Object.getPrototypeOf(value);
+  if (!isArray && prototype !== Object.prototype && prototype !== null) {
+    return value;
+  }
+  const copy: Record<string, unknown> | unknown[] = isArray
+    ? new Array(value.length)
+    : Object.create(prototype);
+  resolved.set(value, copy);
+  for (const key of Object.keys(value)) {
+    Object.defineProperty(copy, key, {
+      value: resolveCommittedValue(
+        Reflect.get(value, key),
+        seen,
+        workingObjects,
+        resolved
+      ),
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  }
+  return copy;
+}
+
 function getChangedDatamodelRoots(
   previous: MachineContext,
-  next: MachineContext
+  next: MachineContext,
+  workingObjects: WeakSet<object>
 ): Array<[string, unknown]> {
-  const changes: Array<[string, unknown]> = [];
+  const seen: DatamodelComparison = {
+    previousToNext: new Map(),
+    nextToPrevious: new Map()
+  };
   const keys = new Set([...Object.keys(previous), ...Object.keys(next)]);
+  const changedRoots: string[] = [];
   for (const key of keys) {
     const hadKey = Object.prototype.hasOwnProperty.call(previous, key);
     const hasKey = Object.prototype.hasOwnProperty.call(next, key);
-    if (hadKey !== hasKey || !datamodelValuesEqual(previous[key], next[key])) {
-      changes.push([key, next[key]]);
+    if (
+      hadKey !== hasKey ||
+      !datamodelValuesEqual(previous[key], next[key], seen)
+    ) {
+      changedRoots.push(key);
     }
   }
-  return changes;
+  const resolved = new WeakMap<object, unknown>();
+  return changedRoots.map((key) => [
+    key,
+    resolveCommittedValue(next[key], seen, workingObjects, resolved)
+  ]);
 }
 
 function cloneDatamodelValue(
   value: unknown,
-  seen = new WeakMap<object, unknown>()
+  seen = new WeakMap<object, unknown>(),
+  workingObjects?: WeakSet<object>
 ): unknown {
   if (!value || typeof value !== 'object') return value;
+  if (seen.has(value)) return seen.get(value);
+  if (value instanceof Date) {
+    const clone = new Date(value.getTime());
+    seen.set(value, clone);
+    workingObjects?.add(clone);
+    return clone;
+  }
+  if (value instanceof RegExp) {
+    const clone = new RegExp(value.source, value.flags);
+    clone.lastIndex = value.lastIndex;
+    seen.set(value, clone);
+    workingObjects?.add(clone);
+    return clone;
+  }
+  if (value instanceof Map) {
+    const clone = new Map<unknown, unknown>();
+    seen.set(value, clone);
+    workingObjects?.add(clone);
+    for (const [key, entryValue] of value) {
+      clone.set(
+        cloneDatamodelValue(key, seen, workingObjects),
+        cloneDatamodelValue(entryValue, seen, workingObjects)
+      );
+    }
+    return clone;
+  }
+  if (value instanceof Set) {
+    const clone = new Set<unknown>();
+    seen.set(value, clone);
+    workingObjects?.add(clone);
+    for (const entry of value) {
+      clone.add(cloneDatamodelValue(entry, seen, workingObjects));
+    }
+    return clone;
+  }
   const prototype = Object.getPrototypeOf(value);
   if (
     !Array.isArray(value) &&
@@ -1490,14 +1685,14 @@ function cloneDatamodelValue(
   ) {
     return value;
   }
-  if (seen.has(value)) return seen.get(value);
   const clone: Record<string, unknown> | unknown[] = Array.isArray(value)
     ? new Array(value.length)
     : Object.create(prototype);
   seen.set(value, clone);
+  workingObjects?.add(clone);
   for (const key of Object.keys(value)) {
     Object.defineProperty(clone, key, {
-      value: cloneDatamodelValue(Reflect.get(value, key), seen),
+      value: cloneDatamodelValue(Reflect.get(value, key), seen, workingObjects),
       writable: true,
       enumerable: true,
       configurable: true
@@ -1717,25 +1912,14 @@ export function createMachineFromSCXMLConfig(
     };
   }
 
-  interface PreviewedFinalizerAssign {
-    changes: Array<[string, unknown]>;
-    error?: unknown;
-  }
-
-  interface FinalizerPreview {
-    context: MachineContext;
-    byActions: WeakMap<ActionJSON[], Map<number, PreviewedFinalizerAssign>>;
-  }
-
   interface ScxmlScratch {
     pendingPlatformErrors: Array<Record<string, unknown>>;
-    finalizerPreviews: Map<string, FinalizerPreview>;
   }
   const actorScratch = new WeakMap<AnyActorRef, ScxmlScratch>();
   function getScratch(self: AnyActorRef): ScxmlScratch {
     let scratch = actorScratch.get(self);
     if (!scratch) {
-      scratch = { pendingPlatformErrors: [], finalizerPreviews: new Map() };
+      scratch = { pendingPlatformErrors: [] };
       actorScratch.set(self, scratch);
     }
     return scratch;
@@ -2167,52 +2351,14 @@ export function createMachineFromSCXMLConfig(
         const invokeId =
           (x.event as any)._scxmlInvokeId ?? (x.event as any).actorId;
         if (invokeId === finalize.invokeId) {
-          const previews = getScratch(x.self)
-            .finalizerPreviews.get(invokeId)
-            ?.byActions.get(finalize.actions);
-          const finalizeActions = previews
-            ? finalize.actions.map((finalizeAction, actionIndex) => {
-                if (
-                  'type' in finalizeAction &&
-                  finalizeAction.type === 'scxml.assign' &&
-                  previews.has(actionIndex)
-                ) {
-                  const prepared = previews.get(actionIndex)!;
-                  return {
-                    type: 'scxml.previewedAssign',
-                    changes: prepared.changes,
-                    ...('error' in prepared ? { error: prepared.error } : {})
-                  } as unknown as ActionJSON;
-                }
-                return finalizeAction;
-              })
-            : finalize.actions;
           const result = executeActions(
-            finalizeActions,
+            finalize.actions,
             { ...x, context: { ...x.context, ...context } },
             enq,
             state
           );
           if (result.context) {
             context = result.context;
-          }
-        }
-      } else if (
-        (action as { type: string }).type === 'scxml.previewedAssign'
-      ) {
-        const previewed = action as unknown as {
-          changes: Array<[string, unknown]>;
-          error?: unknown;
-        };
-        if ('error' in previewed) {
-          // The preview already queued error.execution for this failure.
-          state.errored = true;
-          continue;
-        }
-        if (previewed.changes.length) {
-          context ??= {};
-          for (const [root, value] of previewed.changes) {
-            context[root] = value;
           }
         }
       } else if (action.type === 'scxml.forward') {
@@ -2243,8 +2389,13 @@ export function createMachineFromSCXMLConfig(
       } else if (action.type === 'scxml.assign') {
         const scxmlAction = action as ScxmlAssignJSON;
         const mergedContext = { ...x.context, ...context };
-        const working = cloneDatamodelValue(mergedContext) as MachineContext;
         try {
+          const workingObjects = new WeakSet<object>();
+          const working = cloneDatamodelValue(
+            mergedContext,
+            new WeakMap(),
+            workingObjects
+          ) as MachineContext;
           const value = evaluateExpr(
             working,
             scxmlAction.expr,
@@ -2262,11 +2413,19 @@ export function createMachineFromSCXMLConfig(
               `Cannot assign to SCXML system variable: ${scxmlAction.location}`
             );
           }
-          assignAtLocation(working, working, scxmlAction.location, path, value);
+          assignAtLocation(
+            working,
+            working,
+            scxmlAction.location,
+            path,
+            value,
+            workingObjects
+          );
           context ??= {};
           for (const [root, nextValue] of getChangedDatamodelRoots(
             mergedContext,
-            working
+            working,
+            workingObjects
           )) {
             context[root] = nextValue;
           }
@@ -2719,34 +2878,24 @@ export function createMachineFromSCXMLConfig(
     event: AnyEventObject,
     self: AnyActorRef,
     finalizers: NonNullable<TransitionJSON['_scxml']>['finalize']
-  ): MachineContext {
+  ): MachineContext | undefined {
     const invokeId = (event as any)._scxmlInvokeId ?? (event as any).actorId;
-    const scratch = getScratch(self);
-    const cached = scratch.finalizerPreviews.get(invokeId);
-    if (cached) return cached.context;
     const matchingFinalizers = (finalizers ?? []).filter(
       (finalizer) => finalizer.invokeId === invokeId
     );
     if (!matchingFinalizers.length) return context;
 
-    let finalized = cloneDatamodelValue(context) as MachineContext;
-    const byActions = new WeakMap<
-      ActionJSON[],
-      Map<number, PreviewedFinalizerAssign>
-    >();
-    let stopped = false;
+    const scratch = getScratch(self);
+    let finalized: MachineContext;
+    try {
+      finalized = cloneDatamodelValue(context) as MachineContext;
+    } catch (err) {
+      queuePlatformError(scratch, 'assign', err);
+      return undefined;
+    }
     for (const finalizer of matchingFinalizers) {
-      const previews = new Map<number, PreviewedFinalizerAssign>();
-      byActions.set(finalizer.actions, previews);
-      if (stopped) continue;
-      for (
-        let actionIndex = 0;
-        actionIndex < finalizer.actions.length;
-        actionIndex++
-      ) {
-        const action = finalizer.actions[actionIndex]!;
+      for (const action of finalizer.actions) {
         if (!('type' in action) || action.type !== 'scxml.assign') continue;
-        const before = cloneDatamodelValue(finalized) as MachineContext;
         try {
           const assignAction = action as ScxmlAssignJSON;
           const value = evaluateExpr(finalized, assignAction.expr, event, self);
@@ -2756,6 +2905,11 @@ export function createMachineFromSCXMLConfig(
             event,
             self
           );
+          if (SCXML_SYSTEM_VARIABLES.has(path[0]!)) {
+            throw new Error(
+              `Cannot assign to SCXML system variable: ${assignAction.location}`
+            );
+          }
           assignAtLocation(
             finalized,
             finalized,
@@ -2763,19 +2917,12 @@ export function createMachineFromSCXMLConfig(
             path,
             value
           );
-          previews.set(actionIndex, {
-            changes: getChangedDatamodelRoots(before, finalized)
-          });
         } catch (err) {
-          finalized = before;
           queuePlatformError(scratch, 'assign', err);
-          previews.set(actionIndex, { changes: [], error: err });
-          stopped = true;
-          break;
+          return undefined;
         }
       }
     }
-    scratch.finalizerPreviews.set(invokeId, { context: finalized, byActions });
     return finalized;
   }
 
@@ -2807,16 +2954,19 @@ export function createMachineFromSCXMLConfig(
       );
       const guard =
         resolvedGuard && t._scxml?.finalize?.length
-          ? (args: any) =>
-              resolvedGuard({
+          ? (args: any) => {
+              const finalizedContext = getFinalizedGuardContext(
+                args.context,
+                args.event,
+                args.self,
+                t._scxml!.finalize
+              );
+              if (!finalizedContext) return false;
+              return resolvedGuard({
                 ...args,
-                context: getFinalizedGuardContext(
-                  args.context,
-                  args.event,
-                  args.self,
-                  t._scxml!.finalize
-                )
-              })
+                context: finalizedContext
+              });
+            }
           : resolvedGuard;
       const resolveTransitionContext = (x: any) =>
         t.context
@@ -2951,9 +3101,7 @@ export function createMachineFromSCXMLConfig(
 
   provided._microstepHooks = {
     begin(self) {
-      const scratch = getScratch(self);
-      scratch.pendingPlatformErrors = [];
-      scratch.finalizerPreviews.clear();
+      getScratch(self).pendingPlatformErrors = [];
     },
     transitionContent(transitions, activeStates) {
       const blocks = [...transitions]
