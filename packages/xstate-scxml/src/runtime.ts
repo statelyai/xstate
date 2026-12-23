@@ -843,6 +843,7 @@ const scxmlIoProcessors = new WeakMap<AnyActorRef, object>();
 const scxmlEvents = new WeakMap<object, object>();
 const scxmlEnteringStates = new WeakMap<AnyActorRef, string[]>();
 const scxmlTransitionStates = new WeakMap<AnyActorRef, readonly string[]>();
+const scxmlDatamodelFunctions = new WeakSet<object>();
 
 function getScxmlIoProcessors(self: AnyActorRef, sessionId: string): object {
   let processors = scxmlIoProcessors.get(self);
@@ -878,7 +879,8 @@ function evaluateExpr(
   context: MachineContext,
   expr: string,
   event: AnyEventObject | null,
-  self?: AnyActorRef
+  self?: AnyActorRef,
+  previewEnvironment?: { declarations: string[] }
 ): unknown {
   const normalizedExpr = expr.replace(/;+\s*$/, '');
   const sessionId = (self as any)?.sessionId ?? 'session_scxml';
@@ -886,8 +888,13 @@ function evaluateExpr(
   const dataContext = Object.fromEntries(
     Object.entries(context).filter(([key]) => !SCXML_SYSTEM_VARIABLES.has(key))
   );
+  const scriptDeclarations = previewEnvironment
+    ? previewEnvironment.declarations
+    : self
+      ? (scxmlScriptEnvironments.get(self)?.declarations ?? [])
+      : [];
   const fnBody = `
-${self ? (scxmlScriptEnvironments.get(self)?.declarations.join('\n') ?? '') : ''}
+${scriptDeclarations.join('\n')}
 with (context) {
   return (${normalizedExpr});
 }
@@ -1305,7 +1312,8 @@ function assignAtLocation(
   location: string,
   event: AnyEventObject | null,
   self: AnyActorRef | undefined,
-  value: unknown
+  value: unknown,
+  previewEnvironment?: { declarations: string[] }
 ): string[] {
   const source = location.trim();
   let index = 0;
@@ -1348,7 +1356,13 @@ function assignAtLocation(
         throw new Error(`Invalid assign location: ${location}`);
       }
       index = closeIndex + 1;
-      const key = evaluateExpr(context, expression, event, self);
+      const key = evaluateExpr(
+        context,
+        expression,
+        event,
+        self,
+        previewEnvironment
+      );
       if (typeof key === 'symbol') {
         throw new Error(`Invalid assign location: ${location}`);
       }
@@ -1807,6 +1821,20 @@ function cloneDatamodelValue(
 const SCRIPT_PREVIEW_SAFE_GLOBALS = new Set([
   'Object',
   'Array',
+  'ArrayBuffer',
+  'DataView',
+  'Int8Array',
+  'Uint8Array',
+  'Uint8ClampedArray',
+  'Int16Array',
+  'Uint16Array',
+  'Int32Array',
+  'Uint32Array',
+  'Float32Array',
+  'Float64Array',
+  'BigInt64Array',
+  'BigUint64Array',
+  'SharedArrayBuffer',
   'String',
   'Number',
   'Boolean',
@@ -1858,6 +1886,211 @@ function createInertPreviewValue(): any {
   return inert;
 }
 
+function createBlockedPreviewFunction(inert: any): any {
+  const blocked: any = new Proxy(function () {}, {
+    apply: () => inert,
+    construct: () => inert,
+    get: (_target, property) => {
+      if (property === Symbol.toPrimitive) return () => 0;
+      if (property === 'toString') return () => '';
+      if (property === 'valueOf') return () => 0;
+      if (property === 'then') return undefined;
+      return blocked;
+    },
+    set: () => true
+  });
+  return blocked;
+}
+
+/**
+ * Prevents guarded previews from mutating host built-ins or reaching the real
+ * Function constructor while still allowing ordinary computations.
+ */
+function enterPreviewSandbox(): {
+  thisValue: object;
+  restore: () => void;
+} {
+  const inert = createInertPreviewValue();
+  const blockedFunction = createBlockedPreviewFunction(inert);
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeGetPrototypeOf = Object.getPrototypeOf;
+  const nativeSetPrototypeOf = Object.setPrototypeOf;
+  const nativeOwnKeys = Reflect.ownKeys;
+  const nativeDeleteProperty = Reflect.deleteProperty;
+  const nativeObjectIs = Object.is;
+
+  const targets = new Set<object>();
+  const addObject = (value: unknown) => {
+    let current = value;
+    while (
+      current !== null &&
+      (typeof current === 'object' || typeof current === 'function') &&
+      !targets.has(current as object)
+    ) {
+      targets.add(current as object);
+      current = nativeGetPrototypeOf(current);
+    }
+  };
+
+  for (const name of SCRIPT_PREVIEW_SAFE_GLOBALS) {
+    const value = (globalThis as Record<string, unknown>)[name];
+    addObject(value);
+    if (typeof value === 'function' && value.prototype) {
+      addObject(value.prototype);
+    }
+  }
+  const previewFunctionSamples = [
+    function* () {},
+    async function () {},
+    async function* () {}
+  ];
+  for (const sample of previewFunctionSamples) {
+    addObject(nativeGetPrototypeOf(sample));
+  }
+
+  const snapshots = [...targets].map((target) => {
+    const descriptors = new Map<PropertyKey, PropertyDescriptor>();
+    for (const key of nativeOwnKeys(target)) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (descriptor) descriptors.set(key, descriptor);
+    }
+    return {
+      target,
+      prototype: nativeGetPrototypeOf(target),
+      descriptors
+    };
+  });
+
+  const patchConstructor = (prototype: unknown) => {
+    if (
+      !prototype ||
+      (typeof prototype !== 'object' && typeof prototype !== 'function')
+    ) {
+      return;
+    }
+    const descriptor = nativeGetOwnPropertyDescriptor(
+      prototype as object,
+      'constructor'
+    );
+    if (descriptor && 'value' in descriptor && descriptor.configurable) {
+      nativeDefineProperty(prototype as object, 'constructor', {
+        ...descriptor,
+        value: blockedFunction
+      });
+    }
+  };
+  patchConstructor(Function.prototype);
+  for (const sample of previewFunctionSamples) {
+    patchConstructor(nativeGetPrototypeOf(sample));
+  }
+
+  const isProtectedTarget = (value: unknown): boolean =>
+    value !== null &&
+    (typeof value === 'object' || typeof value === 'function') &&
+    targets.has(value as object);
+  const patchObjectMethod = (
+    name: string,
+    createReplacement: (original: any) => any
+  ) => {
+    const descriptor = nativeGetOwnPropertyDescriptor(Object, name);
+    if (!descriptor || !('value' in descriptor)) return;
+    nativeDefineProperty(Object, name, {
+      ...descriptor,
+      value: createReplacement(descriptor.value)
+    });
+  };
+  patchObjectMethod(
+    'defineProperty',
+    (original) =>
+      function (target: unknown, key: PropertyKey, descriptor: any) {
+        if (isProtectedTarget(target)) return target;
+        return original(target, key, descriptor);
+      }
+  );
+  patchObjectMethod(
+    'defineProperties',
+    (original) =>
+      function (target: unknown, descriptors: any) {
+        if (isProtectedTarget(target)) return target;
+        return original(target, descriptors);
+      }
+  );
+  patchObjectMethod(
+    'setPrototypeOf',
+    (original) =>
+      function (target: unknown, prototype: unknown) {
+        if (isProtectedTarget(target)) return target;
+        return original(target, prototype);
+      }
+  );
+  for (const method of ['preventExtensions', 'seal', 'freeze']) {
+    patchObjectMethod(
+      method,
+      (original) =>
+        function (target: unknown) {
+          if (isProtectedTarget(target)) return target;
+          return original(target);
+        }
+    );
+  }
+
+  const sameDescriptor = (
+    a: PropertyDescriptor,
+    b: PropertyDescriptor
+  ): boolean => {
+    if (a.configurable !== b.configurable || a.enumerable !== b.enumerable) {
+      return false;
+    }
+    if ('value' in a || 'value' in b) {
+      return (
+        'value' in a &&
+        'value' in b &&
+        a.writable === b.writable &&
+        nativeObjectIs(a.value, b.value)
+      );
+    }
+    return nativeObjectIs(a.get, b.get) && nativeObjectIs(a.set, b.set);
+  };
+
+  let restored = false;
+  return {
+    thisValue: inert,
+    restore() {
+      if (restored) return;
+      restored = true;
+      for (const { target, prototype, descriptors } of snapshots) {
+        try {
+          if (nativeGetPrototypeOf(target) !== prototype) {
+            nativeSetPrototypeOf(target, prototype);
+          }
+        } catch {
+          // ignore
+        }
+        for (const key of nativeOwnKeys(target)) {
+          if (!descriptors.has(key)) {
+            try {
+              nativeDeleteProperty(target, key);
+            } catch {
+              // ignore
+            }
+          }
+        }
+        for (const [key, descriptor] of descriptors) {
+          try {
+            const current = nativeGetOwnPropertyDescriptor(target, key);
+            if (!current || !sameDescriptor(current, descriptor)) {
+              nativeDefineProperty(target, key, descriptor);
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+  };
+}
+
 function createPreviewScope(localNames: Set<string>): object {
   const inert = createInertPreviewValue();
   return new Proxy(Object.create(null), {
@@ -1891,9 +2124,36 @@ function isClonedDatamodelContainer(value: object): boolean {
   return prototype === Object.prototype || prototype === null;
 }
 
+interface PreviewFunctionRuntime {
+  implementations: PreviewFunction[];
+  computedSources: string[];
+}
+
+function normalizePreviewFunctionSource(source: string): string | undefined {
+  const trimmed = source.trim();
+  if (!trimmed || trimmed.includes('[native code]')) return undefined;
+  if (
+    trimmed.startsWith('function') ||
+    trimmed.startsWith('async function') ||
+    trimmed.startsWith('class') ||
+    trimmed.startsWith('(') ||
+    trimmed.includes('=>')
+  ) {
+    return `(${trimmed})`;
+  }
+  const methodMatch = /^(async\s+)?([$_a-zA-Z][$_a-zA-Z0-9]*)\s*\(/.exec(
+    trimmed
+  );
+  if (methodMatch) {
+    return `({${trimmed}}).${methodMatch[2]}`;
+  }
+  return `(${trimmed})`;
+}
+
 function isolatePreviewFunctions(
   root: unknown,
-  originalByStub: WeakMap<PreviewFunction, PreviewFunction>
+  originalByStub: WeakMap<PreviewFunction, PreviewFunction>,
+  runtime: PreviewFunctionRuntime
 ): void {
   const stubByOriginal = new WeakMap<object, PreviewFunction>();
   const seen = new WeakSet<object>();
@@ -1902,9 +2162,29 @@ function isolatePreviewFunctions(
       const original = value as PreviewFunction;
       let stub = stubByOriginal.get(original);
       if (!stub) {
-        stub = function () {
-          return undefined;
-        };
+        let computedSource: string | undefined;
+        if (scxmlDatamodelFunctions.has(original)) {
+          try {
+            computedSource = normalizePreviewFunctionSource(
+              Function.prototype.toString.call(original)
+            );
+          } catch {
+            computedSource = undefined;
+          }
+        }
+        if (computedSource !== undefined) {
+          const index = runtime.computedSources.length;
+          runtime.computedSources.push(computedSource);
+          stub = function (this: unknown, ...args: unknown[]) {
+            const implementation = runtime.implementations[index];
+            if (typeof implementation !== 'function') return undefined;
+            return implementation.apply(this, args);
+          };
+        } else {
+          stub = function () {
+            return undefined;
+          };
+        }
         stubByOriginal.set(original, stub);
         originalByStub.set(stub, original);
       }
@@ -1975,6 +2255,313 @@ function restorePreviewFunctions(
   return visit(root);
 }
 
+function collectVarBindingNames(source: string): string[] {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const addName = (name: string) => {
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      names.push(name);
+    }
+  };
+  let index = 0;
+
+  const skipTrivia = () => {
+    while (index < source.length) {
+      const char = source[index]!;
+      if (/\s/.test(char)) {
+        index++;
+        continue;
+      }
+      if (char === '/' && source[index + 1] === '/') {
+        index = skipJsLineComment(source, index);
+        continue;
+      }
+      if (char === '/' && source[index + 1] === '*') {
+        const end = skipJsBlockComment(source, index);
+        index = end === -1 ? source.length : end;
+        continue;
+      }
+      break;
+    }
+  };
+
+  const skipStringOrTemplate = (): boolean => {
+    const char = source[index];
+    if (char === "'" || char === '"') {
+      const end = skipJsQuotedString(source, index);
+      index = end === -1 ? source.length : end;
+      return true;
+    }
+    if (char === '`') {
+      const end = skipJsTemplateLiteral(source, index);
+      index = end === -1 ? source.length : end;
+      return true;
+    }
+    return false;
+  };
+
+  const skipUntil = (stopAt: string) => {
+    let depth = 0;
+    while (index < source.length) {
+      if (skipStringOrTemplate()) continue;
+      const char = source[index]!;
+      if (char === '/' && source[index + 1] === '/') {
+        index = skipJsLineComment(source, index);
+        continue;
+      }
+      if (char === '/' && source[index + 1] === '*') {
+        const end = skipJsBlockComment(source, index);
+        index = end === -1 ? source.length : end;
+        continue;
+      }
+      if (char === '(' || char === '[' || char === '{') {
+        depth++;
+        index++;
+        continue;
+      }
+      if (char === ')' || char === ']' || char === '}') {
+        if (depth === 0) return;
+        depth--;
+        index++;
+        continue;
+      }
+      if (depth === 0 && stopAt.includes(char)) return;
+      index++;
+    }
+  };
+
+  const parseBindingPattern = (): void => {
+    skipTrivia();
+    if (index >= source.length) return;
+    if (isJsIdentifierStart(source, index)) {
+      const start = index;
+      index = skipJsIdentifier(source, index);
+      addName(source.slice(start, index));
+      return;
+    }
+    const char = source[index];
+    if (char === '[') {
+      index++;
+      while (index < source.length) {
+        skipTrivia();
+        if (source[index] === ']') {
+          index++;
+          return;
+        }
+        if (source[index] === ',') {
+          index++;
+          continue;
+        }
+        if (source.startsWith('...', index)) {
+          index += 3;
+          parseBindingPattern();
+          skipTrivia();
+          if (source[index] === ']') {
+            index++;
+            return;
+          }
+          continue;
+        }
+        parseBindingPattern();
+        skipTrivia();
+        if (source[index] === '=') {
+          index++;
+          skipUntil(',]');
+        }
+        skipTrivia();
+        if (source[index] === ',') {
+          index++;
+          continue;
+        }
+        if (source[index] === ']') {
+          index++;
+          return;
+        }
+        index++;
+      }
+      return;
+    }
+    if (char === '{') {
+      index++;
+      while (index < source.length) {
+        skipTrivia();
+        if (source[index] === '}') {
+          index++;
+          return;
+        }
+        if (source[index] === ',') {
+          index++;
+          continue;
+        }
+        if (source.startsWith('...', index)) {
+          index += 3;
+          parseBindingPattern();
+          continue;
+        }
+        let shorthandName: string | undefined;
+        const keyChar = source[index];
+        if (keyChar === '[') {
+          index++;
+          skipUntil(']');
+          if (source[index] === ']') index++;
+        } else if (keyChar === "'" || keyChar === '"') {
+          skipStringOrTemplate();
+        } else if (
+          keyChar !== undefined &&
+          isJsIdentifierStart(source, index)
+        ) {
+          const start = index;
+          index = skipJsIdentifier(source, index);
+          shorthandName = source.slice(start, index);
+        } else {
+          index++;
+          continue;
+        }
+        skipTrivia();
+        if (source[index] === ':') {
+          index++;
+          parseBindingPattern();
+        } else if (shorthandName) {
+          addName(shorthandName);
+        }
+        skipTrivia();
+        if (source[index] === '=') {
+          index++;
+          skipUntil(',}');
+        }
+        skipTrivia();
+        if (source[index] === ',') {
+          index++;
+          continue;
+        }
+        if (source[index] === '}') {
+          index++;
+          return;
+        }
+        index++;
+      }
+    }
+  };
+
+  let canStartRegex = true;
+  let afterPropertyDot = false;
+  while (index < source.length) {
+    const char = source[index]!;
+    if (char === "'" || char === '"') {
+      const end = skipJsQuotedString(source, index);
+      index = end === -1 ? source.length : end;
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '`') {
+      const end = skipJsTemplateLiteral(source, index);
+      index = end === -1 ? source.length : end;
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '/' && source[index + 1] === '/') {
+      index = skipJsLineComment(source, index);
+      continue;
+    }
+    if (char === '/' && source[index + 1] === '*') {
+      const end = skipJsBlockComment(source, index);
+      index = end === -1 ? source.length : end;
+      continue;
+    }
+    if (char === '/' && canStartRegex) {
+      const end = skipJsRegexLiteral(source, index);
+      if (end !== -1) {
+        index = end;
+        canStartRegex = false;
+        afterPropertyDot = false;
+        continue;
+      }
+    }
+    if (isJsIdentifierStart(source, index)) {
+      const start = index;
+      index = skipJsIdentifier(source, index);
+      const word = source.slice(start, index);
+      if (word === 'var' && !afterPropertyDot) {
+        while (index < source.length) {
+          parseBindingPattern();
+          skipTrivia();
+          if (source[index] === '=') {
+            index++;
+            skipUntil(',;');
+            skipTrivia();
+          }
+          if (source[index] === ',') {
+            index++;
+            continue;
+          }
+          if (source[index] === ';') index++;
+          break;
+        }
+        canStartRegex = true;
+        afterPropertyDot = false;
+        continue;
+      }
+      canStartRegex = !afterPropertyDot && REGEX_PREFIX_KEYWORDS.has(word);
+      afterPropertyDot = false;
+      continue;
+    }
+    if (
+      (char >= '0' && char <= '9') ||
+      (char === '.' &&
+        source[index + 1] !== undefined &&
+        source[index + 1]! >= '0' &&
+        source[index + 1]! <= '9')
+    ) {
+      index++;
+      while (index < source.length && /[0-9a-zA-Z_.]/.test(source[index]!)) {
+        index++;
+      }
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '.') {
+      if (source[index + 1] === '.' && source[index + 2] === '.') {
+        index += 3;
+        canStartRegex = true;
+        afterPropertyDot = false;
+        continue;
+      }
+      index++;
+      canStartRegex = false;
+      afterPropertyDot = true;
+      continue;
+    }
+    if (
+      (char === '+' && source[index + 1] === '+') ||
+      (char === '-' && source[index + 1] === '-')
+    ) {
+      index += 2;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === ')' || char === ']' || char === '}') {
+      index++;
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '(' || char === '[' || char === '{' || char === ',') {
+      index++;
+      canStartRegex = true;
+      afterPropertyDot = false;
+      continue;
+    }
+    index++;
+    canStartRegex = true;
+    afterPropertyDot = false;
+  }
+  return names;
+}
+
 /** Executes an SCXML script block and returns updated context values. */
 function executeScript(
   context: MachineContext,
@@ -2003,11 +2590,8 @@ function executeScript(
     (source, declaration) => source.replace(declaration, ''),
     codeWithoutComments
   );
-  const declaredVariables = global
-    ? [
-        ...codeWithoutFunctions.matchAll(/\bvar\s+([$_a-zA-Z][$_a-zA-Z0-9]*)/g)
-      ].map((match) => match[1])
-    : [];
+  const varBindingNames = collectVarBindingNames(codeWithoutFunctions);
+  const declaredVariables = global ? varBindingNames : [];
   const captureVariables = declaredVariables
     .filter(
       (name) => !contextKeys.includes(name) && !SCXML_SYSTEM_VARIABLES.has(name)
@@ -2027,6 +2611,18 @@ function executeScript(
     }
   }
 
+  const clonedContext = cloneDatamodelValue(context) as Record<string, unknown>;
+  const previewRuntime: PreviewFunctionRuntime = {
+    implementations: [],
+    computedSources: []
+  };
+  const originalByStub = isPreview
+    ? new WeakMap<PreviewFunction, PreviewFunction>()
+    : undefined;
+  if (originalByStub) {
+    isolatePreviewFunctions(clonedContext, originalByStub, previewRuntime);
+  }
+
   let fnBody: string;
   let previewScope: object | undefined;
   if (isPreview) {
@@ -2037,25 +2633,31 @@ function executeScript(
       '_sessionid',
       '_name',
       '_ioprocessors',
-      '__previewScope'
+      '__previewScope',
+      '__previewRuntime',
+      '__previewThis'
     ]);
     for (const declaration of environment.declarations) {
       const match = /\bfunction\s+([$_a-zA-Z][$_a-zA-Z0-9]*)/.exec(declaration);
       if (match) localNames.add(match[1]!);
     }
-    for (const match of code.matchAll(/\bvar\s+([$_a-zA-Z][$_a-zA-Z0-9]*)/g)) {
-      localNames.add(match[1]!);
+    for (const name of varBindingNames) {
+      localNames.add(name);
     }
     previewScope = createPreviewScope(localNames);
     fnBody = `
-${varDeclarations}
 with (__previewScope) {
+return (function () {
+'use strict';
+${varDeclarations}
+__previewRuntime.implementations = [${previewRuntime.computedSources.join(', ')}];
 ${environment.declarations.join('\n')}
 ${code}
-}
 ${captureUpdates}
 ${captureVariables}
 return updates;
+}).call(__previewThis);
+}
     `;
   } else {
     fnBody = `
@@ -2077,23 +2679,26 @@ return updates;
     '_name',
     '_ioprocessors',
     '__previewScope',
+    '__previewRuntime',
+    '__previewThis',
     fnBody
   );
-  const clonedContext = cloneDatamodelValue(context) as Record<string, unknown>;
-  const originalByStub = isPreview
-    ? new WeakMap<PreviewFunction, PreviewFunction>()
-    : undefined;
-  if (originalByStub) {
-    isolatePreviewFunctions(clonedContext, originalByStub);
+  const sandbox = isPreview ? enterPreviewSandbox() : undefined;
+  let result;
+  try {
+    result = fn(
+      clonedContext,
+      updates,
+      sessionId,
+      machineName,
+      getScxmlIoProcessors(self, sessionId),
+      previewScope,
+      previewRuntime,
+      sandbox?.thisValue
+    );
+  } finally {
+    sandbox?.restore();
   }
-  const result = fn(
-    clonedContext,
-    updates,
-    sessionId,
-    machineName,
-    getScxmlIoProcessors(self, sessionId),
-    previewScope
-  );
   return originalByStub
     ? (restorePreviewFunctions(result, originalByStub) as Record<
         string,
@@ -2239,7 +2844,7 @@ export function createMachineFromSCXMLConfig(
 
   interface ScxmlScratch {
     pendingPlatformErrors: Array<Record<string, unknown>>;
-    failedFinalizerPreviews: Set<string>;
+    failedFinalizerPreviews: Map<string, Set<ActionJSON | undefined>>;
   }
   const actorScratch = new WeakMap<AnyActorRef, ScxmlScratch>();
   function getScratch(self: AnyActorRef): ScxmlScratch {
@@ -2247,7 +2852,7 @@ export function createMachineFromSCXMLConfig(
     if (!scratch) {
       scratch = {
         pendingPlatformErrors: [],
-        failedFinalizerPreviews: new Set()
+        failedFinalizerPreviews: new Map()
       };
       actorScratch.set(self, scratch);
     }
@@ -2538,15 +3143,28 @@ export function createMachineFromSCXMLConfig(
         reason: message
       }
     } as AnyEventObject;
-    if (state.preview) state.preview.errors.push({ tagname, err });
-    if (!state.suppressPlatformErrors) {
+    if (state.preview) {
+      state.preview.errors.push({
+        tagname,
+        err,
+        action: state.currentAction
+      });
+    }
+    if (
+      !state.suppressedFailedActions ||
+      !state.suppressedFailedActions.has(state.currentAction)
+    ) {
       state.enq.raise(errorEvent);
     }
     state.errored = true;
   }
 
   interface PreviewState {
-    errors: Array<{ tagname: string; err: unknown }>;
+    errors: Array<{
+      tagname: string;
+      err: unknown;
+      action?: ActionJSON;
+    }>;
     sendCount: number;
     scriptEnvironment: { declarations: string[] };
   }
@@ -2556,7 +3174,8 @@ export function createMachineFromSCXMLConfig(
     self: AnyActorRef;
     errored: boolean;
     preview?: PreviewState;
-    suppressPlatformErrors?: boolean;
+    currentAction?: ActionJSON;
+    suppressedFailedActions?: ReadonlySet<ActionJSON | undefined>;
   }
 
   function createPreviewEnq(self: AnyActorRef): {
@@ -2629,9 +3248,13 @@ export function createMachineFromSCXMLConfig(
       errored: false,
       preview: enq?.__scxmlPreview
     };
+    const previewEnvironment = state.preview?.scriptEnvironment;
+    const evalExpr = (context: MachineContext, expr: string) =>
+      evaluateExpr(context, expr, x.event, x.self, previewEnvironment);
     let context: MachineContext | undefined;
     for (const action of actions) {
       if (state.errored) break;
+      state.currentAction = action;
       if (isResolvable(action)) {
         const result = evaluateResolvable(
           action,
@@ -2715,12 +3338,12 @@ export function createMachineFromSCXMLConfig(
         const invokeId =
           (x.event as any)._scxmlInvokeId ?? (x.event as any).actorId;
         if (invokeId === finalize.invokeId) {
-          const previousSuppress = state.suppressPlatformErrors;
-          if (
-            !state.preview &&
-            getScratch(x.self).failedFinalizerPreviews.has(finalize.invokeId)
-          ) {
-            state.suppressPlatformErrors = true;
+          const failedActions = !state.preview
+            ? getScratch(x.self).failedFinalizerPreviews.get(finalize.invokeId)
+            : undefined;
+          const previousSuppressed = state.suppressedFailedActions;
+          if (failedActions) {
+            state.suppressedFailedActions = failedActions;
           }
           try {
             const result = executeActions(
@@ -2733,7 +3356,7 @@ export function createMachineFromSCXMLConfig(
               context = result.context;
             }
           } finally {
-            state.suppressPlatformErrors = previousSuppress;
+            state.suppressedFailedActions = previousSuppressed;
           }
         }
       } else if (action.type === 'scxml.forward') {
@@ -2748,12 +3371,7 @@ export function createMachineFromSCXMLConfig(
         const scxmlAction = action as ScxmlLogJSON;
         try {
           const value = scxmlAction.expr
-            ? evaluateExpr(
-                { ...x.context, ...context },
-                scxmlAction.expr,
-                x.event,
-                x.self
-              )
+            ? evalExpr({ ...x.context, ...context }, scxmlAction.expr)
             : undefined;
           enq.log(
             ...(scxmlAction.label ? [scxmlAction.label, value] : [value])
@@ -2771,18 +3389,14 @@ export function createMachineFromSCXMLConfig(
             new WeakMap(),
             workingObjects
           ) as MachineContext;
-          const value = evaluateExpr(
-            working,
-            scxmlAction.expr,
-            x.event,
-            x.self
-          );
+          const value = evalExpr(working, scxmlAction.expr);
           assignAtLocation(
             working,
             scxmlAction.location,
             x.event,
             x.self,
-            value
+            value,
+            previewEnvironment
           );
           context ??= {};
           for (const [root, nextValue] of getChangedDatamodelRoots(
@@ -2816,24 +3430,25 @@ export function createMachineFromSCXMLConfig(
           }
           if (data.expr !== undefined) {
             try {
-              context[data.id] = evaluateExpr(
-                { ...x.context, ...context },
-                data.expr,
-                x.event,
-                x.self
-              );
+              const value = evalExpr({ ...x.context, ...context }, data.expr);
+              if (typeof value === 'function') {
+                scxmlDatamodelFunctions.add(value);
+              }
+              context[data.id] = value;
             } catch (err) {
               raiseErrorExecution(state, 'data', err);
               break;
             }
           } else if (data.content !== undefined) {
             try {
-              context[data.id] = evaluateExpr(
+              const value = evalExpr(
                 { ...x.context, ...context },
-                data.content,
-                x.event,
-                x.self
+                data.content
               );
+              if (typeof value === 'function') {
+                scxmlDatamodelFunctions.add(value);
+              }
+              context[data.id] = value;
             } catch {
               context[data.id] = data.content.replace(/\s+/g, ' ').trim();
             }
@@ -2866,12 +3481,7 @@ export function createMachineFromSCXMLConfig(
             );
           }
           eventType = scxmlAction.eventexpr
-            ? (evaluateExpr(
-                mergedContext,
-                scxmlAction.eventexpr,
-                x.event,
-                x.self
-              ) as string)
+            ? (evalExpr(mergedContext, scxmlAction.eventexpr) as string)
             : scxmlAction.event || 'unknown';
           eventType = normalizeScxmlEventType(eventType);
 
@@ -2882,21 +3492,14 @@ export function createMachineFromSCXMLConfig(
           const payload: Record<string, unknown> = {};
           if (scxmlAction.namelist) {
             for (const name of scxmlAction.namelist) {
-              payload[name] = evaluateExpr(
-                mergedContext,
-                name,
-                x.event,
-                x.self
-              );
+              payload[name] = evalExpr(mergedContext, name);
             }
           }
           if (scxmlAction.params) {
             for (const param of scxmlAction.params) {
-              payload[param.name] = evaluateExpr(
+              payload[param.name] = evalExpr(
                 mergedContext,
-                param.expr ?? param.location!,
-                x.event,
-                x.self
+                param.expr ?? param.location!
               );
             }
           }
@@ -2904,23 +3507,13 @@ export function createMachineFromSCXMLConfig(
             const content = scxmlAction.content;
             let contentValue: unknown;
             if (content.expr !== undefined) {
-              contentValue = evaluateExpr(
-                mergedContext,
-                content.expr,
-                x.event,
-                x.self
-              );
+              contentValue = evalExpr(mergedContext, content.expr);
             } else if (content.xml) {
               contentValue = createScxmlDomElement(content.xml);
             } else {
               const text = content.text?.replace(/\s+/g, ' ').trim() ?? '';
               try {
-                contentValue = evaluateExpr(
-                  mergedContext,
-                  text,
-                  x.event,
-                  x.self
-                );
+                contentValue = evalExpr(mergedContext, text);
               } catch {
                 contentValue = text;
               }
@@ -2947,23 +3540,15 @@ export function createMachineFromSCXMLConfig(
           }
 
           target = scxmlAction.targetexpr
-            ? (evaluateExpr(
-                mergedContext,
-                scxmlAction.targetexpr,
-                x.event,
-                x.self
-              ) as string)
+            ? (evalExpr(mergedContext, scxmlAction.targetexpr) as string)
             : scxmlAction.target;
 
           const isInternalTarget = target === '#_internal';
           delay = scxmlAction.delayexpr
             ? delayToMs(
-                evaluateExpr(
-                  mergedContext,
-                  scxmlAction.delayexpr,
-                  x.event,
-                  x.self
-                ) as string | number
+                evalExpr(mergedContext, scxmlAction.delayexpr) as
+                  | string
+                  | number
               )
             : isInternalTarget
               ? undefined
@@ -3076,11 +3661,9 @@ export function createMachineFromSCXMLConfig(
         const scxmlAction = action as ScxmlCancelJSON;
         const mergedContext = { ...x.context, ...context };
         try {
-          const sendId = evaluateExpr(
+          const sendId = evalExpr(
             mergedContext,
-            scxmlAction.sendidexpr,
-            x.event,
-            x.self
+            scxmlAction.sendidexpr
           ) as string;
           if (sendId) {
             enq.cancel(sendId);
@@ -3125,7 +3708,7 @@ export function createMachineFromSCXMLConfig(
         }
         let arr: unknown;
         try {
-          arr = evaluateExpr(mergedContext, scxmlAction.array, x.event, x.self);
+          arr = evalExpr(mergedContext, scxmlAction.array);
         } catch (err) {
           raiseErrorExecution(state, 'foreach', err);
           continue;
@@ -3176,12 +3759,7 @@ export function createMachineFromSCXMLConfig(
           let condResult: boolean;
           if (branch.cond) {
             try {
-              condResult = !!evaluateExpr(
-                mergedContext,
-                branch.cond,
-                x.event,
-                x.self
-              );
+              condResult = !!evalExpr(mergedContext, branch.cond);
             } catch (err) {
               raiseErrorExecution(state, 'if', err);
               condResult = false;
@@ -3246,10 +3824,13 @@ export function createMachineFromSCXMLConfig(
   function recordFinalizerPreviewFailure(
     scratch: ScxmlScratch,
     invokeId: string,
-    errors: Array<{ tagname: string; err: unknown }>
+    errors: Array<{ tagname: string; err: unknown; action?: ActionJSON }>
   ): void {
     if (scratch.failedFinalizerPreviews.has(invokeId)) return;
-    scratch.failedFinalizerPreviews.add(invokeId);
+    scratch.failedFinalizerPreviews.set(
+      invokeId,
+      new Set(errors.map(({ action }) => action))
+    );
     for (const { tagname, err } of errors) {
       queuePlatformError(scratch, tagname, err);
     }
@@ -3260,12 +3841,26 @@ export function createMachineFromSCXMLConfig(
     event: AnyEventObject,
     self: AnyActorRef,
     finalizers: NonNullable<TransitionJSON['_scxml']>['finalize']
-  ): MachineContext | undefined {
+  ):
+    | {
+        context: MachineContext;
+        environment: PreviewState['scriptEnvironment'];
+      }
+    | undefined {
     const invokeId = (event as any)._scxmlInvokeId ?? (event as any).actorId;
     const matchingFinalizers = (finalizers ?? []).filter(
       (finalizer) => finalizer.invokeId === invokeId
     );
-    if (!matchingFinalizers.length) return context;
+    if (!matchingFinalizers.length) {
+      return {
+        context,
+        environment: {
+          declarations: [
+            ...(scxmlScriptEnvironments.get(self)?.declarations ?? [])
+          ]
+        }
+      };
+    }
 
     const scratch = getScratch(self);
     if (scratch.failedFinalizerPreviews.has(invokeId)) return undefined;
@@ -3299,7 +3894,10 @@ export function createMachineFromSCXMLConfig(
       recordFinalizerPreviewFailure(scratch, invokeId, preview.errors);
       return undefined;
     }
-    return finalizedContext;
+    return {
+      context: finalizedContext ?? finalized,
+      environment: preview.scriptEnvironment
+    };
   }
 
   function getTransitionConfig(
@@ -3331,16 +3929,17 @@ export function createMachineFromSCXMLConfig(
       const guard =
         resolvedGuard && t._scxml?.finalize?.length
           ? (args: any) => {
-              const finalizedContext = getFinalizedGuardContext(
+              const finalized = getFinalizedGuardContext(
                 args.context,
                 args.event,
                 args.self,
                 t._scxml!.finalize
               );
-              if (!finalizedContext) return false;
+              if (!finalized) return false;
               return resolvedGuard({
                 ...args,
-                context: finalizedContext
+                context: finalized.context,
+                _scxmlPreviewEnvironment: finalized.environment
               });
             }
           : resolvedGuard;
@@ -3450,12 +4049,21 @@ export function createMachineFromSCXMLConfig(
 
   // Register SCXML guard sources
   const providedGuards: Record<string, (args: any, params: any) => boolean> = {
-    'scxml.cond': ({ context, event, self }: any, params: any) => {
+    'scxml.cond': (
+      { context, event, self, _scxmlPreviewEnvironment }: any,
+      params: any
+    ) => {
       const scratch = getScratch(self);
       const expr = params?.expr as string;
       if (!expr) return true;
       try {
-        return !!evaluateExpr(context, expr, event, self);
+        return !!evaluateExpr(
+          context,
+          expr,
+          event,
+          self,
+          _scxmlPreviewEnvironment
+        );
       } catch (err) {
         // Per SCXML spec, a cond that fails to evaluate is treated as false
         // AND raises error.execution. We can't enqueue from a guard, so
