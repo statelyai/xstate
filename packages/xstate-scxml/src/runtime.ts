@@ -1422,6 +1422,46 @@ interface DatamodelComparison {
   nextToPrevious: Map<object, object>;
 }
 
+function copyOwnEnumerableProperties(
+  source: object,
+  target: object,
+  clone: (value: unknown) => unknown
+): void {
+  for (const key of Object.keys(source)) {
+    Object.defineProperty(target, key, {
+      value: clone(Reflect.get(source, key)),
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  }
+}
+
+function compareOwnProperties(
+  a: object,
+  b: object,
+  seen: DatamodelComparison,
+  added: Array<[object, object]>
+): boolean {
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (
+      !Object.prototype.hasOwnProperty.call(b, key) ||
+      !compareDatamodelValues(
+        Reflect.get(a, key),
+        Reflect.get(b, key),
+        seen,
+        added
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function compareDatamodelValues(
   a: unknown,
   b: unknown,
@@ -1447,7 +1487,9 @@ function compareDatamodelValues(
   if (a instanceof Date || b instanceof Date) {
     if (!(a instanceof Date) || !(b instanceof Date)) return false;
     mapPair();
-    return a.getTime() === b.getTime();
+    return (
+      a.getTime() === b.getTime() && compareOwnProperties(a, b, seen, added)
+    );
   }
   if (a instanceof RegExp || b instanceof RegExp) {
     if (!(a instanceof RegExp) || !(b instanceof RegExp)) return false;
@@ -1455,7 +1497,8 @@ function compareDatamodelValues(
     return (
       a.source === b.source &&
       a.flags === b.flags &&
-      a.lastIndex === b.lastIndex
+      a.lastIndex === b.lastIndex &&
+      compareOwnProperties(a, b, seen, added)
     );
   }
   if (a instanceof Map || b instanceof Map) {
@@ -1474,7 +1517,7 @@ function compareDatamodelValues(
         return false;
       }
     }
-    return true;
+    return compareOwnProperties(a, b, seen, added);
   }
   if (a instanceof Set || b instanceof Set) {
     if (!(a instanceof Set) || !(b instanceof Set)) return false;
@@ -1489,7 +1532,7 @@ function compareDatamodelValues(
         return false;
       }
     }
-    return true;
+    return compareOwnProperties(a, b, seen, added);
   }
 
   const aIsArray = Array.isArray(a);
@@ -1556,12 +1599,18 @@ function resolveCommittedValue(
   if (value instanceof Date) {
     const copy = new Date(value.getTime());
     resolved.set(value, copy);
+    copyOwnEnumerableProperties(value, copy, (entry) =>
+      resolveCommittedValue(entry, seen, workingObjects, resolved)
+    );
     return copy;
   }
   if (value instanceof RegExp) {
     const copy = new RegExp(value.source, value.flags);
     copy.lastIndex = value.lastIndex;
     resolved.set(value, copy);
+    copyOwnEnumerableProperties(value, copy, (entry) =>
+      resolveCommittedValue(entry, seen, workingObjects, resolved)
+    );
     return copy;
   }
   if (value instanceof Map) {
@@ -1573,6 +1622,9 @@ function resolveCommittedValue(
         resolveCommittedValue(entryValue, seen, workingObjects, resolved)
       );
     }
+    copyOwnEnumerableProperties(value, copy, (entry) =>
+      resolveCommittedValue(entry, seen, workingObjects, resolved)
+    );
     return copy;
   }
   if (value instanceof Set) {
@@ -1581,6 +1633,9 @@ function resolveCommittedValue(
     for (const entry of value) {
       copy.add(resolveCommittedValue(entry, seen, workingObjects, resolved));
     }
+    copyOwnEnumerableProperties(value, copy, (entry) =>
+      resolveCommittedValue(entry, seen, workingObjects, resolved)
+    );
     return copy;
   }
   const isArray = Array.isArray(value);
@@ -1647,6 +1702,9 @@ function cloneDatamodelValue(
     const clone = new Date(value.getTime());
     seen.set(value, clone);
     workingObjects?.add(clone);
+    copyOwnEnumerableProperties(value, clone, (entry) =>
+      cloneDatamodelValue(entry, seen, workingObjects)
+    );
     return clone;
   }
   if (value instanceof RegExp) {
@@ -1654,6 +1712,9 @@ function cloneDatamodelValue(
     clone.lastIndex = value.lastIndex;
     seen.set(value, clone);
     workingObjects?.add(clone);
+    copyOwnEnumerableProperties(value, clone, (entry) =>
+      cloneDatamodelValue(entry, seen, workingObjects)
+    );
     return clone;
   }
   if (value instanceof Map) {
@@ -1666,6 +1727,9 @@ function cloneDatamodelValue(
         cloneDatamodelValue(entryValue, seen, workingObjects)
       );
     }
+    copyOwnEnumerableProperties(value, clone, (entry) =>
+      cloneDatamodelValue(entry, seen, workingObjects)
+    );
     return clone;
   }
   if (value instanceof Set) {
@@ -1675,6 +1739,9 @@ function cloneDatamodelValue(
     for (const entry of value) {
       clone.add(cloneDatamodelValue(entry, seen, workingObjects));
     }
+    copyOwnEnumerableProperties(value, clone, (entry) =>
+      cloneDatamodelValue(entry, seen, workingObjects)
+    );
     return clone;
   }
   const prototype = Object.getPrototypeOf(value);
@@ -1914,12 +1981,16 @@ export function createMachineFromSCXMLConfig(
 
   interface ScxmlScratch {
     pendingPlatformErrors: Array<Record<string, unknown>>;
+    failedFinalizerPreviews: Set<string>;
   }
   const actorScratch = new WeakMap<AnyActorRef, ScxmlScratch>();
   function getScratch(self: AnyActorRef): ScxmlScratch {
     let scratch = actorScratch.get(self);
     if (!scratch) {
-      scratch = { pendingPlatformErrors: [] };
+      scratch = {
+        pendingPlatformErrors: [],
+        failedFinalizerPreviews: new Set()
+      };
       actorScratch.set(self, scratch);
     }
     return scratch;
@@ -2209,14 +2280,39 @@ export function createMachineFromSCXMLConfig(
         reason: message
       }
     } as AnyEventObject;
+    if (state.preview) state.preview.errors.push({ tagname, err });
     state.enq.raise(errorEvent);
     state.errored = true;
+  }
+
+  interface PreviewState {
+    errors: Array<{ tagname: string; err: unknown }>;
+    sendCount: number;
   }
 
   interface ExecState {
     enq: any;
     self: AnyActorRef;
     errored: boolean;
+    preview?: PreviewState;
+  }
+
+  function createPreviewEnq(self: AnyActorRef): {
+    enq: any;
+    preview: PreviewState;
+  } {
+    const preview: PreviewState = {
+      errors: [],
+      sendCount: sendCounters.get(self) ?? 0
+    };
+    const enq: any = () => {};
+    enq.raise = () => {};
+    enq.sendTo = () => {};
+    enq.log = () => {};
+    enq.emit = () => {};
+    enq.cancel = () => {};
+    enq.__scxmlPreview = preview;
+    return { enq, preview };
   }
 
   function executeActionDefinition(
@@ -2263,7 +2359,8 @@ export function createMachineFromSCXMLConfig(
     const state: ExecState = parentState ?? {
       enq,
       self: x.self,
-      errored: false
+      errored: false,
+      preview: enq?.__scxmlPreview
     };
     let context: MachineContext | undefined;
     for (const action of actions) {
@@ -2569,8 +2666,14 @@ export function createMachineFromSCXMLConfig(
           }
 
           if (scxmlAction.idlocation) {
-            const nextId = (sendCounters.get(x.self) ?? 0) + 1;
-            sendCounters.set(x.self, nextId);
+            let nextId: number;
+            if (state.preview) {
+              state.preview.sendCount += 1;
+              nextId = state.preview.sendCount;
+            } else {
+              nextId = (sendCounters.get(x.self) ?? 0) + 1;
+              sendCounters.set(x.self, nextId);
+            }
             const generatedId = `${x.self.sessionId}.send.${nextId}`;
             context ??= {};
             context[scxmlAction.idlocation] = generatedId;
@@ -2873,6 +2976,18 @@ export function createMachineFromSCXMLConfig(
     return (x, enq) => executeActions(actions, x, enq);
   }
 
+  function recordFinalizerPreviewFailure(
+    scratch: ScxmlScratch,
+    invokeId: string,
+    errors: Array<{ tagname: string; err: unknown }>
+  ): void {
+    if (scratch.failedFinalizerPreviews.has(invokeId)) return;
+    scratch.failedFinalizerPreviews.add(invokeId);
+    for (const { tagname, err } of errors) {
+      queuePlatformError(scratch, tagname, err);
+    }
+  }
+
   function getFinalizedGuardContext(
     context: MachineContext,
     event: AnyEventObject,
@@ -2886,44 +3001,38 @@ export function createMachineFromSCXMLConfig(
     if (!matchingFinalizers.length) return context;
 
     const scratch = getScratch(self);
+    if (scratch.failedFinalizerPreviews.has(invokeId)) return undefined;
+
     let finalized: MachineContext;
     try {
       finalized = cloneDatamodelValue(context) as MachineContext;
     } catch (err) {
-      queuePlatformError(scratch, 'assign', err);
+      recordFinalizerPreviewFailure(scratch, invokeId, [
+        { tagname: 'assign', err }
+      ]);
       return undefined;
     }
-    for (const finalizer of matchingFinalizers) {
-      for (const action of finalizer.actions) {
-        if (!('type' in action) || action.type !== 'scxml.assign') continue;
-        try {
-          const assignAction = action as ScxmlAssignJSON;
-          const value = evaluateExpr(finalized, assignAction.expr, event, self);
-          const path = parseAssignLocation(
-            assignAction.location,
-            finalized,
-            event,
-            self
-          );
-          if (SCXML_SYSTEM_VARIABLES.has(path[0]!)) {
-            throw new Error(
-              `Cannot assign to SCXML system variable: ${assignAction.location}`
-            );
-          }
-          assignAtLocation(
-            finalized,
-            finalized,
-            assignAction.location,
-            path,
-            value
-          );
-        } catch (err) {
-          queuePlatformError(scratch, 'assign', err);
-          return undefined;
-        }
-      }
+
+    const { enq: previewEnq, preview } = createPreviewEnq(self);
+    const actions = matchingFinalizers.flatMap(
+      (finalizer) => finalizer.actions
+    );
+    let finalizedContext: MachineContext | undefined;
+    try {
+      const result = executeActions(
+        actions,
+        { context: finalized, event, self },
+        previewEnq
+      );
+      finalizedContext = result.context ?? finalized;
+    } catch (err) {
+      preview.errors.push({ tagname: 'assign', err });
     }
-    return finalized;
+    if (preview.errors.length) {
+      recordFinalizerPreviewFailure(scratch, invokeId, preview.errors);
+      return undefined;
+    }
+    return finalizedContext;
   }
 
   function getTransitionConfig(
@@ -3101,7 +3210,9 @@ export function createMachineFromSCXMLConfig(
 
   provided._microstepHooks = {
     begin(self) {
-      getScratch(self).pendingPlatformErrors = [];
+      const scratch = getScratch(self);
+      scratch.pendingPlatformErrors = [];
+      scratch.failedFinalizerPreviews.clear();
     },
     transitionContent(transitions, activeStates) {
       const blocks = [...transitions]

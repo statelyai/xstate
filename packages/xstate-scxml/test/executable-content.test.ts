@@ -496,6 +496,7 @@ it('routes finalizer preview errors to error.execution without duplicating them'
             <assign location="result[0]" expr="1" />
           </finalize>
         </invoke>
+        <transition event="done.invoke.worker" cond="false" target="handled" />
         <transition event="done.invoke.worker" cond="result === null" target="handled" />
         <transition event="error.execution" target="failed">
           <assign location="errors" expr="errors + 1" />
@@ -803,5 +804,179 @@ it('rejects SCXML system variable roots in guarded finalizer previews', () => {
 
   expect(actor.getSnapshot().value).toBe('failed');
   expect(actor.getSnapshot().context.errors).toBe(1);
+  actor.stop();
+});
+
+it('preserves own properties on built-in datamodel values through scripts and assignments', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="idle">
+      <datamodel>
+        <data id="cache" expr="Object.assign(new Map([['a', 1]]), { label: 'keep' })" />
+        <data id="seen" expr="Object.assign(new Set(['x']), { tag: 'set' })" />
+        <data id="at" expr="Object.assign(new Date('2024-01-02T03:04:05.000Z'), { note: 'date' })" />
+        <data id="matcher" expr="Object.assign(/ab/gi, { kind: 'regexp' })" />
+        <data id="values" expr="({ x: 0 })" />
+      </datamodel>
+      <state id="idle">
+        <transition event="GO">
+          <script>
+            cache.set('b', 2);
+            seen.add('y');
+            at.setUTCFullYear(2025);
+            matcher.lastIndex = 2;
+          </script>
+          <assign location="values[(cache.set('c', 3), 'x')]" expr="2" />
+        </transition>
+      </state>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  const before = actor.getSnapshot();
+
+  actor.send({ type: 'GO' });
+
+  const context = actor.getSnapshot().context;
+  expect(context.cache).toBeInstanceOf(Map);
+  expect(context.cache.get('a')).toBe(1);
+  expect(context.cache.get('b')).toBe(2);
+  expect(context.cache.get('c')).toBe(3);
+  expect(context.cache.label).toBe('keep');
+  expect(context.seen).toBeInstanceOf(Set);
+  expect(context.seen.has('y')).toBe(true);
+  expect(context.seen.tag).toBe('set');
+  expect(context.at).toBeInstanceOf(Date);
+  expect(context.at.getUTCFullYear()).toBe(2025);
+  expect(context.at.note).toBe('date');
+  expect(context.matcher).toBeInstanceOf(RegExp);
+  expect(context.matcher.lastIndex).toBe(2);
+  expect(context.matcher.kind).toBe('regexp');
+  expect(context.values.x).toBe(2);
+  expect(before.context.cache.has('b')).toBe(false);
+  expect(before.context.seen.has('y')).toBe(false);
+  expect(before.context.at.getUTCFullYear()).toBe(2024);
+  expect(before.context.matcher.lastIndex).toBe(0);
+  actor.stop();
+});
+
+it('includes finalizer scripts in guarded transition previews', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="running">
+      <datamodel>
+        <data id="count" expr="0" />
+        <data id="result" expr="0" />
+      </datamodel>
+      <state id="running">
+        <invoke id="worker">
+          <content>
+            <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="working">
+              <state id="working">
+                <transition event="FINISH" target="done" />
+              </state>
+              <final id="done" />
+            </scxml>
+          </content>
+          <finalize>
+            <script>count = 5;</script>
+            <assign location="result" expr="count" />
+          </finalize>
+        </invoke>
+        <transition event="done.invoke.worker" cond="result === 5" target="ok" />
+      </state>
+      <final id="ok" />
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  const worker = actor.getSnapshot().children.worker;
+  if (!worker) throw new Error('Expected the worker to be invoked');
+
+  worker.send({ type: 'FINISH' });
+
+  expect(actor.getSnapshot().value).toBe('ok');
+  expect(actor.getSnapshot().context).toEqual({ count: 5, result: 5 });
+  actor.stop();
+});
+
+it('includes conditional finalizer assignments in guarded transition previews', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="running">
+      <datamodel>
+        <data id="flag" expr="true" />
+        <data id="result" expr="''" />
+      </datamodel>
+      <state id="running">
+        <invoke id="worker">
+          <content>
+            <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="working">
+              <state id="working">
+                <transition event="FINISH" target="done" />
+              </state>
+              <final id="done" />
+            </scxml>
+          </content>
+          <finalize>
+            <if cond="flag">
+              <assign location="result" expr="'yes'" />
+            </if>
+          </finalize>
+        </invoke>
+        <transition event="done.invoke.worker" cond="result === 'yes'" target="ok" />
+      </state>
+      <final id="ok" />
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  const worker = actor.getSnapshot().children.worker;
+  if (!worker) throw new Error('Expected the worker to be invoked');
+
+  worker.send({ type: 'FINISH' });
+
+  expect(actor.getSnapshot().value).toBe('ok');
+  expect(actor.getSnapshot().context.result).toBe('yes');
+  actor.stop();
+});
+
+it('suppresses finalizer side effects during guarded previews', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="running">
+      <datamodel>
+        <data id="sides" expr="0" />
+        <data id="result" expr="0" />
+      </datamodel>
+      <state id="running">
+        <invoke id="worker">
+          <content>
+            <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="working">
+              <state id="working">
+                <transition event="FINISH" target="done" />
+              </state>
+              <final id="done" />
+            </scxml>
+          </content>
+          <finalize>
+            <raise event="SIDE" />
+            <assign location="result" expr="1" />
+          </finalize>
+        </invoke>
+        <transition event="done.invoke.worker" cond="result === 1" target="ok" />
+        <transition event="SIDE">
+          <assign location="sides" expr="sides + 1" />
+        </transition>
+      </state>
+      <state id="ok">
+        <transition event="SIDE">
+          <assign location="sides" expr="sides + 1" />
+        </transition>
+      </state>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  const worker = actor.getSnapshot().children.worker;
+  if (!worker) throw new Error('Expected the worker to be invoked');
+
+  worker.send({ type: 'FINISH' });
+
+  expect(actor.getSnapshot().value).toBe('ok');
+  expect(actor.getSnapshot().context.sides).toBe(1);
+  expect(actor.getSnapshot().context.result).toBe(1);
   actor.stop();
 });
