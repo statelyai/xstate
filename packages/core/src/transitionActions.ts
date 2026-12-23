@@ -9,6 +9,7 @@ import {
   mergeActorIdCounters
 } from './spawn.ts';
 import { xstateError } from './xstateError.ts';
+import { diagnoseRemovedSystemId } from './devDiagnostics.ts';
 import { publishEmittedEvent } from './runtimeHelpers.ts';
 import { assertSendToEvent } from './actions.ts';
 import { resolveReply } from './ask.ts';
@@ -463,6 +464,7 @@ export function createTransitionEnqueue(
     },
     spawn: (source: string | AnyActorLogic, options?: any) => {
       if (checkClosed()) return undefined as unknown as AnyActor;
+      diagnoseRemovedSystemId(options);
       const src = isStr(source)
         ? source
         : registeredActors &&

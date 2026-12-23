@@ -177,6 +177,7 @@ function checkStateNode(node: any, stateId: string): void {
   if (node.invoke) {
     for (const invoke of toArray(node.invoke)) {
       if (!isObj(invoke)) continue;
+      diagnoseRemovedSystemId(invoke);
       for (const key of INVOKE_TRANSITION_KEYS) {
         checkTransitions(invoke[key], `invoke.${key}`, stateId);
       }
@@ -248,6 +249,16 @@ const ACTOR_OPTIONS = new Set(
     ' '
   )
 );
+
+export function diagnoseRemovedSystemId(options: any): void {
+  if (options?.systemId !== undefined) {
+    fail(
+      isDevelopment
+        ? REMOVED_ACTOR_OPTIONS.systemId
+        : xstateError(8, 'systemId')
+    );
+  }
+}
 
 /**
  * Throws when `createActor(...)` options contain a key that v6 does not read,

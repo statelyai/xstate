@@ -1,6 +1,7 @@
 import isDevelopment from '#is-development';
 import type { InternalActorOptions } from './createActor.ts';
 import { xstateError } from './xstateError.ts';
+import { diagnoseRemovedSystemId } from './devDiagnostics.ts';
 import { fail } from './utils.ts';
 import { getActorIdPrefix, parseGeneratedActorId } from './system.ts';
 import { resolveRegisteredActorSource } from './actorSource.ts';
@@ -41,6 +42,7 @@ export function createSpawner(
   spawnedChildren: Record<string, AnyActorRef>
 ): Spawner {
   return ((src, options) => {
+    diagnoseRemovedSystemId(options);
     const referencedSrc = resolveRegisteredActorSource(actors, src);
     const { id } = claimChildId(actorScope, referencedSrc ?? src, options?.id);
     const actor = actorScope.system.createActorRef(src, {
