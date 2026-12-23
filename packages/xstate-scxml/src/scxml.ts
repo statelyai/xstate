@@ -42,14 +42,28 @@ interface XMLElement {
   cdata?: string;
 }
 
+function isText(element: XMLElement): boolean {
+  return element.type === 'text' || element.type === 'cdata';
+}
+
 function parseXml(xml: string): XMLElement {
   const root: XMLElement = { elements: [] };
   const stack = [root];
   const append = (element: XMLElement) =>
     stack[stack.length - 1].elements!.push(element);
+  // Whitespace is kept between two pieces of text, but not as indentation.
+  let whitespace = '';
+  const appendText = (element: XMLElement) => {
+    if (whitespace && stack[stack.length - 1].elements!.some(isText)) {
+      append({ type: 'text', text: whitespace });
+    }
+    whitespace = '';
+    append(element);
+  };
   const parser = new SaxesParser();
 
   parser.on('opentag', (tag) => {
+    whitespace = '';
     const attributes = { ...tag.attributes };
     const element: XMLElement = {
       type: 'element',
@@ -61,15 +75,17 @@ function parseXml(xml: string): XMLElement {
     stack.push(element);
   });
   parser.on('closetag', () => {
+    whitespace = '';
     const element = stack.pop()!;
     if (!element.elements?.length) {
       delete element.elements;
     }
   });
   parser.on('text', (text) => {
-    if (text.trim()) append({ type: 'text', text });
+    if (text.trim()) appendText({ type: 'text', text });
+    else whitespace += text;
   });
-  parser.on('cdata', (cdata) => append({ type: 'cdata', cdata }));
+  parser.on('cdata', (cdata) => appendText({ type: 'cdata', cdata }));
   parser.on('comment', (text) => append({ type: 'comment', text }));
   parser.write(xml).close();
   return root;
@@ -127,7 +143,7 @@ function toScxmlXmlJSON(element: XMLElement): ScxmlXmlJSON {
 
 function getTextContent(element: XMLElement): string {
   return (element.elements ?? [])
-    .filter((child) => child.type === 'text' || child.type === 'cdata')
+    .filter(isText)
     .map((child) => String(child.text ?? child.cdata ?? ''))
     .join('');
 }

@@ -370,7 +370,11 @@ it('allows an SCXML script to mutate a declared ECMAScript array', () => {
 it.each([
   ['plain text', 'count = 2;'],
   ['a CDATA section', '<![CDATA[if (count < 1 && true) { count = 2; }]]>'],
-  ['text around a comment', 'count = 1; <!-- note --> count = count + 1;']
+  ['text around a comment', 'count = 1; <!-- note --> count = count + 1;'],
+  [
+    'CDATA sections on separate lines',
+    '<![CDATA[count = 1; // first]]>\n<![CDATA[count = 2;]]>'
+  ]
 ])('runs a script written as %s', (_, code) => {
   const machine = createMachineFromSCXML(`
     <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="active">
@@ -390,7 +394,10 @@ it.each([
   actor.stop();
 });
 
-it('keeps all the text of <donedata> content', () => {
+it.each([
+  ['a comment', 'one <!-- note --> two'],
+  ['CDATA sections', '<![CDATA[one]]> <![CDATA[two]]>']
+])('keeps all the text of <donedata> content with %s', (_, content) => {
   const machine = createMachineFromSCXML(`
     <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="active">
       <datamodel><data id="result" /></datamodel>
@@ -399,7 +406,7 @@ it('keeps all the text of <donedata> content', () => {
           <assign location="result" expr="_event.data" />
         </transition>
         <final id="done">
-          <donedata><content>one <!-- note --> two</content></donedata>
+          <donedata><content>${content}</content></donedata>
         </final>
       </state>
       <state id="end" />
