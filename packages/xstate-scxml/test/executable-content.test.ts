@@ -249,3 +249,39 @@ it('evaluates In during transition content after exits and before entry', () => 
   expect(trace).toEqual([false, false, true]);
   actor.stop();
 });
+
+it('assigns bracketed locations without mutating earlier snapshots', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="idle">
+      <datamodel>
+        <data id="scores" expr="[0, 0, 0]" />
+        <data id="user" expr="({ name: 'a', list: [{ title: 'first' }] })" />
+        <data id="index" expr="1" />
+      </datamodel>
+      <state id="idle">
+        <transition event="GO">
+          <assign location="scores[index]" expr="5" />
+          <assign location="user['name']" expr="'b'" />
+          <assign location="user.list[0].title" expr="'updated'" />
+          <assign location="scores[2]" expr="7" />
+        </transition>
+      </state>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  const before = actor.getSnapshot();
+
+  actor.send({ type: 'GO' });
+
+  expect(actor.getSnapshot().context).toMatchObject({
+    scores: [0, 5, 7],
+    user: { name: 'b', list: [{ title: 'updated' }] },
+    index: 1
+  });
+  expect(before.context.scores).toEqual([0, 0, 0]);
+  expect(before.context.user).toEqual({
+    name: 'a',
+    list: [{ title: 'first' }]
+  });
+  actor.stop();
+});

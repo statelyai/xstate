@@ -984,6 +984,132 @@ with (context) {
   return result;
 }
 
+function findClosingBracket(source: string, openIndex: number): number {
+  let depth = 0;
+  let quote: string | undefined;
+  let escaped = false;
+  for (let index = openIndex; index < source.length; index++) {
+    const char = source[index];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === quote) quote = undefined;
+      continue;
+    }
+    if (char === "'" || char === '"' || char === '`') {
+      quote = char;
+    } else if (char === '[') {
+      depth++;
+    } else if (char === ']') {
+      depth--;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Parses an SCXML `assign` location (an ECMAScript member expression) into
+ * property keys. Bracketed expressions are evaluated against the datamodel.
+ */
+function parseAssignLocation(
+  location: string,
+  context: MachineContext,
+  event: AnyEventObject | null,
+  self?: AnyActorRef
+): string[] {
+  const source = location.trim();
+  let index = 0;
+  const segments: string[] = [];
+
+  const skipWhitespace = () => {
+    while (index < source.length && /\s/.test(source[index]!)) {
+      index++;
+    }
+  };
+  const readIdentifier = () => {
+    const match = /^[$_a-zA-Z][$_a-zA-Z0-9]*/.exec(source.slice(index));
+    if (!match) return undefined;
+    index += match[0].length;
+    return match[0];
+  };
+
+  skipWhitespace();
+  const root = readIdentifier();
+  if (!root) {
+    throw new Error(`Invalid assign location: ${location}`);
+  }
+  segments.push(root);
+
+  while (true) {
+    skipWhitespace();
+    if (index >= source.length) break;
+    const token = source[index];
+    if (token === '.') {
+      index++;
+      skipWhitespace();
+      const segment = readIdentifier();
+      if (!segment) {
+        throw new Error(`Invalid assign location: ${location}`);
+      }
+      segments.push(segment);
+    } else if (token === '[') {
+      const closeIndex = findClosingBracket(source, index);
+      if (closeIndex === -1) {
+        throw new Error(`Invalid assign location: ${location}`);
+      }
+      const expression = source.slice(index + 1, closeIndex).trim();
+      if (!expression) {
+        throw new Error(`Invalid assign location: ${location}`);
+      }
+      const key = evaluateExpr(context, expression, event, self);
+      if (typeof key !== 'string' && typeof key !== 'number') {
+        throw new Error(`Invalid assign location: ${location}`);
+      }
+      segments.push(String(key));
+      index = closeIndex + 1;
+    } else {
+      throw new Error(`Invalid assign location: ${location}`);
+    }
+  }
+  return segments;
+}
+
+function assignAtLocation(
+  targetContext: MachineContext,
+  sourceContext: MachineContext,
+  location: string,
+  path: string[],
+  value: unknown
+): void {
+  const root = path[0]!;
+  if (path.length === 1) {
+    targetContext[root] = value;
+    return;
+  }
+  const rootValue = sourceContext[root];
+  if (!rootValue || typeof rootValue !== 'object') {
+    throw new Error(`Invalid assign location: ${location}`);
+  }
+  const cloneContainer = (container: object): Record<string, unknown> =>
+    Array.isArray(container)
+      ? ([...container] as unknown as Record<string, unknown>)
+      : { ...container };
+  const clonedRoot = cloneContainer(rootValue);
+  let target = clonedRoot;
+  for (const segment of path.slice(1, -1)) {
+    const child = target[segment];
+    if (!child || typeof child !== 'object') {
+      throw new Error(`Invalid assign location: ${location}`);
+    }
+    const clonedChild = cloneContainer(child);
+    target[segment] = clonedChild;
+    target = clonedChild;
+  }
+  target[path[path.length - 1]!] = value;
+  targetContext[root] = clonedRoot;
+}
+
 function cloneDatamodelValue(
   value: unknown,
   seen = new WeakMap<object, unknown>()
@@ -1694,56 +1820,31 @@ export function createMachineFromSCXMLConfig(
           raiseErrorExecution(state, 'assign', err);
           continue;
         }
-        if (SCXML_SYSTEM_VARIABLES.has(scxmlAction.location.split('.')[0])) {
-          raiseErrorExecution(
-            state,
-            'assign',
-            new Error(
-              `Cannot assign to SCXML system variable: ${scxmlAction.location}`
-            )
+        try {
+          const path = parseAssignLocation(
+            scxmlAction.location,
+            mergedContext,
+            x.event,
+            x.self
           );
-          continue;
-        }
-        if (scxmlAction.location.includes('.')) {
-          const path = scxmlAction.location.split('.');
-          const root = path.shift()!;
-          let target = mergedContext[root];
-          if (!target || typeof target !== 'object') {
-            raiseErrorExecution(
-              state,
-              'assign',
-              new Error(`Invalid assign location: ${scxmlAction.location}`)
+          if (SCXML_SYSTEM_VARIABLES.has(path[0]!)) {
+            throw new Error(
+              `Cannot assign to SCXML system variable: ${scxmlAction.location}`
             );
-            continue;
           }
-          const clonedRoot = Array.isArray(target)
-            ? [...target]
-            : { ...target };
-          target = clonedRoot;
-          for (const segment of path.slice(0, -1)) {
-            const child = (target as Record<string, unknown>)[segment];
-            if (!child || typeof child !== 'object') {
-              raiseErrorExecution(
-                state,
-                'assign',
-                new Error(`Invalid assign location: ${scxmlAction.location}`)
-              );
-              break;
-            }
-            const clonedChild = Array.isArray(child)
-              ? [...child]
-              : { ...child };
-            (target as Record<string, unknown>)[segment] = clonedChild;
-            target = clonedChild;
-          }
-          if (state.errored) continue;
-          (target as Record<string, unknown>)[path.at(-1)!] = value;
-          context ??= {};
-          context[root] = clonedRoot;
+          const nextContext = context ?? {};
+          assignAtLocation(
+            nextContext,
+            mergedContext,
+            scxmlAction.location,
+            path,
+            value
+          );
+          context = nextContext;
+        } catch (err) {
+          raiseErrorExecution(state, 'assign', err);
           continue;
         }
-        context ??= {};
-        context[scxmlAction.location] = value;
       } else if (action.type === 'scxml.datamodel') {
         const scxmlAction = action as ScxmlDatamodelJSON;
         context ??= {};
@@ -2197,11 +2298,19 @@ export function createMachineFromSCXMLConfig(
       for (const action of finalizer.actions) {
         if (!('type' in action) || action.type !== 'scxml.assign') continue;
         const assignAction = action as ScxmlAssignJSON;
-        finalized[assignAction.location] = evaluateExpr(
+        const path = parseAssignLocation(
+          assignAction.location,
           finalized,
-          assignAction.expr,
           event,
           self
+        );
+        const value = evaluateExpr(finalized, assignAction.expr, event, self);
+        assignAtLocation(
+          finalized,
+          finalized,
+          assignAction.location,
+          path,
+          value
         );
       }
     }
