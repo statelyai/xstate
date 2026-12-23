@@ -652,7 +652,9 @@ function formatInitialTransition(
   const resolved = targetStrings.map((t) =>
     t.startsWith('#')
       ? stateNode.machine.getStateNodeById(t.slice(1))
-      : stateNode.states[t]
+      : Object.hasOwn(stateNode.states, t)
+        ? stateNode.states[t]
+        : undefined
   );
   const missing = targetStrings.find((_, i) => !resolved[i]);
   if (missing !== undefined) {

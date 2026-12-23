@@ -811,6 +811,21 @@ describe('interpreter', () => {
     );
   });
 
+  it('should throw an error if the initial state is an inherited property name', () => {
+    const snapshot = createActor(
+      createMachine({
+        id: 'fetchMachine',
+        initial: 'toString',
+        states: { idle: {} }
+      })
+    ).getSnapshot();
+
+    expect(snapshot.status).toBe('error');
+    expect(snapshot.error).toMatchInlineSnapshot(
+      `[Error: Initial state node "toString" not found on parent state node #fetchMachine]`
+    );
+  });
+
   it('should not update when stopped', () => {
     const warnSpy = vi.spyOn(console, 'warn');
     const service = createActor(lightMachine, {

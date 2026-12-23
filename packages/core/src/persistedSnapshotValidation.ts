@@ -85,7 +85,9 @@ function validatePersistedStateValue(
     throw invalidValue(23);
   }
   for (const key of keys) {
-    const childNode = node.states[key];
+    const childNode = Object.hasOwn(node.states, key)
+      ? node.states[key]
+      : undefined;
     if (!childNode) {
       throw new InvalidSnapshotError(
         isDevelopment

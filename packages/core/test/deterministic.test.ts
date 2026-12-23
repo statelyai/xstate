@@ -130,6 +130,15 @@ describe('deterministic machine', () => {
       ).toThrow();
     });
 
+    it('should throw an error when resolving an inherited property name as a state', () => {
+      expect(() => testMachine.resolveState({ value: 'toString' })).toThrow(
+        "State 'toString' does not exist"
+      );
+      expect(() =>
+        testMachine.resolveState({ value: { a: 'constructor' } as any })
+      ).toThrow("State 'constructor' does not exist");
+    });
+
     it('should throw an error for transitions from invalid substates', () => {
       expect(() =>
         transition(testMachine, testMachine.resolveState({ value: 'a.fake' }), {
