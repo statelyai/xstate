@@ -54,7 +54,7 @@ function parseXml(xml: string): XMLElement {
   // Whitespace is kept between two pieces of text, but not as indentation.
   let whitespace = '';
   const appendText = (element: XMLElement) => {
-    if (whitespace && stack[stack.length - 1].elements!.some(isText)) {
+    if (whitespace && stack[stack.length - 1].elements!.findLast(isText)) {
       append({ type: 'text', text: whitespace });
     }
     whitespace = '';
