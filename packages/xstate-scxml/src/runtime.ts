@@ -1380,11 +1380,17 @@ function assignAtLocation(
 
   while (true) {
     const key = readKey();
+    if (key === '__proto__') {
+      throw new Error(`Invalid assign location: ${location}`);
+    }
     path.push(key);
     skipWhitespace();
     if (index >= source.length) {
       receiver[key] = value;
       return path;
+    }
+    if (!Object.prototype.hasOwnProperty.call(receiver, key)) {
+      throw new Error(`Invalid assign location: ${location}`);
     }
     const child = receiver[key];
     if (!child || typeof child !== 'object') {

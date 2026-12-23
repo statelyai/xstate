@@ -981,6 +981,32 @@ it('suppresses finalizer side effects during guarded previews', () => {
   actor.stop();
 });
 
+it('rejects assignment through shared prototype receivers', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="idle">
+      <datamodel>
+        <data id="record" expr="({})" />
+        <data id="errors" expr="0" />
+      </datamodel>
+      <state id="idle">
+        <transition event="GO">
+          <assign location="record['__proto__'].polluted" expr="true" />
+        </transition>
+        <transition event="error.execution">
+          <assign location="errors" expr="errors + 1" />
+        </transition>
+      </state>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+
+  actor.send({ type: 'GO' });
+
+  expect(actor.getSnapshot().context.errors).toBe(1);
+  expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  actor.stop();
+});
+
 it('resolves assign receivers before evaluating computed keys', () => {
   const machine = createMachineFromSCXML(`
     <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="idle">
