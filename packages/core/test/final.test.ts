@@ -4,6 +4,7 @@ import {
   createMachine,
   createActor,
   createCallbackLogic,
+  getNextTransitions,
   initialTransition,
   transition
 } from '../src/index.ts';
@@ -1646,6 +1647,40 @@ describe('final states', () => {
       expect(warn).toHaveBeenCalledWith(
         'State "m.done" is final and declares "always"; final states cannot run actors or take transitions.'
       );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('omits final-state always transitions from getNextTransitions while a sibling region is active', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const machine = createMachine({
+        type: 'parallel',
+        states: {
+          first: {
+            initial: 'done',
+            states: {
+              done: { type: 'final', always: { target: 'retry' } },
+              retry: {}
+            }
+          },
+          second: {
+            initial: 'waiting',
+            states: {
+              waiting: { on: { FINISH: { target: 'done' } } },
+              done: { type: 'final' }
+            }
+          }
+        }
+      });
+
+      const [snapshot] = initialTransition(machine);
+      expect(snapshot.status).toBe('active');
+      expect(snapshot.value).toEqual({ first: 'done', second: 'waiting' });
+      expect(getNextTransitions(snapshot).map((t) => t.eventType)).toEqual([
+        'FINISH'
+      ]);
     } finally {
       warn.mockRestore();
     }
