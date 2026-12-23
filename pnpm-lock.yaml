@@ -1527,28 +1527,6 @@ importers:
         specifier: ^7.3.1
         version: 7.3.6(@types/node@25.2.1)(jiti@2.7.0)(lightningcss@1.33.0)(sass@1.97.3)(terser@5.49.0)(tsx@4.23.13)(yaml@2.9.0)
 
-  examples/model-based-testing:
-    dependencies:
-      xstate:
-        specifier: workspace:*
-        version: link:../../packages/core
-    devDependencies:
-      '@types/node':
-        specifier: 25.2.1
-        version: 25.2.1
-      '@xstate/test':
-        specifier: workspace:*
-        version: link:../../packages/xstate-test
-      fast-check:
-        specifier: ^4.9.0
-        version: 4.10.2
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@25.2.1)(happy-dom@20.14.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(sass@1.97.3)(supports-color@5.5.0)(terser@5.49.0)(tsx@4.23.13)(yaml@2.9.0)
-
   examples/mongodb-credit-check-api:
     dependencies:
       '@statelyai/sdk':
@@ -1911,50 +1889,6 @@ importers:
       tsx:
         specifier: ^4.23.12
         version: 4.23.13
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
-
-  examples/property-testing-cart:
-    dependencies:
-      xstate:
-        specifier: workspace:*
-        version: link:../../packages/core
-    devDependencies:
-      '@types/node':
-        specifier: 25.2.1
-        version: 25.2.1
-      '@xstate/test':
-        specifier: workspace:*
-        version: link:../../packages/xstate-test
-      fast-check:
-        specifier: ^4.9.0
-        version: 4.10.2
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@25.2.1)(happy-dom@20.14.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(sass@1.97.3)(supports-color@5.5.0)(terser@5.49.0)(tsx@4.23.13)(yaml@2.9.0)
-      zod:
-        specifier: ^4.4.3
-        version: 4.4.3
-
-  examples/property-testing-playwright:
-    dependencies:
-      xstate:
-        specifier: workspace:*
-        version: link:../../packages/core
-    devDependencies:
-      '@playwright/test':
-        specifier: ^1.40.0
-        version: 1.65.1
-      '@xstate/test':
-        specifier: workspace:*
-        version: link:../../packages/xstate-test
-      fast-check:
-        specifier: ^4.9.0
-        version: 4.10.2
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -3122,9 +3056,9 @@ importers:
       '@oxlint/plugins':
         specifier: ^1.76.0
         version: 1.83.0
-      '@xstate/test':
-        specifier: workspace:^
-        version: link:../xstate-test
+      '@statelyai/test':
+        specifier: ^2.0.0-beta.9
+        version: 2.0.0-beta.9(effect@4.2.1)(fast-check@4.10.2)(vitest@3.2.7(@types/debug@4.1.13)(@types/node@25.2.1)(happy-dom@20.14.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(sass@1.97.3)(terser@5.49.0)(tsx@4.23.13)(yaml@2.9.0))(zod@4.4.3)
       effect:
         specifier: 4.2.1
         version: 4.2.1
@@ -3435,10 +3369,11 @@ importers:
         version: link:../core
 
   packages/xstate-test:
+    dependencies:
+      '@statelyai/test':
+        specifier: ^2.0.0-beta.9
+        version: 2.0.0-beta.9(effect@4.2.1)(fast-check@4.10.2)(vitest@3.2.7(@types/debug@4.1.13)(@types/node@25.2.1)(happy-dom@20.14.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(sass@1.97.3)(terser@5.49.0)(tsx@4.23.13)(yaml@2.9.0))(zod@4.4.3)
     devDependencies:
-      '@playwright/test':
-        specifier: ^1.65.1
-        version: 1.65.1
       effect:
         specifier: 4.2.1
         version: 4.2.1
@@ -3448,9 +3383,6 @@ importers:
       vitest:
         specifier: ^3.2.7
         version: 3.2.7(@types/debug@4.1.13)(@types/node@25.2.1)(happy-dom@20.14.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(sass@1.97.3)(supports-color@5.5.0)(terser@5.49.0)(tsx@4.23.13)(yaml@2.9.0)
-      xstate:
-        specifier: workspace:^
-        version: link:../core
       zod:
         specifier: ^4.4.3
         version: 4.4.3
@@ -7301,6 +7233,24 @@ packages:
     resolution: {integrity: sha512-PJTEjZUYyiZVu2Jk/nXRYaKgO5985JuAEf3tIQ6jUO74/NHSYsQXPcsntK2ZMoW/SzfgOTdShkoKJOFdfykZZw==, tarball: https://registry.npmjs.org/@statelyai/sdk/-/sdk-0.20.3.tgz}
     engines: {node: '>=22.4'}
     hasBin: true
+
+  '@statelyai/test@2.0.0-beta.9':
+    resolution: {integrity: sha512-RzkVF9kEibZOojBkYaslmASYU4qPcnUAlmTLAYqpHyME82dVF5CPPTc813TIw2jsB3PN1nxYwS/EvkOoldFRIg==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      effect: ^4.0.0
+      fast-check: ^4.9.0
+      vitest: ^3.0.0 || ^4.0.0
+      zod: ^3.25.0 || ^4.0.0
+    peerDependenciesMeta:
+      effect:
+        optional: true
+      fast-check:
+        optional: true
+      vitest:
+        optional: true
+      zod:
+        optional: true
 
   '@sveltejs/acorn-typescript@1.0.13':
     resolution: {integrity: sha512-wgKggnhZVL9Bfx1OaKKTrYY9BFRk6C8UAkQNUcIv1+llzYrIqy+RZm5HPKzn0NpEBvTVhTqB4kQyllZywsRBRQ==, tarball: https://registry.npmjs.org/@sveltejs/acorn-typescript/-/acorn-typescript-1.0.13.tgz}
@@ -11554,18 +11504,6 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@8.23.0:
-    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==, tarball: https://registry.npmjs.org/ws/-/ws-8.23.0.tgz}
-    engines: {node: '>=10.0.0'}
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: '>=5.0.2'
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
-
   ws@8.23.4:
     resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
@@ -11590,6 +11528,10 @@ packages:
 
   xstate@5.33.3:
     resolution: {integrity: sha512-AnDRjS/GyKHmbA1PyhVCYBqYsA7EGe3KGgeD0ht3NFsXzoz7leX/HQDFX9QlHFJ/ltLHPsgChJYwPzRvB/0b4g==, tarball: https://registry.npmjs.org/xstate/-/xstate-5.33.3.tgz}
+
+  xstate@6.0.0-beta.14:
+    resolution: {integrity: sha512-HrnIZ9nrvwQDJsWwIg3sZ7Twu3keNvVTk3Jnz4mYlpsB1ATkiyc5H+XBcg04+M+kwK7u1ZGCrE64iF2eOvHw1g==}
+    hasBin: true
 
   xtend@4.0.2:
     resolution: {integrity: sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ==, tarball: https://registry.npmjs.org/xtend/-/xtend-4.0.2.tgz}
@@ -14209,6 +14151,7 @@ snapshots:
   '@playwright/test@1.65.1':
     dependencies:
       playwright: 1.65.1
+    optional: true
 
   '@pnpm/config.env-replace@1.1.0': {}
 
@@ -14815,6 +14758,15 @@ snapshots:
       - utf-8-validate
       - webcola
       - zod
+
+  '@statelyai/test@2.0.0-beta.9(effect@4.2.1)(fast-check@4.10.2)(vitest@3.2.7(@types/debug@4.1.13)(@types/node@25.2.1)(happy-dom@20.14.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(sass@1.97.3)(terser@5.49.0)(tsx@4.23.13)(yaml@2.9.0))(zod@4.4.3)':
+    dependencies:
+      xstate: 6.0.0-beta.14
+    optionalDependencies:
+      effect: 4.2.1
+      fast-check: 4.10.2
+      vitest: 3.2.7(@types/debug@4.1.13)(@types/node@25.2.1)(happy-dom@20.14.5)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(sass@1.97.3)(supports-color@5.5.0)(terser@5.49.0)(tsx@4.23.13)(yaml@2.9.0)
+      zod: 4.4.3
 
   '@sveltejs/acorn-typescript@1.0.13(acorn@8.18.0)':
     dependencies:
@@ -17302,7 +17254,7 @@ snapshots:
       whatwg-encoding: 3.1.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
-      ws: 8.21.3
+      ws: 8.23.4
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
       - bufferutil
@@ -18080,11 +18032,13 @@ snapshots:
     dependencies:
       find-up: 3.0.0
 
-  playwright-core@1.65.1: {}
+  playwright-core@1.65.1:
+    optional: true
 
   playwright@1.65.1:
     dependencies:
       playwright-core: 1.65.1
+    optional: true
 
   please-upgrade-node@3.2.0:
     dependencies:
@@ -19706,8 +19660,6 @@ snapshots:
 
   ws@8.21.3: {}
 
-  ws@8.23.0: {}
-
   ws@8.23.4: {}
 
   xml-name-validator@5.0.0: {}
@@ -19717,6 +19669,8 @@ snapshots:
   xstate@5.32.6: {}
 
   xstate@5.33.3: {}
+
+  xstate@6.0.0-beta.14: {}
 
   xtend@4.0.2: {}
 

@@ -1,5 +1,5 @@
 // Verifies that every public export of the `xstate`, `@xstate/scxml`,
-// `@xstate/test`, `@xstate/effect`, `@xstate/react`, `@xstate/vue`,
+// `@xstate/effect`, `@xstate/react`, `@xstate/vue`,
 // `@xstate/svelte` and `@xstate/solid` packages carries a stability tag
 // (`@public`, `@experimental`, `@internal`; `@deprecated` must be paired with
 // `@public` or `@experimental`).
@@ -26,16 +26,6 @@ const entries = [
 ]
   .map((file) => join(coreSrc, file))
   .concat(join(root, 'packages/xstate-scxml/src/index.ts'))
-  .concat(
-    [
-      'index.ts',
-      'paths.ts',
-      'schema.ts',
-      'vitest.ts',
-      'playwright.ts',
-      'effect-schema.ts'
-    ].map((file) => join(root, 'packages/xstate-test/src', file))
-  )
   .concat(
     ['index.ts', 'atom.ts', 'test.ts', 'oxlint.ts'].map((file) =>
       join(root, 'packages/xstate-effect/src', file)

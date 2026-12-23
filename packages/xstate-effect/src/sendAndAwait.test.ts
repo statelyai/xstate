@@ -1,5 +1,5 @@
 import { Cause, Effect, Exit, Fiber, Schema, Scope } from 'effect';
-import { testPaths } from '@xstate/test';
+import { testPaths } from '@statelyai/test';
 import { createMachine, setup, types } from 'xstate';
 import { standardSchemaValidator } from 'xstate/validation';
 import {
@@ -310,7 +310,7 @@ it('decodes transformed input and events before synchronous runtime validation',
   );
 });
 
-it('serves @xstate/test through its existing async SUT session', async () => {
+it('serves @statelyai/test through its existing async SUT session', async () => {
   const machine = createMachine({
     initial: 'idle',
     states: {
