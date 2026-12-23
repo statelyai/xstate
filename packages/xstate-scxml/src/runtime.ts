@@ -985,11 +985,802 @@ with (context) {
   return result;
 }
 
-function cloneDatamodelValue(
+const ECMASCRIPT_IDENTIFIER_START = /[$_\p{ID_Start}]/u;
+const ECMASCRIPT_IDENTIFIER_PART = /[$_\u200C\u200D\p{ID_Continue}]/u;
+const REGEX_PREFIX_KEYWORDS = new Set([
+  'case',
+  'delete',
+  'do',
+  'else',
+  'in',
+  'instanceof',
+  'new',
+  'return',
+  'throw',
+  'typeof',
+  'void'
+]);
+
+function isJsIdentifierStart(source: string, index: number): boolean {
+  const codePoint = source.codePointAt(index);
+  return (
+    codePoint !== undefined &&
+    ECMASCRIPT_IDENTIFIER_START.test(String.fromCodePoint(codePoint))
+  );
+}
+
+function isJsIdentifierPart(source: string, index: number): boolean {
+  const codePoint = source.codePointAt(index);
+  return (
+    codePoint !== undefined &&
+    ECMASCRIPT_IDENTIFIER_PART.test(String.fromCodePoint(codePoint))
+  );
+}
+
+function skipJsIdentifier(source: string, index: number): number {
+  let current = index;
+  while (current < source.length) {
+    const codePoint = source.codePointAt(current)!;
+    const char = String.fromCodePoint(codePoint);
+    if (!ECMASCRIPT_IDENTIFIER_PART.test(char)) break;
+    current += char.length;
+  }
+  return current;
+}
+
+function skipJsQuotedString(source: string, index: number): number {
+  const quote = source[index]!;
+  let current = index + 1;
+  while (current < source.length) {
+    const char = source[current];
+    if (char === '\\') {
+      current += 2;
+      continue;
+    }
+    if (char === '\n' || char === '\r') return -1;
+    if (char === quote) return current + 1;
+    current++;
+  }
+  return -1;
+}
+
+function skipJsLineComment(source: string, index: number): number {
+  let current = index + 2;
+  while (current < source.length) {
+    const char = source[current];
+    if (
+      char === '\n' ||
+      char === '\r' ||
+      char === '\u2028' ||
+      char === '\u2029'
+    ) {
+      break;
+    }
+    current++;
+  }
+  return current;
+}
+
+function skipJsBlockComment(source: string, index: number): number {
+  const end = source.indexOf('*/', index + 2);
+  return end === -1 ? -1 : end + 2;
+}
+
+function skipJsRegexLiteral(source: string, index: number): number {
+  let current = index + 1;
+  let inCharacterClass = false;
+  while (current < source.length) {
+    const char = source[current];
+    if (char === '\\') {
+      current += 2;
+      continue;
+    }
+    if (
+      char === '\n' ||
+      char === '\r' ||
+      char === '\u2028' ||
+      char === '\u2029'
+    ) {
+      return -1;
+    }
+    if (char === '[') {
+      inCharacterClass = true;
+      current++;
+      continue;
+    }
+    if (char === ']') {
+      inCharacterClass = false;
+      current++;
+      continue;
+    }
+    if (char === '/' && !inCharacterClass) {
+      current++;
+      while (current < source.length && isJsIdentifierPart(source, current)) {
+        const codePoint = source.codePointAt(current)!;
+        current += String.fromCodePoint(codePoint).length;
+      }
+      return current;
+    }
+    current++;
+  }
+  return -1;
+}
+
+/**
+ * Scans a JavaScript expression starting at `index` until the matching `]` or
+ * `}`, skipping strings, template literals, comments and regular expressions.
+ * Returns the index immediately after the closing delimiter, or -1.
+ */
+function scanToClosingDelimiter(
+  source: string,
+  index: number,
+  closing: ']' | '}'
+): number {
+  let depth = closing === '}' ? 1 : 0;
+  let canStartRegex = true;
+  let afterPropertyDot = false;
+  let current = index;
+
+  while (current < source.length) {
+    const char = source[current]!;
+    if (char === "'" || char === '"') {
+      const end = skipJsQuotedString(source, current);
+      if (end === -1) return -1;
+      current = end;
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '`') {
+      const end = skipJsTemplateLiteral(source, current);
+      if (end === -1) return -1;
+      current = end;
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '/') {
+      const next = source[current + 1];
+      if (next === '/') {
+        current = skipJsLineComment(source, current);
+        continue;
+      }
+      if (next === '*') {
+        const end = skipJsBlockComment(source, current);
+        if (end === -1) return -1;
+        current = end;
+        continue;
+      }
+      if (canStartRegex) {
+        const end = skipJsRegexLiteral(source, current);
+        if (end === -1) return -1;
+        current = end;
+        canStartRegex = false;
+        afterPropertyDot = false;
+        continue;
+      }
+      current++;
+      canStartRegex = true;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '[') {
+      if (closing === ']') depth++;
+      current++;
+      canStartRegex = true;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === ']') {
+      if (closing === ']') {
+        depth--;
+        if (depth === 0) return current + 1;
+      }
+      current++;
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '{') {
+      if (closing === '}') depth++;
+      current++;
+      canStartRegex = true;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '}') {
+      if (closing === '}') {
+        depth--;
+        if (depth === 0) return current + 1;
+      }
+      current++;
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '(') {
+      current++;
+      canStartRegex = true;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === ')') {
+      current++;
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      current++;
+      continue;
+    }
+    if (isJsIdentifierStart(source, current)) {
+      const start = current;
+      current = skipJsIdentifier(source, current);
+      const word = source.slice(start, current);
+      canStartRegex = !afterPropertyDot && REGEX_PREFIX_KEYWORDS.has(word);
+      afterPropertyDot = false;
+      continue;
+    }
+    if (
+      (char >= '0' && char <= '9') ||
+      (char === '.' &&
+        source[current + 1] !== undefined &&
+        source[current + 1]! >= '0' &&
+        source[current + 1]! <= '9')
+    ) {
+      current++;
+      while (
+        current < source.length &&
+        /[0-9a-zA-Z_.]/.test(source[current]!)
+      ) {
+        current++;
+      }
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (
+      (char === '+' && source[current + 1] === '+') ||
+      (char === '-' && source[current + 1] === '-')
+    ) {
+      current += 2;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (
+      char === '.' &&
+      source[current + 1] === '.' &&
+      source[current + 2] === '.'
+    ) {
+      current += 3;
+      canStartRegex = true;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '.') {
+      current++;
+      canStartRegex = false;
+      afterPropertyDot = true;
+      continue;
+    }
+    current++;
+    canStartRegex = true;
+    afterPropertyDot = false;
+  }
+  return -1;
+}
+
+function skipJsTemplateLiteral(source: string, index: number): number {
+  let current = index + 1;
+  while (current < source.length) {
+    const char = source[current];
+    if (char === '\\') {
+      current += 2;
+      continue;
+    }
+    if (char === '`') return current + 1;
+    if (char === '$' && source[current + 1] === '{') {
+      const end = scanToClosingDelimiter(source, current + 2, '}');
+      if (end === -1) return -1;
+      current = end;
+      continue;
+    }
+    current++;
+  }
+  return -1;
+}
+
+function findClosingBracket(source: string, openIndex: number): number {
+  const end = scanToClosingDelimiter(source, openIndex, ']');
+  return end === -1 ? -1 : end - 1;
+}
+
+/**
+ * Parses an SCXML `assign` location (an ECMAScript member expression) into
+ * property keys and assigns the value while resolving each receiver before
+ * evaluating its computed key.
+ */
+function assignAtLocation(
+  context: MachineContext,
+  location: string,
+  event: AnyEventObject | null,
+  self: AnyActorRef | undefined,
+  value: unknown
+): string[] {
+  const source = location.trim();
+  let index = 0;
+
+  const skipWhitespace = () => {
+    while (index < source.length && /\s/.test(source[index]!)) {
+      index++;
+    }
+  };
+  const readIdentifier = () => {
+    if (!isJsIdentifierStart(source, index)) return undefined;
+    const start = index;
+    index += String.fromCodePoint(source.codePointAt(index)!).length;
+    while (index < source.length && isJsIdentifierPart(source, index)) {
+      const codePoint = source.codePointAt(index)!;
+      index += String.fromCodePoint(codePoint).length;
+    }
+    return source.slice(start, index);
+  };
+
+  const readKey = (): string => {
+    skipWhitespace();
+    const token = source[index];
+    if (token === '.') {
+      index++;
+      skipWhitespace();
+      const segment = readIdentifier();
+      if (!segment) {
+        throw new Error(`Invalid assign location: ${location}`);
+      }
+      return segment;
+    }
+    if (token === '[') {
+      const closeIndex = findClosingBracket(source, index);
+      if (closeIndex === -1) {
+        throw new Error(`Invalid assign location: ${location}`);
+      }
+      const expression = source.slice(index + 1, closeIndex).trim();
+      if (!expression) {
+        throw new Error(`Invalid assign location: ${location}`);
+      }
+      index = closeIndex + 1;
+      const key = evaluateExpr(context, expression, event, self);
+      if (typeof key === 'symbol') {
+        throw new Error(`Invalid assign location: ${location}`);
+      }
+      return String(key);
+    }
+    throw new Error(`Invalid assign location: ${location}`);
+  };
+
+  skipWhitespace();
+  const root = readIdentifier();
+  if (!root) {
+    throw new Error(`Invalid assign location: ${location}`);
+  }
+  if (SCXML_SYSTEM_VARIABLES.has(root)) {
+    throw new Error(`Cannot assign to SCXML system variable: ${location}`);
+  }
+  const path = [root];
+
+  skipWhitespace();
+  if (index >= source.length) {
+    context[root] = value;
+    return path;
+  }
+
+  let receiver: any = context[root];
+  if (!receiver || typeof receiver !== 'object') {
+    throw new Error(`Invalid assign location: ${location}`);
+  }
+
+  while (true) {
+    const key = readKey();
+    if (key === '__proto__') {
+      throw new Error(`Invalid assign location: ${location}`);
+    }
+    path.push(key);
+    skipWhitespace();
+    if (index >= source.length) {
+      receiver[key] = value;
+      return path;
+    }
+    if (!Object.prototype.hasOwnProperty.call(receiver, key)) {
+      throw new Error(`Invalid assign location: ${location}`);
+    }
+    const child = receiver[key];
+    if (!child || typeof child !== 'object') {
+      throw new Error(`Invalid assign location: ${location}`);
+    }
+    receiver = child;
+  }
+}
+
+interface DatamodelComparison {
+  previousToNext: Map<object, object>;
+  nextToPrevious: Map<object, object>;
+}
+
+function copyOwnEnumerableProperties(
+  source: object,
+  target: object,
+  clone: (value: unknown) => unknown
+): void {
+  for (const key of Object.keys(source)) {
+    Object.defineProperty(target, key, {
+      value: clone(Reflect.get(source, key)),
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  }
+}
+
+function compareOwnProperties(
+  a: object,
+  b: object,
+  seen: DatamodelComparison,
+  added: Array<[object, object]>
+): boolean {
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (
+      !Object.prototype.hasOwnProperty.call(b, key) ||
+      !compareDatamodelValues(
+        Reflect.get(a, key),
+        Reflect.get(b, key),
+        seen,
+        added
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function compareDatamodelValues(
+  a: unknown,
+  b: unknown,
+  seen: DatamodelComparison,
+  added: Array<[object, object]>
+): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) {
+    return false;
+  }
+
+  const mappedNext = seen.previousToNext.get(a);
+  if (mappedNext !== undefined) return mappedNext === b;
+  const mappedPrevious = seen.nextToPrevious.get(b);
+  if (mappedPrevious !== undefined) return mappedPrevious === a;
+
+  const mapPair = () => {
+    seen.previousToNext.set(a, b);
+    seen.nextToPrevious.set(b, a);
+    added.push([a, b]);
+  };
+
+  if (a instanceof Date || b instanceof Date) {
+    if (!(a instanceof Date) || !(b instanceof Date)) return false;
+    mapPair();
+    return (
+      a.getTime() === b.getTime() && compareOwnProperties(a, b, seen, added)
+    );
+  }
+  if (a instanceof RegExp || b instanceof RegExp) {
+    if (!(a instanceof RegExp) || !(b instanceof RegExp)) return false;
+    mapPair();
+    return (
+      a.source === b.source &&
+      a.flags === b.flags &&
+      a.lastIndex === b.lastIndex &&
+      compareOwnProperties(a, b, seen, added)
+    );
+  }
+  if (a instanceof Map || b instanceof Map) {
+    if (!(a instanceof Map) || !(b instanceof Map)) return false;
+    if (a.size !== b.size) return false;
+    mapPair();
+    const aEntries = a.entries();
+    const bEntries = b.entries();
+    for (let index = 0; index < a.size; index++) {
+      const aEntry = aEntries.next().value as [unknown, unknown];
+      const bEntry = bEntries.next().value as [unknown, unknown];
+      if (
+        !compareDatamodelValues(aEntry[0], bEntry[0], seen, added) ||
+        !compareDatamodelValues(aEntry[1], bEntry[1], seen, added)
+      ) {
+        return false;
+      }
+    }
+    return compareOwnProperties(a, b, seen, added);
+  }
+  if (a instanceof Set || b instanceof Set) {
+    if (!(a instanceof Set) || !(b instanceof Set)) return false;
+    if (a.size !== b.size) return false;
+    mapPair();
+    const aValues = a.values();
+    const bValues = b.values();
+    for (let index = 0; index < a.size; index++) {
+      const aValue = aValues.next().value;
+      const bValue = bValues.next().value;
+      if (!compareDatamodelValues(aValue, bValue, seen, added)) {
+        return false;
+      }
+    }
+    return compareOwnProperties(a, b, seen, added);
+  }
+
+  const aIsArray = Array.isArray(a);
+  const bIsArray = Array.isArray(b);
+  if (aIsArray !== bIsArray) return false;
+  const aPrototype = Object.getPrototypeOf(a);
+  const bPrototype = Object.getPrototypeOf(b);
+  if (aPrototype !== bPrototype) return false;
+  if (!aIsArray && aPrototype !== Object.prototype && aPrototype !== null) {
+    return false;
+  }
+  if (aIsArray && (a as unknown[]).length !== (b as unknown[]).length) {
+    return false;
+  }
+
+  mapPair();
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (
+      !Object.prototype.hasOwnProperty.call(b, key) ||
+      !compareDatamodelValues(
+        Reflect.get(a, key),
+        Reflect.get(b, key),
+        seen,
+        added
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function datamodelValuesEqual(
+  a: unknown,
+  b: unknown,
+  seen: DatamodelComparison
+): boolean {
+  const added: Array<[object, object]> = [];
+  const equal = compareDatamodelValues(a, b, seen, added);
+  if (!equal) {
+    for (const [previous, next] of added) {
+      seen.previousToNext.delete(previous);
+      seen.nextToPrevious.delete(next);
+    }
+  }
+  return equal;
+}
+
+function hasUnresolvedReference(
+  root: unknown,
+  seen: DatamodelComparison,
+  workingObjects: WeakSet<object>,
+  resolved: WeakMap<object, unknown>
+): boolean {
+  const visited = new WeakSet<object>();
+  const visit = (value: unknown): boolean => {
+    if (!value || typeof value !== 'object') return false;
+    if (seen.nextToPrevious.has(value)) {
+      return seen.nextToPrevious.get(value) !== value;
+    }
+    if (resolved.has(value)) return resolved.get(value) !== value;
+    if (workingObjects.has(value)) return true;
+    if (visited.has(value)) return false;
+    visited.add(value);
+    const visitOwn = () => {
+      for (const key of Object.keys(value)) {
+        if (visit(Reflect.get(value, key))) return true;
+      }
+      return false;
+    };
+    if (value instanceof Map) {
+      for (const [key, entryValue] of value) {
+        if (visit(key) || visit(entryValue)) return true;
+      }
+      return visitOwn();
+    }
+    if (value instanceof Set) {
+      for (const entry of value) {
+        if (visit(entry)) return true;
+      }
+      return visitOwn();
+    }
+    if (value instanceof Date || value instanceof RegExp) return visitOwn();
+    const prototype = Object.getPrototypeOf(value);
+    if (
+      !Array.isArray(value) &&
+      prototype !== Object.prototype &&
+      prototype !== null
+    ) {
+      return false;
+    }
+    return visitOwn();
+  };
+  return visit(root);
+}
+
+function resolveCommittedValue(
   value: unknown,
-  seen = new WeakMap<object, unknown>()
+  seen: DatamodelComparison,
+  workingObjects: WeakSet<object>,
+  resolved: WeakMap<object, unknown>
 ): unknown {
   if (!value || typeof value !== 'object') return value;
+  if (seen.nextToPrevious.has(value)) {
+    return seen.nextToPrevious.get(value);
+  }
+  if (resolved.has(value)) return resolved.get(value);
+  if (
+    !workingObjects.has(value) &&
+    !hasUnresolvedReference(value, seen, workingObjects, resolved)
+  ) {
+    return value;
+  }
+  if (value instanceof Date) {
+    const copy = new Date(value.getTime());
+    resolved.set(value, copy);
+    copyOwnEnumerableProperties(value, copy, (entry) =>
+      resolveCommittedValue(entry, seen, workingObjects, resolved)
+    );
+    return copy;
+  }
+  if (value instanceof RegExp) {
+    const copy = new RegExp(value.source, value.flags);
+    copy.lastIndex = value.lastIndex;
+    resolved.set(value, copy);
+    copyOwnEnumerableProperties(value, copy, (entry) =>
+      resolveCommittedValue(entry, seen, workingObjects, resolved)
+    );
+    return copy;
+  }
+  if (value instanceof Map) {
+    const copy = new Map<unknown, unknown>();
+    resolved.set(value, copy);
+    for (const [key, entryValue] of value) {
+      copy.set(
+        resolveCommittedValue(key, seen, workingObjects, resolved),
+        resolveCommittedValue(entryValue, seen, workingObjects, resolved)
+      );
+    }
+    copyOwnEnumerableProperties(value, copy, (entry) =>
+      resolveCommittedValue(entry, seen, workingObjects, resolved)
+    );
+    return copy;
+  }
+  if (value instanceof Set) {
+    const copy = new Set<unknown>();
+    resolved.set(value, copy);
+    for (const entry of value) {
+      copy.add(resolveCommittedValue(entry, seen, workingObjects, resolved));
+    }
+    copyOwnEnumerableProperties(value, copy, (entry) =>
+      resolveCommittedValue(entry, seen, workingObjects, resolved)
+    );
+    return copy;
+  }
+  const isArray = Array.isArray(value);
+  const prototype = Object.getPrototypeOf(value);
+  if (!isArray && prototype !== Object.prototype && prototype !== null) {
+    return value;
+  }
+  const copy: Record<string, unknown> | unknown[] = isArray
+    ? new Array(value.length)
+    : Object.create(prototype);
+  resolved.set(value, copy);
+  for (const key of Object.keys(value)) {
+    Object.defineProperty(copy, key, {
+      value: resolveCommittedValue(
+        Reflect.get(value, key),
+        seen,
+        workingObjects,
+        resolved
+      ),
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  }
+  return copy;
+}
+
+function getChangedDatamodelRoots(
+  previous: MachineContext,
+  next: MachineContext,
+  workingObjects: WeakSet<object>
+): Array<[string, unknown]> {
+  const seen: DatamodelComparison = {
+    previousToNext: new Map(),
+    nextToPrevious: new Map()
+  };
+  const keys = new Set([...Object.keys(previous), ...Object.keys(next)]);
+  const changedRoots: string[] = [];
+  for (const key of keys) {
+    const hadKey = Object.prototype.hasOwnProperty.call(previous, key);
+    const hasKey = Object.prototype.hasOwnProperty.call(next, key);
+    if (
+      hadKey !== hasKey ||
+      !datamodelValuesEqual(previous[key], next[key], seen)
+    ) {
+      changedRoots.push(key);
+    }
+  }
+  const resolved = new WeakMap<object, unknown>();
+  return changedRoots.map((key) => [
+    key,
+    resolveCommittedValue(next[key], seen, workingObjects, resolved)
+  ]);
+}
+
+function cloneDatamodelValue(
+  value: unknown,
+  seen = new WeakMap<object, unknown>(),
+  workingObjects?: WeakSet<object>
+): unknown {
+  if (!value || typeof value !== 'object') return value;
+  if (seen.has(value)) return seen.get(value);
+  if (value instanceof Date) {
+    const clone = new Date(value.getTime());
+    seen.set(value, clone);
+    workingObjects?.add(clone);
+    copyOwnEnumerableProperties(value, clone, (entry) =>
+      cloneDatamodelValue(entry, seen, workingObjects)
+    );
+    return clone;
+  }
+  if (value instanceof RegExp) {
+    const clone = new RegExp(value.source, value.flags);
+    clone.lastIndex = value.lastIndex;
+    seen.set(value, clone);
+    workingObjects?.add(clone);
+    copyOwnEnumerableProperties(value, clone, (entry) =>
+      cloneDatamodelValue(entry, seen, workingObjects)
+    );
+    return clone;
+  }
+  if (value instanceof Map) {
+    const clone = new Map<unknown, unknown>();
+    seen.set(value, clone);
+    workingObjects?.add(clone);
+    for (const [key, entryValue] of value) {
+      clone.set(
+        cloneDatamodelValue(key, seen, workingObjects),
+        cloneDatamodelValue(entryValue, seen, workingObjects)
+      );
+    }
+    copyOwnEnumerableProperties(value, clone, (entry) =>
+      cloneDatamodelValue(entry, seen, workingObjects)
+    );
+    return clone;
+  }
+  if (value instanceof Set) {
+    const clone = new Set<unknown>();
+    seen.set(value, clone);
+    workingObjects?.add(clone);
+    for (const entry of value) {
+      clone.add(cloneDatamodelValue(entry, seen, workingObjects));
+    }
+    copyOwnEnumerableProperties(value, clone, (entry) =>
+      cloneDatamodelValue(entry, seen, workingObjects)
+    );
+    return clone;
+  }
   const prototype = Object.getPrototypeOf(value);
   if (
     !Array.isArray(value) &&
@@ -998,14 +1789,14 @@ function cloneDatamodelValue(
   ) {
     return value;
   }
-  if (seen.has(value)) return seen.get(value);
   const clone: Record<string, unknown> | unknown[] = Array.isArray(value)
     ? new Array(value.length)
     : Object.create(prototype);
   seen.set(value, clone);
+  workingObjects?.add(clone);
   for (const key of Object.keys(value)) {
     Object.defineProperty(clone, key, {
-      value: cloneDatamodelValue(Reflect.get(value, key), seen),
+      value: cloneDatamodelValue(Reflect.get(value, key), seen, workingObjects),
       writable: true,
       enumerable: true,
       configurable: true
@@ -1014,12 +1805,184 @@ function cloneDatamodelValue(
   return clone;
 }
 
+const SCRIPT_PREVIEW_SAFE_GLOBALS = new Set([
+  'Object',
+  'Array',
+  'String',
+  'Number',
+  'Boolean',
+  'Math',
+  'JSON',
+  'Date',
+  'Map',
+  'Set',
+  'WeakMap',
+  'WeakSet',
+  'RegExp',
+  'Error',
+  'TypeError',
+  'RangeError',
+  'ReferenceError',
+  'SyntaxError',
+  'URIError',
+  'EvalError',
+  'AggregateError',
+  'Symbol',
+  'BigInt',
+  'parseInt',
+  'parseFloat',
+  'isNaN',
+  'isFinite',
+  'encodeURI',
+  'encodeURIComponent',
+  'decodeURI',
+  'decodeURIComponent'
+]);
+
+type PreviewFunction = (...args: any[]) => any;
+
+function createInertPreviewValue(): any {
+  const target = function () {};
+  const inert: any = new Proxy(target, {
+    apply: () => inert,
+    construct: () => inert,
+    get: (_target, property) => {
+      if (property === Symbol.toPrimitive) return () => 0;
+      if (property === 'toString') return () => '';
+      if (property === 'valueOf') return () => 0;
+      if (property === 'then') return undefined;
+      if (property === Symbol.iterator) return function* () {};
+      return inert;
+    },
+    set: () => true
+  });
+  return inert;
+}
+
+function createPreviewScope(localNames: Set<string>): object {
+  const inert = createInertPreviewValue();
+  return new Proxy(Object.create(null), {
+    has: (_target, property) =>
+      typeof property === 'string' && !localNames.has(property),
+    get: (_target, property) => {
+      if (typeof property !== 'string') return undefined;
+      if (property === 'undefined') return undefined;
+      if (property === 'NaN') return NaN;
+      if (property === 'Infinity') return Infinity;
+      if (SCRIPT_PREVIEW_SAFE_GLOBALS.has(property)) {
+        return (globalThis as Record<string, unknown>)[property];
+      }
+      return inert;
+    },
+    set: () => true
+  });
+}
+
+function isClonedDatamodelContainer(value: object): boolean {
+  if (
+    Array.isArray(value) ||
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set
+  ) {
+    return true;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function isolatePreviewFunctions(
+  root: unknown,
+  originalByStub: WeakMap<PreviewFunction, PreviewFunction>
+): void {
+  const stubByOriginal = new WeakMap<object, PreviewFunction>();
+  const seen = new WeakSet<object>();
+  const visit = (value: unknown): unknown => {
+    if (typeof value === 'function') {
+      const original = value as PreviewFunction;
+      let stub = stubByOriginal.get(original);
+      if (!stub) {
+        stub = function () {
+          return undefined;
+        };
+        stubByOriginal.set(original, stub);
+        originalByStub.set(stub, original);
+      }
+      return stub;
+    }
+    if (!value || typeof value !== 'object' || seen.has(value)) return value;
+    seen.add(value);
+    if (!isClonedDatamodelContainer(value)) return value;
+    if (value instanceof Map) {
+      const entries = [...value.entries()];
+      value.clear();
+      for (const [key, entryValue] of entries) {
+        value.set(visit(key), visit(entryValue));
+      }
+    } else if (value instanceof Set) {
+      const entries = [...value.values()];
+      value.clear();
+      for (const entry of entries) {
+        value.add(visit(entry));
+      }
+    }
+    for (const key of Object.keys(value)) {
+      const current = Reflect.get(value, key);
+      const next = visit(current);
+      if (!Object.is(current, next)) {
+        Reflect.set(value, key, next);
+      }
+    }
+    return value;
+  };
+  visit(root);
+}
+
+function restorePreviewFunctions(
+  root: unknown,
+  originalByStub: WeakMap<PreviewFunction, PreviewFunction>
+): unknown {
+  const seen = new WeakSet<object>();
+  const visit = (value: unknown): unknown => {
+    if (typeof value === 'function') {
+      return originalByStub.get(value as PreviewFunction) ?? value;
+    }
+    if (!value || typeof value !== 'object' || seen.has(value)) return value;
+    seen.add(value);
+    if (!isClonedDatamodelContainer(value)) return value;
+    if (value instanceof Map) {
+      const entries = [...value.entries()];
+      value.clear();
+      for (const [key, entryValue] of entries) {
+        value.set(visit(key), visit(entryValue));
+      }
+    } else if (value instanceof Set) {
+      const entries = [...value.values()];
+      value.clear();
+      for (const entry of entries) {
+        value.add(visit(entry));
+      }
+    }
+    for (const key of Object.keys(value)) {
+      const current = Reflect.get(value, key);
+      const next = visit(current);
+      if (!Object.is(current, next)) {
+        Reflect.set(value, key, next);
+      }
+    }
+    return value;
+  };
+  return visit(root);
+}
+
 /** Executes an SCXML script block and returns updated context values. */
 function executeScript(
   context: MachineContext,
   code: string,
   self: AnyActorRef,
-  global: boolean
+  global: boolean,
+  previewEnvironment?: { declarations: string[] }
 ): Record<string, unknown> {
   // Create a proxy to track which properties are modified
   const updates: Record<string, unknown> = {};
@@ -1052,24 +2015,59 @@ function executeScript(
     )
     .map((name) => `updates.${name} = ${name};`)
     .join('\n');
-  const environment = scxmlScriptEnvironments.get(self) ?? {
-    declarations: []
-  };
-  scxmlScriptEnvironments.set(self, environment);
+  const isPreview = previewEnvironment !== undefined;
+  const environment = isPreview
+    ? previewEnvironment!
+    : (scxmlScriptEnvironments.get(self) ?? { declarations: [] });
+  if (!isPreview) {
+    scxmlScriptEnvironments.set(self, environment);
+  }
   for (const declaration of declarations) {
     if (!environment.declarations.includes(declaration)) {
       environment.declarations.push(declaration);
     }
   }
 
-  const fnBody = `
+  let fnBody: string;
+  let previewScope: object | undefined;
+  if (isPreview) {
+    const localNames = new Set<string>([
+      ...contextKeys,
+      'context',
+      'updates',
+      '_sessionid',
+      '_name',
+      '_ioprocessors',
+      '__previewScope'
+    ]);
+    for (const declaration of environment.declarations) {
+      const match = /\bfunction\s+([$_a-zA-Z][$_a-zA-Z0-9]*)/.exec(declaration);
+      if (match) localNames.add(match[1]!);
+    }
+    for (const match of code.matchAll(/\bvar\s+([$_a-zA-Z][$_a-zA-Z0-9]*)/g)) {
+      localNames.add(match[1]!);
+    }
+    previewScope = createPreviewScope(localNames);
+    fnBody = `
+${varDeclarations}
+with (__previewScope) {
+${environment.declarations.join('\n')}
+${code}
+}
+${captureUpdates}
+${captureVariables}
+return updates;
+    `;
+  } else {
+    fnBody = `
 ${varDeclarations}
 ${environment.declarations.join('\n')}
 ${code}
 ${captureUpdates}
 ${captureVariables}
 return updates;
-  `;
+    `;
+  }
   const sessionId = (self as any).sessionId;
   const machineName = scxmlMachineNames.get(self) ?? '';
   // eslint-disable-next-line @typescript-eslint/no-implied-eval
@@ -1079,15 +2077,30 @@ return updates;
     '_sessionid',
     '_name',
     '_ioprocessors',
+    '__previewScope',
     fnBody
   );
-  return fn(
-    cloneDatamodelValue(context),
+  const clonedContext = cloneDatamodelValue(context) as Record<string, unknown>;
+  const originalByStub = isPreview
+    ? new WeakMap<PreviewFunction, PreviewFunction>()
+    : undefined;
+  if (originalByStub) {
+    isolatePreviewFunctions(clonedContext, originalByStub);
+  }
+  const result = fn(
+    clonedContext,
     updates,
     sessionId,
     machineName,
-    getScxmlIoProcessors(self, sessionId)
+    getScxmlIoProcessors(self, sessionId),
+    previewScope
   );
+  return originalByStub
+    ? (restorePreviewFunctions(result, originalByStub) as Record<
+        string,
+        unknown
+      >)
+    : result;
 }
 
 function createScxmlDomElement(element: ScxmlXmlJSON): any {
@@ -1227,15 +2240,38 @@ export function createMachineFromSCXMLConfig(
 
   interface ScxmlScratch {
     pendingPlatformErrors: Array<Record<string, unknown>>;
+    failedFinalizerPreviews: Set<string>;
   }
   const actorScratch = new WeakMap<AnyActorRef, ScxmlScratch>();
   function getScratch(self: AnyActorRef): ScxmlScratch {
     let scratch = actorScratch.get(self);
     if (!scratch) {
-      scratch = { pendingPlatformErrors: [] };
+      scratch = {
+        pendingPlatformErrors: [],
+        failedFinalizerPreviews: new Set()
+      };
       actorScratch.set(self, scratch);
     }
     return scratch;
+  }
+  function queuePlatformError(
+    scratch: ScxmlScratch,
+    tagname: string,
+    err: unknown
+  ): void {
+    const message =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'string'
+          ? err
+          : 'unknown error';
+    scratch.pendingPlatformErrors.push({
+      tagname,
+      message,
+      line: NaN,
+      column: NaN,
+      reason: message
+    });
   }
   const transitionContent = new WeakMap<
     NonNullable<AnyTransitionDefinition['to']>,
@@ -1503,14 +2539,48 @@ export function createMachineFromSCXMLConfig(
         reason: message
       }
     } as AnyEventObject;
-    state.enq.raise(errorEvent);
+    if (state.preview) state.preview.errors.push({ tagname, err });
+    if (!state.suppressPlatformErrors) {
+      state.enq.raise(errorEvent);
+    }
     state.errored = true;
+  }
+
+  interface PreviewState {
+    errors: Array<{ tagname: string; err: unknown }>;
+    sendCount: number;
+    scriptEnvironment: { declarations: string[] };
   }
 
   interface ExecState {
     enq: any;
     self: AnyActorRef;
     errored: boolean;
+    preview?: PreviewState;
+    suppressPlatformErrors?: boolean;
+  }
+
+  function createPreviewEnq(self: AnyActorRef): {
+    enq: any;
+    preview: PreviewState;
+  } {
+    const preview: PreviewState = {
+      errors: [],
+      sendCount: sendCounters.get(self) ?? 0,
+      scriptEnvironment: {
+        declarations: [
+          ...(scxmlScriptEnvironments.get(self)?.declarations ?? [])
+        ]
+      }
+    };
+    const enq: any = () => {};
+    enq.raise = () => {};
+    enq.sendTo = () => {};
+    enq.log = () => {};
+    enq.emit = () => {};
+    enq.cancel = () => {};
+    enq.__scxmlPreview = preview;
+    return { enq, preview };
   }
 
   function executeActionDefinition(
@@ -1557,7 +2627,8 @@ export function createMachineFromSCXMLConfig(
     const state: ExecState = parentState ?? {
       enq,
       self: x.self,
-      errored: false
+      errored: false,
+      preview: enq?.__scxmlPreview
     };
     let context: MachineContext | undefined;
     for (const action of actions) {
@@ -1645,14 +2716,25 @@ export function createMachineFromSCXMLConfig(
         const invokeId =
           (x.event as any)._scxmlInvokeId ?? (x.event as any).actorId;
         if (invokeId === finalize.invokeId) {
-          const result = executeActions(
-            finalize.actions,
-            { ...x, context: { ...x.context, ...context } },
-            enq,
-            state
-          );
-          if (result.context) {
-            context = result.context;
+          const previousSuppress = state.suppressPlatformErrors;
+          if (
+            !state.preview &&
+            getScratch(x.self).failedFinalizerPreviews.has(finalize.invokeId)
+          ) {
+            state.suppressPlatformErrors = true;
+          }
+          try {
+            const result = executeActions(
+              finalize.actions,
+              { ...x, context: { ...x.context, ...context } },
+              enq,
+              state
+            );
+            if (result.context) {
+              context = result.context;
+            }
+          } finally {
+            state.suppressPlatformErrors = previousSuppress;
           }
         }
       } else if (action.type === 'scxml.forward') {
@@ -1683,68 +2765,38 @@ export function createMachineFromSCXMLConfig(
       } else if (action.type === 'scxml.assign') {
         const scxmlAction = action as ScxmlAssignJSON;
         const mergedContext = { ...x.context, ...context };
-        let value: unknown;
         try {
-          value = evaluateExpr(
+          const workingObjects = new WeakSet<object>();
+          const working = cloneDatamodelValue(
             mergedContext,
+            new WeakMap(),
+            workingObjects
+          ) as MachineContext;
+          const value = evaluateExpr(
+            working,
             scxmlAction.expr,
             x.event,
             x.self
           );
+          assignAtLocation(
+            working,
+            scxmlAction.location,
+            x.event,
+            x.self,
+            value
+          );
+          context ??= {};
+          for (const [root, nextValue] of getChangedDatamodelRoots(
+            mergedContext,
+            working,
+            workingObjects
+          )) {
+            context[root] = nextValue;
+          }
         } catch (err) {
           raiseErrorExecution(state, 'assign', err);
           continue;
         }
-        if (SCXML_SYSTEM_VARIABLES.has(scxmlAction.location.split('.')[0])) {
-          raiseErrorExecution(
-            state,
-            'assign',
-            new Error(
-              `Cannot assign to SCXML system variable: ${scxmlAction.location}`
-            )
-          );
-          continue;
-        }
-        if (scxmlAction.location.includes('.')) {
-          const path = scxmlAction.location.split('.');
-          const root = path.shift()!;
-          let target = mergedContext[root];
-          if (!target || typeof target !== 'object') {
-            raiseErrorExecution(
-              state,
-              'assign',
-              new Error(`Invalid assign location: ${scxmlAction.location}`)
-            );
-            continue;
-          }
-          const clonedRoot = Array.isArray(target)
-            ? [...target]
-            : { ...target };
-          target = clonedRoot;
-          for (const segment of path.slice(0, -1)) {
-            const child = (target as Record<string, unknown>)[segment];
-            if (!child || typeof child !== 'object') {
-              raiseErrorExecution(
-                state,
-                'assign',
-                new Error(`Invalid assign location: ${scxmlAction.location}`)
-              );
-              break;
-            }
-            const clonedChild = Array.isArray(child)
-              ? [...child]
-              : { ...child };
-            (target as Record<string, unknown>)[segment] = clonedChild;
-            target = clonedChild;
-          }
-          if (state.errored) continue;
-          (target as Record<string, unknown>)[path.at(-1)!] = value;
-          context ??= {};
-          context[root] = clonedRoot;
-          continue;
-        }
-        context ??= {};
-        context[scxmlAction.location] = value;
       } else if (action.type === 'scxml.datamodel') {
         const scxmlAction = action as ScxmlDatamodelJSON;
         context ??= {};
@@ -1881,8 +2933,14 @@ export function createMachineFromSCXMLConfig(
           }
 
           if (scxmlAction.idlocation) {
-            const nextId = (sendCounters.get(x.self) ?? 0) + 1;
-            sendCounters.set(x.self, nextId);
+            let nextId: number;
+            if (state.preview) {
+              state.preview.sendCount += 1;
+              nextId = state.preview.sendCount;
+            } else {
+              nextId = (sendCounters.get(x.self) ?? 0) + 1;
+              sendCounters.set(x.self, nextId);
+            }
             const generatedId = `${x.self.sessionId}.send.${nextId}`;
             context ??= {};
             context[scxmlAction.idlocation] = generatedId;
@@ -2039,7 +3097,8 @@ export function createMachineFromSCXMLConfig(
             mergedContext,
             scxmlAction.code,
             x.self,
-            scxmlAction.global ?? false
+            scxmlAction.global ?? false,
+            state.preview?.scriptEnvironment
           );
           context ??= {};
           Object.assign(context, updatedContext);
@@ -2185,28 +3244,63 @@ export function createMachineFromSCXMLConfig(
     return (x, enq) => executeActions(actions, x, enq);
   }
 
+  function recordFinalizerPreviewFailure(
+    scratch: ScxmlScratch,
+    invokeId: string,
+    errors: Array<{ tagname: string; err: unknown }>
+  ): void {
+    if (scratch.failedFinalizerPreviews.has(invokeId)) return;
+    scratch.failedFinalizerPreviews.add(invokeId);
+    for (const { tagname, err } of errors) {
+      queuePlatformError(scratch, tagname, err);
+    }
+  }
+
   function getFinalizedGuardContext(
     context: MachineContext,
     event: AnyEventObject,
     self: AnyActorRef,
     finalizers: NonNullable<TransitionJSON['_scxml']>['finalize']
-  ): MachineContext {
+  ): MachineContext | undefined {
     const invokeId = (event as any)._scxmlInvokeId ?? (event as any).actorId;
-    const finalized = { ...context };
-    for (const finalizer of finalizers ?? []) {
-      if (finalizer.invokeId !== invokeId) continue;
-      for (const action of finalizer.actions) {
-        if (!('type' in action) || action.type !== 'scxml.assign') continue;
-        const assignAction = action as ScxmlAssignJSON;
-        finalized[assignAction.location] = evaluateExpr(
-          finalized,
-          assignAction.expr,
-          event,
-          self
-        );
-      }
+    const matchingFinalizers = (finalizers ?? []).filter(
+      (finalizer) => finalizer.invokeId === invokeId
+    );
+    if (!matchingFinalizers.length) return context;
+
+    const scratch = getScratch(self);
+    if (scratch.failedFinalizerPreviews.has(invokeId)) return undefined;
+
+    let finalized: MachineContext;
+    try {
+      finalized = cloneDatamodelValue(context) as MachineContext;
+    } catch (err) {
+      recordFinalizerPreviewFailure(scratch, invokeId, [
+        { tagname: 'assign', err }
+      ]);
+      return undefined;
     }
-    return finalized;
+
+    const { enq: previewEnq, preview } = createPreviewEnq(self);
+    const actions = matchingFinalizers.flatMap(
+      (finalizer) => finalizer.actions
+    );
+    let finalizedContext: MachineContext | undefined;
+    try {
+      const result = executeActions(
+        actions,
+        { context: finalized, event, self },
+        previewEnq
+      );
+      finalizedContext = result.context ?? finalized;
+    } catch (err) {
+      preview.errors.push({ tagname: 'assign', err });
+    }
+    if (preview.errors.length) {
+      recordFinalizerPreviewFailure(scratch, invokeId, preview.errors);
+      return undefined;
+    }
+    return finalizedContext;
   }
 
   function getTransitionConfig(
@@ -2237,16 +3331,19 @@ export function createMachineFromSCXMLConfig(
       );
       const guard =
         resolvedGuard && t._scxml?.finalize?.length
-          ? (args: any) =>
-              resolvedGuard({
+          ? (args: any) => {
+              const finalizedContext = getFinalizedGuardContext(
+                args.context,
+                args.event,
+                args.self,
+                t._scxml!.finalize
+              );
+              if (!finalizedContext) return false;
+              return resolvedGuard({
                 ...args,
-                context: getFinalizedGuardContext(
-                  args.context,
-                  args.event,
-                  args.self,
-                  t._scxml!.finalize
-                )
-              })
+                context: finalizedContext
+              });
+            }
           : resolvedGuard;
       const resolveTransitionContext = (x: any) =>
         t.context
@@ -2372,19 +3469,7 @@ export function createMachineFromSCXMLConfig(
         // Per SCXML spec, a cond that fails to evaluate is treated as false
         // AND raises error.execution. We can't enqueue from a guard, so
         // queue it for the current microstep to drain, even without entry.
-        const message =
-          err instanceof Error
-            ? err.message
-            : typeof err === 'string'
-              ? err
-              : 'unknown error';
-        scratch.pendingPlatformErrors.push({
-          tagname: 'cond',
-          message,
-          line: NaN,
-          column: NaN,
-          reason: message
-        });
+        queuePlatformError(scratch, 'cond', err);
         return false;
       } finally {
         if (previousStates) scxmlTransitionStates.set(self, previousStates);
@@ -2404,7 +3489,9 @@ export function createMachineFromSCXMLConfig(
 
   provided._microstepHooks = {
     begin(self) {
-      getScratch(self).pendingPlatformErrors = [];
+      const scratch = getScratch(self);
+      scratch.pendingPlatformErrors = [];
+      scratch.failedFinalizerPreviews.clear();
     },
     transitionContent(transitions, activeStates) {
       const blocks = [...transitions]
