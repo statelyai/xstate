@@ -285,3 +285,242 @@ it('assigns bracketed locations without mutating earlier snapshots', () => {
   });
   actor.stop();
 });
+
+it('preserves array properties and sparse holes across bracket assignments', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="idle">
+      <datamodel>
+        <data id="scores" expr="Array(3)" />
+      </datamodel>
+      <state id="idle">
+        <transition event="GO">
+          <assign location="scores['label']" expr="'saved'" />
+          <assign location="scores[1]" expr="5" />
+          <assign location="scores['total']" expr="9" />
+        </transition>
+      </state>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+
+  actor.send({ type: 'GO' });
+
+  const scores = actor.getSnapshot().context.scores;
+  expect(Array.isArray(scores)).toBe(true);
+  expect(scores.length).toBe(3);
+  expect(scores[1]).toBe(5);
+  expect(scores.label).toBe('saved');
+  expect(scores.total).toBe(9);
+  expect(0 in scores).toBe(false);
+  expect(2 in scores).toBe(false);
+  actor.stop();
+});
+
+it('supports unicode identifiers and ECMAScript property keys in bracket locations', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="idle">
+      <datamodel>
+        <data id="π" expr="0" />
+        <data id="user" expr="({ 名前: 0 })" />
+        <data id="flags" expr="({ true: 0, null: 0 })" />
+        <data id="enabled" expr="true" />
+        <data id="nothing" expr="null" />
+        <data id="values" expr="({ name: 0 })" />
+        <data id="key" expr="'name]'" />
+      </datamodel>
+      <state id="idle">
+        <transition event="GO">
+          <assign location="user.名前" expr="1" />
+          <assign location="flags[enabled]" expr="2" />
+          <assign location="flags[nothing]" expr="3" />
+          <assign location="values[key.replace(/]/g, '') /* ] */]" expr="4" />
+          <assign location="values[\`name]\`.replace(']', '')]" expr="5" />
+          <assign location="π" expr="6" />
+        </transition>
+      </state>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+
+  actor.send({ type: 'GO' });
+
+  const context = actor.getSnapshot().context;
+  expect(context['π']).toBe(6);
+  expect(context.user['名前']).toBe(1);
+  expect(context.flags['true']).toBe(2);
+  expect(context.flags['null']).toBe(3);
+  expect(context.values.name).toBe(5);
+  actor.stop();
+});
+
+it('applies computed-key side effects to the next state without mutating earlier snapshots', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="idle">
+      <datamodel>
+        <data id="scores" expr="[0, 0]" />
+        <data id="indexes" expr="[1]" />
+      </datamodel>
+      <state id="idle">
+        <transition event="GO">
+          <assign location="scores[indexes.pop()]" expr="5" />
+        </transition>
+      </state>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  const before = actor.getSnapshot();
+
+  actor.send({ type: 'GO' });
+
+  expect(actor.getSnapshot().context).toEqual({
+    scores: [0, 5],
+    indexes: []
+  });
+  expect(before.context).toEqual({
+    scores: [0, 0],
+    indexes: [1]
+  });
+  actor.stop();
+});
+
+it('previews guarded finalizer assignments once without mutating earlier snapshots', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="running">
+      <datamodel>
+        <data id="scores" expr="[0, 0]" />
+        <data id="cursor" expr="({ index: 0 })" />
+      </datamodel>
+      <state id="running">
+        <invoke id="worker">
+          <content>
+            <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="working">
+              <state id="working">
+                <transition event="FINISH" target="done" />
+              </state>
+              <final id="done" />
+            </scxml>
+          </content>
+          <finalize>
+            <assign location="scores[cursor.index++]" expr="7" />
+          </finalize>
+        </invoke>
+        <transition event="done.invoke.worker" cond="scores[0] === 7" target="ok" />
+        <transition event="error.execution" target="failed" />
+      </state>
+      <final id="ok" />
+      <final id="failed" />
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  const before = actor.getSnapshot();
+  const worker = actor.getSnapshot().children.worker;
+  if (!worker) throw new Error('Expected the worker to be invoked');
+
+  worker.send({ type: 'FINISH' });
+
+  expect(actor.getSnapshot().value).toBe('ok');
+  expect(actor.getSnapshot().context).toEqual({
+    scores: [7, 0],
+    cursor: { index: 1 }
+  });
+  expect(before.context).toEqual({
+    scores: [0, 0],
+    cursor: { index: 0 }
+  });
+  actor.stop();
+});
+
+it('does not apply rejected guarded finalizer previews', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="running">
+      <datamodel>
+        <data id="scores" expr="[0, 0]" />
+        <data id="cursor" expr="({ index: 0 })" />
+      </datamodel>
+      <state id="running">
+        <invoke id="worker">
+          <content>
+            <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="working">
+              <state id="working">
+                <transition event="FINISH" target="done" />
+              </state>
+              <final id="done" />
+            </scxml>
+          </content>
+          <finalize>
+            <assign location="scores[cursor.index++]" expr="7" />
+          </finalize>
+        </invoke>
+        <transition event="done.invoke.worker" cond="scores[0] === 99" target="ok" />
+      </state>
+      <final id="ok" />
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  const before = actor.getSnapshot();
+  const worker = actor.getSnapshot().children.worker;
+  if (!worker) throw new Error('Expected the worker to be invoked');
+
+  worker.send({ type: 'FINISH' });
+
+  expect(actor.getSnapshot().value).toBe('running');
+  expect(actor.getSnapshot().context).toEqual({
+    scores: [0, 0],
+    cursor: { index: 0 }
+  });
+  expect(before.context).toEqual({
+    scores: [0, 0],
+    cursor: { index: 0 }
+  });
+  actor.stop();
+});
+
+it('routes finalizer preview errors to error.execution without duplicating them', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="running">
+      <datamodel>
+        <data id="result" expr="null" />
+        <data id="errors" expr="0" />
+      </datamodel>
+      <state id="running">
+        <invoke id="worker">
+          <content>
+            <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="working">
+              <state id="working">
+                <transition event="FINISH" target="done" />
+              </state>
+              <final id="done" />
+            </scxml>
+          </content>
+          <finalize>
+            <assign location="result[0]" expr="1" />
+          </finalize>
+        </invoke>
+        <transition event="done.invoke.worker" cond="result === null" target="handled" />
+        <transition event="error.execution" target="failed">
+          <assign location="errors" expr="errors + 1" />
+        </transition>
+      </state>
+      <state id="handled">
+        <transition event="error.execution" target="failed">
+          <assign location="errors" expr="errors + 1" />
+        </transition>
+      </state>
+      <state id="failed">
+        <transition event="error.execution">
+          <assign location="errors" expr="errors + 1" />
+        </transition>
+      </state>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  const worker = actor.getSnapshot().children.worker;
+  if (!worker) throw new Error('Expected the worker to be invoked');
+
+  worker.send({ type: 'FINISH' });
+
+  expect(actor.getSnapshot().status).toBe('active');
+  expect(actor.getSnapshot().value).toBe('failed');
+  expect(actor.getSnapshot().context.errors).toBe(1);
+  actor.stop();
+});

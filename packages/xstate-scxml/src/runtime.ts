@@ -984,28 +984,318 @@ with (context) {
   return result;
 }
 
-function findClosingBracket(source: string, openIndex: number): number {
-  let depth = 0;
-  let quote: string | undefined;
-  let escaped = false;
-  for (let index = openIndex; index < source.length; index++) {
-    const char = source[index];
-    if (quote) {
-      if (escaped) escaped = false;
-      else if (char === '\\') escaped = true;
-      else if (char === quote) quote = undefined;
+const ECMASCRIPT_IDENTIFIER_START = /[$_\p{ID_Start}]/u;
+const ECMASCRIPT_IDENTIFIER_PART = /[$_\u200C\u200D\p{ID_Continue}]/u;
+const REGEX_PREFIX_KEYWORDS = new Set([
+  'await',
+  'case',
+  'delete',
+  'do',
+  'else',
+  'in',
+  'instanceof',
+  'new',
+  'of',
+  'return',
+  'throw',
+  'typeof',
+  'void',
+  'yield'
+]);
+
+function isJsIdentifierStart(source: string, index: number): boolean {
+  const codePoint = source.codePointAt(index);
+  return (
+    codePoint !== undefined &&
+    ECMASCRIPT_IDENTIFIER_START.test(String.fromCodePoint(codePoint))
+  );
+}
+
+function isJsIdentifierPart(source: string, index: number): boolean {
+  const codePoint = source.codePointAt(index);
+  return (
+    codePoint !== undefined &&
+    ECMASCRIPT_IDENTIFIER_PART.test(String.fromCodePoint(codePoint))
+  );
+}
+
+function skipJsIdentifier(source: string, index: number): number {
+  let current = index;
+  while (current < source.length) {
+    const codePoint = source.codePointAt(current)!;
+    const char = String.fromCodePoint(codePoint);
+    if (!ECMASCRIPT_IDENTIFIER_PART.test(char)) break;
+    current += char.length;
+  }
+  return current;
+}
+
+function skipJsQuotedString(source: string, index: number): number {
+  const quote = source[index]!;
+  let current = index + 1;
+  while (current < source.length) {
+    const char = source[current];
+    if (char === '\\') {
+      current += 2;
       continue;
     }
-    if (char === "'" || char === '"' || char === '`') {
-      quote = char;
-    } else if (char === '[') {
-      depth++;
-    } else if (char === ']') {
-      depth--;
-      if (depth === 0) return index;
-    }
+    if (char === '\n' || char === '\r') return -1;
+    if (char === quote) return current + 1;
+    current++;
   }
   return -1;
+}
+
+function skipJsLineComment(source: string, index: number): number {
+  let current = index + 2;
+  while (current < source.length) {
+    const char = source[current];
+    if (
+      char === '\n' ||
+      char === '\r' ||
+      char === '\u2028' ||
+      char === '\u2029'
+    ) {
+      break;
+    }
+    current++;
+  }
+  return current;
+}
+
+function skipJsBlockComment(source: string, index: number): number {
+  const end = source.indexOf('*/', index + 2);
+  return end === -1 ? -1 : end + 2;
+}
+
+function skipJsRegexLiteral(source: string, index: number): number {
+  let current = index + 1;
+  let inCharacterClass = false;
+  while (current < source.length) {
+    const char = source[current];
+    if (char === '\\') {
+      current += 2;
+      continue;
+    }
+    if (
+      char === '\n' ||
+      char === '\r' ||
+      char === '\u2028' ||
+      char === '\u2029'
+    ) {
+      return -1;
+    }
+    if (char === '[') {
+      inCharacterClass = true;
+      current++;
+      continue;
+    }
+    if (char === ']') {
+      inCharacterClass = false;
+      current++;
+      continue;
+    }
+    if (char === '/' && !inCharacterClass) {
+      current++;
+      while (current < source.length && isJsIdentifierPart(source, current)) {
+        const codePoint = source.codePointAt(current)!;
+        current += String.fromCodePoint(codePoint).length;
+      }
+      return current;
+    }
+    current++;
+  }
+  return -1;
+}
+
+/**
+ * Scans a JavaScript expression starting at `index` until the matching `]` or
+ * `}`, skipping strings, template literals, comments and regular expressions.
+ * Returns the index immediately after the closing delimiter, or -1.
+ */
+function scanToClosingDelimiter(
+  source: string,
+  index: number,
+  closing: ']' | '}'
+): number {
+  let depth = closing === '}' ? 1 : 0;
+  let canStartRegex = true;
+  let afterPropertyDot = false;
+  let current = index;
+
+  while (current < source.length) {
+    const char = source[current]!;
+    if (char === "'" || char === '"') {
+      const end = skipJsQuotedString(source, current);
+      if (end === -1) return -1;
+      current = end;
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '`') {
+      const end = skipJsTemplateLiteral(source, current);
+      if (end === -1) return -1;
+      current = end;
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '/') {
+      const next = source[current + 1];
+      if (next === '/') {
+        current = skipJsLineComment(source, current);
+        continue;
+      }
+      if (next === '*') {
+        const end = skipJsBlockComment(source, current);
+        if (end === -1) return -1;
+        current = end;
+        continue;
+      }
+      if (canStartRegex) {
+        const end = skipJsRegexLiteral(source, current);
+        if (end === -1) return -1;
+        current = end;
+        canStartRegex = false;
+        afterPropertyDot = false;
+        continue;
+      }
+      current++;
+      canStartRegex = true;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '[') {
+      if (closing === ']') depth++;
+      current++;
+      canStartRegex = true;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === ']') {
+      if (closing === ']') {
+        depth--;
+        if (depth === 0) return current + 1;
+      }
+      current++;
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '{') {
+      if (closing === '}') depth++;
+      current++;
+      canStartRegex = true;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '}') {
+      if (closing === '}') {
+        depth--;
+        if (depth === 0) return current + 1;
+      }
+      current++;
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '(') {
+      current++;
+      canStartRegex = true;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === ')') {
+      current++;
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      current++;
+      continue;
+    }
+    if (isJsIdentifierStart(source, current)) {
+      const start = current;
+      current = skipJsIdentifier(source, current);
+      const word = source.slice(start, current);
+      canStartRegex = !afterPropertyDot && REGEX_PREFIX_KEYWORDS.has(word);
+      afterPropertyDot = false;
+      continue;
+    }
+    if (
+      (char >= '0' && char <= '9') ||
+      (char === '.' &&
+        source[current + 1] !== undefined &&
+        source[current + 1]! >= '0' &&
+        source[current + 1]! <= '9')
+    ) {
+      current++;
+      while (
+        current < source.length &&
+        /[0-9a-zA-Z_.]/.test(source[current]!)
+      ) {
+        current++;
+      }
+      canStartRegex = false;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (
+      (char === '+' && source[current + 1] === '+') ||
+      (char === '-' && source[current + 1] === '-')
+    ) {
+      current += 2;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (
+      char === '.' &&
+      source[current + 1] === '.' &&
+      source[current + 2] === '.'
+    ) {
+      current += 3;
+      canStartRegex = true;
+      afterPropertyDot = false;
+      continue;
+    }
+    if (char === '.') {
+      current++;
+      canStartRegex = false;
+      afterPropertyDot = true;
+      continue;
+    }
+    current++;
+    canStartRegex = true;
+    afterPropertyDot = false;
+  }
+  return -1;
+}
+
+function skipJsTemplateLiteral(source: string, index: number): number {
+  let current = index + 1;
+  while (current < source.length) {
+    const char = source[current];
+    if (char === '\\') {
+      current += 2;
+      continue;
+    }
+    if (char === '`') return current + 1;
+    if (char === '$' && source[current + 1] === '{') {
+      const end = scanToClosingDelimiter(source, current + 2, '}');
+      if (end === -1) return -1;
+      current = end;
+      continue;
+    }
+    current++;
+  }
+  return -1;
+}
+
+function findClosingBracket(source: string, openIndex: number): number {
+  const end = scanToClosingDelimiter(source, openIndex, ']');
+  return end === -1 ? -1 : end - 1;
 }
 
 /**
@@ -1028,10 +1318,14 @@ function parseAssignLocation(
     }
   };
   const readIdentifier = () => {
-    const match = /^[$_a-zA-Z][$_a-zA-Z0-9]*/.exec(source.slice(index));
-    if (!match) return undefined;
-    index += match[0].length;
-    return match[0];
+    if (!isJsIdentifierStart(source, index)) return undefined;
+    const start = index;
+    index += String.fromCodePoint(source.codePointAt(index)!).length;
+    while (index < source.length && isJsIdentifierPart(source, index)) {
+      const codePoint = source.codePointAt(index)!;
+      index += String.fromCodePoint(codePoint).length;
+    }
+    return source.slice(start, index);
   };
 
   skipWhitespace();
@@ -1063,7 +1357,7 @@ function parseAssignLocation(
         throw new Error(`Invalid assign location: ${location}`);
       }
       const key = evaluateExpr(context, expression, event, self);
-      if (typeof key !== 'string' && typeof key !== 'number') {
+      if (typeof key === 'symbol') {
         throw new Error(`Invalid assign location: ${location}`);
       }
       segments.push(String(key));
@@ -1073,6 +1367,21 @@ function parseAssignLocation(
     }
   }
   return segments;
+}
+
+function cloneAssignContainer(container: object): Record<string, unknown> {
+  const clone = Array.isArray(container)
+    ? new Array(container.length)
+    : Object.create(Object.getPrototypeOf(container));
+  for (const key of Object.keys(container)) {
+    Object.defineProperty(clone, key, {
+      value: (container as Record<string, unknown>)[key],
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  }
+  return clone as Record<string, unknown>;
 }
 
 function assignAtLocation(
@@ -1091,23 +1400,81 @@ function assignAtLocation(
   if (!rootValue || typeof rootValue !== 'object') {
     throw new Error(`Invalid assign location: ${location}`);
   }
-  const cloneContainer = (container: object): Record<string, unknown> =>
-    Array.isArray(container)
-      ? ([...container] as unknown as Record<string, unknown>)
-      : { ...container };
-  const clonedRoot = cloneContainer(rootValue);
+  const clonedRoot = cloneAssignContainer(rootValue);
   let target = clonedRoot;
   for (const segment of path.slice(1, -1)) {
     const child = target[segment];
     if (!child || typeof child !== 'object') {
       throw new Error(`Invalid assign location: ${location}`);
     }
-    const clonedChild = cloneContainer(child);
+    const clonedChild = cloneAssignContainer(child);
     target[segment] = clonedChild;
     target = clonedChild;
   }
   target[path[path.length - 1]!] = value;
   targetContext[root] = clonedRoot;
+}
+
+function datamodelValuesEqual(
+  a: unknown,
+  b: unknown,
+  seen = new WeakMap<object, object>()
+): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) {
+    return false;
+  }
+  const aIsArray = Array.isArray(a);
+  const bIsArray = Array.isArray(b);
+  const aPrototype = Object.getPrototypeOf(a);
+  const bPrototype = Object.getPrototypeOf(b);
+  const aCloneable =
+    aIsArray || aPrototype === Object.prototype || aPrototype === null;
+  const bCloneable =
+    bIsArray || bPrototype === Object.prototype || bPrototype === null;
+  if (!aCloneable || !bCloneable) return false;
+  if (aIsArray !== bIsArray || aPrototype !== bPrototype) return false;
+  if (
+    aIsArray &&
+    bIsArray &&
+    (a as unknown[]).length !== (b as unknown[]).length
+  ) {
+    return false;
+  }
+  if (seen.get(a) === b) return true;
+  seen.set(a, b);
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (
+      !Object.prototype.hasOwnProperty.call(b, key) ||
+      !datamodelValuesEqual(
+        (a as Record<string, unknown>)[key],
+        (b as Record<string, unknown>)[key],
+        seen
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getChangedDatamodelRoots(
+  previous: MachineContext,
+  next: MachineContext
+): Array<[string, unknown]> {
+  const changes: Array<[string, unknown]> = [];
+  const keys = new Set([...Object.keys(previous), ...Object.keys(next)]);
+  for (const key of keys) {
+    const hadKey = Object.prototype.hasOwnProperty.call(previous, key);
+    const hasKey = Object.prototype.hasOwnProperty.call(next, key);
+    if (hadKey !== hasKey || !datamodelValuesEqual(previous[key], next[key])) {
+      changes.push([key, next[key]]);
+    }
+  }
+  return changes;
 }
 
 function cloneDatamodelValue(
@@ -1350,17 +1717,47 @@ export function createMachineFromSCXMLConfig(
     };
   }
 
+  interface PreviewedFinalizerAssign {
+    changes: Array<[string, unknown]>;
+    error?: unknown;
+  }
+
+  interface FinalizerPreview {
+    context: MachineContext;
+    byActions: WeakMap<ActionJSON[], Map<number, PreviewedFinalizerAssign>>;
+  }
+
   interface ScxmlScratch {
     pendingPlatformErrors: Array<Record<string, unknown>>;
+    finalizerPreviews: Map<string, FinalizerPreview>;
   }
   const actorScratch = new WeakMap<AnyActorRef, ScxmlScratch>();
   function getScratch(self: AnyActorRef): ScxmlScratch {
     let scratch = actorScratch.get(self);
     if (!scratch) {
-      scratch = { pendingPlatformErrors: [] };
+      scratch = { pendingPlatformErrors: [], finalizerPreviews: new Map() };
       actorScratch.set(self, scratch);
     }
     return scratch;
+  }
+  function queuePlatformError(
+    scratch: ScxmlScratch,
+    tagname: string,
+    err: unknown
+  ): void {
+    const message =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'string'
+          ? err
+          : 'unknown error';
+    scratch.pendingPlatformErrors.push({
+      tagname,
+      message,
+      line: NaN,
+      column: NaN,
+      reason: message
+    });
   }
   const transitionContent = new WeakMap<
     NonNullable<AnyTransitionDefinition['to']>,
@@ -1770,14 +2167,52 @@ export function createMachineFromSCXMLConfig(
         const invokeId =
           (x.event as any)._scxmlInvokeId ?? (x.event as any).actorId;
         if (invokeId === finalize.invokeId) {
+          const previews = getScratch(x.self)
+            .finalizerPreviews.get(invokeId)
+            ?.byActions.get(finalize.actions);
+          const finalizeActions = previews
+            ? finalize.actions.map((finalizeAction, actionIndex) => {
+                if (
+                  'type' in finalizeAction &&
+                  finalizeAction.type === 'scxml.assign' &&
+                  previews.has(actionIndex)
+                ) {
+                  const prepared = previews.get(actionIndex)!;
+                  return {
+                    type: 'scxml.previewedAssign',
+                    changes: prepared.changes,
+                    ...('error' in prepared ? { error: prepared.error } : {})
+                  } as unknown as ActionJSON;
+                }
+                return finalizeAction;
+              })
+            : finalize.actions;
           const result = executeActions(
-            finalize.actions,
+            finalizeActions,
             { ...x, context: { ...x.context, ...context } },
             enq,
             state
           );
           if (result.context) {
             context = result.context;
+          }
+        }
+      } else if (
+        (action as { type: string }).type === 'scxml.previewedAssign'
+      ) {
+        const previewed = action as unknown as {
+          changes: Array<[string, unknown]>;
+          error?: unknown;
+        };
+        if ('error' in previewed) {
+          // The preview already queued error.execution for this failure.
+          state.errored = true;
+          continue;
+        }
+        if (previewed.changes.length) {
+          context ??= {};
+          for (const [root, value] of previewed.changes) {
+            context[root] = value;
           }
         }
       } else if (action.type === 'scxml.forward') {
@@ -1808,22 +2243,17 @@ export function createMachineFromSCXMLConfig(
       } else if (action.type === 'scxml.assign') {
         const scxmlAction = action as ScxmlAssignJSON;
         const mergedContext = { ...x.context, ...context };
-        let value: unknown;
+        const working = cloneDatamodelValue(mergedContext) as MachineContext;
         try {
-          value = evaluateExpr(
-            mergedContext,
+          const value = evaluateExpr(
+            working,
             scxmlAction.expr,
             x.event,
             x.self
           );
-        } catch (err) {
-          raiseErrorExecution(state, 'assign', err);
-          continue;
-        }
-        try {
           const path = parseAssignLocation(
             scxmlAction.location,
-            mergedContext,
+            working,
             x.event,
             x.self
           );
@@ -1832,15 +2262,14 @@ export function createMachineFromSCXMLConfig(
               `Cannot assign to SCXML system variable: ${scxmlAction.location}`
             );
           }
-          const nextContext = context ?? {};
-          assignAtLocation(
-            nextContext,
+          assignAtLocation(working, working, scxmlAction.location, path, value);
+          context ??= {};
+          for (const [root, nextValue] of getChangedDatamodelRoots(
             mergedContext,
-            scxmlAction.location,
-            path,
-            value
-          );
-          context = nextContext;
+            working
+          )) {
+            context[root] = nextValue;
+          }
         } catch (err) {
           raiseErrorExecution(state, 'assign', err);
           continue;
@@ -2292,28 +2721,61 @@ export function createMachineFromSCXMLConfig(
     finalizers: NonNullable<TransitionJSON['_scxml']>['finalize']
   ): MachineContext {
     const invokeId = (event as any)._scxmlInvokeId ?? (event as any).actorId;
-    const finalized = { ...context };
-    for (const finalizer of finalizers ?? []) {
-      if (finalizer.invokeId !== invokeId) continue;
-      for (const action of finalizer.actions) {
+    const scratch = getScratch(self);
+    const cached = scratch.finalizerPreviews.get(invokeId);
+    if (cached) return cached.context;
+    const matchingFinalizers = (finalizers ?? []).filter(
+      (finalizer) => finalizer.invokeId === invokeId
+    );
+    if (!matchingFinalizers.length) return context;
+
+    let finalized = cloneDatamodelValue(context) as MachineContext;
+    const byActions = new WeakMap<
+      ActionJSON[],
+      Map<number, PreviewedFinalizerAssign>
+    >();
+    let stopped = false;
+    for (const finalizer of matchingFinalizers) {
+      const previews = new Map<number, PreviewedFinalizerAssign>();
+      byActions.set(finalizer.actions, previews);
+      if (stopped) continue;
+      for (
+        let actionIndex = 0;
+        actionIndex < finalizer.actions.length;
+        actionIndex++
+      ) {
+        const action = finalizer.actions[actionIndex]!;
         if (!('type' in action) || action.type !== 'scxml.assign') continue;
-        const assignAction = action as ScxmlAssignJSON;
-        const path = parseAssignLocation(
-          assignAction.location,
-          finalized,
-          event,
-          self
-        );
-        const value = evaluateExpr(finalized, assignAction.expr, event, self);
-        assignAtLocation(
-          finalized,
-          finalized,
-          assignAction.location,
-          path,
-          value
-        );
+        const before = cloneDatamodelValue(finalized) as MachineContext;
+        try {
+          const assignAction = action as ScxmlAssignJSON;
+          const value = evaluateExpr(finalized, assignAction.expr, event, self);
+          const path = parseAssignLocation(
+            assignAction.location,
+            finalized,
+            event,
+            self
+          );
+          assignAtLocation(
+            finalized,
+            finalized,
+            assignAction.location,
+            path,
+            value
+          );
+          previews.set(actionIndex, {
+            changes: getChangedDatamodelRoots(before, finalized)
+          });
+        } catch (err) {
+          finalized = before;
+          queuePlatformError(scratch, 'assign', err);
+          previews.set(actionIndex, { changes: [], error: err });
+          stopped = true;
+          break;
+        }
       }
     }
+    scratch.finalizerPreviews.set(invokeId, { context: finalized, byActions });
     return finalized;
   }
 
@@ -2472,19 +2934,7 @@ export function createMachineFromSCXMLConfig(
         // Per SCXML spec, a cond that fails to evaluate is treated as false
         // AND raises error.execution. We can't enqueue from a guard, so
         // queue it for the current microstep to drain, even without entry.
-        const message =
-          err instanceof Error
-            ? err.message
-            : typeof err === 'string'
-              ? err
-              : 'unknown error';
-        scratch.pendingPlatformErrors.push({
-          tagname: 'cond',
-          message,
-          line: NaN,
-          column: NaN,
-          reason: message
-        });
+        queuePlatformError(scratch, 'cond', err);
         return false;
       }
     }
@@ -2501,7 +2951,9 @@ export function createMachineFromSCXMLConfig(
 
   provided._microstepHooks = {
     begin(self) {
-      getScratch(self).pendingPlatformErrors = [];
+      const scratch = getScratch(self);
+      scratch.pendingPlatformErrors = [];
+      scratch.finalizerPreviews.clear();
     },
     transitionContent(transitions, activeStates) {
       const blocks = [...transitions]
