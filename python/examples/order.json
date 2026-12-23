@@ -1,0 +1,17 @@
+{
+  "id": "order",
+  "version": "1",
+  "initial": "pending",
+  "context": { "paid": false },
+  "states": {
+    "pending": {
+      "on": {
+        "pay": { "target": "packing", "context": { "paid": true } },
+        "cancel": { "target": "canceled" }
+      }
+    },
+    "packing": { "on": { "ship": { "target": "shipped" } } },
+    "shipped": { "type": "final", "output": { "shipped": true } },
+    "canceled": { "type": "final", "output": { "shipped": false } }
+  }
+}

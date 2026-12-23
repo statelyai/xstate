@@ -1,0 +1,68 @@
+{
+  "machine": {
+    "initial": "A",
+    "states": {
+      "A": {
+        "id": "A",
+        "initial": "foo",
+        "states": {
+          "foo": {
+            "id": "A_foo",
+            "on": {
+              "NEXT": {
+                "target": "#A_bar"
+              }
+            }
+          },
+          "bar": {
+            "id": "A_bar",
+            "on": {
+              "NEXT": {
+                "target": "#B_foo"
+              }
+            }
+          }
+        },
+        "on": {
+          "NEXT_DOT_RESOLVE": {
+            "target": "#B_bar"
+          }
+        }
+      },
+      "B": {
+        "id": "B",
+        "initial": "foo",
+        "states": {
+          "foo": {
+            "id": "B_foo",
+            "on": {
+              "NEXT": {
+                "target": "#B_bar"
+              },
+              "NEXT_DOT": {
+                "target": "#B.dot"
+              }
+            }
+          },
+          "bar": {
+            "id": "B_bar",
+            "on": {
+              "NEXT": {
+                "target": "#A_foo"
+              }
+            }
+          },
+          "dot": {}
+        }
+      }
+    }
+  },
+  "cases": [
+    ["A",{"A":"foo"},"NEXT",{"A":"bar"}],
+    ["A",{"A":"foo"},"NEXT_DOT_RESOLVE",{"B":"bar"}],
+    ["{\"A\":\"foo\"}",{"A":"foo"},"NEXT",{"A":"bar"}],
+    ["{\"A\":\"bar\"}",{"A":"bar"},"NEXT",{"B":"foo"}],
+    ["{\"B\":\"foo\"}",{"B":"foo"},"NEXT,NEXT",{"A":"foo"}],
+    ["{\"B\":\"foo\"}",{"B":"foo"},"NEXT_DOT",{"B":"dot"}]
+  ]
+}

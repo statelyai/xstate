@@ -8,7 +8,7 @@
     "noEmit": true,
     "strict": true,
     "jsx": "react-jsx",
-    "lib": ["ES2022", "DOM"],
+    "lib": ["ES2023", "DOM"],
     "types": ["node", "vitest/globals"]
   },
   "include": ["src", "test", "vitest.config.ts"]

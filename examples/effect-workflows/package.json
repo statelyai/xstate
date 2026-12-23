@@ -10,18 +10,18 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@effect/atom-react": "4.0.6",
+    "@effect/atom-react": "4.2.1",
     "@statelyai/sdk": "^0.20.1",
     "@xstate/effect": "workspace:*",
     "@xstate/react": "workspace:*",
-    "effect": "4.0.6",
+    "effect": "4.2.1",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "xstate": "workspace:*"
   },
   "devDependencies": {
-    "@effect/platform-node": "4.0.6",
-    "@effect/sql-sqlite-node": "4.0.6",
+    "@effect/platform-node": "4.2.1",
+    "@effect/sql-sqlite-node": "4.2.1",
     "@testing-library/react": "^16.2.0",
     "@types/node": "^20.19.35",
     "@types/react": "^19.0.10",

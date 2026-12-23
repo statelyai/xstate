@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "xstate"
+version = "1.0.0"
+description = "Statecharts and actors for Python"
+readme = "README.md"
+dependencies = ["typing-extensions>=4.12"]
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{name = "David Khourshid"}]
+
+[project.urls]
+Repository = "https://github.com/statelyai/xstate/tree/next/python"
+
+[project.optional-dependencies]
+pykka = ["pykka>=4"]
+ray = ["ray>=2.40"]
+temporal = ["temporalio>=1.12"]
+typing = ["mypy>=1.15", "pyright>=1.1.400"]
+validation = ["pydantic>=2"]
+test = ["pytest>=8", "ruff>=0.12"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["xstate"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP"]

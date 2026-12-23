@@ -1,5 +1,11 @@
 # @xstate/webmcp
 
+## 0.1.0-beta.4
+
+### Patch Changes
+
+- 4ba87a6: The `get_state` tool now rejects already-aborted calls before reading state. Errors thrown by `output` reject the tool promise.
+
 ## 0.1.0-beta.3
 
 ### Minor Changes

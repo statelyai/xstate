@@ -11,8 +11,7 @@ type OrderSnapshot = PersistedSnapshotFrom<typeof orderMachine>;
 /**
  * One Durable Object instance per order id. The object holds no in-memory
  * actor between requests: it rehydrates the actor from its own storage,
- * applies the event, and writes the new snapshot back. Cloudflare serializes
- * requests to a single Durable Object, so this read-modify-write is safe.
+ * applies the event, and writes the new snapshot back.
  */
 export class OrderActor implements DurableObject {
   constructor(private state: DurableObjectState) {}
@@ -24,16 +23,10 @@ export class OrderActor implements DurableObject {
       });
     }
 
-    const persisted = await this.state.storage.get<OrderSnapshot>('snapshot');
-    const actor = persisted
-      ? restoreActor(orderMachine, persisted)
-      : createActor(orderMachine);
-    actor.start();
-
+    let event: OrderEvent | undefined;
     if (request.method === 'POST') {
-      const event = (await request.json()) as OrderEvent;
+      event = (await request.json()) as OrderEvent;
       if (!ORDER_EVENTS.includes(event?.type)) {
-        actor.stop();
         return Response.json(
           { error: `unknown event "${event?.type}"` },
           {
@@ -41,6 +34,17 @@ export class OrderActor implements DurableObject {
           }
         );
       }
+    }
+
+    // The input gate protects the storage read. From there to the write,
+    // keep the transition synchronous so another request cannot interleave.
+    const persisted = await this.state.storage.get<OrderSnapshot>('snapshot');
+    const actor = persisted
+      ? restoreActor(orderMachine, persisted)
+      : createActor(orderMachine);
+    actor.start();
+
+    if (event) {
       if (!actor.getSnapshot().can(event)) {
         actor.stop();
         return Response.json(

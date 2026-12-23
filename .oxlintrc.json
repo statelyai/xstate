@@ -22,6 +22,9 @@
   },
   "ignorePatterns": [
     "docs/",
+    // Python and C# implementations, built and checked by their own workflows.
+    "/python/",
+    "/csharp/",
     // Templates are standalone scaffolds with their own lockfiles and are not
     // installed into this workspace, so type-aware rules have no program to
     // work with. `pnpm lint` covers them in a second, non-type-aware pass
@@ -157,6 +160,24 @@
     "typescript/triple-slash-reference": "error"
   },
   "overrides": [
+    {
+      // The root `effect` barrel loads every Effect module in builds that do
+      // not tree-shake (dev servers, native dev bundles). Import by subpath.
+      "files": ["packages/xstate-effect/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "effect",
+                "message": "Import the module by subpath, e.g. `import * as Effect from 'effect/Effect'`."
+              }
+            ]
+          }
+        ]
+      }
+    },
     {
       "files": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
       "rules": {

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
+    "test": "node --test test/concurrency.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

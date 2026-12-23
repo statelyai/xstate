@@ -586,6 +586,51 @@ describe('json', () => {
     ).toThrow('Missing guard source "ready"');
   });
 
+  it('does not resolve sources from Object.prototype', () => {
+    for (const name of ['toString', 'constructor', 'hasOwnProperty']) {
+      const guarded = {
+        initial: 'idle',
+        states: {
+          idle: { on: { GO: { target: 'done', guard: { type: name } } } },
+          done: {}
+        }
+      };
+      expect(() => machineFromJSON(guarded)).toThrow(
+        `Missing guard source "${name}"`
+      );
+      expect(() => machineFromJSON({ ...guarded, guards: {} })).toThrow(
+        `Missing guard source "${name}"`
+      );
+      expect(() => machineFromJSON({ entry: [{ type: name }] })).toThrow(
+        `Missing action source "${name}"`
+      );
+      expect(() =>
+        machineFromJSON({ actions: {}, entry: [{ type: name }] })
+      ).toThrow(`Missing action source "${name}"`);
+      expect(() =>
+        machineFromJSON({
+          initial: 'idle',
+          states: { idle: { invoke: { src: name } } }
+        })
+      ).toThrow(`Missing actor source "${name}"`);
+      expect(() =>
+        machineFromJSON({
+          initial: 'idle',
+          states: {
+            idle: { after: { [name]: { target: 'done' } } },
+            done: {}
+          }
+        })
+      ).toThrow(`Missing delay source "${name}"`);
+      expect(() =>
+        machineFromJSON({
+          '@exprLang': name,
+          context: { count: { '@expr': 'input.count' } }
+        })
+      ).toThrow(`Missing evaluator for @lang '${name}' at $.context.count`);
+    }
+  });
+
   it('rejects an unknown key on a state node', () => {
     const json = {
       initial: 'idle',

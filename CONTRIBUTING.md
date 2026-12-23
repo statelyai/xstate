@@ -77,6 +77,10 @@ The workflow uses Changesets' release plan to decide whether to open a version p
 
 Before entering beta, run the built and packed consumer checks with both TypeScript compilers, including `exactOptionalPropertyTypes: true` and `skipLibCheck: false`. After publishing from `next` with the Changesets prerelease tag set to `beta`, the Publish workflow runs `pnpm check:release-tags --tag beta`. This read-only check requires the beta tag of every coordinated v6 package to resolve to its workspace version; it retries briefly for registry propagation and fails if a tag is missing or stale. Resolve any publication or tag mismatch before announcing the release. The check does not publish packages or change tags.
 
+### Python and C#
+
+`python/` and `csharp/` hold the Python and .NET implementations. They are not pnpm workspace packages, and `pnpm lint`, `pnpm format:check`, and the Node CI workflow do not cover them. Each has its own path-scoped workflow (`python.yml`, `csharp.yml`) and its own release flow, separate from Changesets: a `python-v<version>` GitHub release publishes to PyPI, and Release Please opens `csharp-v<version>` release PRs that publish to NuGet. See [python/CONTRIBUTING.md](python/CONTRIBUTING.md) and [csharp/CONTRIBUTING.md](csharp/CONTRIBUTING.md).
+
 ### Persistence conformance
 
 `packages/core/test/persistenceConformance.v6.test.ts` is the shape contract for persisted snapshots. It validates every envelope it produces against `packages/core/src/persistedSnapshot.schema.json`.

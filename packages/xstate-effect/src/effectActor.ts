@@ -1,4 +1,6 @@
-import { Effect, Exit, Queue } from 'effect';
+import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
+import * as Queue from 'effect/Queue';
 import { ActorStoppedError, EventRejectedError } from './errors.ts';
 import { StateMachine } from 'xstate';
 import type {

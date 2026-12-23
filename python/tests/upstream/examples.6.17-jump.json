@@ -1,0 +1,61 @@
+{
+  "machine": {
+    "initial": "X",
+    "states": {
+      "X": {
+        "id": "X",
+        "on": {
+          "1": {
+            "target": "Y"
+          },
+          "2": {
+            "target": "Y.A.C"
+          },
+          "4": {
+            "target": "Y.A.hist"
+          }
+        }
+      },
+      "Y": {
+        "type": "parallel",
+        "states": {
+          "A": {
+            "initial": "D",
+            "states": {
+              "C": {
+                "on": {
+                  "finish": {
+                    "target": "#X"
+                  }
+                }
+              },
+              "D": {},
+              "E": {},
+              "hist": {
+                "history": true,
+                "target": "D"
+              }
+            }
+          },
+          "B": {
+            "initial": "G",
+            "states": {
+              "F": {},
+              "G": {},
+              "H": {}
+            }
+          }
+        },
+        "on": {
+          "kill": {
+            "target": "#X"
+          }
+        }
+      }
+    }
+  },
+  "cases": [
+    ["{\"Y\":{\"B\":\"G\"}}",{"Y":{"B":"G","A":"D"}},"kill","X"],
+    ["{\"Y\":{\"A\":\"C\",\"B\":\"H\"}}",{"Y":{"A":"C","B":"H"}},"finish","X"]
+  ]
+}

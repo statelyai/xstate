@@ -1,4 +1,4 @@
-import { Readable, readable } from 'svelte/store';
+import { Readable } from 'svelte/store';
 import {
   Actor,
   ActorOptions,
@@ -10,6 +10,7 @@ import {
   type RequiredActorOptionsFor
 } from 'xstate';
 import { useActorRef } from './useActorRef.ts';
+import { useSelector } from './useSelector.ts';
 
 /**
  * Creates an actor from `logic`, or uses an already-created actor (e.g. from
@@ -45,19 +46,7 @@ export function useActor<TLogic extends AnyActorLogic>(
   actorRef: Actor<TLogic>;
 } {
   const actorRef = (useActorRef as any)(logic, options) as Actor<TLogic>;
-
-  let currentSnapshot = actorRef.getSnapshot();
-
-  const snapshot = readable(currentSnapshot, (set) => {
-    currentSnapshot = actorRef.getSnapshot();
-    set(currentSnapshot);
-    return actorRef.subscribe((nextSnapshot) => {
-      if (currentSnapshot !== nextSnapshot) {
-        currentSnapshot = nextSnapshot;
-        set(currentSnapshot);
-      }
-    }).unsubscribe;
-  });
+  const snapshot = useSelector(actorRef, (snapshot) => snapshot);
 
   return { snapshot, send: actorRef.send, actorRef };
 }

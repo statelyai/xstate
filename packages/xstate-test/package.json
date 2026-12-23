@@ -1,6 +1,6 @@
 {
   "name": "@xstate/test",
-  "version": "2.0.0-beta.8",
+  "version": "2.0.0-beta.9",
   "description": "Deprecated: renamed to @statelyai/test. Re-exports @statelyai/test.",
   "type": "module",
   "sideEffects": false,
@@ -48,7 +48,7 @@
     }
   },
   "devDependencies": {
-    "effect": "4.0.6",
+    "effect": "4.2.1",
     "fast-check": "^4.9.0",
     "vitest": "^3.2.7",
     "zod": "^4.4.3"

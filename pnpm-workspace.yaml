@@ -56,10 +56,9 @@ minimumReleaseAgeExclude:
   - '@solidjs/compiler-linux-x64-gnu@2.0.2'
   - '@solidjs/compiler-wasm32-wasi@2.0.2'
   - '@solidjs/compiler-win32-x64-msvc@2.0.2'
+  - '@statelyai/test@2.0.0-beta.9'
 
 overrides:
-  # Newer Node adapters import Effect APIs absent from 4.0.6.
-  '@effect/platform-node@4.0.6>@effect/platform-node-shared': 4.0.6
   # Supported by svelte-preprocess 6; replace its retained legacy optional peer.
   stylus: 0.64.0
   'esbuild@>=0.28.0 <0.28.1': 0.28.1
