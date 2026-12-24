@@ -1448,6 +1448,156 @@ describe('parallel history states', () => {
   });
 });
 
+describe('history targets inside the active configuration', () => {
+  it('should keep a parallel region and its invoked actor active when the history default is that region', () => {
+    const log: string[] = [];
+    const machine = createMachine({
+      type: 'parallel',
+      on: { RESET: { target: '.hist' } },
+      states: {
+        a: {
+          invoke: {
+            src: createCallbackLogic(() => {
+              log.push('start');
+              return () => {
+                log.push('stop');
+              };
+            })
+          },
+          initial: 'a1',
+          states: {
+            a1: { on: { NEXT: { target: 'a2' } } },
+            a2: {}
+          }
+        },
+        b: {
+          initial: 'b1',
+          states: {
+            b1: { on: { NEXT: { target: 'b2' } } },
+            b2: {}
+          }
+        },
+        hist: { type: 'history', target: 'a' }
+      }
+    });
+    const flushTracked = trackEntries(machine);
+    const actorRef = createActor(machine).start();
+
+    actorRef.send({ type: 'NEXT' });
+    flushTracked();
+    actorRef.send({ type: 'RESET' });
+
+    expect(actorRef.getSnapshot().value).toEqual({ a: 'a1', b: 'b2' });
+    expect(flushTracked()).toEqual(['exit: a.a2', 'enter: a.a1']);
+    expect(log).toEqual(['start']);
+  });
+
+  it('should not enter sibling regions of a nested parallel state that stays active', () => {
+    const machine = createMachine({
+      type: 'parallel',
+      states: {
+        a: {
+          type: 'parallel',
+          states: {
+            a1: {
+              initial: 'one',
+              states: {
+                one: { on: { NEXT: { target: 'two' } } },
+                two: { on: { BACK: { target: '#hist' } } }
+              }
+            },
+            a2: {}
+          }
+        },
+        hist: { id: 'hist', type: 'history', target: 'a.a1.one' }
+      }
+    });
+    const flushTracked = trackEntries(machine);
+    const actorRef = createActor(machine).start();
+
+    actorRef.send({ type: 'NEXT' });
+    flushTracked();
+    actorRef.send({ type: 'BACK' });
+
+    expect(flushTracked()).toEqual(['exit: a.a1.two', 'enter: a.a1.one']);
+  });
+
+  it('should only reenter the source when a reentering transition restores a history configuration inside it', () => {
+    const machine = createMachine({
+      initial: 'open',
+      states: {
+        closed: { on: { OPEN: { target: 'open.hist' } } },
+        open: {
+          on: { CLOSE: { target: 'closed' } },
+          initial: 'form',
+          states: {
+            form: {
+              initial: 'step',
+              states: {
+                step: {
+                  on: { RESTORE: { target: '#hist', reenter: true } },
+                  initial: 'one',
+                  states: { one: {} }
+                }
+              }
+            },
+            hist: {
+              id: 'hist',
+              type: 'history',
+              history: 'deep',
+              target: 'form'
+            }
+          }
+        }
+      }
+    });
+    const flushTracked = trackEntries(machine);
+    const actorRef = createActor(machine).start();
+
+    actorRef.send({ type: 'CLOSE' });
+    actorRef.send({ type: 'OPEN' });
+    flushTracked();
+    actorRef.send({ type: 'RESTORE' });
+
+    expect(flushTracked()).toEqual([
+      'exit: open.form.step.one',
+      'exit: open.form.step',
+      'enter: open.form.step',
+      'enter: open.form.step.one'
+    ]);
+  });
+
+  it('should not enter a region that targets itself through history when another transition exits it', () => {
+    const machine = createMachine({
+      initial: 'on',
+      states: {
+        on: {
+          type: 'parallel',
+          states: {
+            a: { on: { EVENT: { target: '#hist' } } },
+            b: { on: { EVENT: { target: '#off' } } },
+            hist: { id: 'hist', type: 'history', target: 'a' }
+          }
+        },
+        off: { id: 'off' }
+      }
+    });
+    const flushTracked = trackEntries(machine);
+    const actorRef = createActor(machine).start();
+
+    flushTracked();
+    actorRef.send({ type: 'EVENT' });
+
+    expect(actorRef.getSnapshot().value).toBe('off');
+    expect(flushTracked()).toEqual([
+      'exit: on.b',
+      'exit: on.a',
+      'exit: on',
+      'enter: off'
+    ]);
+  });
+});
+
 it('internal transition to a history state should enter default history state configuration if the containing state has never been exited yet', () => {
   const service = createActor(
     createMachine({
