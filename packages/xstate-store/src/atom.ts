@@ -208,6 +208,7 @@ const { link, unlink, propagateRoot, checkDirty, shallowPropagate } =
 let notifyIndex = 0;
 let queuedEffectsLength = 0;
 let activeSub: SignalNode | undefined;
+const UNINITIALIZED: any = Symbol();
 
 function updateComputed(atom: SignalNode): boolean {
   const prevSub = activeSub;
@@ -221,9 +222,9 @@ function updateComputed(atom: SignalNode): boolean {
     // Call user callbacks through locals so `this` stays undefined.
     const getter: (prev?: any) => any = atom._fn;
     const compare: ((a: any, b: any) => boolean) | undefined = atom._compare;
-    const newValue = getter(oldValue);
+    const newValue = getter(oldValue === UNINITIALIZED ? undefined : oldValue);
     if (
-      oldValue === undefined ||
+      oldValue === UNINITIALIZED ||
       (compare === undefined
         ? !Object.is(oldValue, newValue)
         : !compare(oldValue, newValue))
@@ -234,6 +235,9 @@ function updateComputed(atom: SignalNode): boolean {
   } finally {
     activeSub = prevSub;
     atom.flags &= ~ReactiveFlags.RecursedCheck;
+    if (atom._value === UNINITIALIZED) {
+      atom.flags |= ReactiveFlags.Dirty;
+    }
     const depsTail = (atom as ReactiveNode).depsTail;
     if (
       depsTail !== undefined
@@ -462,7 +466,7 @@ function createComputedAtomInternal<T>(
 ): { node: SignalNode; atom: ReadonlyAtom<T> } {
   const node = new SignalNode(
     ReactiveFlags.Mutable | ReactiveFlags.Dirty,
-    undefined,
+    UNINITIALIZED,
     getter,
     compare === Object.is ? undefined : compare
   );
@@ -566,7 +570,7 @@ function setSlow<T>(
         typeof valueOrFn === 'function'
           ? (valueOrFn as (snapshot: T) => T)(oldValue)
           : valueOrFn;
-      changed = oldValue === undefined || !compare(oldValue, newValue);
+      changed = !compare(oldValue, newValue);
     } finally {
       activeSub = prevSub;
     }
@@ -631,7 +635,7 @@ export function createAtom<T>(
     set(valueOrFn: T | ((prev: T) => T)): void {
       if (typeof valueOrFn !== 'function' && isDefaultCompare) {
         const oldValue = node._value;
-        if (oldValue === undefined || !Object.is(oldValue, valueOrFn)) {
+        if (!Object.is(oldValue, valueOrFn)) {
           node._value = valueOrFn;
           const subs = node.subs;
           if (subs !== undefined) {

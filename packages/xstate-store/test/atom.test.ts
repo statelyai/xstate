@@ -122,6 +122,78 @@ it('can set the value to undefined', () => {
   expect(atom.get()).toBe(undefined);
 });
 
+it('does not notify when setting undefined on an already-undefined writable atom', () => {
+  const atom = createAtom<number | undefined>(undefined);
+  const listener = vi.fn();
+  atom.subscribe(listener);
+
+  atom.set(undefined);
+  atom.set(() => undefined);
+
+  expect(listener).not.toHaveBeenCalled();
+
+  atom.set(1);
+  expect(listener).toHaveBeenCalledTimes(1);
+  expect(listener).toHaveBeenLastCalledWith(1);
+
+  atom.set(undefined);
+  expect(listener).toHaveBeenCalledTimes(2);
+  expect(listener).toHaveBeenLastCalledWith(undefined);
+
+  atom.set(undefined);
+  expect(listener).toHaveBeenCalledTimes(2);
+});
+
+it('does not notify subscribers when a computed atom stays undefined across updates', () => {
+  const source = createAtom({
+    count: 0,
+    target: undefined as string | undefined
+  });
+  const selected = createAtom(() => source.get().target);
+  const derived = createAtom(() => selected.get() ?? 'none');
+  const selectedListener = vi.fn();
+  const derivedListener = vi.fn();
+
+  selected.subscribe(selectedListener);
+  derived.subscribe(derivedListener);
+
+  expect(selected.get()).toBeUndefined();
+  expect(derived.get()).toBe('none');
+
+  source.set({ count: 1, target: undefined });
+  source.set({ count: 2, target: undefined });
+
+  expect(selectedListener).not.toHaveBeenCalled();
+  expect(derivedListener).not.toHaveBeenCalled();
+
+  source.set({ count: 3, target: 'a' });
+  expect(selectedListener).toHaveBeenCalledTimes(1);
+  expect(selectedListener).toHaveBeenLastCalledWith('a');
+  expect(derivedListener).toHaveBeenCalledTimes(1);
+  expect(derivedListener).toHaveBeenLastCalledWith('a');
+
+  source.set({ count: 4, target: undefined });
+  expect(selectedListener).toHaveBeenCalledTimes(2);
+  expect(selectedListener).toHaveBeenLastCalledWith(undefined);
+
+  source.set({ count: 5, target: undefined });
+  expect(selectedListener).toHaveBeenCalledTimes(2);
+});
+
+it('retries a computed atom after a failed initial evaluation without exposing internal sentinels', () => {
+  let attempts = 0;
+  const computed = createAtom(() => {
+    attempts++;
+    if (attempts === 1) {
+      throw new Error('initial failure');
+    }
+    return 1;
+  });
+
+  expect(() => computed.get()).toThrow('initial failure');
+  expect(computed.get()).toBe(1);
+});
+
 it('can subscribe to atom changes', () => {
   const log = vi.fn();
   const atom = createAtom(0);
