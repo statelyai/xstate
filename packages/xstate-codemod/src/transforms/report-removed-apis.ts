@@ -179,6 +179,17 @@ function invokeObjects(
   ];
 }
 
+function isCallbackParameter(node: Node | undefined): boolean {
+  if (!Node.isParameterDeclaration(node)) return false;
+  const fn = node.getParent();
+  const owner = fn.getParent();
+  return (
+    Node.isMethodDeclaration(fn) ||
+    Node.isPropertyAssignment(owner) ||
+    Node.isCallExpression(owner)
+  );
+}
+
 function calledMember(callee: Node): string {
   if (Node.isPropertyAccessExpression(callee)) return callee.getName();
   if (Node.isIdentifier(callee)) {
@@ -186,9 +197,7 @@ function calledMember(callee: Node): string {
       .getSymbol()
       ?.getDeclarations()
       .filter(Node.isBindingElement)
-      .find((element) =>
-        Node.isParameterDeclaration(element.getParent().getParent())
-      );
+      .find((element) => isCallbackParameter(element.getParent().getParent()));
     return binding?.getPropertyNameNode()?.getText() ?? callee.getText();
   }
   return callee.getText();

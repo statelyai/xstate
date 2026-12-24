@@ -183,9 +183,23 @@ createMachine({
     child: start(worker, { systemId: 'a' }),
     other: launch(worker, { systemId: 'b' })
   })
+});
+createMachine({
+  context: () => {
+    const useTool = ({ spawn: run }) => run(worker, { systemId: 'c' });
+    return useTool(tools);
+  }
+});
+createMachine({
+  context({ spawn: start }) {
+    return { child: start(worker, { systemId: 'd' }) };
+  }
 });`;
     const { sites } = applyTransform(reportRemovedApis, input);
-    expect(sites.map((s) => [s.api, s.line])).toEqual([['systemId', 5]]);
+    expect(sites.map((s) => [s.api, s.line])).toEqual([
+      ['systemId', 5],
+      ['systemId', 17]
+    ]);
   });
 
   it('does not report systemId in machines of another package', () => {
