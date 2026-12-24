@@ -272,6 +272,56 @@ describe('json', () => {
       });
     });
 
+    it.each([
+      ['`to`', (fn: any) => ({ to: fn })],
+      ['bare', (fn: any) => fn]
+    ])('gives a %s function its full arguments', async (_, wrap) => {
+      const machine = createMachine({
+        context: { result: undefined },
+        actors: {
+          job: createAsyncLogic({ run: async () => ({ name: 'David' }) })
+        },
+        initial: 'working',
+        states: {
+          working: {
+            invoke: {
+              src: 'job',
+              onDone: wrap(({ output, value, system, parent, self }: any) => ({
+                target: 'done',
+                context: {
+                  result: {
+                    name: output.name,
+                    value,
+                    sameSystem: system === self.system,
+                    parent
+                  }
+                }
+              }))
+            }
+          },
+          done: { type: 'final' }
+        }
+      } as any);
+      const json = JSON.parse(JSON.stringify(machineToJSON(machine)));
+      const revived = machineFromJSON(json, {
+        evaluators,
+        actors: {
+          job: createAsyncLogic({ run: async () => ({ name: 'David' }) })
+        }
+      });
+
+      for (const logic of [machine as AnyStateMachine, revived]) {
+        const actor = createActor(logic).start();
+        await vi.waitFor(() => expect(actor.getSnapshot().value).toBe('done'));
+        expect(actor.getSnapshot().context.result).toEqual({
+          name: 'David',
+          value: 'working',
+          sameSystem: true,
+          parent: undefined
+        });
+      }
+    });
+
     it('uses the wrapper `input` when the result has none', () => {
       const machine = createMachine({
         initial: 'idle',

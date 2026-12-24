@@ -25,3 +25,11 @@ const json = JSON.parse(JSON.stringify(machineToJSON(machine)));
 machineFromJSON(json, { evaluators: { ts: evaluate } });
 // before: Unknown key "to" at $.states.editing.on.submit
 ```
+
+Evaluators now also receive `value`, `output`, `parent` and `system` in `scope`, so a revived transition function can read the same arguments as the original:
+
+```ts
+onDone: {
+  to: ({ output }) => ({ target: 'ready', context: { name: output.name } });
+}
+```

@@ -403,6 +403,15 @@ function createExpressionResolver(
       input: x.input,
       self: x.self,
       children: x.children,
+      value: x.value,
+      output: x.output,
+      // Lazy, because reading these from a pure transition can create actors.
+      get parent() {
+        return x.parent;
+      },
+      get system() {
+        return x.system;
+      },
       params: x.params,
       // Named sources, so revived `@code` can call `guards.name(...)` and
       // `enq(actions.name)` like the code-authored function it came from.
