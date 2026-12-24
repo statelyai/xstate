@@ -332,6 +332,7 @@
           "additionalProperties": { "$ref": "#/$defs/stateNode" }
         },
         "on": { "$ref": "#/$defs/transitionMap" },
+        "onDone": { "$ref": "#/$defs/transitionOrArray" },
         "onError": { "$ref": "#/$defs/transitionOrArray" },
         "after": { "$ref": "#/$defs/transitionMap" },
         "always": { "$ref": "#/$defs/transitionOrArray" },
@@ -390,6 +391,10 @@
         },
         "context": { "type": "object" },
         "version": { "type": "string" },
+        "options": {
+          "type": "object",
+          "properties": { "maxIterations": { "type": "number" } }
+        },
         "internalEvents": {
           "type": "array",
           "items": { "type": "string" }

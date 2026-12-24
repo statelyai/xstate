@@ -9,7 +9,7 @@ import {
   MetaObject
 } from './types';
 import { createMachineFromCompiledConfig } from './createMachine';
-import type { AnyMachineSchemas } from './types.v6';
+import type { AnyMachineSchemas, MachineOptions } from './types.v6';
 import type { ActorLogicValidator } from './validation.types';
 import { parseDelayToMilliseconds } from './delay';
 import { assertUnreservedSourceName, mapValues, toArray } from './utils';
@@ -154,6 +154,7 @@ export interface StateNodeJSON {
   initial?: string;
   states?: Record<string, StateNodeJSON>;
   on?: Record<string, TransitionConfigJSON | TransitionConfigJSON[]>;
+  onDone?: TransitionConfigJSON | TransitionConfigJSON[];
   onError?: TransitionConfigJSON | TransitionConfigJSON[];
   after?: Record<string, TransitionConfigJSON | TransitionConfigJSON[]>;
   always?: TransitionConfigJSON | TransitionConfigJSON[];
@@ -193,6 +194,7 @@ export type MachineJSON = MachineJSONDefinition &
 
 interface MachineJSONDefinition extends StateNodeJSON {
   '@exprLang'?: string;
+  options?: MachineOptions;
   actions?: Record<string, ActionJSON | ActionJSON[]>;
   guards?: Record<string, { when: ConditionJSON }>;
   actors?: Record<string, unknown>;
@@ -483,6 +485,7 @@ const stateNodeJSONKeys = [
   'initial',
   'states',
   'on',
+  'onDone',
   'onError',
   'after',
   'always',
@@ -506,6 +509,7 @@ const stateNodeJSONKeys = [
 const machineJSONOnlyKeys = [
   '@exprLang',
   'version',
+  'options',
   'actions',
   'guards',
   'actors',
@@ -770,6 +774,7 @@ function assertMachineJSON(
       }
     }
     assertTransition(node.always, `${path}.always`);
+    assertTransition(node.onDone, `${path}.onDone`);
     assertTransition(node.onError, `${path}.onError`);
     assertTransition(node.onTimeout, `${path}.onTimeout`);
     if (node.states) {
@@ -1229,6 +1234,9 @@ export function machineFromJSON(
       always: node.always
         ? getTransitionConfig(node.always, `${path}.always`)
         : undefined,
+      onDone: node.onDone
+        ? getTransitionConfig(node.onDone, `${path}.onDone`)
+        : undefined,
       onError: node.onError
         ? getTransitionConfig(node.onError, `${path}.onError`)
         : undefined,
@@ -1298,6 +1306,7 @@ export function machineFromJSON(
       ...iterNode(json, '$'),
       ...contextConfig,
       version: json.version,
+      options: json.options,
       ...(sources.schemas && { schemas: sources.schemas })
     },
     sources.validator

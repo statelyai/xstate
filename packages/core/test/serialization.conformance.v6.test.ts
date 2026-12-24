@@ -559,3 +559,46 @@ it('preserves constructor and __proto__ JSON keys without sharing context', () =
   (serialized.context as any).__proto__.count = 2;
   expect(machineToJSON(machine)).toEqual(definition);
 });
+
+it.each(['compound', 'parallel'] as const)(
+  'preserves `onDone` on a %s state',
+  (type) => {
+    const region = {
+      initial: 'open',
+      states: {
+        open: { on: { finish: { target: 'closed' } } },
+        closed: { type: 'final' }
+      }
+    } as const;
+    const machine = createMachine({
+      initial: 'work',
+      states: {
+        work:
+          type === 'parallel'
+            ? {
+                type: 'parallel',
+                states: { a: region, b: region },
+                onDone: { target: 'shipped' }
+              }
+            : { ...region, onDone: { target: 'shipped' } },
+        shipped: {}
+      }
+    });
+    const json = JSON.parse(JSON.stringify(machineToJSON(machine)));
+    const revived = machineFromJSON(json);
+    const actor = createActor(revived).start();
+    actor.send({ type: 'finish' });
+
+    expect(actor.getSnapshot().value).toBe('shipped');
+    expect(machineToJSON(revived)).toEqual(json);
+  }
+);
+
+it('preserves `options`', () => {
+  const machine = createMachine({ options: { maxIterations: 10 } });
+  const revived = machineFromJSON(
+    JSON.parse(JSON.stringify(machineToJSON(machine)))
+  );
+
+  expect(revived.options).toEqual({ maxIterations: 10 });
+});
