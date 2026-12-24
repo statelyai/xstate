@@ -277,16 +277,12 @@ export function useAtomState<TDefinition extends AtomDefinition>(
 ): AtomStateFromDefinition<TDefinition> {
   const atomRef = useRef<any>(undefined);
 
-  if (!atomRef.current) {
-    atomRef.current = isAtom(definition)
-      ? definition
-      : definition.createAtom(input);
+  if (!isAtom(definition) && !atomRef.current) {
+    atomRef.current = definition.createAtom(input);
   }
 
-  const value = useAtom(atomRef.current);
+  const atom = isAtom(definition) ? definition : atomRef.current;
+  const value = useAtom(atom);
 
-  return [
-    value,
-    atomRef.current
-  ] as unknown as AtomStateFromDefinition<TDefinition>;
+  return [value, atom] as unknown as AtomStateFromDefinition<TDefinition>;
 }
