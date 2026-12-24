@@ -6,6 +6,7 @@ import {
 } from 'ts-morph';
 import type { ManualSite, Transform, TransformResult } from '../types.ts';
 import { findMachineConfigObjects } from '../util.ts';
+import { isXstateMachineCall } from './lower-actions/analysis.ts';
 
 function withHint(names: string[], hint: string): Record<string, string> {
   return Object.fromEntries(names.map((name) => [name, hint]));
@@ -172,6 +173,42 @@ function invokeObjects(
   ];
 }
 
+function comesFromOtherPackage(call: Node): boolean {
+  let root = call;
+  while (
+    Node.isCallExpression(root) ||
+    Node.isPropertyAccessExpression(root) ||
+    Node.isParenthesizedExpression(root)
+  ) {
+    root = root.getExpression();
+  }
+  const specifier = root
+    .getSymbol()
+    ?.getDeclarations()[0]
+    ?.getFirstAncestorByKind(SyntaxKind.ImportDeclaration)
+    ?.getModuleSpecifierValue();
+  return (
+    specifier !== undefined &&
+    !/^(\.|\/|~|#|@\/|xstate(\/|$)|@xstate\/)/.test(specifier)
+  );
+}
+
+function findInvokingConfigs(
+  sourceFile: SourceFile
+): ObjectLiteralExpression[] {
+  const named = findMachineConfigObjects(sourceFile);
+  return sourceFile
+    .getDescendantsOfKind(SyntaxKind.CallExpression)
+    .flatMap((call) => {
+      const config = call.getArguments()[0];
+      return Node.isObjectLiteralExpression(config) &&
+        (isXstateMachineCall(call) ||
+          (named.includes(config) && !comesFromOtherPackage(call)))
+        ? [config]
+        : [];
+    });
+}
+
 function findSystemIdOptions(sourceFile: SourceFile): Node[] {
   const imports = sourceFile.getImportDeclarations().filter((imp) => {
     const specifier = imp.getModuleSpecifierValue();
@@ -192,7 +229,7 @@ function findSystemIdOptions(sourceFile: SourceFile): Node[] {
     }
   }
 
-  const configs = findMachineConfigObjects(sourceFile);
+  const configs = findInvokingConfigs(sourceFile);
   const options = configs.flatMap(invokeObjects);
 
   for (const call of sourceFile.getDescendantsOfKind(

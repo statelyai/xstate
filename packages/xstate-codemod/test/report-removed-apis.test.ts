@@ -144,6 +144,29 @@ spawn(worker, { systemId: 'g' });`;
     expect(sites).toEqual([]);
   });
 
+  it('reports systemId in invoke through aliased and shared factories', () => {
+    const input = `import { createMachine as createV5Machine, setup } from 'xstate';
+import { shared } from './shared';
+import { appSetup } from '@/machines';
+createV5Machine({ invoke: { src: 'x', systemId: 'a' } });
+setup({}).extend({}).createMachine({ invoke: { src: 'x', systemId: 'b' } });
+shared.createMachine({ invoke: { src: 'x', systemId: 'c' } });
+appSetup.createMachine({ invoke: { src: 'x', systemId: 'd' } });`;
+    const { sites } = applyTransform(reportRemovedApis, input);
+    expect(
+      sites.filter((s) => s.api === 'systemId').map((s) => s.line)
+    ).toEqual([4, 5, 6, 7]);
+  });
+
+  it('does not report systemId in machines of another package', () => {
+    const input = `import { createActor } from 'xstate';
+import { workflow, createMachine } from 'workflow-sdk';
+workflow.createMachine({ invoke: { systemId: 'a' } });
+createMachine({ invoke: { systemId: 'b' } });`;
+    const { sites } = applyTransform(reportRemovedApis, input);
+    expect(sites).toEqual([]);
+  });
+
   it('does not report systemId in files without XState', () => {
     const input = `import { createActor, createMachine } from 'other';
 createActor(machine, { systemId: 'a' });
