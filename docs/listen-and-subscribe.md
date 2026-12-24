@@ -114,7 +114,7 @@ on: {
 
 ## Persistence
 
-Active `enq.listen()`, `enq.subscribeTo()`, and `enq.ask()` helpers cannot be serialized because their mapper functions are not JSON-serializable. Calling `getPersistedSnapshot()` while an actor owns an active helper throws error `E81`. Stop the returned reference with `enq.stop(ref)` before persisting, wait for an `enq.ask()` request to settle, or use `invoke` with `onDone`, `onError`, and `onSnapshot` (or pure [system transitions](system-transitions.md) with `systemLogic.mappers`).
+Active `enq.listen()`, `enq.subscribeTo()`, and `enq.ask()` helpers cannot be serialized because their mapper functions are not JSON-serializable. Calling `getPersistedSnapshot()` while an actor owns an active helper throws error `E81`. Stop the returned reference with `enq.stop(ref)` before persisting, wait for an `enq.ask()` request to settle, use `invoke` with `onDone`, `onError`, and `onSnapshot` for lifecycle or snapshot subscriptions (not emitted events from `enq.listen()`), or use pure [system transitions](system-transitions.md) with `systemLogic.mappers` for `enq.listen()` and `enq.subscribeTo()` (not `enq.ask()`).
 
 ## TypeScript
 
