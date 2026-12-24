@@ -1403,13 +1403,12 @@ function computeEntrySet(
   const addTargetsToEnter = (
     nodes: readonly AnyStateNode[],
     ancestorStop: AnyStateNode | undefined,
-    skipHistory?: boolean,
     defaultEntryNode?: AnyStateNode
   ) => {
     for (const s of nodes) {
       if (s === domain) {
         retainedTargets.add(s);
-      } else if (!skipHistory || !isHistoryNode(s)) {
+      } else if (!isHistoryNode(s)) {
         statesToEnter.add(s);
       }
     }
@@ -1420,6 +1419,11 @@ function computeEntrySet(
       addDescendantStatesToEnter(s);
     }
     for (const s of nodes) {
+      // A history default can be another history state outside `ancestorStop`.
+      // Only the states it resolves to are entered, not its own ancestors.
+      if (isHistoryNode(s) && ancestorStop && !isDescendant(s, ancestorStop)) {
+        continue;
+      }
       addAncestorStatesToEnter(getProperAncestors(s, ancestorStop), undefined);
     }
   };
@@ -1457,7 +1461,6 @@ function computeEntrySet(
       addTargetsToEnter(
         resolveTransition(stateNode.initial).targets ?? [],
         stateNode,
-        true,
         stateNode
       );
       return;

@@ -1596,6 +1596,68 @@ describe('history targets inside the active configuration', () => {
       'enter: off'
     ]);
   });
+
+  it('should not enter sibling regions when the history default is another history state', () => {
+    const log: string[] = [];
+    const machine = createMachine({
+      type: 'parallel',
+      on: { RESET: { target: '.hist' } },
+      states: {
+        a: {
+          initial: 'a1',
+          states: {
+            a1: { on: { NEXT: { target: 'a2' } } },
+            a2: {}
+          }
+        },
+        b: {
+          invoke: {
+            src: createCallbackLogic(() => {
+              log.push('start');
+              return () => {
+                log.push('stop');
+              };
+            })
+          }
+        },
+        hist: { type: 'history', target: 'alias' },
+        alias: { type: 'history', target: 'a' }
+      }
+    });
+    const flushTracked = trackEntries(machine);
+    const actorRef = createActor(machine).start();
+
+    actorRef.send({ type: 'NEXT' });
+    flushTracked();
+    actorRef.send({ type: 'RESET' });
+
+    expect(actorRef.getSnapshot().value).toEqual({ a: 'a1', b: {} });
+    expect(flushTracked()).toEqual(['exit: a.a2', 'enter: a.a1']);
+    expect(log).toEqual(['start']);
+  });
+
+  it('should not make a history state active when another history state defaults to it', () => {
+    const machine = createMachine({
+      initial: 'off',
+      states: {
+        off: { on: { START: { target: 'on.hist' } } },
+        on: {
+          type: 'parallel',
+          states: {
+            a: { initial: 'a1', states: { a1: {}, a2: {} } },
+            b: {},
+            hist: { type: 'history', target: 'alias' },
+            alias: { type: 'history', target: 'a.a2' }
+          }
+        }
+      }
+    });
+    const actorRef = createActor(machine).start();
+
+    actorRef.send({ type: 'START' });
+
+    expect(actorRef.getSnapshot().value).toEqual({ on: { a: 'a2', b: {} } });
+  });
 });
 
 it('internal transition to a history state should enter default history state configuration if the containing state has never been exited yet', () => {
