@@ -92,6 +92,8 @@ transition and runtime validation examples.
 When `schemas.events` is declared, each key in an `on` map must match a
 declared event type. Matching wildcards (`'*'`, `'user.*'`) and known reserved
 machine descriptors are allowed; misspelled or invented reserved prefixes are rejected. Without `schemas.events`, any key is accepted.
+The partial wildcard `'user.*'` matches both `'user'` and more specific event
+types such as `'user.login'`.
 
 An empty `schemas.events: {}` means the machine has no public events. Final
 state output callbacks still receive the declared context and input types.
