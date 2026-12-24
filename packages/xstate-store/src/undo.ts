@@ -319,7 +319,8 @@ function undoRedoFromLogic<
               undefined
           });
 
-      return [{ ...state, events, undoStack: [] }, effects];
+      const undoStack = isEventSkipped ? snapshot.undoStack : [];
+      return [{ ...state, events, undoStack }, effects];
     }
   };
   return enhancedLogic;
