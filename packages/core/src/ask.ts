@@ -428,8 +428,8 @@ export function ask(
       { id: address }
     );
 
-    // Stopping an actor that never started clears its mailbox without
-    // notifying observers, so pending asks are told directly.
+    // Rejects pending asks before observers complete when an actor that never
+    // started is stopped.
     const unstartedSub = onAskUnstartedStop(actor, () =>
       settle(reject, new ActorStoppedError(event))
     );

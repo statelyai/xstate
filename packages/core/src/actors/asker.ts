@@ -127,7 +127,7 @@ export const askerLogic: any = /* #__PURE__ */ (() => {
         };
         subs.push(parent.subscribe({ complete: release, error: release }));
       }
-      // A target stopped before it started never notifies observers.
+      // Rejects before observers complete when a target that never started is stopped.
       const onUnstartedStop = () => fail(new ActorStoppedError(event));
       subs.push(onAskUnstartedStop(actor, onUnstartedStop));
       if (timeout !== undefined) {
