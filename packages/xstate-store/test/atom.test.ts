@@ -145,7 +145,10 @@ it('does not notify when setting undefined on an already-undefined writable atom
 });
 
 it('does not notify subscribers when a computed atom stays undefined across updates', () => {
-  const source = createAtom({ count: 0, target: undefined as string | undefined });
+  const source = createAtom({
+    count: 0,
+    target: undefined as string | undefined
+  });
   const selected = createAtom(() => source.get().target);
   const derived = createAtom(() => selected.get() ?? 'none');
   const selectedListener = vi.fn();
@@ -175,6 +178,20 @@ it('does not notify subscribers when a computed atom stays undefined across upda
 
   source.set({ count: 5, target: undefined });
   expect(selectedListener).toHaveBeenCalledTimes(2);
+});
+
+it('retries a computed atom after a failed initial evaluation without exposing internal sentinels', () => {
+  let attempts = 0;
+  const computed = createAtom(() => {
+    attempts++;
+    if (attempts === 1) {
+      throw new Error('initial failure');
+    }
+    return 1;
+  });
+
+  expect(() => computed.get()).toThrow('initial failure');
+  expect(computed.get()).toBe(1);
 });
 
 it('can subscribe to atom changes', () => {

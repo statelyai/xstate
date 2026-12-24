@@ -235,6 +235,9 @@ function updateComputed(atom: SignalNode): boolean {
   } finally {
     activeSub = prevSub;
     atom.flags &= ~ReactiveFlags.RecursedCheck;
+    if (atom._value === UNINITIALIZED) {
+      atom.flags |= ReactiveFlags.Dirty;
+    }
     const depsTail = (atom as ReactiveNode).depsTail;
     if (
       depsTail !== undefined
