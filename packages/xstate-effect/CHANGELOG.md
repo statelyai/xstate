@@ -1,5 +1,11 @@
 # @xstate/effect
 
+## 1.0.0-beta.7
+
+### Patch Changes
+
+- 5bcb7c4: Import Effect modules by subpath (`effect/Effect`, `effect/Cause`, …) instead of the root `effect` barrel, so the adapter loads only the modules it uses in builds that don't tree-shake, such as dev servers and native dev bundles.
+
 ## 1.0.0-beta.6
 
 ### Patch Changes
