@@ -297,3 +297,25 @@ it('resumes a child rejection captured before the checkpoint', async () => {
   [restored] = resumed.transition(restored, event);
   expect(restored.value).toBe('blocked');
 });
+
+it('rejects checkpointing when an active enq.subscribeTo() helper exists in the snapshot system', async () => {
+  const host = createMachine({
+    id: 'host',
+    actors: { worker },
+    initial: 'working',
+    states: {
+      working: {
+        entry: (_, enq) => {
+          const ref = enq.spawn('worker', { id: 'worker' });
+          enq.subscribeTo(ref, { done: () => ({ type: 'DONE' }) });
+        },
+        on: { DONE: { target: 'done' } }
+      },
+      done: {}
+    }
+  });
+  const execution = createDurable(host, adapter());
+  const [snapshot, effects] = execution.initialTransition();
+  await execution.executeEffects(effects);
+  expect(() => execution.checkpoint(snapshot)).toThrow(/enq\.subscribeTo\(\)/);
+});

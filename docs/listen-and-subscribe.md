@@ -112,6 +112,10 @@ on: {
 
 > **Warning:** These listeners are actors, not plain callbacks. Keep the returned reference if the machine ever needs to stop the subscription; otherwise it lives until the parent stops.
 
+## Persistence
+
+Active `enq.listen()`, `enq.subscribeTo()`, and `enq.ask()` helpers cannot be serialized because their mapper functions are not JSON-serializable. Calling `getPersistedSnapshot()` while an actor owns an active helper throws error `E81`. Stop the returned reference with `enq.stop(ref)` before persisting, wait for an `enq.ask()` request to settle, or use `invoke` with `onDone`, `onError`, and `onSnapshot` (or pure [system transitions](system-transitions.md) with `systemLogic.mappers`).
+
 ## TypeScript
 
 The mapped event must be an event this machine accepts, so mappers are checked against the machine's `schemas.events`. `enq.subscribeTo(...)` infers the output type in `done` and the snapshot type in `snapshot` from the observed actor. `enq.listen(...)` does not infer the emitted event from `eventType`, so annotate the mapper argument when you need the payload typed.

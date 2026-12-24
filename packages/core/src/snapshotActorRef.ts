@@ -175,6 +175,7 @@ export function createSnapshotSystem(
     Object.create(baseExecutionSystem),
     {
       children: registeredActors,
+      _peekChildren: () => registeredActors,
       keyedActors,
       reverseKeyedActors,
       _snapshot: { ...(baseState?.snapshot ?? baseSystem._snapshot) },

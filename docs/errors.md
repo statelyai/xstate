@@ -850,3 +850,14 @@ Lifecycle event "{eventType}" was not delivered to actor "{targetId}" because it
 Values: the event type and target actor ID.
 
 Send an application event, or use [simulated child completion](testing.md#simulate-child-completion) in a test.
+
+## E81
+
+```text
+Cannot persist an actor with an active {api} helper because its mapper functions cannot be serialized. Stop it with enq.stop(ref) before persisting, or use invoke with onDone/onError/onSnapshot.
+Cannot persist an actor with an active enq.ask() helper because its mapper functions cannot be serialized. Stop it with enq.stop(ref) before persisting, wait for it to settle, or use invoke with onDone/onError/onSnapshot.
+```
+
+Value: the helper API name (`enq.listen()`, `enq.subscribeTo()`, or `enq.ask()`).
+
+Helpers created by `enq.listen()`, `enq.subscribeTo()`, and `enq.ask()` are attached child actors whose mapper functions cannot be serialized into a persisted snapshot. Stop the returned ref with `enq.stop(ref)` before calling `getPersistedSnapshot()`, wait for an `enq.ask()` request to settle, or use `invoke` with `onDone`/`onError`/`onSnapshot` (or pure [system transitions](system-transitions.md) with `systemLogic.mappers`).

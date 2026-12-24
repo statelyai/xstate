@@ -178,7 +178,7 @@ on: {
 }
 ```
 
-`enq.ask` spawns a short-lived helper actor that owns the reply address. It returns that actor, so `enq.stop(...)` stops waiting. `error` receives the same errors as `actor.ask`, except `RequestDroppedError`. Several `enq.ask` calls can run at once, for example to collect replies from several actors.
+`enq.ask` spawns a short-lived helper actor that owns the reply address. It returns that actor, so `enq.stop(...)` stops waiting. `error` receives the same errors as `actor.ask`, except `RequestDroppedError`. Several `enq.ask` calls can run at once, for example to collect replies from several actors. Calling `getPersistedSnapshot()` while an `enq.ask()` helper is pending throws error `E81`; wait for it to settle or stop the returned actor with `enq.stop(...)` first.
 
 ## Validating replies
 

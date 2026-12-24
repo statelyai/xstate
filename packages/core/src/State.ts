@@ -2,6 +2,8 @@ import type { TransitionCheck, RejectionsFromConfig } from './rejections.ts';
 import { getTimerStart } from './timerClock.ts';
 import { getScheduledTimerKey, getTimerKey } from './timerKey.ts';
 import isDevelopment from '#is-development';
+import { XSTATE_SPAWN, XSTATE_STOP_EFFECT } from './constants.ts';
+import { systemLogicMetadata } from './systemLogicMetadata.ts';
 import { xstateError } from './xstateError.ts';
 import { getStateValue, isStateId } from './stateUtils.ts';
 import type {
@@ -774,6 +776,54 @@ export function getPersistedSnapshot<
     (options as { embedChildren?: boolean } | undefined)?.embedChildren !==
     false;
 
+  // ProcessingStatus.Stopped === 2 (avoid circular import from createActor.ts).
+  if (
+    snapshot.status === 'active' &&
+    (snapshotActor as any)?._processingStatus !== 2
+  ) {
+    const checkAttachedHelper = (child: any) => {
+      if (
+        child?._parent !== snapshotActor ||
+        child._snapshot?.status !== 'active'
+      ) {
+        return;
+      }
+      const api = getAttachedHelperApi(child);
+      if (api) {
+        fail(
+          isDevelopment
+            ? `Cannot persist an actor with an active ${api} helper because its mapper functions cannot be serialized. Stop it with enq.stop(ref) before persisting${api === 'enq.ask()' ? ', wait for it to settle' : ''}, or use invoke with onDone/onError/onSnapshot.`
+            : xstateError(81, api)
+        );
+      }
+    };
+    for (const child of snapshotActor?.system?._peekChildren?.()?.values() ??
+      []) {
+      checkAttachedHelper(child);
+    }
+    const initialEffects = (snapshotActor as any)?._initialEffects as
+      | readonly any[]
+      | undefined;
+    if (initialEffects) {
+      let pending: Set<any> | undefined;
+      for (const effect of initialEffects) {
+        if (effect.kind === 'builtin' && effect.type === XSTATE_SPAWN) {
+          (pending ??= new Set()).add(effect.actor);
+        } else if (
+          effect.kind === 'builtin' &&
+          effect.type === XSTATE_STOP_EFFECT
+        ) {
+          pending?.delete(effect.actor);
+        }
+      }
+      if (pending) {
+        for (const child of pending) {
+          checkAttachedHelper(child);
+        }
+      }
+    }
+  }
+
   for (const id in children) {
     const child = children[id] as any;
     const sourceKey = isStr(child.src) ? child.src : undefined;
@@ -893,6 +943,17 @@ export function getPersistedSnapshot<
       ? { machine: { id: machine.id, version: machine.version } }
       : {})
   } as any;
+}
+
+function getAttachedHelperApi(helper: any): string | undefined {
+  const kind = helper?.logic?.[systemLogicMetadata]?.kind;
+  return kind === '@xstate.listener'
+    ? 'enq.listen()'
+    : kind === '@xstate.subscription'
+      ? 'enq.subscribeTo()'
+      : kind === '@xstate.asker'
+        ? 'enq.ask()'
+        : undefined;
 }
 
 function warnOnNonJsonPayload(

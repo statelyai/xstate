@@ -256,6 +256,8 @@ In development builds, `getPersistedSnapshot()` warns once per call with the pat
 
 Actor refs in `context` persist as `{ '@actor': address }` and are not reported. A ref that names one of the snapshot's children restores to that child.
 
+Active `enq.listen()`, `enq.subscribeTo()`, and `enq.ask()` helpers cannot be persisted because their mapper functions cannot be serialized; calling `getPersistedSnapshot()` on an actor that owns an active helper throws [error `E81`](errors.md#e81). See [listen and subscribe persistence](listen-and-subscribe.md#persistence).
+
 `@actor` is a reserved key in persisted context. On restore, any object in `context` whose keys are exactly `@actor` (and optionally `incarnation`) is read as a serialized actor ref: without an `incarnation`, it becomes the live child at that address, if there is one. Objects with other keys alongside `@actor` stay plain data. Do not store application data as an object with only an `@actor` key.
 
 ### Serialized actor refs
