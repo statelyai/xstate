@@ -9,7 +9,7 @@ import {
   MetaObject
 } from './types';
 import { createMachineFromCompiledConfig } from './createMachine';
-import type { AnyMachineSchemas, MachineOptions } from './types.v6';
+import type { AnyMachineSchemas } from './types.v6';
 import type { ActorLogicValidator } from './validation.types';
 import { parseDelayToMilliseconds } from './delay';
 import { assertUnreservedSourceName, mapValues, toArray } from './utils';
@@ -194,7 +194,8 @@ export type MachineJSON = MachineJSONDefinition &
 
 interface MachineJSONDefinition extends StateNodeJSON {
   '@exprLang'?: string;
-  options?: MachineOptions;
+  /** `maxIterations: null` means unbounded, like `Infinity`. */
+  options?: { maxIterations?: number | null };
   actions?: Record<string, ActionJSON | ActionJSON[]>;
   guards?: Record<string, { when: ConditionJSON }>;
   actors?: Record<string, unknown>;
@@ -1326,7 +1327,13 @@ export function machineFromJSON(
       ...iterNode(json, '$'),
       ...contextConfig,
       version: json.version,
-      options: json.options,
+      options: json.options && {
+        ...json.options,
+        maxIterations:
+          json.options.maxIterations === null
+            ? Infinity
+            : json.options.maxIterations
+      },
       ...(sources.schemas && { schemas: sources.schemas })
     },
     sources.validator

@@ -608,6 +608,9 @@ it('revives an unbounded `maxIterations`', () => {
   const json = JSON.parse(JSON.stringify(machineToJSON(machine)));
 
   expect(json.options).toEqual({ maxIterations: null });
+  expect(
+    machineFromJSON({ options: { maxIterations: null } }).options?.maxIterations
+  ).toBe(Infinity);
   expect(() => createActor(machineFromJSON(json)).start()).not.toThrow();
 });
 
