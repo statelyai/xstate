@@ -177,7 +177,7 @@ X.interpret(logic, { systemId: 'a' });`;
 
   it('reports systemId when the context spawn is renamed', () => {
     const input = `import { createMachine } from 'xstate';
-const { run: launch } = tools;
+const { spawn: launch } = tools;
 createMachine({
   context: ({ spawn: start }) => ({
     child: start(worker, { systemId: 'a' }),

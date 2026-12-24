@@ -185,7 +185,10 @@ function calledMember(callee: Node): string {
     const binding = callee
       .getSymbol()
       ?.getDeclarations()
-      .find(Node.isBindingElement);
+      .filter(Node.isBindingElement)
+      .find((element) =>
+        Node.isParameterDeclaration(element.getParent().getParent())
+      );
     return binding?.getPropertyNameNode()?.getText() ?? callee.getText();
   }
   return callee.getText();
