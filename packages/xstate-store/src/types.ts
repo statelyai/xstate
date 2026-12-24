@@ -219,10 +219,11 @@ export type Snapshot<TOutput> =
  *   on its own. Custom store logic can return them.
  * - `output` is the final output of a finished actor. A store does not
  *   produce output, so this is `undefined`.
- * - `error` is `undefined` for a configuration-created store. Custom store
- *   logic that returns an `'error'` status can set this property. If a
- *   transition throws, the error is thrown to the caller instead of being
- *   stored here.
+ * - `error` stays `undefined` for a store created with `createStore(config)`.
+ *   If a transition throws, `store.send(event)` propagates the exception to
+ *   the caller. With `createActor(fromStore(config))`, the actor catches the
+ *   exception and records it in `snapshot.error` with `status: 'error'`.
+ *   Custom store logic can also return an error snapshot.
  */
 export type StoreSnapshot<TContext> = Snapshot<undefined> & {
   /** The current store data. */
