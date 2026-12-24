@@ -1922,7 +1922,7 @@ const machine = createMachine({
 
 ### Final states are inert
 
-A state with `type: 'final'` takes no transitions and does not start its invoked actors. This includes final states inside parallel regions. In v5, a final state inside a parallel region still took transitions and started its invoked actors. In development, `createMachine` warns when a final state declares `on`, `after` or `invoke`. Move those to a non-final state.
+A state with `type: 'final'` takes no transitions and does not start its invoked actors. This includes final states inside parallel regions. In v5, a final state inside a parallel region still took transitions and started its invoked actors. In development, `createMachine` warns when a final state declares `on`, `always`, `after` or `invoke`. Move those to a non-final state.
 
 ### Completed children are removed
 
