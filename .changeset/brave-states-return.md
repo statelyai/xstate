@@ -22,5 +22,5 @@ const machine = createMachine({
 });
 
 machineFromJSON(JSON.parse(JSON.stringify(machineToJSON(machine))));
-// before: Unknown key "onDone" at $.states.work
+// before: Unknown key "options" at $ (or "onDone" at $.states.work)
 ```
