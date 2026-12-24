@@ -393,7 +393,7 @@
         "version": { "type": "string" },
         "options": {
           "type": "object",
-          "properties": { "maxIterations": { "type": "number" } }
+          "properties": { "maxIterations": { "type": ["number", "null"] } }
         },
         "internalEvents": {
           "type": "array",

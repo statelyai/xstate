@@ -819,6 +819,26 @@ function assertMachineJSON(
       );
     }
   }
+  if (json.options !== undefined) {
+    if (
+      !json.options ||
+      typeof json.options !== 'object' ||
+      Array.isArray(json.options)
+    ) {
+      throw new Error('Invalid options at $.options: expected an object');
+    }
+    // `JSON.stringify` writes `Infinity` (unbounded) as `null`.
+    const maxIterations: unknown = json.options.maxIterations;
+    if (
+      maxIterations !== undefined &&
+      maxIterations !== null &&
+      (typeof maxIterations !== 'number' || Number.isNaN(maxIterations))
+    ) {
+      throw new Error(
+        'Invalid maxIterations at $.options.maxIterations: expected a number'
+      );
+    }
+  }
   assertStateNode(json, '$');
   return stateIdRefs;
 }

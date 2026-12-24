@@ -602,3 +602,24 @@ it('preserves `options`', () => {
 
   expect(revived.options).toEqual({ maxIterations: 10 });
 });
+
+it('revives an unbounded `maxIterations`', () => {
+  const machine = createMachine({ options: { maxIterations: Infinity } });
+  const json = JSON.parse(JSON.stringify(machineToJSON(machine)));
+
+  expect(json.options).toEqual({ maxIterations: null });
+  expect(() => createActor(machineFromJSON(json)).start()).not.toThrow();
+});
+
+it.each([
+  ['null', null, '$.options'],
+  ['an array', [], '$.options'],
+  ['a string', '100', '$.options'],
+  [
+    'a non-numeric `maxIterations`',
+    { maxIterations: '100 steps' },
+    '$.options.maxIterations'
+  ]
+])('rejects `options` that is or has %s', (_, options, path) => {
+  expect(() => machineFromJSON({ options } as any)).toThrow(`at ${path}:`);
+});
