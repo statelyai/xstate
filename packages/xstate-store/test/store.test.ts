@@ -663,6 +663,31 @@ describe('checks whether events can transition with extensions', () => {
     expect(store.can.increment()).toBe(false);
     expect(store.can.noop()).toBe(true);
   });
+
+  it.each(['event', 'snapshot'] as const)(
+    'undo and redo with %s undoRedo and persist',
+    (strategy) => {
+      const store = createStore({
+        context: { count: 0 },
+        on: { increment: (ctx) => ({ count: ctx.count + 1 }) }
+      })
+        .with(undoRedo({ strategy } as any))
+        .with(persist(persistOptions));
+
+      expect(store.can.undo()).toBe(false);
+      expect(store.can.redo()).toBe(false);
+
+      store.trigger.increment();
+
+      expect(store.can.undo()).toBe(true);
+      expect(store.can.redo()).toBe(false);
+
+      store.trigger.undo();
+
+      expect(store.can.undo()).toBe(false);
+      expect(store.can.redo()).toBe(true);
+    }
+  );
 });
 
 it('checks whether Immer transitions can transition without changing context', () => {

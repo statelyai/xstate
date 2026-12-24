@@ -185,7 +185,9 @@ function undoRedoFromLogic<
         if (event.type === 'undo' || event.type === 'redo') {
           const undo = event.type === 'undo';
           const source = undo ? snapshot.past : snapshot.future;
-          if (!source.length) return [snapshot, []];
+          if (!source.length) {
+            return createTransitionResult(snapshot, [], false);
+          }
 
           // Restore the far end of the transaction and save the current
           // snapshot on the opposite stack. Only undefined means ungrouped.
@@ -275,7 +277,7 @@ function undoRedoFromLogic<
     transition: (snapshot, event) => {
       if (event.type === 'undo') {
         if (!snapshot.events.length) {
-          return [snapshot, []];
+          return createTransitionResult(snapshot, [], false);
         }
 
         const events = snapshot.events.slice();
@@ -299,7 +301,7 @@ function undoRedoFromLogic<
 
       if (event.type === 'redo') {
         if (!snapshot.undoStack.length) {
-          return [snapshot, []];
+          return createTransitionResult(snapshot, [], false);
         }
 
         const events = snapshot.events.slice();
