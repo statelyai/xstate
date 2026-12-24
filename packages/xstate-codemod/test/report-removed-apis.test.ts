@@ -158,6 +158,36 @@ appSetup.createMachine({ invoke: { src: 'x', systemId: 'd' } });`;
     ).toEqual([4, 5, 6, 7]);
   });
 
+  it('reports quoted computed systemId keys', () => {
+    const input = `import { createActor } from 'xstate';
+createActor(machine, { ['systemId']: 'a' });
+createActor(machine, { [systemId]: 'b' });`;
+    const { sites } = applyTransform(reportRemovedApis, input);
+    expect(sites.map((s) => [s.api, s.line])).toEqual([['systemId', 2]]);
+  });
+
+  it('reports systemId in namespace interpret calls', () => {
+    const input = `import * as X from 'xstate';
+X.interpret(logic, { systemId: 'a' });`;
+    const { sites } = applyTransform(reportRemovedApis, input);
+    expect(
+      sites.filter((s) => s.api === 'systemId').map((s) => s.line)
+    ).toEqual([2]);
+  });
+
+  it('reports systemId when the context spawn is renamed', () => {
+    const input = `import { createMachine } from 'xstate';
+const { run: launch } = tools;
+createMachine({
+  context: ({ spawn: start }) => ({
+    child: start(worker, { systemId: 'a' }),
+    other: launch(worker, { systemId: 'b' })
+  })
+});`;
+    const { sites } = applyTransform(reportRemovedApis, input);
+    expect(sites.map((s) => [s.api, s.line])).toEqual([['systemId', 5]]);
+  });
+
   it('does not report systemId in machines of another package', () => {
     const input = `import { createActor } from 'xstate';
 import { workflow, createMachine } from 'workflow-sdk';

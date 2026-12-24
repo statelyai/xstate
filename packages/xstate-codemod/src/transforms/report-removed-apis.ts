@@ -128,10 +128,16 @@ const REMOVED_APIS: Record<string, string> = {
 const SYSTEM_ID_HINT = 'renamed to `registryKey`';
 
 function propertyName(node: Node): string | undefined {
-  return Node.isPropertyAssignment(node) ||
-    Node.isShorthandPropertyAssignment(node)
-    ? node.getName().replace(/^['"]|['"]$/g, '')
-    : undefined;
+  if (Node.isShorthandPropertyAssignment(node)) return node.getName();
+  if (!Node.isPropertyAssignment(node)) return undefined;
+  const nameNode = node.getNameNode();
+  const key = Node.isComputedPropertyName(nameNode)
+    ? nameNode.getExpression()
+    : nameNode;
+  if (Node.isStringLiteral(key) || Node.isNoSubstitutionTemplateLiteral(key)) {
+    return key.getLiteralText();
+  }
+  return Node.isIdentifier(nameNode) ? nameNode.getText() : undefined;
 }
 
 function propertyValue(
@@ -171,6 +177,18 @@ function invokeObjects(
     ...objectsIn(propertyValue(stateNode, 'invoke')),
     ...children.flatMap(invokeObjects)
   ];
+}
+
+function calledMember(callee: Node): string {
+  if (Node.isPropertyAccessExpression(callee)) return callee.getName();
+  if (Node.isIdentifier(callee)) {
+    const binding = callee
+      .getSymbol()
+      ?.getDeclarations()
+      .find(Node.isBindingElement);
+    return binding?.getPropertyNameNode()?.getText() ?? callee.getText();
+  }
+  return callee.getText();
 }
 
 function comesFromOtherPackage(call: Node): boolean {
@@ -225,6 +243,7 @@ function findSystemIdOptions(sourceFile: SourceFile): Node[] {
     const namespace = imp.getNamespaceImport()?.getText();
     if (namespace) {
       bindings.set(`${namespace}.createActor`, 'createActor');
+      bindings.set(`${namespace}.interpret`, 'interpret');
       bindings.set(`${namespace}.spawnChild`, 'spawnChild');
     }
   }
@@ -237,9 +256,7 @@ function findSystemIdOptions(sourceFile: SourceFile): Node[] {
   )) {
     const callee = call.getExpression();
     const imported = bindings.get(callee.getText());
-    const member = Node.isPropertyAccessExpression(callee)
-      ? callee.getName()
-      : callee.getText();
+    const member = calledMember(callee);
     const spawns =
       imported === 'spawnChild' ||
       ((member === 'spawn' || member === 'spawnChild') &&
