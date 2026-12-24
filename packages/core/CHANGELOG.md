@@ -1,5 +1,35 @@
 # xstate
 
+## 6.0.0-beta.15
+
+### Patch Changes
+
+- fd62350: The `xstate test` CLI generates schema cases with `@statelyai/test`, the new name of `@xstate/test`. Projects that still install only `@xstate/test` keep working.
+- 2d12c8f: `machineFromJSON()` now looks up guard, action, actor, delay and evaluator names by own key only. A name that only exists on `Object.prototype`, such as `toString` or `constructor`, now fails with the usual "Missing … source" error instead of being accepted:
+  
+  ```ts
+  machineFromJSON({
+    initial: 'idle',
+    states: {
+      idle: { on: { GO: { target: 'done', guard: { type: 'toString' } } } },
+      done: {}
+    }
+  });
+  // Error: Missing guard source "toString"
+  // (before, the machine was created and GO went to 'done')
+  ```
+- c4deeef: A parallel state whose regions are atomic final states now completes only after every region has been entered, so region entry actions and outputs are reflected in the done event.
+- 093100f: A transition whose domain narrows to an active atomic parallel region (such as a parallel state targeting one of its atomic regions without `reenter: true`) now conflicts with any transition in the same microstep that exits that region or targets it from another state (or with `reenter: true`). Previously, because such a transition has no active descendants to exit, it did not conflict with a descendant transition leaving the parallel state, so both ran and left the atomic region active without its parallel parent.
+- 97e1fff: `waitFor(...)` and `toPromise(...)` now settle for an actor that was already stopped. Before, they waited forever (or until the `waitFor` timeout). `waitFor` rejects with "Actor terminated without satisfying predicate" and `toPromise` resolves with `undefined`, as they do when the actor stops while they wait. The same applies when an actor that never started is stopped. If the actor stopped with an error snapshot, both reject with that error.
+  
+  ```ts
+  const actor = createActor(machine).start();
+  actor.stop();
+  
+  await waitFor(actor, (snapshot) => snapshot.matches('ready'));
+  // rejects: Actor terminated without satisfying predicate
+  ```
+
 ## 6.0.0-beta.14
 
 ### Patch Changes
