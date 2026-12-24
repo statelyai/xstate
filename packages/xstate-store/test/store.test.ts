@@ -4,7 +4,9 @@ import {
   createStoreConfig
 } from '../src/index.ts';
 import { createStoreTransition } from '../src/store.ts';
+import { persist } from '../src/persist.ts';
 import { reset } from '../src/reset.ts';
+import { undoRedo } from '../src/undo.ts';
 import { createBrowserInspector } from '@statelyai/inspect';
 import { produce } from 'immer';
 import { z } from 'zod';
@@ -607,6 +609,60 @@ it('checks whether events can transition', () => {
   expect(store.getSnapshot().context).toEqual({ count: 9 });
   expect(effectSpy).not.toHaveBeenCalled();
   expect(emittedSpy).not.toHaveBeenCalled();
+});
+
+describe('checks whether events can transition with extensions', () => {
+  const storage = {
+    getItem: () => null,
+    setItem: () => {},
+    removeItem: () => {}
+  };
+  const persistOptions = { name: 'can', storage };
+
+  it.each<[string, (logic: any) => any]>([
+    ['event undoRedo', undoRedo()],
+    ['event undoRedo with skipped events', undoRedo({ skipEvent: () => true })],
+    ['snapshot undoRedo', undoRedo({ strategy: 'snapshot' })],
+    [
+      'snapshot undoRedo with skipped events',
+      undoRedo({ strategy: 'snapshot', skipEvent: () => true })
+    ],
+    [
+      'snapshot undoRedo with equal snapshots',
+      undoRedo({ strategy: 'snapshot', compare: () => true })
+    ],
+    ['snapshot persist', persist(persistOptions)],
+    [
+      'snapshot persist before hydration',
+      persist({ ...persistOptions, skipHydration: true })
+    ],
+    [
+      'snapshot persist with filtered events',
+      persist({ ...persistOptions, filter: () => false })
+    ],
+    ['event persist', persist({ ...persistOptions, strategy: 'event' })],
+    [
+      'event persist before hydration',
+      persist({ ...persistOptions, strategy: 'event', skipHydration: true })
+    ],
+    ['reset', reset()]
+  ])('%s', (_, extension) => {
+    const store = createStore({
+      context: { count: 0 },
+      on: {
+        increment: (ctx) =>
+          ctx.count < 1 ? { count: ctx.count + 1 } : undefined,
+        noop: (ctx) => ctx
+      }
+    }).with(extension);
+
+    expect(store.can.increment()).toBe(true);
+
+    store.trigger.increment();
+
+    expect(store.can.increment()).toBe(false);
+    expect(store.can.noop()).toBe(true);
+  });
 });
 
 it('checks whether Immer transitions can transition without changing context', () => {
