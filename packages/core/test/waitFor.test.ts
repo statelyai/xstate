@@ -456,4 +456,25 @@ describe('waitFor', () => {
 
     await expect(waiting).rejects.toEqual(new Error('init failed'));
   });
+
+  it('should wait for a timeout longer than the native timer limit', async () => {
+    vi.useFakeTimers();
+    try {
+      const day = 86_400_000;
+      const actor = createActor(createMachine({})).start();
+      const onReject = vi.fn();
+      const waiting = waitFor(actor, () => false, { timeout: 30 * day }).catch(
+        onReject
+      );
+
+      await vi.advanceTimersByTimeAsync(29 * day);
+      expect(onReject).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(day);
+      await waiting;
+      expect(onReject).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
