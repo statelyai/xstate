@@ -1,5 +1,15 @@
-import { Node, SourceFile, SyntaxKind } from 'ts-morph';
+import {
+  Node,
+  ObjectLiteralExpression,
+  SourceFile,
+  SyntaxKind
+} from 'ts-morph';
 import type { ManualSite, Transform, TransformResult } from '../types.ts';
+import { findMachineConfigObjects } from '../util.ts';
+
+function withHint(names: string[], hint: string): Record<string, string> {
+  return Object.fromEntries(names.map((name) => [name, hint]));
+}
 
 /**
  * v5 `'xstate'` exports that require structural rewrites in v6 and are too
@@ -30,8 +40,194 @@ const REMOVED_APIS: Record<string, string> = {
   toObserver: 'pass an observer object or callback directly',
   pathToStateValue: 'build the state value object directly',
   SpecialTargets:
-    'use `enq.sendTo(self, event)` for internal sends; parent sends use `enq.sendTo(...)` with the parent ref'
+    'use `enq.sendTo(self, event)` for internal sends; parent sends use `enq.sendTo(...)` with the parent ref',
+  getInitialSnapshot:
+    'use `initialTransition(logic, input)`; the snapshot is the first element of the returned tuple',
+  getNextSnapshot:
+    'use `transition(logic, snapshot, event)`; the snapshot is the first element of the returned tuple',
+  InterpreterFrom: 'use `ActorRefFrom<typeof logic>`',
+  MachineImplementationsFrom: 'renamed to `MachineSourcesFrom`',
+  PromiseActorLogic: 'use `AsyncActorLogic`',
+  PromiseActorRef: 'use `AsyncActorRef`',
+  PromiseSnapshot: 'use `AsyncSnapshot`',
+  TransitionActorLogic: 'use `StepActorLogic`',
+  TransitionActorRef: 'use `StepActorRef`',
+  TransitionSnapshot: 'use `StepSnapshot`',
+  AnyInterpreter: 'use `AnyActor`',
+  AnyState: 'use `AnyMachineSnapshot`',
+  NoInfer: 'use the built-in `NoInfer`',
+  ...withHint(
+    ['GuardArgs', 'GuardPredicate'],
+    'type the inline guard function directly'
+  ),
+  ...withHint(
+    [
+      'InspectedActionEvent',
+      'InspectedActorEvent',
+      'InspectedEventEvent',
+      'InspectedMicrostepEvent',
+      'InspectedSnapshotEvent',
+      'InspectedTransitionEvent'
+    ],
+    'use `InspectionEvent`, `ActorInspectionEvent` or `TransitionInspectionEvent`'
+  ),
+  ...withHint(
+    [
+      'AssignAction',
+      'CancelAction',
+      'EmitAction',
+      'EnqueueActionsAction',
+      'LogAction',
+      'RaiseAction',
+      'RaiseActionOptions',
+      'RaiseActionParams',
+      'SendToAction',
+      'SendToActionOptions',
+      'SendToActionParams',
+      'SpawnAction',
+      'SpawnActionOptions',
+      'StopAction'
+    ],
+    'action creator types were removed; actions are functions that receive `enq`'
+  ),
+  ...withHint(
+    [
+      'AnyStateNodeDefinition',
+      'AtomicStateNodeConfig',
+      'HistoryStateNodeConfig',
+      'MachineOptions',
+      'StateMachineDefinition',
+      'StateNodeDefinition',
+      'StatesConfig',
+      'StatesDefinition'
+    ],
+    'v5 definition and config types were removed; see `MachineConfig` and `StateNodeConfig`'
+  ),
+  ...withHint(
+    [
+      'AnyFunction',
+      'Cast',
+      'Compute',
+      'DoNotInfer',
+      'Equals',
+      'HomomorphicOmit',
+      'IsAny',
+      'IsNever',
+      'LowInfer',
+      'MaybeLazy',
+      'Prop',
+      'ResolvedStateMachineTypes',
+      'SingleOrArray',
+      'TODO'
+    ],
+    'this type was removed; define an equivalent in your own code'
+  )
 };
+
+const SYSTEM_ID_HINT = 'renamed to `registryKey`';
+
+function propertyName(node: Node): string | undefined {
+  return Node.isPropertyAssignment(node) ||
+    Node.isShorthandPropertyAssignment(node)
+    ? node.getName().replace(/^['"]|['"]$/g, '')
+    : undefined;
+}
+
+function propertyValue(
+  object: ObjectLiteralExpression,
+  name: string
+): Node | undefined {
+  const property = object
+    .getProperties()
+    .find((candidate) => propertyName(candidate) === name);
+  return Node.isPropertyAssignment(property)
+    ? property.getInitializer()
+    : undefined;
+}
+
+function objectsIn(node: Node | undefined): ObjectLiteralExpression[] {
+  if (Node.isObjectLiteralExpression(node)) return [node];
+  if (Node.isArrayLiteralExpression(node)) {
+    return node.getElements().flatMap(objectsIn);
+  }
+  return [];
+}
+
+function invokeObjects(
+  stateNode: ObjectLiteralExpression
+): ObjectLiteralExpression[] {
+  const children = objectsIn(propertyValue(stateNode, 'states')).flatMap(
+    (states) =>
+      states
+        .getProperties()
+        .flatMap((state) =>
+          Node.isPropertyAssignment(state)
+            ? objectsIn(state.getInitializer())
+            : []
+        )
+  );
+  return [
+    ...objectsIn(propertyValue(stateNode, 'invoke')),
+    ...children.flatMap(invokeObjects)
+  ];
+}
+
+function findSystemIdOptions(sourceFile: SourceFile): Node[] {
+  const imports = sourceFile.getImportDeclarations().filter((imp) => {
+    const specifier = imp.getModuleSpecifierValue();
+    return specifier === 'xstate' || specifier.startsWith('xstate/');
+  });
+  if (!imports.length) return [];
+
+  const bindings = new Map<string, string>();
+  for (const imp of imports) {
+    for (const spec of imp.getNamedImports()) {
+      const local = (spec.getAliasNode() ?? spec.getNameNode()).getText();
+      bindings.set(local, spec.getName());
+    }
+    const namespace = imp.getNamespaceImport()?.getText();
+    if (namespace) {
+      bindings.set(`${namespace}.createActor`, 'createActor');
+      bindings.set(`${namespace}.spawnChild`, 'spawnChild');
+    }
+  }
+
+  const configs = findMachineConfigObjects(sourceFile);
+  const options = configs.flatMap(invokeObjects);
+
+  for (const call of sourceFile.getDescendantsOfKind(
+    SyntaxKind.CallExpression
+  )) {
+    const callee = call.getExpression();
+    const imported = bindings.get(callee.getText());
+    const member = Node.isPropertyAccessExpression(callee)
+      ? callee.getName()
+      : callee.getText();
+    const spawns =
+      imported === 'spawnChild' ||
+      ((member === 'spawn' || member === 'spawnChild') &&
+        ((Node.isPropertyAccessExpression(callee) &&
+          ['enq', 'enqueue'].includes(callee.getExpression().getText())) ||
+          call
+            .getAncestors()
+            .some(
+              (ancestor) =>
+                configs.includes(ancestor as ObjectLiteralExpression) ||
+                (Node.isCallExpression(ancestor) &&
+                  ['assign', 'enqueueActions'].includes(
+                    bindings.get(ancestor.getExpression().getText()) ?? ''
+                  ))
+            )));
+    if (imported === 'createActor' || imported === 'interpret' || spawns) {
+      options.push(...objectsIn(call.getArguments()[1]));
+    }
+  }
+
+  return [...new Set(options)]
+    .flatMap((object) => object.getProperties())
+    .filter((property) => propertyName(property) === 'systemId')
+    .sort((a, b) => a.getStart() - b.getStart());
+}
 
 /**
  * Detects (does NOT transform) usages of v5 `'xstate'` APIs that were removed
@@ -41,7 +237,7 @@ const REMOVED_APIS: Record<string, string> = {
 export const reportRemovedApis: Transform = {
   name: 'report-removed-apis',
   description:
-    'Detect (report only) usages of removed/restructured v5 xstate APIs (assign, raise, sendTo, emit, fromPromise, and/or/not, toObserver, SpecialTargets, etc.) that need manual migration.',
+    'Detect (report only) usages of removed/restructured v5 xstate APIs (assign, raise, sendTo, emit, fromPromise, and/or/not, toObserver, SpecialTargets, getNextSnapshot, etc.) and `systemId` options that need manual migration.',
   apply(sourceFile: SourceFile): TransformResult {
     const notes: string[] = [];
     const sites: ManualSite[] = [];
@@ -62,11 +258,19 @@ export const reportRemovedApis: Transform = {
       }
     }
 
-    if (tracked.size === 0) {
-      return { changed: false, notes, sites };
-    }
-
     const filePath = sourceFile.getFilePath();
+
+    const report = (node: Node, api: string, hint: string) => {
+      const { line, column } = sourceFile.getLineAndColumnAtPos(
+        node.getStart()
+      );
+      notes.push(`${filePath}:${line}:${column} — '${api}' → ${hint}`);
+      sites.push({ file: filePath, line, column, api, hint });
+    };
+
+    for (const property of findSystemIdOptions(sourceFile)) {
+      report(property, 'systemId', SYSTEM_ID_HINT);
+    }
 
     for (const ident of sourceFile.getDescendantsOfKind(
       SyntaxKind.Identifier

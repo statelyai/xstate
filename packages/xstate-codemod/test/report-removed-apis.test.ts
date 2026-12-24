@@ -79,4 +79,77 @@ const o = { emit: 1 };`;
     const { sites } = applyTransform(reportRemovedApis, input, 'src/c.ts');
     expect(sites?.map((s) => s.line)).toEqual([2]);
   });
+
+  it.each([
+    'getInitialSnapshot',
+    'getNextSnapshot',
+    'GuardPredicate',
+    'GuardArgs',
+    'InterpreterFrom',
+    'MachineImplementationsFrom',
+    'PromiseActorRef',
+    'TransitionSnapshot',
+    'InspectedSnapshotEvent',
+    'AssignAction',
+    'StateMachineDefinition',
+    'MachineOptions',
+    'AnyInterpreter',
+    'NoInfer',
+    'SingleOrArray'
+  ])('reports the removed export %s', (name) => {
+    const input = `import { ${name} } from 'xstate';
+export const value = ${name};`;
+    const { sites } = applyTransform(reportRemovedApis, input);
+    expect(sites.map((s) => [s.api, s.line])).toEqual([[name, 2]]);
+  });
+
+  it('reports systemId in createActor, invoke and spawn options', () => {
+    const input = `import { createMachine, createActor as start, assign, spawnChild, setup } from 'xstate';
+const a = start(machine, { systemId: 'a' });
+const b = createMachine({
+  invoke: { src: 'x', systemId: 'b' },
+  states: { s: { invoke: [{ src: 'y', systemId }] } },
+  context: ({ spawn }) => ({ ref: spawn(logic, { systemId: 'd' }) })
+});
+const c = setup({}).createMachine({
+  entry: spawnChild(logic, { 'systemId': 'e' }),
+  on: { GO: { actions: assign(({ spawn }) => ({ ref: spawn(logic, { systemId: 'f' }) })) } }
+});
+const d = (args, enq) => enq.spawn(logic, { systemId: 'g' });`;
+    const { sites, changed } = applyTransform(reportRemovedApis, input);
+    expect(changed).toBe(false);
+    expect(
+      sites.filter((s) => s.api === 'systemId').map((s) => s.line)
+    ).toEqual([2, 4, 5, 6, 9, 10, 12]);
+  });
+
+  it('reports systemId in createActor options through a namespace import', () => {
+    const input = `import * as xstate from 'xstate';
+xstate.createActor(machine, { systemId: 'a' });`;
+    const { sites } = applyTransform(reportRemovedApis, input);
+    expect(sites.map((s) => s.api)).toEqual(['systemId']);
+  });
+
+  it('does not report unrelated systemId properties', () => {
+    const input = `import { createActor, createMachine } from 'xstate';
+const host = { systemId: 'a' };
+register({ systemId: 'b' });
+createActor(machine, { input: { systemId: 'c' } });
+createMachine({
+  context: { systemId: 'd', invoke: { systemId: 'e' } },
+  invoke: { src: 'x', input: { systemId: 'f' } }
+});
+spawn(worker, { systemId: 'g' });`;
+    const { sites } = applyTransform(reportRemovedApis, input);
+    expect(sites).toEqual([]);
+  });
+
+  it('does not report systemId in files without XState', () => {
+    const input = `import { createActor, createMachine } from 'other';
+createActor(machine, { systemId: 'a' });
+createMachine({ invoke: { systemId: 'b' } });
+enq.spawn(logic, { systemId: 'c' });`;
+    const { sites } = applyTransform(reportRemovedApis, input);
+    expect(sites).toEqual([]);
+  });
 });
