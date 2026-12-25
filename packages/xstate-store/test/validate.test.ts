@@ -1,4 +1,10 @@
 import { createStore } from '../src/index.ts';
+import {
+  flushStorage,
+  isHydrated,
+  persist,
+  rehydrateStore
+} from '../src/persist.ts';
 import { reset } from '../src/reset.ts';
 import { StoreValidationError, validateSchemas } from '../src/validate.ts';
 import { z } from 'zod';
@@ -288,6 +294,73 @@ it('allows extension-added event types without schemas', () => {
   store.trigger.reset();
 
   expect(store.getSnapshot().context).toEqual({ count: 0 });
+});
+
+describe('with persist', () => {
+  function createPersistedStore(
+    stored: Record<string, string>,
+    strategy: 'snapshot' | 'event'
+  ) {
+    return createStore({
+      schemas: {
+        context: z.object({ count: z.number() }),
+        events: {
+          inc: z.object({})
+        }
+      },
+      context: { count: 0 },
+      on: {
+        inc: (ctx) => ({ count: ctx.count + 1 })
+      }
+    })
+      .with(
+        persist({
+          name: 'counter',
+          strategy,
+          storage: {
+            getItem: async (key: string) => stored[key] ?? null,
+            setItem: async (key: string, value: string) => {
+              stored[key] = value;
+            },
+            removeItem: async (key: string) => {
+              delete stored[key];
+            }
+          }
+        } as any)
+      )
+      .with(validateSchemas());
+  }
+
+  it.each(['snapshot', 'event'] as const)(
+    'rehydrates from async storage (%s strategy)',
+    async (strategy) => {
+      const stored: Record<string, string> = {};
+
+      const store = createPersistedStore(stored, strategy);
+      await rehydrateStore(store);
+      store.trigger.inc();
+      store.trigger.inc();
+      await flushStorage(store);
+
+      const reloaded = createPersistedStore(stored, strategy);
+      await rehydrateStore(reloaded);
+
+      expect(reloaded.getSnapshot().context).toEqual({ count: 2 });
+      expect(isHydrated(reloaded)).toBe(true);
+    }
+  );
+
+  it('still validates the rehydrated context', async () => {
+    const store = createPersistedStore(
+      { counter: JSON.stringify({ context: { count: 'nope' }, version: 0 }) },
+      'snapshot'
+    );
+
+    await expect(rehydrateStore(store)).rejects.toMatchObject({
+      reason: 'invalidContext'
+    });
+    expect(store.getSnapshot().context).toEqual({ count: 0 });
+  });
 });
 
 it('can opt out of individual validation areas', () => {

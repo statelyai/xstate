@@ -9,7 +9,8 @@ import {
 } from './types.ts';
 import {
   assertNoInternalEventTypeCollisions,
-  createTransitionResult
+  createTransitionResult,
+  PERSIST_REHYDRATE_EVENT_TYPE
 } from './store.ts';
 
 /**
@@ -140,7 +141,6 @@ interface PersistInternals<TContext, TEvent extends EventObject = EventObject> {
   flush: () => void | Promise<void>;
 }
 
-const PERSIST_REHYDRATE_EVENT_TYPE = '__persist.rehydrate';
 const noopStorage: StateStorage = {
   getItem: () => null,
   setItem: () => {},

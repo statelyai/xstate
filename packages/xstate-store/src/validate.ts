@@ -1,5 +1,6 @@
 import isDevelopment from '#is-development';
 import { StandardSchemaV1 } from './schema.ts';
+import { PERSIST_REHYDRATE_EVENT_TYPE } from './store.ts';
 import {
   EventObject,
   EventPayloadMap,
@@ -237,7 +238,10 @@ export function validateSchemas<
         return snapshot;
       },
       transition(snapshot: StoreSnapshot<TContext>, event) {
-        if (validateEventsEnabled) {
+        if (
+          validateEventsEnabled &&
+          event.type !== PERSIST_REHYDRATE_EVENT_TYPE
+        ) {
           validateEvent(event, schemas, eventTypesSet, unknownEvents);
         }
 
