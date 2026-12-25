@@ -530,7 +530,7 @@ Actor {actorId} was stopped and cannot be restarted. Create a new actor with cre
 
 Values: the actor id.
 
-`start()` was called on a stopped actor. Create a new actor with `createActor(...)`. To resume from where it stopped, pass its persisted snapshot as `snapshot`.
+`start()` was called on a stopped actor. Create a new actor with `createActor(...)`. To resume an actor later, save the snapshot from `getPersistedSnapshot()` before calling `stop()`, then pass it to `restoreActor(logic, snapshot)` from `xstate/persist`. A snapshot with status `stopped` stays stopped when restored.
 
 ## E49
 
