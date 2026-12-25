@@ -10,7 +10,11 @@ import {
   StoreLogic,
   StoreSnapshot
 } from './types.ts';
-import { appendInternalEventTypes, createEnqueueObject } from './store.ts';
+import {
+  appendInternalEventTypes,
+  createEnqueueObject,
+  PERSIST_REHYDRATE_EVENT_TYPE
+} from './store.ts';
 
 interface UndoRedoEventOptions<
   TContext extends StoreContext,
@@ -78,6 +82,36 @@ type UndoRedoStrategyOptions<
   | ({
       strategy: 'snapshot';
     } & UndoRedoSnapshotOptions<TContext, TEvent, TEmitted, TEventPayloadMap>);
+
+// The state a store started from; event-strategy `undo` replays events on it.
+// Calling `getInitialSnapshot()` again would make `persist` read newer data.
+// Rehydrating the store moves it to the loaded state.
+const START_SNAPSHOT: unique symbol = Symbol('xstate-store-undo-start');
+
+// `persist` parses stored data into new objects, so compare it by value.
+// Anything but plain objects and arrays only equals itself.
+function isSameData(a: any, b: any): boolean {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+
+  const prototype = Object.getPrototypeOf(a);
+  if (
+    prototype !== Object.getPrototypeOf(b) ||
+    (prototype !== Object.prototype && prototype !== Array.prototype)
+  ) {
+    return false;
+  }
+
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every(
+      (key) =>
+        Object.prototype.hasOwnProperty.call(b, key) &&
+        isSameData(a[key], b[key])
+    )
+  );
+}
 
 function pickSnapshot(snapshot: any): any {
   return {
@@ -213,6 +247,20 @@ function undoRedoFromLogic<
         }
 
         const [state, effects] = logic.transition(snapshot, event);
+
+        if (event.type === PERSIST_REHYDRATE_EVENT_TYPE) {
+          // Keep the history unless storage held different data
+          const loaded = !isSameData(state.context, snapshot.context);
+          return [
+            {
+              ...state,
+              past: loaded ? [] : snapshot.past,
+              future: loaded ? [] : snapshot.future
+            },
+            effects
+          ];
+        }
+
         const isEventSkipped = options?.skipEvent?.(event as TEvent, snapshot);
 
         if (isEventSkipped) {
@@ -253,12 +301,17 @@ function undoRedoFromLogic<
   const enhancedLogic: AnyStoreLogic = {
     ...logic,
     eventTypes,
-    getInitialSnapshot: () => ({
-      ...logic.getInitialSnapshot(),
-      events: [] as UndoEventItem[],
-      undoStack: [] as UndoEventItem[]
-    }),
+    getInitialSnapshot: () => {
+      const startSnapshot = logic.getInitialSnapshot();
+      return {
+        ...startSnapshot,
+        events: [] as UndoEventItem[],
+        undoStack: [] as UndoEventItem[],
+        [START_SNAPSHOT]: startSnapshot
+      };
+    },
     transition: (snapshot, event) => {
+      const startSnapshot = snapshot[START_SNAPSHOT];
       if (event.type === 'undo') {
         if (!snapshot.events.length) {
           return [snapshot, []];
@@ -275,12 +328,15 @@ function undoRedoFromLogic<
           events[events.length - 1]?.transactionId === transactionId
         );
 
-        let state = logic.getInitialSnapshot();
+        let state = startSnapshot ?? logic.getInitialSnapshot();
         for (let i = 0; i < events.length; i++) {
           state = logic.transition(state, events[i].event)[0];
         }
 
-        return [{ ...state, events, undoStack }, []];
+        return [
+          { ...state, events, undoStack, [START_SNAPSHOT]: startSnapshot },
+          []
+        ];
       }
 
       if (event.type === 'redo') {
@@ -305,10 +361,44 @@ function undoRedoFromLogic<
           undoStack[undoStack.length - 1]?.transactionId === transactionId
         );
 
-        return [{ ...state, events, undoStack }, allEffects];
+        return [
+          { ...state, events, undoStack, [START_SNAPSHOT]: startSnapshot },
+          allEffects
+        ];
       }
 
       const [state, effects] = logic.transition(snapshot, event);
+
+      if (event.type === PERSIST_REHYDRATE_EVENT_TYPE) {
+        // Keep the history unless storage held different data
+        if (isSameData(state.context, snapshot.context)) {
+          return [
+            {
+              ...state,
+              events: snapshot.events,
+              undoStack: snapshot.undoStack,
+              [START_SNAPSHOT]: startSnapshot && {
+                ...startSnapshot,
+                _persist: (state as any)._persist
+              }
+            },
+            effects
+          ];
+        }
+
+        const loadedSnapshot = {
+          ...state,
+          events: [],
+          undoStack: [],
+          // Don't keep earlier start snapshots alive
+          [START_SNAPSHOT]: undefined
+        };
+        return [
+          { ...loadedSnapshot, [START_SNAPSHOT]: loadedSnapshot },
+          effects
+        ];
+      }
+
       const isEventSkipped = options?.skipEvent?.(event as TEvent, snapshot);
       const events = isEventSkipped
         ? snapshot.events
@@ -320,7 +410,10 @@ function undoRedoFromLogic<
           });
 
       const undoStack = isEventSkipped ? snapshot.undoStack : [];
-      return [{ ...state, events, undoStack }, effects];
+      return [
+        { ...state, events, undoStack, [START_SNAPSHOT]: startSnapshot },
+        effects
+      ];
     }
   };
   return enhancedLogic;
