@@ -334,7 +334,7 @@ function tryRecover(
     );
     const rejection = takeRejection(a, effects);
     // The failed effect left a committed snapshot but unfinished child lifecycles.
-    // Stop removed children and start only replacements retained by recovery.
+    // Stop removed children first. Start retained children after recovery effects.
     const lifecycle = isMachineSnapshot(nextSnapshot)
       ? interruptedEffects.filter(
           (effect) =>
@@ -347,7 +347,13 @@ function tryRecover(
     commitTransition(
       a,
       nextSnapshot,
-      lifecycle.length ? [...lifecycle, ...effects] : effects,
+      lifecycle.length
+        ? [
+            ...lifecycle.filter((effect) => effect.type === XSTATE_STOP_EFFECT),
+            ...effects,
+            ...lifecycle.filter((effect) => effect.type !== XSTATE_STOP_EFFECT)
+          ]
+        : effects,
       errorEvent
     );
     reportRejections(a, rejection);
@@ -1438,26 +1444,6 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     this._stop();
   }
 
-  private _discardUnstartedChildren(): void {
-    for (const child of Object.values<any>(
-      (this._snapshot as any)?.children ?? {}
-    )) {
-      if (child?._parent === this) {
-        this.system.discardActorRef(child);
-      }
-    }
-    for (const effect of this._initialEffects ?? []) {
-      if (
-        isBuiltInExecutableEffect(effect) &&
-        effect.type === XSTATE_SPAWN &&
-        effect.actor._parent === this
-      ) {
-        this.system.discardActorRef(effect.actor);
-      }
-    }
-    this._initialEffects = this._deferred = undefined;
-  }
-
   /** @internal */
   public _stop(): this {
     if (this._processingStatus !== ProcessingStatus.Stopped) {
@@ -1471,7 +1457,23 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       }
       this.system._unregister(this);
       if (unstarted) {
-        this._discardUnstartedChildren();
+        for (const child of Object.values<any>(
+          (this._snapshot as any)?.children ?? {}
+        )) {
+          if (child?._parent === this) {
+            this.system.discardActorRef(child);
+          }
+        }
+        for (const effect of this._initialEffects ?? []) {
+          if (
+            isBuiltInExecutableEffect(effect) &&
+            effect.type === XSTATE_SPAWN &&
+            effect.actor._parent === this
+          ) {
+            this.system.discardActorRef(effect.actor);
+          }
+        }
+        this._initialEffects = this._deferred = undefined;
       }
     }
     return this;
