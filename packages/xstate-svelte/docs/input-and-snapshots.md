@@ -3,16 +3,15 @@ title: Input and restored snapshots
 description: Start Svelte actors with input or a persisted snapshot.
 ---
 
-`input` and `snapshot` are actor options, so they are passed as the second argument to `useActor(...)`, `useMachine(...)` or `useActorRef(...)`.
+Pass `input` as an actor option for a new actor. To resume a persisted actor, create it with `restoreActor(...)` from `xstate/persist`, then pass that actor to `useActor(...)`, `useMachine(...)` or `useActorRef(...)`.
 
 ```ts
-const { snapshot, send } = useActor(checkoutMachine, {
-  input: { cartId },
-  snapshot: restoredSnapshot
-});
+const { snapshot, send } = useActor(checkoutMachine, { input: { cartId } });
+
+const resumed = useActor(restoreActor(checkoutMachine, persistedSnapshot));
 ```
 
-`input` creates a fresh initial state from data the actor needs when it starts. A persisted `snapshot` resumes an actor that already ran. Both are read once, when the component initializes.
+`input` creates a fresh initial state from data the actor needs when it starts. `restoreActor` resumes an actor that already ran. Options and passed actors are read once, when the component initializes.
 
 ## Input from props
 
@@ -39,10 +38,18 @@ Machines that declare required [input](../input-output.md) make the options argu
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { useActor } from '@xstate/svelte';
+  import { createActor } from 'xstate';
+  import { restoreActor } from 'xstate/persist';
 
-  const { snapshot, send, actorRef } = useActor(uploadMachine, {
-    snapshot: loadSnapshot()
-  });
+  const persisted = loadSnapshot();
+  const restored = persisted
+    ? restoreActor(uploadMachine, persisted)
+    : undefined;
+  const actor =
+    !restored || restored.getSnapshot().status === 'error'
+      ? createActor(uploadMachine)
+      : restored;
+  const { snapshot, send, actorRef } = useActor(actor);
 
   const subscription = actorRef.subscribe(() => {
     localStorage.setItem(
@@ -70,7 +77,7 @@ function loadSnapshot() {
 }
 ```
 
-The `typeof localStorage` check matters in SvelteKit, where component scripts also run on the server. Stored snapshots are untrusted input: validate them and fall back to `undefined` when they do not fit the current machine. See [Persist and restore actors](../persist-and-restore-actors.md) for versioning.
+The `typeof localStorage` check matters in SvelteKit, where component scripts also run on the server. Stored snapshots are untrusted input. `loadSnapshot()` rejects invalid JSON; the actor setup above also falls back to a fresh actor when restoration reports an incompatible snapshot. See [Persist and restore actors](../persist-and-restore-actors.md) for versioning.
 
 ## What restoring does
 
@@ -82,8 +89,8 @@ A restored actor starts in the persisted state. Actions that already ran are not
 
 ```ts
 useActor(logic, { input });
-useActor(logic, { snapshot: persisted });
-useActorRef(logic, { input, snapshot });
+useActor(restoreActor(logic, persisted));
+useActorRef(restoreActor(logic, persisted));
 
 actorRef.getPersistedSnapshot();
 ```

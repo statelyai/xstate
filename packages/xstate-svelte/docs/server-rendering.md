@@ -49,7 +49,7 @@ Create the actor in a component and share it through [Svelte context](shared-act
 
 ## Hydrating with a persisted snapshot
 
-To resume the same state in the browser, serialize a persisted snapshot in a `load` function and pass it as the `snapshot` option.
+To resume the same state in the browser, serialize a persisted snapshot in a `load` function. In the component, create an actor with `restoreActor(...)` and pass it to `useActor(...)`.
 
 ```ts
 // +page.server.ts
@@ -68,11 +68,14 @@ export const load = async ({ params }) => {
 ```svelte
 <!-- +page.svelte -->
 <script lang="ts">
+  import { useActor } from '@xstate/svelte';
+  import { restoreActor } from 'xstate/persist';
+
   export let data;
 
-  const { snapshot, send } = useActor(checkoutMachine, {
-    snapshot: data.snapshot
-  });
+  const { snapshot, send } = useActor(
+    restoreActor(checkoutMachine, data.snapshot)
+  );
 </script>
 ```
 
