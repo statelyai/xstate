@@ -41,7 +41,7 @@ Calling `useSelector` or `useActorRef` outside the provider throws: *You used a 
 
 ## Provider options
 
-`Provider` takes an `options` prop with the same [actor options](../create-actor.md#actor-options) as `createActor(...)`: `input`, `snapshot`, `id`, `inspect`, and the rest.
+`Provider` takes an `options` prop with the same [actor options](../create-actor.md#actor-options) as `createActor(...)`: `input`, `id`, `inspect`, and the rest.
 
 ```tsx
 <CheckoutContext.Provider options={{ input: { orderId } }}>
@@ -70,7 +70,31 @@ const CheckoutContext = createActorContext(checkoutMachine, {
 </CheckoutContext.Provider>
 ```
 
-> **Warning:** The `machine` prop was removed. Passing it throws. Use `logic`.
+`actor` provides an actor you already created, such as one restored from a [persisted snapshot](input-and-snapshots.md#restoring-a-persisted-snapshot). Create it once.
+
+```tsx
+import { useState } from 'react';
+import type { PersistedSnapshotFrom } from 'xstate';
+import { restoreActor } from 'xstate/persist';
+
+function RestoredCheckout({
+  persisted
+}: {
+  persisted: PersistedSnapshotFrom<typeof checkoutMachine>;
+}) {
+  const [actor] = useState(() => restoreActor(checkoutMachine, persisted));
+
+  return (
+    <CheckoutContext.Provider actor={actor}>
+      <Checkout />
+    </CheckoutContext.Provider>
+  );
+}
+```
+
+The provider starts this actor on mount and stops it on unmount. It ignores `logic`, `options` and the `createActorContext(...)` defaults, so pass options such as `inspect` to `restoreActor(...)`.
+
+> **Warning:** The `machine` prop was removed. Use `logic`.
 
 ## Provide implementations
 
@@ -151,9 +175,11 @@ const actorRef = CheckoutContext.useActorRef(); // Actor<typeof checkoutMachine>
 ```tsx
 const Ctx = createActorContext(logic, defaultOptions);
 
-<Ctx.Provider options={{ input, snapshot }} logic={overrideLogic}>
+<Ctx.Provider options={{ input }} logic={overrideLogic}>
   {children}
 </Ctx.Provider>;
+
+<Ctx.Provider actor={actor}>{children}</Ctx.Provider>;
 
 Ctx.useSelector((snapshot) => snapshot.context.value);
 Ctx.useSelector((snapshot) => snapshot.context.user, shallowEqual);

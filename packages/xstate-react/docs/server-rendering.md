@@ -54,11 +54,21 @@ const persisted = actor.getPersistedSnapshot();
 actor.stop();
 ```
 
-Send `persisted` to the client with the page, then pass it to the hook:
+Send `persisted` to the client with the page. Restore the actor once and pass it to the hook:
 
 ```tsx
-function Checkout({ persisted }: { persisted: Snapshot<unknown> }) {
-  const [snapshot, send] = useActor(checkoutMachine, { snapshot: persisted });
+import { useActor } from '@xstate/react';
+import { useState } from 'react';
+import type { PersistedSnapshotFrom } from 'xstate';
+import { restoreActor } from 'xstate/persist';
+
+function Checkout({
+  persisted
+}: {
+  persisted: PersistedSnapshotFrom<typeof checkoutMachine>;
+}) {
+  const [actor] = useState(() => restoreActor(checkoutMachine, persisted));
+  const [snapshot, send] = useActor(actor);
 
   return <Step value={snapshot.value} onNext={() => send({ type: 'next' })} />;
 }
@@ -70,27 +80,51 @@ Anything in context must survive `JSON.stringify`. Store an id and look the reso
 
 ## Next.js App Router
 
-Hooks are client-only. A component that calls `useActor`, `useActorRef` or `useSelector` needs `'use client'`, as does the module that calls `createActorContext(...)`.
+Hooks are client-only. A component that calls `useActor`, `useActorRef` or `useSelector` needs `'use client'`, as does the module that calls `createActorContext(...)`. An actor passed as a prop from a server component is serialized to plain data rather than a live actor instance, so restore it in a client component:
 
 ```tsx
 'use client';
 
 import { createActorContext } from '@xstate/react';
+import { useState, type ReactNode } from 'react';
+import type { PersistedSnapshotFrom } from 'xstate';
+import { restoreActor } from 'xstate/persist';
 
 export const CheckoutContext = createActorContext(checkoutMachine);
+
+export function CheckoutProvider({
+  persisted,
+  children
+}: {
+  persisted: PersistedSnapshotFrom<typeof checkoutMachine>;
+  children: ReactNode;
+}) {
+  const [actor] = useState(() => restoreActor(checkoutMachine, persisted));
+
+  return (
+    <CheckoutContext.Provider actor={actor}>
+      {children}
+    </CheckoutContext.Provider>
+  );
+}
 ```
 
 Server components can still do machine work, such as computing a snapshot with `initialTransition(...)` or running an actor to completion, and pass the result down as a serializable prop:
 
 ```tsx
-// app/checkout/page.tsx (server component)
-export default async function Page({ params }) {
-  const persisted = await loadCheckoutSnapshot(params.orderId);
+// app/checkout/[orderId]/page.tsx (server component)
+export default async function Page({
+  params
+}: {
+  params: Promise<{ orderId: string }>;
+}) {
+  const { orderId } = await params;
+  const persisted = await loadCheckoutSnapshot(orderId);
 
   return (
-    <CheckoutContext.Provider options={{ snapshot: persisted }}>
+    <CheckoutProvider persisted={persisted}>
       <CheckoutSteps />
-    </CheckoutContext.Provider>
+    </CheckoutProvider>
   );
 }
 ```
