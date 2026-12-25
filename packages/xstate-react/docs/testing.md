@@ -67,21 +67,20 @@ test('shows the cart total', () => {
 });
 ```
 
-Use `options` to start the provider's actor at a specific point instead of clicking through the flow.
+Use the `actor` prop to start at a specific point instead of clicking through the flow. Send the events that lead there, then pass the actor.
 
 ```tsx
 const actor = createActor(checkoutMachine).start();
 actor.send({ type: 'next' });
-const persisted = actor.getPersistedSnapshot();
 
 render(
-  <CheckoutContext.Provider options={{ snapshot: persisted }}>
+  <CheckoutContext.Provider actor={actor}>
     <PaymentStep />
   </CheckoutContext.Provider>
 );
 ```
 
-`options={{ input }}` does the same for logic whose starting state is derived from input.
+To start from a saved snapshot, pass `restoreActor(checkoutMachine, persisted)` from `xstate/persist` instead. For logic that derives its starting state from input, use `options={{ input }}`.
 
 ## Time
 
@@ -132,7 +131,8 @@ Run component tests under `React.StrictMode` as well as without it. StrictMode d
 ```tsx
 render(<Component />);
 render(<Ctx.Provider logic={testLogic}>{ui}</Ctx.Provider>);
-render(<Ctx.Provider options={{ input, snapshot }}>{ui}</Ctx.Provider>);
+render(<Ctx.Provider options={{ input }}>{ui}</Ctx.Provider>);
+render(<Ctx.Provider actor={actor}>{ui}</Ctx.Provider>);
 
 machine.provide({ actors, guards, actions, delays });
 

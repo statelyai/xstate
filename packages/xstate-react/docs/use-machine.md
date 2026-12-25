@@ -46,7 +46,7 @@ const [snapshot, send, actorRef] = useActor(playerMachine);
 
 ## Options
 
-The second argument accepts the same [actor options](../create-actor.md#actor-options) as `createActor(...)`: `input`, `snapshot`, `id`, `inspect`, `clock`, `logger` and `registryKey`. It is required when the logic requires input.
+The second argument accepts the same [actor options](../create-actor.md#actor-options) as `createActor(...)`: `input`, `id`, `inspect`, `clock`, `logger` and `registryKey`. It is required when the logic requires input. To resume a persisted actor, pass an actor created with `restoreActor(...)` instead; see [restoring a persisted snapshot](input-and-snapshots.md#restoring-a-persisted-snapshot).
 
 ```tsx
 const [snapshot, send] = useActor(uploadMachine, {
@@ -83,7 +83,7 @@ const actorRef = useActorRef(checkoutMachine, undefined, onSnapshot);
 
 If the actor reaches an `error` snapshot, `useActor` throws the error during render, so an error boundary can catch it. `useActorRef` does not.
 
-> **Warning:** `useActor` takes actor *logic*, not an actor reference. Passing an existing `actorRef` throws in development. Read from an existing actor with [`useSelector`](selectors.md).
+> **Warning:** `useActor` takes actor logic or an actor created for this component, such as one from `restoreActor(...)`. The component owns that actor and stops it on unmount. To read an actor owned elsewhere, use [`useSelector`](selectors.md).
 
 ## Actor lifecycle
 
