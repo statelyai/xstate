@@ -1496,6 +1496,82 @@ describe('error handling', () => {
     expect(stopped).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['recover', 'terminal'] as const)(
+    'unregisters a nested actor from a discarded replacement (%s)',
+    (failureMode) => {
+      const started = vi.fn();
+      const originalStopped = vi.fn();
+      const originalLogic = createCallbackLogic(() => originalStopped);
+      const replacementLogic = createMachine({
+        invoke: {
+          src: createCallbackLogic(started),
+          registryKey: 'replacementLeaf'
+        }
+      });
+      const failure = new Error('before replacement starts');
+      const machine = createMachine({
+        context: ({ spawn }) => ({
+          ref: spawn(originalLogic, {
+            id: 'worker',
+            registryKey: 'worker'
+          }) as AnyActor
+        }),
+        initial: 'active',
+        states: {
+          active: {
+            on: {
+              RESTART: ({ context }, enq) => {
+                enq(() => {
+                  throw failure;
+                });
+                enq.stop(context.ref);
+                return {
+                  context: {
+                    ref: enq.spawn(replacementLogic, {
+                      id: 'worker',
+                      registryKey: 'worker'
+                    }) as AnyActor
+                  }
+                };
+              }
+            },
+            ...(failureMode === 'recover'
+              ? {
+                  onError: ({ context }, enq) => {
+                    enq.stop(context.ref);
+                    return { target: 'recovered' };
+                  }
+                }
+              : {})
+          },
+          recovered: {}
+        }
+      });
+      const error = vi.fn();
+      const actor = createActor(machine);
+      actor.subscribe({ error });
+      actor.start();
+      const original = actor.getSnapshot().context.ref;
+      try {
+        actor.send({ type: 'RESTART' });
+        if (failureMode === 'recover') {
+          expect(actor.getSnapshot().value).toBe('recovered');
+          expect(error).not.toHaveBeenCalled();
+        } else {
+          expect(actor.getSnapshot().status).toBe('error');
+          expect(error).toHaveBeenCalledExactlyOnceWith(failure);
+        }
+        expect(originalStopped).toHaveBeenCalledTimes(1);
+        expect(started).not.toHaveBeenCalled();
+        expect(actor.system.get('worker')).toBeUndefined();
+        expect(actor.system.get('replacementLeaf')?.id).toBeUndefined();
+      } finally {
+        actor.stop();
+        stopActor(original);
+      }
+    }
+  );
+
   it('does not report an error that a subscriber observes before the report runs', async () => {
     const reported: unknown[] = [];
     installGlobalOnErrorHandler((ev) => {

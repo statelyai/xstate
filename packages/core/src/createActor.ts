@@ -1436,6 +1436,9 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       return;
     }
     this._stop();
+  }
+
+  private _discardUnstartedChildren(): void {
     for (const child of Object.values<any>(
       (this._snapshot as any)?.children ?? {}
     )) {
@@ -1459,13 +1462,17 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   public _stop(): this {
     if (this._processingStatus !== ProcessingStatus.Stopped) {
       this.mailbox?.clear();
-      if (this._processingStatus === ProcessingStatus.NotStarted) {
+      const unstarted = this._processingStatus === ProcessingStatus.NotStarted;
+      if (unstarted) {
         this._processingStatus = ProcessingStatus.Stopped;
         notifyAskUnstartedStop(this);
       } else {
         this._send({ type: XSTATE_STOP } as EventFromLogic<TLogic>);
       }
       this.system._unregister(this);
+      if (unstarted) {
+        this._discardUnstartedChildren();
+      }
     }
     return this;
   }
