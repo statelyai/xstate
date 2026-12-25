@@ -88,29 +88,23 @@ type UndoRedoStrategyOptions<
 // Rehydrating the store moves it to the loaded state.
 const START_SNAPSHOT: unique symbol = Symbol('xstate-store-undo-start');
 
-// `persist` parses stored data into new objects, so compare it by value.
-// Anything but plain objects and arrays only equals itself.
+// `persist` parses stored data into new objects, so compare it as JSON.
+// Data that JSON cannot hold, such as a Map or a cycle, only equals itself.
 function isSameData(a: any, b: any): boolean {
-  if (Object.is(a, b)) return true;
-  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const toJSON = (data: unknown) =>
+    JSON.stringify(data, (_, value) => {
+      if (Object(value) !== value || Array.isArray(value)) return value;
+      if (Object.getPrototypeOf(value) === Object.prototype) return value;
+      throw new TypeError('Not plain data');
+    });
 
-  const prototype = Object.getPrototypeOf(a);
-  if (
-    prototype !== Object.getPrototypeOf(b) ||
-    (prototype !== Object.prototype && prototype !== Array.prototype)
-  ) {
+  try {
+    return Object.keys({ ...a, ...b }).every(
+      (key) => Object.is(a[key], b[key]) || toJSON(a[key]) === toJSON(b[key])
+    );
+  } catch {
     return false;
   }
-
-  const keys = Object.keys(a);
-  return (
-    keys.length === Object.keys(b).length &&
-    keys.every(
-      (key) =>
-        Object.prototype.hasOwnProperty.call(b, key) &&
-        isSameData(a[key], b[key])
-    )
-  );
 }
 
 function pickSnapshot(snapshot: any): any {

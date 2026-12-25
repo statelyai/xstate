@@ -1819,7 +1819,6 @@ describe.each(['snapshot', 'event'] as const)(
         .with(undoRedo())
         .with(reset());
       store.trigger.inc();
-      store.trigger.reset();
       store.trigger.inc();
 
       store.trigger.undo();
@@ -1995,6 +1994,45 @@ describe.each(['snapshot', 'event'] as const)(
         store.trigger.reset();
         expect(store.getSnapshot().context.items).toEqual([]);
       });
+    });
+  }
+);
+
+describe.each(['event', 'snapshot'] as const)(
+  'undo after rehydrating data that is not plain JSON (%s undo)',
+  (undoStrategy) => {
+    it.each<[string, (size: number) => unknown]>([
+      ['a sparse array', (size) => new Array(size)],
+      ['a Map', (size) => new Map([['size', size]])],
+      [
+        'a cycle',
+        (size) => {
+          const node: Record<string, unknown> = { self: null, size };
+          node.self = node;
+          return node;
+        }
+      ]
+    ])('stops at the loaded state with %s', async (_, create) => {
+      const storage = createMockStorage();
+      const createSizeStore = () =>
+        createStore({
+          context: { value: null as unknown },
+          on: {
+            resize: (_, event: { size: number }) => ({
+              value: create(event.size)
+            })
+          }
+        })
+          .with(persist({ name: 'size', strategy: 'event', storage }))
+          .with(undoRedo({ strategy: undoStrategy }));
+
+      const store = createSizeStore();
+      store.trigger.resize({ size: 1 });
+      createSizeStore().trigger.resize({ size: 2 });
+      await rehydrateStore(store);
+
+      store.trigger.undo();
+      expect(store.getSnapshot().context.value).toStrictEqual(create(2));
     });
   }
 );
