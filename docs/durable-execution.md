@@ -328,8 +328,9 @@ const durable = createDurable(machine, {
     })
 });
 
-// Take the time first, then read both lists in one query or transaction. A
-// command accepted before `now` is then always part of the selection.
+// Take the time first, then read both lists in one query or transaction, from
+// the primary rather than a replica that may lag. A command accepted before
+// `now` is then always part of the selection.
 const now = host.now();
 const { commands, timers } = await db.pendingDeliveries();
 // commands: { acceptedAt, event }[], timers: { address, dueAt, event }[]
