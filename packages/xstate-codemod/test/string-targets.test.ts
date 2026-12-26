@@ -77,18 +77,18 @@ someOtherFn({ on: { EVT: 'b' } });`;
     expect(normalize(output)).toBe(normalize(input));
   });
 
-  it('wraps onDone/onError string transitions inside invoke (object and array form)', () => {
+  it('wraps onDone/onError/onSnapshot string transitions inside invoke (object and array form)', () => {
     const input = `import { createMachine } from 'xstate';
 createMachine({
   initial: 'a',
   states: {
     a: {
-      invoke: { src: 'loader', onDone: 'b', onError: 'c' }
+      invoke: { src: 'loader', onDone: 'b', onError: 'c', onSnapshot: 'b' }
     },
     b: {
       invoke: [
         { src: 'one', onDone: 'c' },
-        { src: 'two', onError: 'a' }
+        { src: 'two', onError: 'a', onSnapshot: 'a' }
       ]
     },
     c: {}
@@ -100,6 +100,8 @@ createMachine({
     expect(output).toContain("onError: { target: 'c' }");
     expect(output).toContain("onDone: { target: 'c' }");
     expect(output).toContain("onError: { target: 'a' }");
+    expect(output).toContain("onSnapshot: { target: 'b' }");
+    expect(output).toContain("onSnapshot: { target: 'a' }");
   });
 });
 

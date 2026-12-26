@@ -13,7 +13,12 @@ import { findMachineConfigObjects } from '../util.ts';
  * in v6, must be an object `{ target: '...' }` rather than a bare string.
  */
 const EVENT_LIKE_KEYS = new Set(['on', 'after']);
-const DIRECT_TRANSITION_KEYS = new Set(['onDone', 'onError', 'always']);
+const DIRECT_TRANSITION_KEYS = new Set([
+  'onDone',
+  'onError',
+  'onSnapshot',
+  'always'
+]);
 
 /**
  * Wraps a bare string transition value into `{ target: '<str>' }`.
@@ -68,8 +73,8 @@ function wrapTransitionMap(value: Node): number {
 
 /**
  * Recursively walk a state config object literal wrapping string transitions.
- * We recurse into `states`, `on`/`after`/`onDone`/`onError`/`always`, and
- * nested state nodes.
+ * We recurse into `states`, `on`/`after`/`onDone`/`onError`/`onSnapshot`/
+ * `always`, and nested state nodes.
  */
 function walkStateNode(obj: ObjectLiteralExpression, notes: string[]): number {
   let count = 0;
@@ -111,7 +116,7 @@ function walkStateNode(obj: ObjectLiteralExpression, notes: string[]): number {
         }
       }
     } else if (key === 'invoke') {
-      // invoke configs carry their own onDone/onError transitions
+      // invoke configs carry their own onDone/onError/onSnapshot transitions
       const invokeObjects = Node.isArrayLiteralExpression(init)
         ? init.getElements().filter(Node.isObjectLiteralExpression)
         : Node.isObjectLiteralExpression(init)
@@ -150,7 +155,7 @@ function getKey(prop: PropertyAssignment): string | undefined {
 export const stringTargets: Transform = {
   name: 'string-targets',
   description:
-    "Wrap bare string transition values (on/after/onDone/onError/always) into { target: '...' } inside machine config objects. Best-effort: matches createMachine/createStateConfig/createFSM by call name.",
+    "Wrap bare string transition values (on/after/onDone/onError/onSnapshot/always) into { target: '...' } inside machine config objects. Best-effort: matches createMachine/createStateConfig/createFSM by call name.",
   apply(sourceFile: SourceFile): TransformResult {
     const notes: string[] = [];
     let total = 0;
