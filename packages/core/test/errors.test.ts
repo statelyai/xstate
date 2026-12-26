@@ -1383,6 +1383,247 @@ describe('error handling', () => {
     expect(errorSpy).toHaveBeenCalledWith('transition action failed');
   });
 
+  it.each([
+    { key: 'worker', removeReplacement: false, stopFirst: false },
+    { key: 'new', removeReplacement: false, stopFirst: false },
+    { key: 'worker', removeReplacement: true, stopFirst: false },
+    { key: 'worker', removeReplacement: false, stopFirst: true }
+  ])(
+    'reconciles an interrupted child restart on recovery ($key, remove: $removeReplacement, stop first: $stopFirst)',
+    ({ key, removeReplacement, stopFirst }) => {
+      const stopped = vi.fn();
+      const started = vi.fn(() => stopped);
+      const worker = createCallbackLogic(started);
+      const failure = new Error('before stop');
+      const caught = vi.fn();
+      const skipped = vi.fn();
+      const machine = createMachine({
+        actors: { worker },
+        context: ({ spawn, actors }) => ({
+          ref: spawn(actors.worker, { id: 'worker', registryKey: 'worker' })
+        }),
+        initial: 'active',
+        states: {
+          active: {
+            on: {
+              RESTART: ({ context }, enq) => {
+                if (!stopFirst)
+                  enq(() => {
+                    throw failure;
+                  });
+                enq.stop(context.ref);
+                const ref = enq.spawn(worker, {
+                  id: 'worker',
+                  registryKey: key
+                });
+                if (stopFirst)
+                  enq(() => {
+                    throw failure;
+                  });
+                enq(skipped);
+                return { context: { ref } };
+              }
+            },
+            onError: ({ event, context }, enq) => {
+              caught(event.error);
+              if (removeReplacement) enq.stop(context.ref);
+              return { target: 'recovered' };
+            }
+          },
+          recovered: {}
+        }
+      });
+      const actor = createActor(machine).start();
+      const original = actor.getSnapshot().context.ref;
+      try {
+        actor.send({ type: 'RESTART' });
+        const replacement = actor.getSnapshot().context.ref;
+        expect(actor.getSnapshot().status).toBe('active');
+        expect(actor.getSnapshot().value).toBe('recovered');
+        expect(caught).toHaveBeenCalledExactlyOnceWith(failure);
+        expect(skipped).not.toHaveBeenCalled();
+        expect(replacement).not.toBe(original);
+        expect(original.getSnapshot().status).toBe('stopped');
+        expect(stopped).toHaveBeenCalledTimes(1);
+        if (removeReplacement) {
+          expect(actor.system.get(key)).toBeUndefined();
+          expect(started).toHaveBeenCalledTimes(1);
+        } else {
+          expect(actor.system.get(key)).toBe(replacement);
+          expect(started).toHaveBeenCalledTimes(2);
+        }
+        actor.stop();
+        expect(stopped).toHaveBeenCalledTimes(removeReplacement ? 1 : 2);
+      } finally {
+        actor.stop();
+        stopActor(original as AnyActor);
+      }
+    }
+  );
+
+  it('does not start a pending replacement when the throwing effect is unhandled', () => {
+    const stopped = vi.fn();
+    const started = vi.fn(() => stopped);
+    const worker = createCallbackLogic(started);
+    const failure = new Error('before stop');
+    const machine = createMachine({
+      context: ({ spawn }) => ({
+        ref: spawn(worker, { registryKey: 'worker' })
+      }),
+      on: {
+        RESTART: ({ context }, enq) => {
+          enq(() => {
+            throw failure;
+          });
+          enq.stop(context.ref);
+          return {
+            context: { ref: enq.spawn(worker, { registryKey: 'worker' }) }
+          };
+        }
+      }
+    });
+    const error = vi.fn();
+    const actor = createActor(machine);
+    actor.subscribe({ error });
+    actor.start();
+    const original = actor.getSnapshot().context.ref;
+    actor.send({ type: 'RESTART' });
+    expect(error).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(actor.getSnapshot().status).toBe('error');
+    expect(actor.system.get('worker')).toBeUndefined();
+    expect(original.getSnapshot().status).toBe('stopped');
+    expect(started).toHaveBeenCalledTimes(1);
+    expect(stopped).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start an interrupted replacement if a recovery effect throws', () => {
+    const stopped = vi.fn();
+    const started = vi.fn(() => stopped);
+    const worker = createCallbackLogic(started);
+    const failure = new Error('before stop');
+    const recoveryFailure = vi.fn(() => {
+      throw new Error('recovery effect failed');
+    });
+    const machine = createMachine({
+      context: ({ spawn }) => ({
+        ref: spawn(worker, { id: 'worker', registryKey: 'worker' })
+      }),
+      initial: 'active',
+      states: {
+        active: {
+          on: {
+            RESTART: ({ context }, enq) => {
+              enq(() => {
+                throw failure;
+              });
+              enq.stop(context.ref);
+              return {
+                context: {
+                  ref: enq.spawn(worker, {
+                    id: 'worker',
+                    registryKey: 'worker'
+                  })
+                }
+              };
+            }
+          },
+          onError: (_, enq) => {
+            enq(recoveryFailure);
+            return { target: 'recovered' };
+          }
+        },
+        recovered: {}
+      }
+    });
+    const error = vi.fn();
+    const actor = createActor(machine);
+    actor.subscribe({ error });
+    actor.start();
+    actor.send({ type: 'RESTART' });
+    expect(recoveryFailure).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(actor.getSnapshot().status).toBe('error');
+    expect(started).toHaveBeenCalledTimes(1);
+    expect(stopped).toHaveBeenCalledTimes(1);
+    expect(actor.system.get('worker')).toBeUndefined();
+  });
+
+  it.each(['recover', 'terminal'] as const)(
+    'unregisters a nested actor from a discarded replacement (%s)',
+    (failureMode) => {
+      const started = vi.fn();
+      const originalStopped = vi.fn();
+      const originalLogic = createCallbackLogic(() => originalStopped);
+      const replacementLogic = createMachine({
+        invoke: {
+          src: createCallbackLogic(started),
+          registryKey: 'replacementLeaf'
+        }
+      });
+      const failure = new Error('before replacement starts');
+      const machine = createMachine({
+        context: ({ spawn }) => ({
+          ref: spawn(originalLogic, {
+            id: 'worker',
+            registryKey: 'worker'
+          }) as AnyActor
+        }),
+        initial: 'active',
+        states: {
+          active: {
+            on: {
+              RESTART: ({ context }, enq) => {
+                enq(() => {
+                  throw failure;
+                });
+                enq.stop(context.ref);
+                return {
+                  context: {
+                    ref: enq.spawn(replacementLogic, {
+                      id: 'worker',
+                      registryKey: 'worker'
+                    }) as AnyActor
+                  }
+                };
+              }
+            },
+            ...(failureMode === 'recover'
+              ? {
+                  onError: ({ context }, enq) => {
+                    enq.stop(context.ref);
+                    return { target: 'recovered' };
+                  }
+                }
+              : {})
+          },
+          recovered: {}
+        }
+      });
+      const error = vi.fn();
+      const actor = createActor(machine);
+      actor.subscribe({ error });
+      actor.start();
+      const original = actor.getSnapshot().context.ref;
+      try {
+        actor.send({ type: 'RESTART' });
+        if (failureMode === 'recover') {
+          expect(actor.getSnapshot().value).toBe('recovered');
+          expect(error).not.toHaveBeenCalled();
+        } else {
+          expect(actor.getSnapshot().status).toBe('error');
+          expect(error).toHaveBeenCalledExactlyOnceWith(failure);
+        }
+        expect(originalStopped).toHaveBeenCalledTimes(1);
+        expect(started).not.toHaveBeenCalled();
+        expect(actor.system.get('worker')).toBeUndefined();
+        expect(actor.system.get('replacementLeaf')?.id).toBeUndefined();
+      } finally {
+        actor.stop();
+        stopActor(original);
+      }
+    }
+  );
+
   it('does not report an error that a subscriber observes before the report runs', async () => {
     const reported: unknown[] = [];
     installGlobalOnErrorHandler((ev) => {

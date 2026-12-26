@@ -23,7 +23,8 @@ import { reportUnhandledError } from './reportUnhandledError.ts';
 import { attachAmbientInspector } from './inspectionAmbient.ts';
 import {
   assertRegistryKeyAvailable,
-  markSystemSnapshotDirty
+  markSystemSnapshotDirty,
+  releaseStoppedRegistryActor
 } from './snapshotActorRef.ts';
 import {
   createMissingAddressError,
@@ -965,7 +966,11 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     registryKey: K,
     actor: AnyActor
   ): void {
-    const existing = this.getRegistryActor(registryKey);
+    const existing = releaseStoppedRegistryActor(
+      this,
+      this.getRegistryActor(registryKey),
+      actor
+    );
     assertRegistryKeyAvailable(registryKey, existing, actor);
 
     if (this.registryUpdates) {

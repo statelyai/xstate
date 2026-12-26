@@ -554,8 +554,10 @@ export function createTransitionEnqueue(
         );
         childUpdates.set(effect, { actor: actorInstance });
         actions.push(effect);
-        localAllocation ??= getAllocation(actorScope);
-        recordStoppedChild(actorScope, actorInstance, localAllocation);
+        if (createActors) {
+          localAllocation ??= getAllocation(actorScope);
+          recordStoppedChild(actorScope, actorInstance, localAllocation);
+        }
       }
     }
   };
