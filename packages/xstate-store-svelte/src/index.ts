@@ -65,17 +65,27 @@ export function useSelector<TStore extends XStateReadable<any>, TSelected>(
   return {
     subscribe(run) {
       let currentValue = selector(store.get());
+      let delivered = false;
 
       const { unsubscribe } = store.subscribe((state) => {
         const nextValue = selector(state);
         if (!compare(currentValue, nextValue)) {
           currentValue = nextValue;
+          delivered = true;
           run(currentValue);
         }
       });
 
       // Subscribed first, so changes made while handling this value arrive.
-      run(currentValue);
+      // A source atom may already have delivered while subscribing.
+      if (!delivered) {
+        try {
+          run(currentValue);
+        } catch (error) {
+          unsubscribe();
+          throw error;
+        }
+      }
 
       return unsubscribe;
     }
