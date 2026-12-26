@@ -182,7 +182,8 @@ function createLongTimeout(callback: () => void, delay: number) {
   return handle;
 }
 
-const defaultClock: Clock = {
+/** @internal */
+export const defaultClock: Clock = {
   setTimeout(callback, delay) {
     return Number.isFinite(delay) && delay > maxNativeTimeout
       ? createLongTimeout(callback, delay)
