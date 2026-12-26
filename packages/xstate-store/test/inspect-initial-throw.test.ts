@@ -44,3 +44,28 @@ it('keeps the first subscription when registering the same observer throws', () 
   store.trigger.inc();
   expect(calls).toBe(3);
 });
+
+it('keeps a nested subscription when the outer registration throws', () => {
+  const store = createStore({
+    context: { count: 0 },
+    on: { inc: (context) => ({ count: context.count + 1 }) }
+  });
+  let calls = 0;
+  let nested: { unsubscribe(): void } | undefined;
+  const observer = {
+    next() {
+      if (++calls === 1) {
+        nested = store.inspect(observer);
+        throw new Error('outer registration failed');
+      }
+    }
+  };
+
+  expect(() => store.inspect(observer)).toThrow('outer registration failed');
+  store.trigger.inc();
+  expect(calls).toBe(3);
+
+  nested?.unsubscribe();
+  store.trigger.inc();
+  expect(calls).toBe(3);
+});
