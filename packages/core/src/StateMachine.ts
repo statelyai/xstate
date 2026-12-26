@@ -9,7 +9,6 @@ import {
 } from './rejections.ts';
 import isDevelopment from '#is-development';
 import { xstateError } from './xstateError.ts';
-import { createActor } from './createActor.ts';
 import { createErrorPlatformEvent, createInitEvent } from './eventUtils.ts';
 import { STATE_DELIMITER, XSTATE_TIMER } from './constants.ts';
 
@@ -102,7 +101,6 @@ import {
   isFn,
   isStr,
   matchesEventDescriptor,
-  noop,
   toStatePath
 } from './utils.ts';
 import { assertValid } from './validation.ts';
@@ -119,33 +117,6 @@ const SOURCE_KEYS = 'actions guards actors delays'.split(' ') as [
   'actors',
   'delays'
 ];
-
-let emptyCanActorScope: AnyActorScope | undefined;
-
-function getEmptyCanActorScope(): AnyActorScope {
-  if (!emptyCanActorScope) {
-    const snap = { status: 'active', output: undefined, error: undefined };
-    const actor = createActor({
-      transition: (s: any) => [s, []],
-      initialTransition: () => [snap, []],
-      getInitialSnapshot: () => snap,
-      getPersistedSnapshot: (s: any) => s
-    } as any) as AnyActor;
-    emptyCanActorScope = {
-      self: actor,
-      logger: noop,
-      id: '',
-      sessionId: '',
-      defer: noop,
-      system: actor.system,
-      stopChild: noop,
-      emit: noop,
-      actionExecutor: noop
-    };
-    detachedScopes.add(emptyCanActorScope);
-  }
-  return emptyCanActorScope;
-}
 
 const defaultContext = (machine: AnyStateMachine) =>
   !isFn(machine.config.context) && machine.config.context
@@ -911,7 +882,15 @@ export class StateMachine<
     event: TEvent
   ): TransitionCheck<EventObject> {
     if (snapshot.status !== 'active') return { status: 'unhandled' };
-    const scope = getEmptyCanActorScope();
+    // Plan from the snapshot's actor, as `transition()` does, so that `self`,
+    // `system` and `parent` match what the event would see when sent.
+    const scope = createInertActorScope(
+      this,
+      snapshot as SnapshotFrom<this>
+    ) as AnyActorScope;
+    setInertActorScopeSnapshot(scope, snapshot, false);
+    // Refs spawned while only checking the event get no address.
+    detachedScopes.add(scope);
     const selections: TransitionSelectionResults = new Map();
     const transitions = selectNonConflictingTransitions(
       this.getTransitionData(snapshot as any, event, scope, selections, true),

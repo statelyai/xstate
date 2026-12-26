@@ -491,6 +491,60 @@ describe('State', () => {
 
       expect(actorRef.getSnapshot().can({ type: 'NEXT' })).toBeTruthy();
     });
+
+    it('should evaluate transition functions with self set to the snapshot it was called on', () => {
+      const machine = createMachine({
+        initial: 'open',
+        states: {
+          open: {
+            on: {
+              LOCK: { target: 'locked' },
+              APPROVE: ({ self }) => {
+                if (self.getSnapshot().matches('open')) {
+                  return { target: 'approved' };
+                }
+              }
+            }
+          },
+          locked: {},
+          approved: {}
+        }
+      });
+      const actorRef = createActor(machine).start();
+      const openSnapshot = actorRef.getSnapshot();
+
+      expect(openSnapshot.can({ type: 'APPROVE' })).toBe(true);
+
+      actorRef.send({ type: 'LOCK' });
+
+      expect(openSnapshot.can({ type: 'APPROVE' })).toBe(true);
+      expect(actorRef.getSnapshot().value).toBe('locked');
+    });
+
+    it('should evaluate transition functions with the system and parent of the actor', () => {
+      const childMachine = createMachine({
+        on: {
+          GO: ({ system, parent }) => {
+            if (system.get('sibling') && parent) {
+              return { target: '.done' };
+            }
+          }
+        },
+        initial: 'idle',
+        states: { idle: {}, done: {} }
+      });
+      const parentMachine = createMachine({
+        invoke: [
+          { src: createMachine({}), registryKey: 'sibling' },
+          { id: 'child', src: childMachine }
+        ]
+      });
+      const actorRef = createActor(parentMachine).start();
+      const childRef = actorRef.getSnapshot().children.child!;
+
+      expect(childRef.getSnapshot().can({ type: 'GO' })).toBe(true);
+      expect(childRef.getSnapshot().value).toBe('idle');
+    });
   });
 
   describe('.hasTag', () => {
