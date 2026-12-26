@@ -94,6 +94,8 @@ active: {
 
 Shallow history on a parallel state only records each region's root, so every region restarts at its own `initial`. Use `history: 'deep'`, or give each region its own history state and target them together, to restore nested region state.
 
+When a transition from inside a region, or from the parallel state itself, targets a history state that resolves to that region, it behaves like a transition that [targets the region directly](parallel-states.md): with the default `reenter: false`, the region and its invoked actors stay active, and sibling regions keep their current states. A transition from a different region follows the rule in [Transitions between regions](parallel-states.md#transitions-between-regions).
+
 Multi-target defaults must form a legal configuration: the targets must live in different regions of a common parallel ancestor, or machine creation throws.
 
 ## Persistence

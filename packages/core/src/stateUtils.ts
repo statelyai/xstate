@@ -1379,6 +1379,8 @@ function computeEntrySet(
     AnyStateNode,
     AnyTransitionDefinition[]
   >();
+  const retainedTargets = new Set<AnyStateNode>();
+  let domain: AnyStateNode | undefined;
   const addAncestorStatesToEnter = (
     ancestors: AnyStateNode[],
     reentrancyDomain: AnyStateNode | undefined
@@ -1401,11 +1403,12 @@ function computeEntrySet(
   const addTargetsToEnter = (
     nodes: readonly AnyStateNode[],
     ancestorStop: AnyStateNode | undefined,
-    skipHistory?: boolean,
     defaultEntryNode?: AnyStateNode
   ) => {
     for (const s of nodes) {
-      if (!skipHistory || !isHistoryNode(s)) {
+      if (s === domain) {
+        retainedTargets.add(s);
+      } else if (!isHistoryNode(s)) {
         statesToEnter.add(s);
       }
     }
@@ -1416,14 +1419,25 @@ function computeEntrySet(
       addDescendantStatesToEnter(s);
     }
     for (const s of nodes) {
+      // A history default can be another history state outside `ancestorStop`.
+      // Only the states it resolves to are entered, not its own ancestors.
+      if (isHistoryNode(s) && ancestorStop && !isDescendant(s, ancestorStop)) {
+        continue;
+      }
       addAncestorStatesToEnter(getProperAncestors(s, ancestorStop), undefined);
     }
   };
 
   const addDescendantStatesToEnter = (stateNode: AnyStateNode) => {
     if (isHistoryNode(stateNode)) {
+      // The domain can be inside the history state's parent, for example when it
+      // is a parallel region. Its ancestors were not exited, so stop there.
+      const ancestorStop =
+        domain && isDescendant(domain, stateNode.parent!)
+          ? domain
+          : stateNode.parent;
       if (historyValue[stateNode.id]) {
-        addTargetsToEnter(historyValue[stateNode.id], stateNode.parent);
+        addTargetsToEnter(historyValue[stateNode.id], ancestorStop);
       } else {
         const historyDefaultTransition =
           resolveHistoryDefaultTransition(stateNode);
@@ -1437,7 +1451,7 @@ function computeEntrySet(
         }
         addTargetsToEnter(
           resolveTransition(historyDefaultTransition).targets ?? [],
-          stateNode.parent
+          ancestorStop
         );
       }
       return;
@@ -1447,7 +1461,6 @@ function computeEntrySet(
       addTargetsToEnter(
         resolveTransition(stateNode.initial).targets ?? [],
         stateNode,
-        true,
         stateNode
       );
       return;
@@ -1468,9 +1481,8 @@ function computeEntrySet(
     AnyTransitionDefinition,
     Set<AnyStateNode>
   >();
-  const retainedTargets = new Set<AnyStateNode>();
   for (const transition of transitions) {
-    const domain = getTransitionDomain(
+    domain = getTransitionDomain(
       transition,
       domainHistoryValue,
       resolveTransition
@@ -1479,6 +1491,12 @@ function computeEntrySet(
     const { targets, reenter } = resolveTransition(transition);
     const enteredTargets = new Set<AnyStateNode>();
     enteredTargetsByTransition.set(transition, enteredTargets);
+
+    if (domain === transition.source && !reenter && !isActive(domain)) {
+      // A leaf that targets itself enters nothing, even if another transition
+      // exited it.
+      continue;
+    }
 
     for (const targetNode of targets ?? []) {
       if (
