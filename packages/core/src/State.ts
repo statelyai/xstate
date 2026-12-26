@@ -2,6 +2,8 @@ import type { TransitionCheck, RejectionsFromConfig } from './rejections.ts';
 import { getTimerStart } from './timerClock.ts';
 import { getScheduledTimerKey, getTimerKey } from './timerKey.ts';
 import isDevelopment from '#is-development';
+import { XSTATE_SPAWN, XSTATE_STOP_EFFECT } from './constants.ts';
+import { systemLogicMetadata } from './systemLogicMetadata.ts';
 import { xstateError } from './xstateError.ts';
 import { getStateValue, isStateId } from './stateUtils.ts';
 import type {
@@ -774,6 +776,63 @@ export function getPersistedSnapshot<
     (options as { embedChildren?: boolean } | undefined)?.embedChildren !==
     false;
 
+  // ProcessingStatus.Stopped === 2 (avoid circular import from createActor.ts).
+  if (
+    snapshot.status === 'active' &&
+    (snapshotActor as any)?._processingStatus !== 2
+  ) {
+    const ownerSessionId = snapshotActor?.sessionId;
+    const checkAttachedHelper = (child: any) => {
+      const sameOwner = ownerSessionId
+        ? child?._parent?.sessionId === ownerSessionId
+        : child?._parent === snapshotActor;
+      if (!sameOwner || child._snapshot?.status !== 'active') {
+        return;
+      }
+      const api = getAttachedHelperApi(child);
+      if (api) {
+        const guidance =
+          api === 'enq.listen()'
+            ? 'Stop it with enq.stop(ref) before persisting, or use pure system transitions with systemLogic.mappers.'
+            : api === 'enq.ask()'
+              ? 'Stop it with enq.stop(ref) before persisting, wait for it to settle, or use invoke with onDone/onError/onSnapshot.'
+              : 'Stop it with enq.stop(ref) before persisting, use invoke with onDone/onError/onSnapshot, or use pure system transitions with systemLogic.mappers.';
+        fail(
+          isDevelopment
+            ? `Cannot persist an actor with an active ${api} helper because its mapper functions cannot be serialized. ${guidance}`
+            : xstateError(81, api)
+        );
+      }
+    };
+    const ownedHelpers = getAttachedHelpersForOwner(snapshotActor);
+    if (ownedHelpers) {
+      for (const child of ownedHelpers) {
+        checkAttachedHelper(child);
+      }
+    }
+    const initialEffects = (snapshotActor as any)?._initialEffects as
+      | readonly any[]
+      | undefined;
+    if (initialEffects) {
+      let pending: Set<any> | undefined;
+      for (const effect of initialEffects) {
+        if (effect.kind === 'builtin' && effect.type === XSTATE_SPAWN) {
+          (pending ??= new Set()).add(effect.actor);
+        } else if (
+          effect.kind === 'builtin' &&
+          effect.type === XSTATE_STOP_EFFECT
+        ) {
+          pending?.delete(effect.actor);
+        }
+      }
+      if (pending) {
+        for (const child of pending) {
+          checkAttachedHelper(child);
+        }
+      }
+    }
+  }
+
   for (const id in children) {
     const child = children[id] as any;
     const sourceKey = isStr(child.src) ? child.src : undefined;
@@ -893,6 +952,60 @@ export function getPersistedSnapshot<
       ? { machine: { id: machine.id, version: machine.version } }
       : {})
   } as any;
+}
+
+interface AttachedHelpersCache {
+  version: number;
+  byOwner: Map<string | object, any[]>;
+}
+
+const attachedHelpersBySystem = /* #__PURE__ */ new WeakMap<
+  object,
+  AttachedHelpersCache
+>();
+
+function getAttachedHelpersForOwner(snapshotActor: any): any[] | undefined {
+  const system = snapshotActor?.system;
+  if (!system) return undefined;
+  const version = system._snapshotVersion;
+  let entry =
+    typeof version === 'number'
+      ? attachedHelpersBySystem.get(system)
+      : undefined;
+  if (!entry || entry.version !== version) {
+    const byOwner = new Map<string | object, any[]>();
+    for (const child of system._peekChildren?.()?.values() ?? []) {
+      const helper = child as any;
+      if (!getAttachedHelperApi(helper)) continue;
+      const ownerKey: string | object | undefined =
+        helper._parent?.sessionId ?? helper._parent;
+      if (!ownerKey) continue;
+      let list = byOwner.get(ownerKey);
+      if (!list) {
+        list = [];
+        byOwner.set(ownerKey, list);
+      }
+      list.push(helper);
+    }
+    entry = { version, byOwner };
+    if (typeof version === 'number') {
+      attachedHelpersBySystem.set(system, entry);
+    }
+  }
+  const ownerKey: string | object | undefined =
+    snapshotActor.sessionId ?? snapshotActor;
+  return ownerKey ? entry.byOwner.get(ownerKey) : undefined;
+}
+
+function getAttachedHelperApi(helper: any): string | undefined {
+  const kind = helper?.logic?.[systemLogicMetadata]?.kind;
+  return kind === '@xstate.listener'
+    ? 'enq.listen()'
+    : kind === '@xstate.subscription'
+      ? 'enq.subscribeTo()'
+      : kind === '@xstate.asker'
+        ? 'enq.ask()'
+        : undefined;
 }
 
 function warnOnNonJsonPayload(

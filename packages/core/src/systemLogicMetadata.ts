@@ -6,6 +6,7 @@ export const systemLogicMetadata = Symbol('xstate.systemLogicMetadata');
 /** @internal */
 export interface SimulationLogicMetadata {
   [systemLogicMetadata]?: {
+    kind?: string;
     simulationCompletionEvent?: (output: unknown) => AnyEventObject;
   };
 }

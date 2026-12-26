@@ -1354,6 +1354,74 @@ describe('ask: delivery edge cases', () => {
     expect(actor.getSnapshot().context.error).toBe('ActorStoppedError');
   });
 
+  it('throws on getPersistedSnapshot() while an enq.ask() helper is pending and succeeds after it settles', async () => {
+    const responder = createMachine({
+      schemas: {
+        context: z.object({
+          pending: z.custom<ReplyToken<{ price: number }>>().optional()
+        }),
+        events: {
+          getPrice: z.object({ sku: z.string() }),
+          resolvePrice: z.object({ price: z.number() })
+        },
+        replies: {
+          getPrice: z.object({ price: z.number() })
+        }
+      },
+      context: { pending: undefined },
+      on: {
+        getPrice: ({ event }) => ({ context: { pending: event.replyTo } }),
+        resolvePrice: ({ context, event }, enq) => {
+          if (context.pending) {
+            enq.reply(context.pending, { price: event.price });
+          }
+          return { context: { pending: undefined } };
+        }
+      }
+    });
+
+    const machine = createMachine({
+      actors: { responder },
+      schemas: {
+        context: z.object({ price: z.number().optional() }),
+        events: {
+          ask: z.object({}),
+          gotPrice: z.object({ price: z.number() })
+        }
+      },
+      context: {},
+      on: {
+        ask: (_, enq) => {
+          const service = enq.spawn('responder', { id: 'service' });
+          enq.ask(
+            service,
+            { type: 'getPrice', sku: 'A' },
+            {
+              reply: (reply) => ({ type: 'gotPrice', price: reply.price })
+            }
+          );
+        },
+        gotPrice: ({ event }) => ({ context: { price: event.price } })
+      }
+    });
+
+    const actor = createActor(machine).start();
+    actor.send({ type: 'ask' });
+    expect(() => actor.getPersistedSnapshot()).toThrow(/enq\.ask\(\)/);
+
+    (actor.getSnapshot().children.service as any).send({
+      type: 'resolvePrice',
+      price: 42
+    });
+    await waitFor(actor, (s) => s.context.price === 42);
+
+    const persisted = JSON.parse(JSON.stringify(actor.getPersistedSnapshot()));
+    actor.stop();
+    const restored = restoreActor(machine, persisted).start();
+    expect(restored.getSnapshot().context.price).toBe(42);
+    restored.stop();
+  });
+
   it('rejects a malformed replyTo that the event schema declares', () => {
     const machine = setup({
       validator: standardSchemaValidator(),
