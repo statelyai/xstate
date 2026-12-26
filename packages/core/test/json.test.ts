@@ -1,5 +1,6 @@
 import { machineFromJSON } from '../src/machineFromJSON';
 import {
+  type AnyStateMachine,
   createActor,
   createAsyncLogic,
   createMachine,
@@ -198,6 +199,172 @@ describe('json', () => {
     actor.send({ type: 'GO' });
 
     expect(actor.getSnapshot().value).toBe('done');
+  });
+
+  describe('transitions with a `to` function', () => {
+    const evaluators = {
+      ts: ({ source, scope }: any) =>
+        Function(`return (${source});`)()(scope, scope.enq)
+    };
+    const revive = (machine: AnyStateMachine) => {
+      const json = JSON.parse(JSON.stringify(machineToJSON(machine)));
+      expectSchemaValid(json);
+      const revived = machineFromJSON(json, { evaluators });
+      expect(machineToJSON(revived)).toEqual(json);
+      return revived;
+    };
+
+    it.each([
+      ['on', { on: { GO: { to: () => ({ target: 'done' }) } } }],
+      ['always', { always: { to: () => ({ target: 'done' }) } }],
+      ['after', { after: { 10: { to: () => ({ target: 'done' }) } } }],
+      [
+        'onError',
+        {
+          on: {
+            GO: (_: any, enq: any) => {
+              enq(() => {
+                throw new Error('oops');
+              });
+            }
+          },
+          onError: { to: () => ({ target: 'done' }) }
+        }
+      ]
+    ])('revives them in `%s`', (_, idle) => {
+      const clock = new SimulatedClock();
+      const machine = createMachine({
+        initial: 'idle',
+        states: { idle, done: {} }
+      } as any);
+      const actor = createActor(revive(machine), { clock }).start();
+
+      actor.send({ type: 'GO' });
+      clock.increment(10);
+
+      expect(actor.getSnapshot().value).toBe('done');
+    });
+
+    it('keeps `matches`, `description` and `meta`', () => {
+      const machine = createMachine({
+        context: { count: 0 },
+        on: {
+          ADD: {
+            description: 'Add to the count',
+            meta: { label: 'add' },
+            matches: { enabled: true },
+            to: ({ context, event }: any) => ({
+              context: { count: context.count + event.by }
+            })
+          }
+        }
+      } as any);
+      const actor = createActor(revive(machine)).start();
+
+      actor.send({ type: 'ADD', enabled: false, by: 2 });
+      expect(actor.getSnapshot().context).toEqual({ count: 0 });
+
+      actor.send({ type: 'ADD', enabled: true, by: 2 });
+      expect(actor.getSnapshot().context).toEqual({ count: 2 });
+      expect(actor.logic.root.on.ADD[0]).toMatchObject({
+        description: 'Add to the count',
+        meta: { label: 'add' }
+      });
+    });
+
+    it.each([
+      ['`to`', (fn: any) => ({ to: fn })],
+      ['bare', (fn: any) => fn]
+    ])('gives a %s function its full arguments', async (_, wrap) => {
+      const machine = createMachine({
+        context: { result: undefined },
+        actors: {
+          job: createAsyncLogic({ run: async () => ({ name: 'David' }) })
+        },
+        initial: 'working',
+        states: {
+          working: {
+            invoke: {
+              src: 'job',
+              onDone: wrap(({ output, value, system, parent, self }: any) => ({
+                target: 'done',
+                context: {
+                  result: {
+                    name: output.name,
+                    value,
+                    sameSystem: system === self.system,
+                    parent
+                  }
+                }
+              }))
+            }
+          },
+          done: { type: 'final' }
+        }
+      } as any);
+      const json = JSON.parse(JSON.stringify(machineToJSON(machine)));
+      const revived = machineFromJSON(json, {
+        evaluators,
+        actors: {
+          job: createAsyncLogic({ run: async () => ({ name: 'David' }) })
+        }
+      });
+
+      for (const logic of [machine as AnyStateMachine, revived]) {
+        const actor = createActor(logic).start();
+        await vi.waitFor(() => expect(actor.getSnapshot().value).toBe('done'));
+        expect(actor.getSnapshot().context.result).toEqual({
+          name: 'David',
+          value: 'working',
+          sameSystem: true,
+          parent: undefined
+        });
+      }
+    });
+
+    it('uses the wrapper `input` when the result has none', () => {
+      const machine = createMachine({
+        initial: 'idle',
+        states: {
+          idle: {
+            on: {
+              GO: {
+                input: { name: 'fallback' },
+                to: ({ event }: any) => ({
+                  target: 'done',
+                  ...(event.name && { input: { name: event.name } })
+                })
+              }
+            }
+          },
+          done: {}
+        }
+      } as any);
+      const getInput = (event: any) => {
+        const actor = createActor(revive(machine)).start();
+        actor.send(event);
+        return Object.values(actor.getSnapshot().getInputs())[0];
+      };
+
+      expect(getInput({ type: 'GO' })).toEqual({ name: 'fallback' });
+      expect(getInput({ type: 'GO', name: 'own' })).toEqual({ name: 'own' });
+    });
+
+    it('rejects invalid `to` definitions', () => {
+      const load = (GO: any) => () =>
+        machineFromJSON({ on: { GO } } as any, { evaluators });
+      const to = { '@code': '() => ({})', '@lang': 'ts' };
+
+      expectSchemaInvalid({ on: { GO: { to: 'done' } } });
+      expectSchemaInvalid({ on: { GO: { to, actions: [] } } });
+      expectSchemaInvalid({ on: { GO: { to, reject: [{ type: 'no' }] } } });
+      expect(load({ to: 'done' })).toThrow('at $.on.GO.to');
+      expect(load({ to, actions: [] })).toThrow('both to and actions');
+      expect(load({ to, reject: [{ type: 'no' }] })).toThrow('cannot have');
+      expect(() => machineFromJSON({ on: { GO: { to } } })).toThrow(
+        "Missing evaluator for @lang 'ts' at $.on.GO.to"
+      );
+    });
   });
 
   it('exposes named sources to revived code expressions', () => {

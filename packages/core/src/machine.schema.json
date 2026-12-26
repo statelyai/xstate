@@ -98,6 +98,7 @@
             { "type": "array", "items": { "type": "string" } }
           ]
         },
+        "to": { "$ref": "#/$defs/resolvable" },
         "actions": { "$ref": "#/$defs/actionList" },
         "context": { "type": "object" },
         "matches": { "type": "object" },
@@ -108,13 +109,19 @@
         "meta": { "type": "object" }
       },
       "not": {
-        "required": ["reject"],
         "anyOf": [
-          { "required": ["target"] },
-          { "required": ["context"] },
-          { "required": ["actions"] },
-          { "required": ["input"] },
-          { "required": ["reenter"] }
+          {
+            "required": ["reject"],
+            "anyOf": [
+              { "required": ["target"] },
+              { "required": ["to"] },
+              { "required": ["context"] },
+              { "required": ["actions"] },
+              { "required": ["input"] },
+              { "required": ["reenter"] }
+            ]
+          },
+          { "required": ["to", "actions"] }
         ]
       },
       "additionalProperties": false

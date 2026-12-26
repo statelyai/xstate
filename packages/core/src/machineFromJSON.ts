@@ -118,6 +118,8 @@ export interface InvokeJSON {
 interface AcceptedTransitionJSON {
   reject?: never;
   target?: string | string[];
+  /** A code expression for the transition function of a `{ to }` transition. */
+  to?: ResolvableJSON;
   matches?: Record<string, unknown>;
   context?: MachineContext;
   actions?: ActionJSON[];
@@ -138,6 +140,7 @@ export type TransitionJSON =
       description?: string;
       meta?: MetaObject;
       target?: never;
+      to?: never;
       context?: never;
       actions?: never;
       input?: never;
@@ -400,6 +403,15 @@ function createExpressionResolver(
       input: x.input,
       self: x.self,
       children: x.children,
+      value: x.value,
+      output: x.output,
+      // Lazy, because reading these from a pure transition can create actors.
+      get parent() {
+        return x.parent;
+      },
+      get system() {
+        return x.system;
+      },
       params: x.params,
       // Named sources, so revived `@code` can call `guards.name(...)` and
       // `enq(actions.name)` like the code-authored function it came from.
@@ -466,6 +478,7 @@ function validateChoiceConfig(choice: ChoiceBranchJSON[], path: string) {
 const transitionJSONKeys = [
   'reject',
   'target',
+  'to',
   'matches',
   'context',
   'actions',
@@ -667,16 +680,30 @@ function assertMachineJSON(
         reject(t.reject);
         if (
           t.target !== undefined ||
+          t.to !== undefined ||
           t.context !== undefined ||
           t.actions !== undefined ||
           t.input !== undefined ||
           t.reenter !== undefined
         ) {
           throw new Error(
-            `Rejecting transition at ${transitionPath} cannot have target, context, actions, input, or reenter.`
+            `Rejecting transition at ${transitionPath} cannot have target, to, context, actions, input, or reenter.`
           );
         }
         assertResolvable(t.reject, `${transitionPath}.reject`);
+      }
+      if (t.to !== undefined) {
+        if (!isResolvable(t.to)) {
+          throw new Error(
+            `Invalid transition function at ${transitionPath}.to: expected an expression`
+          );
+        }
+        if (t.actions !== undefined) {
+          throw new Error(
+            `Transition at ${transitionPath} cannot have both to and actions.`
+          );
+        }
+        assertResolvable(t.to, `${transitionPath}.to`);
       }
       assertCondition(t.guard, `${transitionPath}.guard`);
       assertActions(t.actions, `${transitionPath}.actions`);
@@ -1130,6 +1157,30 @@ export function machineFromJSON(
                 `${transitionPath}.input`
               )
           : undefined;
+      if (item.to !== undefined) {
+        // As in a code-authored transition, the function result supplies the
+        // target, context and reenter; `input` is the fallback.
+        return {
+          matches: item.matches,
+          target: item.target,
+          to: (x: any, enq: any) =>
+            evaluateResolvable(
+              item.to!,
+              'transition',
+              makeScope(x, { enq }),
+              `${transitionPath}.to`
+            ),
+          guard: resolveCondition(
+            item.guard,
+            'guard',
+            `${transitionPath}.guard`
+          ),
+          description: item.description,
+          reenter: item.reenter,
+          meta: item.meta,
+          input
+        };
+      }
       const dynamic = !!context || !!item.actions?.length;
       return {
         matches: item.matches,

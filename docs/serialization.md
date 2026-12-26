@@ -37,6 +37,8 @@ Inline functions become code expressions:
 }
 ```
 
+This applies to a bare transition function and to the `to` function of a transition object. The other fields of that object, such as `matches`, `description` and `meta`, stay as data.
+
 A definition is fully portable when it contains no `@code` expressions. A code expression is text, so a revived machine only runs it when you supply an evaluator.
 
 These values are omitted rather than serialized:
