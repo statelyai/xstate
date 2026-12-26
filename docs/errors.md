@@ -117,7 +117,7 @@ Unknown actor option "{key}". Supported options: clock, logger, syncSnapshot, id
 
 Values: the option name.
 
-`createActor(logic, options)` or `restoreActor(logic, snapshot, options)` received an option that v6 does not read. Removed options and their replacements:
+`createActor(logic, options)` or `restoreActor(logic, snapshot, options)` received an option that v6 does not read. `systemId` is also rejected in `invoke` configs and in `spawn(...)` and `enq.spawn(...)` options. Removed options and their replacements:
 
 | Option | Replacement |
 | --- | --- |
