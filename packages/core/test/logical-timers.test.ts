@@ -615,3 +615,69 @@ it('replaces only the exact timer key when rescheduling an { event } timer', () 
 
   actor.stop();
 });
+
+it('handles non-JSON event fields without throwing on unmatched cancels and cancels reconstructed nested direct keys', () => {
+  const clock = new SimulatedClock();
+  const cyclic: Record<string, unknown> = { type: 'CYCLIC' };
+  cyclic.self = cyclic;
+
+  const machine = createMachine({
+    id: 'm',
+    initial: 'waiting',
+    states: {
+      waiting: {
+        entry: (_, enq) => {
+          enq.raise({ type: 'PENDING', big: 1n } as any, { delay: 500 });
+        },
+        after: { 1000: { target: 'done' } },
+        on: {
+          CANCEL_BIGINT: (_, enq) => {
+            const key = { event: { type: 'OTHER', big: 2n } };
+            enq.cancel(key);
+          },
+          CANCEL_AFTER_EXTRA_BIGINT: (_, enq) => {
+            const key = {
+              event: {
+                type: 'xstate.after',
+                stateId: 'm.waiting',
+                delay: 1000,
+                extra: 3n
+              }
+            };
+            enq.cancel(key);
+          },
+          CANCEL_CYCLIC: (_, enq) => {
+            enq.cancel({ event: cyclic as any });
+          }
+        }
+      },
+      done: {}
+    }
+  });
+
+  const actor = createActor(machine, { clock }).start();
+  expect(() => actor.send({ type: 'CANCEL_BIGINT' })).not.toThrow();
+  expect(() => actor.send({ type: 'CANCEL_AFTER_EXTRA_BIGINT' })).not.toThrow();
+  expect(() => actor.send({ type: 'CANCEL_CYCLIC' })).not.toThrow();
+  expect(actor.getSnapshot().timers).toHaveLength(2);
+  expect(Object.keys(actor.system.getSnapshot()._scheduledTimers)).toHaveLength(
+    2
+  );
+
+  actor.system.scheduleTimer(
+    actor,
+    { event: { type: 'DIRECT', meta: { a: 1 } } as any },
+    100
+  );
+  expect(Object.keys(actor.system.getSnapshot()._scheduledTimers)).toHaveLength(
+    3
+  );
+  actor.system.cancelTimer(actor, {
+    event: { type: 'DIRECT', meta: { a: 1 } } as any
+  });
+  expect(Object.keys(actor.system.getSnapshot()._scheduledTimers)).toHaveLength(
+    2
+  );
+
+  actor.stop();
+});

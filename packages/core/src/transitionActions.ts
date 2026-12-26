@@ -21,8 +21,7 @@ import {
   getBuiltInTimerIdentity,
   getTimerKey,
   matchesTimerKey,
-  readTimerKey,
-  serializeTimerKey
+  readTimerKey
 } from './timerKey.ts';
 import { createInertActorRef } from './remoteActorRef.ts';
 import {
@@ -867,21 +866,33 @@ export function resolveActionsWithContext(
           }
           continue;
         }
-        const serialized = serializeTimerKey(key);
-        if (
-          timers.some((t) => serializeTimerKey(getTimerKey(t)) === serialized)
-        ) {
-          continue;
-        }
         const builtIn = getBuiltInTimerIdentity(key.event);
-        if (
-          builtIn &&
-          Object.keys(key.event).length === Object.keys(builtIn).length &&
-          Object.keys(builtIn).every((field) => Object.hasOwn(key.event, field))
-        ) {
-          const canonical = { event: builtIn };
-          effect.event = builtIn;
-          effect.args = [effect.args[0], canonical];
+        if (builtIn) {
+          const builtInKey: TimerKey = { event: builtIn };
+          if (
+            timers.some((t) => {
+              if (t.id !== undefined || t.seq !== undefined) {
+                return false;
+              }
+              const pendingIdentity = getBuiltInTimerIdentity(t.event);
+              return (
+                pendingIdentity !== undefined &&
+                matchesTimerKey({ event: pendingIdentity }, builtInKey)
+              );
+            })
+          ) {
+            continue;
+          }
+          if (
+            Object.keys(key.event).length === Object.keys(builtIn).length &&
+            Object.keys(builtIn).every((field) =>
+              Object.hasOwn(key.event, field)
+            )
+          ) {
+            const canonical = { event: builtIn };
+            effect.event = builtIn;
+            effect.args = [effect.args[0], canonical];
+          }
         }
         effects.push(effect);
         continue;

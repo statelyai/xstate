@@ -18,6 +18,7 @@ import {
 import type { HomomorphicOmit } from './typeUtils.ts';
 import { XSTATE_TIMER } from './constants.ts';
 import {
+  getBuiltInTimerIdentity,
   getScheduledTimerKey,
   matchesScheduledTimerKey,
   matchesTimerKey
@@ -877,6 +878,16 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
           ) {
             this.cancelScheduledTimer(id as ScheduledTimerId);
           }
+        }
+      }
+      if (!getBuiltInTimerIdentity(key.event)) {
+        try {
+          const exactId = createScheduledTimerId(source, key);
+          if (this._timerMap?.[exactId] !== undefined) {
+            this.cancelScheduledTimer(exactId);
+          }
+        } catch {
+          // Non-JSON-serializable event keys rely on the structural scan above.
         }
       }
       return;

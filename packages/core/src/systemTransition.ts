@@ -18,6 +18,7 @@ import {
 } from './constants.ts';
 import { isSerializedActorRef } from './remoteActorRef.ts';
 import {
+  getBuiltInTimerIdentity,
   getTimerKey,
   matchesScheduledTimerKey,
   matchesTimerKey,
@@ -945,6 +946,15 @@ class SystemReduction {
           const scheduled = readTimerKey(timer.event);
           if (scheduled && matchesScheduledTimerKey(scheduled, key)) {
             delete this.snapshot.timers[timerKey];
+          }
+        }
+        if (!getBuiltInTimerIdentity(key.event)) {
+          try {
+            delete this.snapshot.timers[
+              systemTimerKey(ref, { type: 'xstate.timer', ...key })
+            ];
+          } catch {
+            // Non-JSON-serializable event keys rely on the structural scan above.
           }
         }
         return;

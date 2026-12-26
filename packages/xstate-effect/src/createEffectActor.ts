@@ -306,6 +306,19 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
                   timers.delete(key);
                 }
               }
+              if (
+                timer.event.type !== 'xstate.after' &&
+                timer.event.type !== 'xstate.timeout.state' &&
+                timer.event.type !== 'xstate.timeout.actor'
+              ) {
+                try {
+                  const key = timerKey(source, timer);
+                  timers.get(key)?.fiber.interruptUnsafe();
+                  timers.delete(key);
+                } catch {
+                  // Non-JSON-serializable event keys rely on the structural scan above.
+                }
+              }
               return;
             }
             const key = timerKey(source, timer);
