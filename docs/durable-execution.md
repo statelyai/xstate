@@ -301,6 +301,90 @@ installed across the live actor tree, including restored children, so host-side
 alarms can use `(source.address, timer)` consistently. A stale firing input whose
 timer is no longer pending is ignored.
 
+### Ordering commands and timers
+
+<!-- selection policy from packages/core/src/durable/selectNextDelivery.ts -->
+
+A native wakeup can arrive late, or race a command the host has already
+accepted. `selectNextDelivery()` chooses what to deliver next from recorded
+times instead of arrival order:
+
+```ts
+import { createDurable, selectNextDelivery } from 'xstate/durable';
+
+// The time of the delivery being processed, not the time it was processed.
+let logicalNow = startedAt;
+
+const durable = createDurable(machine, {
+  ...adapter,
+  now: () => logicalNow,
+  // Restoring a checkpoint schedules its timers again. Keep a deadline that is
+  // already stored for the timer instead of moving it to `logicalNow + delay`.
+  scheduleTimer: (source, timer, delay) =>
+    db.insertTimerIfMissing({
+      address: source.address,
+      dueAt: logicalNow + delay,
+      event: { type: 'xstate.timer', ...timer }
+    })
+});
+
+// Read both lists in one query or transaction, so a command accepted between
+// two separate reads cannot be skipped in favor of a later timer.
+const { commands, timers } = await db.pendingDeliveries();
+// commands: { acceptedAt, event }[], timers: { address, dueAt, event }[]
+
+const next = selectNextDelivery({ commands, timers, now: host.now() });
+
+switch (next.type) {
+  case 'command':
+    logicalNow = next.command.acceptedAt;
+    await deliverAndRemove(next.command);
+    break;
+  case 'timer':
+    logicalNow = next.timer.dueAt;
+    await deliverAndRemove(next.timer);
+    break;
+  case 'wait':
+    // `undefined` when nothing is pending
+    if (next.wakeAt !== undefined) {
+      await host.wakeAt(next.wakeAt);
+    }
+}
+```
+
+- The earliest `acceptedAt` or `dueAt` goes first. A command accepted before a
+  timer's deadline is delivered before that timer, even if both are overdue.
+- **A timer wins an exact tie with a command.** Commands that share a timestamp,
+  and timers that share a deadline, keep their input order.
+- An entry later than `now` is not ready. If it is the earliest, the result is
+  `wait` with its time.
+
+`acceptedAt`, `dueAt` and `now` are absolute milliseconds from one clock, and
+the function throws if any of them is not finite. Record `acceptedAt` when the
+host accepts the command, not when a worker reads it.
+
+Pass the current time to `selectNextDelivery()`, but start new timers from the
+time of the delivery that scheduled them, as `logicalNow` does above. If a timer
+due at 1,000 fires at 5,000 and starts another 1,000 ms timer, the new deadline
+is 2,000. Using 5,000 as the start would let a command accepted at 2,500 overtake
+it only because the wakeup was late.
+
+The host keeps the pending records accurate:
+
+- Read pending commands and timers from one consistent snapshot.
+- When a restored checkpoint schedules a timer that is already stored, keep its
+  stored deadline. Only a new timer gets `logicalNow + delay`.
+
+- Remove the delivered command or timer together with saving the resulting
+  checkpoint. A timer that fires is not reported through `cancelTimer`.
+- Remove a timer when `cancelTimer` runs, and every timer of `source.address`
+  when `cancelAllTimers` runs.
+- Treat a wakeup only as a signal to select again. A stale wakeup for a replaced
+  timer then selects whatever is actually due, or returns the current deadline.
+
+Storing the mailbox, acknowledging deliveries and registering native wakeups
+remain the host's responsibility.
+
 ## The effect contract
 
 `initialTransition()` and `transition()` remain pure. The helper tags their
