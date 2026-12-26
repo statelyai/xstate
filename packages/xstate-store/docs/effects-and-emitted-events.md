@@ -51,6 +51,8 @@ const subscription = store.inspect((event) => {
 subscription.unsubscribe();
 ```
 
+`store.inspect()` immediately sends the current snapshot to the observer. If that notification throws, the error propagates to the caller. Any earlier registration of the same observer object remains active.
+
 ## TypeScript
 
 Emitted event payloads are inferred from the store configuration.
