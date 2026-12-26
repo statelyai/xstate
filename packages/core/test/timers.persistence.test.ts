@@ -298,6 +298,40 @@ describe('persisted logical timers', () => {
       "Unable to persist timer 'ping'"
     );
   });
+
+  it('delivers overdue timers in deadline order when restored', () => {
+    vi.useFakeTimers();
+    const machine = createMachine({
+      initial: 'open',
+      on: {
+        REMIND: { target: '.reminded' },
+        EXPIRE: { target: '.expired' }
+      },
+      states: {
+        open: {
+          entry: (_, enq) => {
+            enq.raise({ type: 'EXPIRE' }, { delay: 200 });
+            enq.raise({ type: 'REMIND' }, { delay: 100 });
+          }
+        },
+        reminded: {},
+        expired: {}
+      }
+    });
+    const actor = createActor(machine).start();
+    const persisted = actor.getPersistedSnapshot();
+    actor.stop();
+    vi.advanceTimersByTime(300);
+
+    const states: unknown[] = [];
+    const restored = restoreActor(machine, persisted);
+    restored.subscribe((snapshot) => states.push(snapshot.value));
+    restored.start();
+    vi.advanceTimersByTime(1);
+    vi.useRealTimers();
+
+    expect(states).toEqual(['open', 'reminded', 'expired']);
+  });
 });
 
 it.each([undefined, 0, 20])(

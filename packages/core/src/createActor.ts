@@ -777,7 +777,9 @@ function startActorImpl(a: any): any {
     const timers: readonly LogicalTimer[] = a._snapshot.timers ?? [];
     const wall = !a.system._clock.now;
     const now = Date.now();
-    for (const t of timers) {
+    // Overdue timers all get a zero delay, so schedule them by deadline
+    const deadline = (t: LogicalTimer) => (t.scheduledAt ?? now) + t.delay;
+    for (const t of [...timers].sort((x, y) => deadline(x) - deadline(y))) {
       a.system.scheduleTimer(
         a,
         { ...getTimerKey(t), occurrence: t.occurrence },
