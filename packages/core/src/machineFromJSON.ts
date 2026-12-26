@@ -150,7 +150,15 @@ type TransitionConfigJSON = TransitionJSON | ResolvableJSON;
 export interface StateNodeJSON {
   id?: string;
   key?: string;
-  type?: 'atomic' | 'compound' | 'parallel' | 'final' | 'history' | 'choice';
+  type?:
+    | 'atomic'
+    | 'compound'
+    | 'parallel'
+    | 'final'
+    | 'history'
+    | 'choice'
+    | 'fork'
+    | 'join';
   initial?: string;
   states?: Record<string, StateNodeJSON>;
   on?: Record<string, TransitionConfigJSON | TransitionConfigJSON[]>;
@@ -178,6 +186,8 @@ export interface StateNodeJSON {
   onTimeout?: TransitionConfigJSON | TransitionConfigJSON[];
   history?: 'shallow' | 'deep';
   target?: string | [string, ...string[]];
+  /** Join only: keys of participating regions that no static target implies. */
+  regions?: string[];
   output?: unknown;
   context?: Record<string, unknown>;
 }
@@ -499,6 +509,7 @@ const stateNodeJSONKeys = [
   'onTimeout',
   'history',
   'target',
+  'regions',
   'output',
   'context'
 ];
@@ -1133,7 +1144,9 @@ export function machineFromJSON(
       const dynamic = !!context || !!item.actions?.length;
       return {
         matches: item.matches,
-        target: dynamic ? undefined : item.target,
+        // Kept beside `to`, which takes precedence, so that a join can infer
+        // its regions.
+        target: item.target,
         to: dynamic
           ? (x: any, enq: any) => {
               const resolvedContext = context?.(x);
@@ -1212,6 +1225,7 @@ export function machineFromJSON(
       type: node.type,
       history: node.history,
       target: node.target,
+      regions: node.regions,
       description: node.description,
       tags: node.tags,
       input: node.input,

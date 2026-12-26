@@ -850,3 +850,42 @@ Lifecycle event "{eventType}" was not delivered to actor "{targetId}" because it
 Values: the event type and target actor ID.
 
 Send an application event, or use [simulated child completion](testing.md#simulate-child-completion) in a test.
+
+## E81
+
+```text
+Fork "{stateId}" must declare a `target` array with at least two targets, one for each parallel region it enters.
+Join "{stateId}" must declare one `target` string. To enter several regions, target a fork.
+A machine cannot have `type: 'fork'`.
+```
+
+Value: the fork or join state ID.
+
+Check the `target` of the state, and declare forks and joins as child states of a machine. See [forks and joins](forks-and-joins.md).
+
+## E82
+
+```text
+Invalid join "{joinId}": {reason}
+```
+
+Value: the join state ID.
+
+The development build names the reason. The common ones are:
+
+- Fewer than two regions lead to the join. Regions whose transition functions return the join must be listed in the join's `regions`.
+- The join is not beside the parallel state. Both must have the same parent state.
+- A source is a `final` state, or is outside the parallel state's regions.
+- A region has no child states, or has a child state with the same key as the join.
+
+See [join rules](forks-and-joins.md#join-rules).
+
+## E83
+
+```text
+State "{stateId}" cannot use a join as its initial target.
+```
+
+Value: the ID of the compound or history state.
+
+A join is entered only from the regions of a parallel state. Use another state as the `initial` state or the default history `target`.

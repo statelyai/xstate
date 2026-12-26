@@ -1393,7 +1393,68 @@ export type Next_StateNodeConfig<
       TGuardMap,
       TDelayMap,
       TEmitted
-    >;
+    >
+  | ForkStateNodeConfig<TStateMeta>
+  | JoinStateNodeConfig<TStateMeta>;
+
+interface PassThroughStateNodeConfig<TStateMeta extends MetaObject> {
+  schemas?: SetupStateSchemas;
+  id?: string | undefined;
+  order?: number;
+  description?: string;
+  meta?: TStateMeta;
+  invoke?: never;
+  after?: never;
+  on?: never;
+  entry?: never;
+  exit?: never;
+  always?: never;
+  states?: never;
+  initial?: never;
+  onDone?: never;
+  onError?: never;
+  timeout?: never;
+  onTimeout?: never;
+  history?: never;
+  output?: never;
+  choice?: never;
+  route?: never;
+  tags?: never;
+}
+
+/**
+ * A pass-through state that enters several regions of a parallel state.
+ *
+ * @public
+ */
+export interface ForkStateNodeConfig<
+  TStateMeta extends MetaObject = MetaObject
+> extends PassThroughStateNodeConfig<TStateMeta> {
+  type: 'fork';
+  /** One target in each region to enter. Other regions start by default. */
+  target: readonly [string, string, ...string[]];
+  regions?: never;
+}
+
+/**
+ * A pass-through state that leaves a parallel state once every participating
+ * region is ready.
+ *
+ * @public
+ */
+export interface JoinStateNodeConfig<
+  TStateMeta extends MetaObject = MetaObject
+> extends PassThroughStateNodeConfig<TStateMeta> {
+  type: 'join';
+  /** The state to enter once every participating region is ready. */
+  target: string;
+  /**
+   * Keys of the participating regions. Regions with a static transition to the
+   * join are included automatically, so this is needed only for regions whose
+   * transition functions return the join as their target.
+   */
+  regions?: readonly string[];
+}
 
 /** @public Referenced by emitted declarations of `Next_StateNodeConfig`. */
 export interface Next_ChoiceStateNodeConfig<

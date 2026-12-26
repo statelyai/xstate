@@ -321,7 +321,9 @@
             "parallel",
             "final",
             "history",
-            "choice"
+            "choice",
+            "fork",
+            "join"
           ]
         },
         "initial": { "$ref": "#/$defs/initial" },
@@ -379,6 +381,10 @@
               "items": { "type": "string", "minLength": 1 }
             }
           ]
+        },
+        "regions": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
         },
         "output": {},
         "input": {},

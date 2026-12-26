@@ -24,6 +24,7 @@ const machine = createMachine({
 - [Final states](final-states.md) complete their parent and can produce [output](input-output.md).
 - [History states](history-states.md) remember the previously active child.
 - [Choice states](choice-states.md) resolve to a target instead of resting.
+- [Forks and joins](forks-and-joins.md) enter and leave several parallel regions together.
 
 See [machine configuration](configuration.md) for every property a state node accepts.
 
