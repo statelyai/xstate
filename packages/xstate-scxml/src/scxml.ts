@@ -42,14 +42,28 @@ interface XMLElement {
   cdata?: string;
 }
 
+function isText(element: XMLElement): boolean {
+  return element.type === 'text' || element.type === 'cdata';
+}
+
 function parseXml(xml: string): XMLElement {
   const root: XMLElement = { elements: [] };
   const stack = [root];
   const append = (element: XMLElement) =>
     stack[stack.length - 1].elements!.push(element);
+  // Whitespace is kept between two pieces of text, but not as indentation.
+  let whitespace = '';
+  const appendText = (element: XMLElement) => {
+    if (whitespace && stack[stack.length - 1].elements!.findLast(isText)) {
+      append({ type: 'text', text: whitespace });
+    }
+    whitespace = '';
+    append(element);
+  };
   const parser = new SaxesParser();
 
   parser.on('opentag', (tag) => {
+    whitespace = '';
     const attributes = { ...tag.attributes };
     const element: XMLElement = {
       type: 'element',
@@ -61,15 +75,17 @@ function parseXml(xml: string): XMLElement {
     stack.push(element);
   });
   parser.on('closetag', () => {
+    whitespace = '';
     const element = stack.pop()!;
     if (!element.elements?.length) {
       delete element.elements;
     }
   });
   parser.on('text', (text) => {
-    if (text.trim()) append({ type: 'text', text });
+    if (text.trim()) appendText({ type: 'text', text });
+    else whitespace += text;
   });
-  parser.on('cdata', (cdata) => append({ type: 'cdata', cdata }));
+  parser.on('cdata', (cdata) => appendText({ type: 'cdata', cdata }));
   parser.on('comment', (text) => append({ type: 'comment', text }));
   parser.write(xml).close();
   return root;
@@ -125,6 +141,13 @@ function toScxmlXmlJSON(element: XMLElement): ScxmlXmlJSON {
   };
 }
 
+function getTextContent(element: XMLElement): string {
+  return (element.elements ?? [])
+    .filter(isText)
+    .map((child) => String(child.text ?? child.cdata ?? ''))
+    .join('');
+}
+
 function getContentDescriptor(element: XMLElement): ScxmlContentJSON {
   if (element.attributes?.expr !== undefined) {
     return { expr: String(element.attributes.expr) };
@@ -133,12 +156,7 @@ function getContentDescriptor(element: XMLElement): ScxmlContentJSON {
   if (xml) {
     return { xml: toScxmlXmlJSON(xml) };
   }
-  return {
-    text: (element.elements ?? [])
-      .filter((child) => child.type === 'text' || child.type === 'cdata')
-      .map((child) => String(child.text ?? child.cdata ?? ''))
-      .join('')
-  };
+  return { text: getTextContent(element) };
 }
 
 function delayToMs(delay?: string | number): number | undefined {
@@ -383,10 +401,7 @@ function mapAction(
           )
         };
       }
-      // Get the script text content
-      const textElement = element.elements?.find((el) => el.type === 'text');
-      const code = (textElement?.text as string) || '';
-      return { type: 'scxml.script', code: code.trim() };
+      return { type: 'scxml.script', code: getTextContent(element).trim() };
     }
     default:
       throw new Error(
@@ -464,11 +479,7 @@ function getDataDescriptors(
             src !== undefined
               ? resolveResource(options, String(src), 'data')
               : undefined;
-          const text = (data.elements ?? [])
-            .filter((child) => child.type === 'text' || child.type === 'cdata')
-            .map((child) => String(child.text ?? child.cdata ?? ''))
-            .join('')
-            .trim();
+          const text = getTextContent(data).trim();
           const xml = data.elements?.find((child) => child.name);
           let resourceXml: XMLElement | undefined;
           if (resolvedSource !== undefined) {
@@ -589,12 +600,7 @@ function toStateNodeJSON(
           if (child.attributes?.expr) {
             contentExpr = child.attributes.expr as string;
           } else if (child.elements) {
-            const textEl = child.elements.find(
-              (el) => el.type === 'text' || el.type === 'cdata'
-            );
-            contentText = textEl
-              ? String(textEl.text ?? textEl.cdata ?? '').trim()
-              : '';
+            contentText = getTextContent(child).trim();
           }
         }
       }
