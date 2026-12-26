@@ -825,7 +825,7 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   public schedule(source: AnyActor, key: TimerKey, delay: number): void {
     const scheduledTimerId = createScheduledTimerId(source, key);
     if (this._timerMap?.[scheduledTimerId] !== undefined) {
-      this.cancel(source, key);
+      this.cancelScheduledTimer(scheduledTimerId);
     }
     recordTimerSend(this, source, key, delay);
 
@@ -888,7 +888,7 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     for (const id in this._snapshot._scheduledTimers) {
       const t = this._snapshot._scheduledTimers[id as ScheduledTimerId];
       if (t.source === actor) {
-        this.cancel(actor, t.key);
+        this.cancelScheduledTimer(id as ScheduledTimerId);
       }
     }
   }

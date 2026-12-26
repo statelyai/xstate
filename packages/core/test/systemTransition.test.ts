@@ -1464,30 +1464,89 @@ it('relays child rejections to invoke onRejection and listeners like live actors
 });
 
 it('removes pending system timers when cancelling by a partial { event } TimerKey', () => {
+  const partialKey = {
+    event: { type: 'xstate.after', stateId: 'm.waiting' }
+  };
   const machine = createMachine({
     id: 'm',
     initial: 'waiting',
     states: {
       waiting: {
-        after: { 1000: { target: 'done' } },
+        after: { 1000: { target: 'done' }, 2000: { target: 'late' } },
         on: {
           CANCEL: (_, enq) => {
-            enq.cancel({
-              event: { type: 'xstate.after', stateId: 'm.waiting' }
-            });
+            enq.cancel(partialKey);
           }
         }
       },
-      done: {}
+      done: {},
+      late: {}
     }
   });
 
   const [initial] = initialSystemTransition({ root: machine });
-  expect(initial.timers).toHaveLength(1);
+  expect(initial.timers).toHaveLength(2);
 
   const [cancelled] = systemTransition({ root: machine }, initial, 'm', {
     type: 'CANCEL'
   });
   expect((cancelled.actors.m.snapshot as any).timers).toEqual([]);
   expect(cancelled.timers).toEqual([]);
+});
+
+it('matches invocation timeout sessionId when cancelling in systemTransition', () => {
+  const worker = createMachine({ id: 'worker' });
+  const machine = createMachine({
+    id: 'm',
+    actors: { worker },
+    initial: 'working',
+    states: {
+      working: {
+        invoke: {
+          id: 'worker',
+          src: 'worker',
+          timeout: 1000,
+          onTimeout: { target: 'timedOut' }
+        },
+        on: {
+          CANCEL_WRONG: (_, enq) => {
+            const wrongKey = {
+              event: {
+                type: 'xstate.timeout.actor',
+                actorId: 'worker',
+                sessionId: 'wrong:session'
+              }
+            };
+            enq.cancel(wrongKey);
+          },
+          CANCEL_LIVE: ({ children }, enq) => {
+            const liveKey = {
+              event: {
+                type: 'xstate.timeout.actor',
+                actorId: 'worker',
+                sessionId: children.worker.sessionId
+              }
+            };
+            enq.cancel(liveKey);
+          }
+        }
+      },
+      timedOut: {}
+    }
+  });
+
+  const [initial] = initialSystemTransition({ root: machine });
+  expect(initial.timers).toHaveLength(1);
+
+  const [afterWrong] = systemTransition({ root: machine }, initial, 'm', {
+    type: 'CANCEL_WRONG'
+  });
+  expect((afterWrong.actors.m.snapshot as any).timers).toHaveLength(1);
+  expect(afterWrong.timers).toHaveLength(1);
+
+  const [afterLive] = systemTransition({ root: machine }, afterWrong, 'm', {
+    type: 'CANCEL_LIVE'
+  });
+  expect((afterLive.actors.m.snapshot as any).timers).toEqual([]);
+  expect(afterLive.timers).toEqual([]);
 });

@@ -21,7 +21,8 @@ import {
   getBuiltInTimerIdentity,
   getTimerKey,
   matchesTimerKey,
-  readTimerKey
+  readTimerKey,
+  serializeTimerKey
 } from './timerKey.ts';
 import { createInertActorRef } from './remoteActorRef.ts';
 import {
@@ -833,6 +834,58 @@ export function resolveActionsWithContext(
         ownsChildren = true;
       }
       applyChildUpdate(snap, childUpdate, actorScope);
+    }
+
+    if (effect.kind === 'builtin' && effect.type === '@xstate.cancel') {
+      const key = readTimerKey(effect);
+      if (key && 'event' in key) {
+        const timers = snap.timers ?? [];
+        const matched: LogicalTimer[] = [];
+        const remaining: LogicalTimer[] = [];
+        for (const timer of timers) {
+          (matchesTimerKey(timer, key) ? matched : remaining).push(timer);
+        }
+        if (matched.length > 0) {
+          snap = { ...snap, timers: remaining };
+          for (let i = 0; i < matched.length; i++) {
+            const resolved = getTimerKey(matched[i]);
+            if (i === 0) {
+              delete effect.id;
+              delete effect.seq;
+              delete effect.event;
+              Object.assign(effect, resolved);
+              effect.args = [effect.args[0], resolved];
+              effects.push(effect);
+            } else {
+              effects.push(
+                makeBuiltIn('@xstate.cancel', effect.source, resolved, [
+                  effect.args[0],
+                  resolved
+                ])
+              );
+            }
+          }
+          continue;
+        }
+        const serialized = serializeTimerKey(key);
+        if (
+          timers.some((t) => serializeTimerKey(getTimerKey(t)) === serialized)
+        ) {
+          continue;
+        }
+        const builtIn = getBuiltInTimerIdentity(key.event);
+        if (
+          builtIn &&
+          Object.keys(key.event).length === Object.keys(builtIn).length &&
+          Object.keys(builtIn).every((field) => Object.hasOwn(key.event, field))
+        ) {
+          const canonical = { event: builtIn };
+          effect.event = builtIn;
+          effect.args = [effect.args[0], canonical];
+        }
+        effects.push(effect);
+        continue;
+      }
     }
 
     snap = updateLogicalTimers(snap, effect, actorScope);
