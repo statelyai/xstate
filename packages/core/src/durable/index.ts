@@ -50,6 +50,8 @@ import type {
 } from '../types.ts';
 import { matchesTimerKey } from '../timerKey.ts';
 
+export { selectNextDelivery, type NextDelivery } from './selectNextDelivery.ts';
+
 /** @experimental */
 export interface DurableEffectMetadata {
   /** Stable within one durable execution. */

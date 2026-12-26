@@ -136,7 +136,8 @@ For durable hosts, the experimental `xstate/durable` entry point provides
 and execute the returned effects to restart active embedded children and pending
 timers without replaying entry actions. Await `executeEffects()` before persisting
 to retain accepted timer deadlines. The host handles root error snapshots;
-`run()` rejects with the root error. See [durable execution](https://github.com/statelyai/xstate/blob/next/docs/durable-execution.md).
+`run()` rejects with the root error. `selectNextDelivery()` orders accepted
+commands against pending timers. See [durable execution](https://github.com/statelyai/xstate/blob/next/docs/durable-execution.md).
 
 <!-- machine invariants and transition postconditions from packages/core/src/contracts.ts -->
 
