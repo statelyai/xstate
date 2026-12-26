@@ -117,11 +117,14 @@ export function useActorLifecycle<TLogic extends AnyActorLogic>(
     }
 
     // If the actor was stopped before this effect reconnected, create a fresh
-    // actor. A stopped actor cannot be restarted.
+    // actor. A stopped actor cannot be restarted. Not every logic sets the
+    // 'stopped' status, so only a completed actor is left alone.
+    const status = (actorRef.getSnapshot() as any)?.status;
     if (
       (actorRef as any)._processingStatus ===
         2 /* ProcessingStatus.Stopped */ &&
-      (actorRef.getSnapshot() as any)?.status === 'stopped'
+      status !== 'done' &&
+      status !== 'error'
     ) {
       const newActor = createReplacement();
       setActorRef(newActor);

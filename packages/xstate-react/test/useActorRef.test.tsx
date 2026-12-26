@@ -11,8 +11,14 @@ import {
   createStepLogic,
   createMachine
 } from 'xstate';
-import { useActorRef, useMachine, useSelector } from '../src/index.ts';
+import {
+  useActor,
+  useActorRef,
+  useMachine,
+  useSelector
+} from '../src/index.ts';
 import { describeEachReactMode } from './utils.tsx';
+import { createFSM } from 'xstate/fsm';
 import { restoreActor } from 'xstate/persist';
 import { z } from 'zod';
 
@@ -53,6 +59,59 @@ describeEachReactMode('useActorRef (%s)', ({ suiteKey, render }) => {
     await Promise.resolve();
     expect(ref!.getSnapshot().status).toBe('stopped');
   });
+
+  it.each(['useActor', 'useActorRef'] as const)(
+    '%s replaces a stopped actor whose snapshot has no stopped status',
+    (hook) => {
+      const fsm = createFSM({
+        initial: 'a',
+        states: { a: { on: { NEXT: { target: 'b' } } }, b: {} }
+      });
+      const stopped = createActor(fsm).start();
+      stopped.stop();
+      expect(stopped.getSnapshot().status).toBe('active');
+
+      const App = () => {
+        const ref =
+          hook === 'useActor' ? useActor(stopped)[2] : useActorRef(stopped);
+        return (
+          <button onClick={() => ref.send({ type: 'NEXT' })}>
+            {useSelector(ref, (s) => s.value)}
+          </button>
+        );
+      };
+
+      render(<App />);
+      const button = screen.getByRole('button');
+      expect(button.textContent).toBe('a');
+
+      fireEvent.click(button);
+      expect(button.textContent).toBe('b');
+    }
+  );
+
+  it.each(['done', 'error'] as const)(
+    'keeps a stopped actor with status %s',
+    async (status) => {
+      const logic = createAsyncLogic({
+        run: () =>
+          status === 'done' ? Promise.resolve(42) : Promise.reject(new Error())
+      });
+      const actor = createActor(logic);
+      actor.subscribe({ error: () => {} });
+      actor.start();
+      await testWaitFor(() => expect(actor.getSnapshot().status).toBe(status));
+
+      let ref: typeof actor | undefined;
+      const App = () => {
+        ref = useActorRef(actor);
+        return null;
+      };
+
+      render(<App />);
+      expect(ref).toBe(actor);
+    }
+  );
 
   it('rebinds a stable observer before a replacement actor starts', () => {
     const first = createMachine({ on: { PING: {} } });
