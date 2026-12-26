@@ -9,7 +9,7 @@ import type {
   EventObject,
   SerializedActorRef
 } from './types.ts';
-import { fail, isObj, isStr } from './utils.ts';
+import { fail, isObj, isStr, noop } from './utils.ts';
 
 declare const replyBrand: unique symbol;
 
@@ -351,6 +351,58 @@ export function notifyAskUnstartedStop(actor: AnyActor): void {
   for (const stop of stops) stop();
 }
 
+function observeActorError(
+  actor: AnyActor,
+  processingStatus: ProcessingStatus | undefined
+): void {
+  const markErrorObserved = (actor as { _markErrorObserved?: () => void })
+    ._markErrorObserved;
+  if (typeof markErrorObserved === 'function') {
+    try {
+      markErrorObserved();
+    } catch {
+      // Ignore throwing custom actor hooks.
+    }
+    return;
+  }
+  if (processingStatus !== ProcessingStatus.NotStarted) {
+    try {
+      actor.subscribe?.({ error: noop })?.unsubscribe();
+    } catch {
+      // Ignore throwing custom actor subscribe implementations.
+    }
+  }
+}
+
+/**
+ * Returns an {@link ActorStoppedError} when `actor` is missing, stopped,
+ * finished, or failed — preserving `snapshot.error` as `cause` and marking a
+ * failed actor's error as observed so it does not also escape globally.
+ *
+ * @internal
+ */
+export function getInactiveAskTargetError(
+  actor: AnyActor | undefined,
+  event: EventObject,
+  snapshot: { status?: string; error?: unknown } | undefined
+): ActorStoppedError | undefined {
+  if (!actor) {
+    return new ActorStoppedError(event);
+  }
+  const processingStatus = actor._processingStatus;
+  if (
+    snapshot?.status !== 'active' ||
+    processingStatus === ProcessingStatus.Stopped
+  ) {
+    if (snapshot?.status === 'error') {
+      observeActorError(actor, processingStatus);
+      return new ActorStoppedError(event, { cause: snapshot.error });
+    }
+    return new ActorStoppedError(event);
+  }
+  return undefined;
+}
+
 /**
  * Sends `event` to `actor` with a fresh `replyTo` token and resolves with the
  * value the actor passes to `enq.reply(token, value)`.
@@ -371,16 +423,15 @@ export function ask(
     }
     const snapshot = actor.getSnapshot() as {
       status: string;
+      error?: unknown;
       check?: (event: EventObject) => {
         status: string;
         rejections?: readonly unknown[];
       };
     };
-    if (
-      snapshot.status !== 'active' ||
-      actor._processingStatus === ProcessingStatus.Stopped
-    ) {
-      reject(new ActorStoppedError(event));
+    const inactiveError = getInactiveAskTargetError(actor, event, snapshot);
+    if (inactiveError) {
+      reject(inactiveError);
       return;
     }
 

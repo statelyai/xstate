@@ -17,6 +17,25 @@ import {
 import { restoreActor } from '../src/persist/index.ts';
 import { standardSchemaValidator } from '../src/validation/index.ts';
 
+const reportedUnhandledErrors: unknown[] = [];
+
+// Mocked like errorPrecedence.test.ts because Vitest cannot catch thrown
+// errors from reportUnhandledError's macrotask.
+vi.mock('../src/reportUnhandledError.ts', () => ({
+  reportUnhandledError: (err: unknown) => {
+    reportedUnhandledErrors.push(err);
+  }
+}));
+
+beforeEach(() => {
+  reportedUnhandledErrors.length = 0;
+});
+
+afterEach(() => {
+  const errors = reportedUnhandledErrors.splice(0);
+  expect(errors).toEqual([]);
+});
+
 const answerMachine = createMachine({
   schemas: {
     events: {
@@ -1436,5 +1455,318 @@ describe('ask: delivery edge cases', () => {
         replies: { count: z.string().transform((value) => value.length) }
       }
     });
+  });
+
+  const askViaParent = async (target: ActorRefFrom<typeof answerMachine>) => {
+    const machine = createMachine({
+      schemas: {
+        context: z.object({ error: z.instanceof(Error).optional() }),
+        events: {
+          go: z.object({}),
+          answered: z.object({}),
+          failed: z.object({ error: z.instanceof(Error) })
+        }
+      },
+      context: {},
+      on: {
+        go: (_, enq) => {
+          enq.ask(
+            target,
+            { type: 'getAnswer', question: 'x' },
+            {
+              reply: () => ({ type: 'answered' }),
+              error: (error) => ({ type: 'failed', error })
+            }
+          );
+        },
+        failed: ({ event }) => ({ context: { error: event.error } })
+      }
+    });
+    const actor = createActor(machine).start();
+    actor.send({ type: 'go' });
+    const snap = await waitFor(actor, (s) => s.context.error !== undefined);
+    return snap.context.error;
+  };
+
+  it('maps already-stopped targets (started, unstarted, or stopped in the same transition) to ActorStoppedError without sending in enq.ask', async () => {
+    const startedTarget = createActor(answerMachine).start();
+    startedTarget.stop();
+
+    const startedError = await askViaParent(startedTarget);
+    expect(startedError).toBeInstanceOf(ActorStoppedError);
+
+    const unstartedDeadLetters: unknown[] = [];
+    const unstartedTarget = createActor(answerMachine, {
+      onRejectedEvent: (r) => unstartedDeadLetters.push(r)
+    });
+    unstartedTarget.stop();
+
+    const unstartedError = await askViaParent(unstartedTarget);
+    expect(unstartedError).toBeInstanceOf(ActorStoppedError);
+    expect(unstartedDeadLetters).toEqual([]);
+
+    const sameTransitionCaller = setup({
+      actors: { answerMachine },
+      schemas: {
+        children: {
+          target: z.custom<ActorRefFrom<typeof answerMachine>>()
+        },
+        context: z.object({ error: z.instanceof(Error).optional() }),
+        events: {
+          go: z.object({}),
+          answered: z.object({}),
+          failed: z.object({ error: z.instanceof(Error) })
+        }
+      }
+    }).createMachine({
+      context: {},
+      invoke: { id: 'target', src: 'answerMachine' },
+      on: {
+        go: ({ children }, enq) => {
+          enq.stop(children.target);
+          enq.ask(
+            children.target,
+            { type: 'getAnswer', question: 'y' },
+            {
+              reply: () => ({ type: 'answered' }),
+              error: (error) => ({ type: 'failed', error })
+            }
+          );
+        },
+        failed: ({ event }) => ({ context: { error: event.error } })
+      }
+    });
+    const callerActor = createActor(sameTransitionCaller).start();
+    callerActor.send({ type: 'go' });
+    const snap = await waitFor(
+      callerActor,
+      (s) => s.context.error !== undefined
+    );
+    expect(snap.context.error).toBeInstanceOf(ActorStoppedError);
+  });
+
+  it('does not relay to already-done or already-errored targets in enq.ask and observes the target error', async () => {
+    const boom = new Error('boom');
+    const doneAsync = createAsyncLogic({
+      run: async () => 'ok'
+    });
+    const failedAsync = createAsyncLogic({
+      run: async () => {
+        throw boom;
+      }
+    });
+
+    const doneDeadLetters: unknown[] = [];
+    const doneTarget = createActor(doneAsync, {
+      onRejectedEvent: (r) => doneDeadLetters.push(r)
+    }).start();
+    await waitFor(doneTarget, (s) => s.status === 'done');
+
+    const doneError = await askViaParent(
+      doneTarget as unknown as ActorRefFrom<typeof answerMachine>
+    );
+    expect(doneError).toBeInstanceOf(ActorStoppedError);
+    expect(doneDeadLetters).toEqual([]);
+
+    // Do not pre-subscribe to failedTarget's errors: enq.ask must observe the
+    // failure so it neither emits a dead letter nor escapes globally.
+    const failedDeadLetters: unknown[] = [];
+    const failedTarget = createActor(failedAsync, {
+      onRejectedEvent: (r) => failedDeadLetters.push(r)
+    }).start();
+    while (failedTarget.getSnapshot().status === 'active') {
+      await Promise.resolve();
+    }
+    expect(failedTarget.getSnapshot().status).toBe('error');
+
+    const failedError = await askViaParent(
+      failedTarget as unknown as ActorRefFrom<typeof answerMachine>
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(failedError).toBeInstanceOf(ActorStoppedError);
+    expect(failedError?.cause).toBe(boom);
+    expect(failedDeadLetters).toEqual([]);
+    expect(reportedUnhandledErrors).toEqual([]);
+  });
+
+  it('preserves and observes the actor error when actor.ask is called on an already-errored actor', async () => {
+    const boom = new Error('already failed');
+    const machine = createMachine({
+      schemas: {
+        events: {
+          ping: z.object({}),
+          crash: z.object({})
+        },
+        replies: { ping: z.object({ ok: z.boolean() }) }
+      },
+      on: {
+        ping: ({ event }, enq) => enq.reply(event.replyTo, { ok: true }),
+        crash: () => {
+          throw boom;
+        }
+      }
+    });
+    const actor = createActor(machine).start();
+    actor.send({ type: 'crash' });
+    expect(actor.getSnapshot().status).toBe('error');
+
+    const error = await actor.ask({ type: 'ping' }).catch((e) => e);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(error).toBeInstanceOf(ActorStoppedError);
+    expect(error.cause).toBe(boom);
+    expect(reportedUnhandledErrors).toEqual([]);
+  });
+
+  it('observes initialTransition errors when enq.ask or actor.ask runs before start()', async () => {
+    const boom = new Error('init boom');
+    const failingInit = createMachine({
+      schemas: {
+        events: { getAnswer: z.object({ question: z.string() }) },
+        replies: { getAnswer: z.object({ answer: z.number() }) }
+      },
+      context: () => {
+        throw boom;
+      },
+      on: {
+        getAnswer: ({ event }, enq) => enq.reply(event.replyTo, { answer: 1 })
+      }
+    });
+
+    const askTarget = createActor(failingInit);
+    expect(askTarget.getSnapshot().status).toBe('error');
+    const askError = await askTarget
+      .ask({ type: 'getAnswer', question: 'x' })
+      .catch((e) => e);
+    askTarget.start();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(askError).toBeInstanceOf(ActorStoppedError);
+    expect(askError.cause).toBe(boom);
+    expect(reportedUnhandledErrors).toEqual([]);
+
+    const enqTarget = createActor(failingInit);
+    expect(enqTarget.getSnapshot().status).toBe('error');
+    const enqError = await askViaParent(
+      enqTarget as unknown as ActorRefFrom<typeof answerMachine>
+    );
+    enqTarget.start();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(enqError).toBeInstanceOf(ActorStoppedError);
+    expect(enqError?.cause).toBe(boom);
+    expect(reportedUnhandledErrors).toEqual([]);
+  });
+
+  it('observes a startup error handled through a forwarding proxy', async () => {
+    const boom = new Error('init boom');
+    const failing = createMachine({
+      context: () => {
+        throw boom;
+      }
+    });
+    const ref = new Proxy(createActor(failing), {});
+    const error = vi.fn();
+
+    ref.start();
+    ref.subscribe({ error });
+
+    expect(error).toHaveBeenCalledWith(boom);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reportedUnhandledErrors).toEqual([]);
+  });
+
+  it('handles read-only proxies and frozen refs wrapping unsubscribed errored actors in actor.ask and enq.ask', async () => {
+    const boom = new Error('proxy boom');
+    const failing = createMachine({
+      schemas: {
+        events: {
+          getAnswer: z.object({ question: z.string() }),
+          crash: z.object({})
+        },
+        replies: { getAnswer: z.object({ answer: z.number() }) }
+      },
+      on: {
+        getAnswer: ({ event }, enq) => enq.reply(event.replyTo, { answer: 1 }),
+        crash: () => {
+          throw boom;
+        }
+      }
+    });
+    const failingInit = createMachine({
+      schemas: {
+        events: { getAnswer: z.object({ question: z.string() }) },
+        replies: { getAnswer: z.object({ answer: z.number() }) }
+      },
+      context: () => {
+        throw boom;
+      },
+      on: {
+        getAnswer: ({ event }, enq) => enq.reply(event.replyTo, { answer: 1 })
+      }
+    });
+
+    const wrapReadOnly = <T extends object>(target: T, bindMethods: boolean) =>
+      new Proxy(target, {
+        ...(bindMethods && {
+          get(t, prop) {
+            const value = Reflect.get(t, prop, t);
+            return typeof value === 'function' ? value.bind(t) : value;
+          }
+        }),
+        set() {
+          return false;
+        }
+      });
+
+    for (const bindMethods of [false, true]) {
+      // Already-started unsubscribed errored actor behind a read-only proxy:
+      const startedForAsk = createActor(failing).start();
+      startedForAsk.send({ type: 'crash' });
+      const askError = await wrapReadOnly(startedForAsk, bindMethods)
+        .ask({ type: 'getAnswer', question: 'x' })
+        .catch((e) => e);
+      expect(askError).toBeInstanceOf(ActorStoppedError);
+      expect(askError.cause).toBe(boom);
+
+      const startedForEnq = createActor(failing).start();
+      startedForEnq.send({ type: 'crash' });
+      const enqError = await askViaParent(
+        wrapReadOnly(startedForEnq, bindMethods) as unknown as ActorRefFrom<
+          typeof answerMachine
+        >
+      );
+      expect(enqError).toBeInstanceOf(ActorStoppedError);
+      expect(enqError?.cause).toBe(boom);
+
+      // Unstarted initialTransition-errored actor behind a read-only proxy, then start():
+      const preStartForAsk = createActor(failingInit);
+      const preAskError = await wrapReadOnly(preStartForAsk, bindMethods)
+        .ask({ type: 'getAnswer', question: 'x' })
+        .catch((e) => e);
+      preStartForAsk.start();
+      expect(preAskError).toBeInstanceOf(ActorStoppedError);
+      expect(preAskError.cause).toBe(boom);
+
+      const preStartForEnq = createActor(failingInit);
+      const preEnqError = await askViaParent(
+        wrapReadOnly(preStartForEnq, bindMethods) as unknown as ActorRefFrom<
+          typeof answerMachine
+        >
+      );
+      preStartForEnq.start();
+      expect(preEnqError).toBeInstanceOf(ActorStoppedError);
+      expect(preEnqError?.cause).toBe(boom);
+    }
+
+    // Frozen errored actor ref (no property writes allowed):
+    const frozenTarget = createActor(failing).start();
+    frozenTarget.send({ type: 'crash' });
+    Object.freeze(frozenTarget);
+    const frozenError = await frozenTarget
+      .ask({ type: 'getAnswer', question: 'x' })
+      .catch((e) => e);
+    expect(frozenError).toBeInstanceOf(ActorStoppedError);
+    expect(frozenError.cause).toBe(boom);
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reportedUnhandledErrors).toEqual([]);
   });
 });
