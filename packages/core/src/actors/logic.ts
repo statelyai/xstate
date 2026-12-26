@@ -468,7 +468,8 @@ export function createStepLogic<
     } as StepSnapshot<TContext, TOutput, TInput>;
 
     if ('context' in snapshot || patch?.context !== undefined) {
-      (nextSnapshot as any).context = patch?.context ?? snapshot.context;
+      (nextSnapshot as any).context =
+        patch?.context === undefined ? snapshot.context : patch.context;
     }
     if (patch?.effects || Object.keys(trackedEffects).length) {
       (nextSnapshot as any).effects = {
