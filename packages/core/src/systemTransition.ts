@@ -19,6 +19,7 @@ import {
 import { isSerializedActorRef } from './remoteActorRef.ts';
 import {
   getTimerKey,
+  matchesScheduledTimerKey,
   matchesTimerKey,
   readTimerKey,
   serializeTimerKey
@@ -933,6 +934,21 @@ class SystemReduction {
 
   private cancel(ref: SystemActorReference, key?: TimerKey) {
     if (key) {
+      if ('event' in key) {
+        for (const [timerKey, timer] of Object.entries(this.snapshot.timers)) {
+          if (
+            !sameActor(timer.source, ref) ||
+            timer.event.type !== 'xstate.timer'
+          ) {
+            continue;
+          }
+          const scheduled = readTimerKey(timer.event);
+          if (scheduled && matchesScheduledTimerKey(scheduled, key)) {
+            delete this.snapshot.timers[timerKey];
+          }
+        }
+        return;
+      }
       delete this.snapshot.timers[
         systemTimerKey(ref, { type: 'xstate.timer', ...key })
       ];

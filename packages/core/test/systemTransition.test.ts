@@ -1462,3 +1462,32 @@ it('relays child rejections to invoke onRejection and listeners like live actors
   expect(live.getSnapshot().context).toEqual(next.actors.root.snapshot.context);
   live.stop();
 });
+
+it('removes pending system timers when cancelling by a partial { event } TimerKey', () => {
+  const machine = createMachine({
+    id: 'm',
+    initial: 'waiting',
+    states: {
+      waiting: {
+        after: { 1000: { target: 'done' } },
+        on: {
+          CANCEL: (_, enq) => {
+            enq.cancel({
+              event: { type: 'xstate.after', stateId: 'm.waiting' }
+            });
+          }
+        }
+      },
+      done: {}
+    }
+  });
+
+  const [initial] = initialSystemTransition({ root: machine });
+  expect(initial.timers).toHaveLength(1);
+
+  const [cancelled] = systemTransition({ root: machine }, initial, 'm', {
+    type: 'CANCEL'
+  });
+  expect((cancelled.actors.m.snapshot as any).timers).toEqual([]);
+  expect(cancelled.timers).toEqual([]);
+});

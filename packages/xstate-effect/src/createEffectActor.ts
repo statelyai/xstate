@@ -120,7 +120,14 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
         | MailboxItem<EventFromLogic<TLogic>, SnapshotFrom<TLogic>>
         | undefined;
       const getDelivered = () => delivered;
-      const timers = new Map<string, Fiber.Fiber<void>>();
+      const timers = new Map<
+        string,
+        {
+          sessionId: string | undefined;
+          key: TimerKey;
+          fiber: Fiber.Fiber<void>;
+        }
+      >();
       // Local actors whose stop or termination has not reached the
       // adapter yet. A parent can drop a child from its snapshot while that
       // stop waits in the durable operation queue.
@@ -138,14 +145,53 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
           Queue.offerUnsafe(mailbox, item);
         }
       };
+      const normalizeEventTimerIdentity = (event: AnyEventObject) => {
+        const { stateId, delay, actorId } = event as {
+          stateId?: unknown;
+          delay?: unknown;
+          actorId?: unknown;
+        };
+        switch (event.type) {
+          case 'xstate.after':
+            return { type: event.type, delay, stateId };
+          case 'xstate.timeout.state':
+            return { type: event.type, stateId };
+          case 'xstate.timeout.actor':
+            return { type: event.type, actorId };
+          default:
+            return event;
+        }
+      };
       const timerKey = (source: AnyActor, timer: TimerKey) => {
         const key =
           'id' in timer
             ? { id: timer.id }
             : 'seq' in timer
               ? { seq: timer.seq }
-              : { event: timer.event };
+              : { event: normalizeEventTimerIdentity(timer.event) };
         return `${source.sessionId}:${JSON.stringify(key)}`;
+      };
+      const matchesEffectTimerKey = (
+        scheduled: TimerKey,
+        pattern: TimerKey
+      ) => {
+        if ('id' in pattern) {
+          return 'id' in scheduled && scheduled.id === pattern.id;
+        }
+        if ('seq' in pattern) {
+          return 'seq' in scheduled && scheduled.seq === pattern.seq;
+        }
+        if (!('event' in scheduled)) {
+          return false;
+        }
+        const scheduledEvent = scheduled.event as Record<string, unknown>;
+        const patternEvent = pattern.event as Record<string, unknown>;
+        for (const field in patternEvent) {
+          if (scheduledEvent[field] !== patternEvent[field]) {
+            return false;
+          }
+        }
+        return true;
       };
 
       const clock = Context.get(context, Clock.Clock);
@@ -210,13 +256,19 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
           },
           scheduleTimer: (source, timer, delay) => {
             const key = timerKey(source, timer);
-            timers.get(key)?.interruptUnsafe();
+            timers.get(key)?.fiber.interruptUnsafe();
+            const slot: { fiber?: Fiber.Fiber<void>; finished: boolean } = {
+              finished: false
+            };
             const fiber = Fiber.runIn(
               runFork(
                 Effect.andThen(
                   Effect.sleep(Duration.millis(delay)),
                   Effect.sync(() => {
-                    timers.delete(key);
+                    slot.finished = true;
+                    if (slot.fiber && timers.get(key)?.fiber === slot.fiber) {
+                      timers.delete(key);
+                    }
                     const timerEvent: AnyEventObject = {
                       type: XSTATE_TIMER,
                       ...timer
@@ -234,17 +286,36 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
               ),
               actorScope
             );
-            timers.set(key, fiber);
+            slot.fiber = fiber;
+            if (!slot.finished) {
+              timers.set(key, {
+                sessionId: source.sessionId,
+                key: timer,
+                fiber
+              });
+            }
           },
           cancelTimer: (source, timer) => {
+            if ('event' in timer) {
+              for (const [key, entry] of timers) {
+                if (
+                  entry.sessionId === source.sessionId &&
+                  matchesEffectTimerKey(entry.key, timer)
+                ) {
+                  entry.fiber.interruptUnsafe();
+                  timers.delete(key);
+                }
+              }
+              return;
+            }
             const key = timerKey(source, timer);
-            timers.get(key)?.interruptUnsafe();
+            timers.get(key)?.fiber.interruptUnsafe();
             timers.delete(key);
           },
           cancelAllTimers: (source) => {
-            for (const [key, fiber] of timers) {
-              if (key.startsWith(`${source.sessionId}:`)) {
-                fiber.interruptUnsafe();
+            for (const [key, entry] of timers) {
+              if (entry.sessionId === source.sessionId) {
+                entry.fiber.interruptUnsafe();
                 timers.delete(key);
               }
             }
@@ -305,8 +376,8 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
           return;
         }
         stopped = true;
-        for (const fiber of timers.values()) {
-          fiber.interruptUnsafe();
+        for (const entry of timers.values()) {
+          entry.fiber.interruptUnsafe();
         }
         timers.clear();
         const current = actor.getSnapshot();

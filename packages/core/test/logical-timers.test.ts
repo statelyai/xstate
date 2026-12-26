@@ -496,3 +496,37 @@ it('keeps anonymous timer keys stable when named timers are also scheduled', () 
   expect(snapshot.timers[1].seq).toBe(0);
   expect(snapshot.timers.map((timer) => timer.occurrence)).toEqual([0, 1]);
 });
+
+it('clears scheduled runtime timers when cancelling by a partial { event } TimerKey', () => {
+  const clock = new SimulatedClock();
+  const machine = createMachine({
+    id: 'm',
+    initial: 'waiting',
+    states: {
+      waiting: {
+        after: { 1000: { target: 'done' } },
+        on: {
+          CANCEL: (_, enq) => {
+            enq.cancel({
+              event: { type: 'xstate.after', stateId: 'm.waiting' }
+            });
+          }
+        }
+      },
+      done: {}
+    }
+  });
+  const actor = createActor(machine, { clock }).start();
+  expect(actor.getSnapshot().timers).toHaveLength(1);
+  expect(Object.keys(actor.system.getSnapshot()._scheduledTimers)).toHaveLength(
+    1
+  );
+
+  actor.send({ type: 'CANCEL' });
+  expect(actor.getSnapshot().timers).toEqual([]);
+  expect(actor.system.getSnapshot()._scheduledTimers).toEqual({});
+
+  clock.increment(1000);
+  expect(actor.getSnapshot().value).toBe('waiting');
+  actor.stop();
+});

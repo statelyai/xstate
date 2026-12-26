@@ -1,11 +1,13 @@
 import {
   Cause,
+  Clock,
   Context,
   Deferred,
   Duration,
   Effect,
   Exit,
   Fiber,
+  Layer,
   Scope,
   Stream
 } from 'effect';
@@ -31,6 +33,7 @@ import {
   createEffectStreamLogic,
   setupEffect,
   join,
+  sendAndAwait,
   withActorScope
 } from './index.ts';
 
@@ -1333,6 +1336,60 @@ describe('@xstate/effect runtime', () => {
       }
     });
   });
+
+  it.each([
+    {
+      name: 'reordered { type, stateId, delay } key',
+      key: { type: 'xstate.after', stateId: 'machine.waiting', delay: 1000 }
+    },
+    {
+      name: 'partial { type, stateId } key',
+      key: { type: 'xstate.after', stateId: 'machine.waiting' }
+    }
+  ])(
+    'interrupts the Effect sleep fiber when cancelling an after timer with $name',
+    async ({ key }) => {
+      const state = { pending: 0 };
+      const layer = Layer.effect(
+        Clock.Clock,
+        Effect.map(TestClock.make(), (clock) => ({
+          ...clock,
+          sleep: (duration: Duration.Duration) =>
+            Effect.suspend(() => {
+              state.pending++;
+              return clock.sleep(duration);
+            }).pipe(Effect.ensuring(Effect.sync(() => state.pending--)))
+        }))
+      );
+
+      const machine = createMachine({
+        id: 'machine',
+        initial: 'waiting',
+        states: {
+          waiting: {
+            after: { 1000: { target: 'done' } },
+            on: {
+              CANCEL: (_, enq) => {
+                enq.cancel({ event: key });
+              }
+            }
+          },
+          done: {}
+        }
+      });
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const actor = yield* createEffectActor(machine);
+          yield* Effect.promise(() => until(() => state.pending === 1));
+          yield* sendAndAwait(actor, { type: 'CANCEL' });
+          yield* Effect.promise(() => until(() => state.pending === 0));
+          expect(actor.getSnapshot().timers).toEqual([]);
+          expect(state.pending).toBe(0);
+        }).pipe(Effect.scoped, Effect.provide(layer))
+      );
+    }
+  );
 });
 
 it.each(['task', 'stream', 'action', 'factory'] as const)(

@@ -17,7 +17,11 @@ import {
 } from './types.ts';
 import type { HomomorphicOmit } from './typeUtils.ts';
 import { XSTATE_TIMER } from './constants.ts';
-import { getScheduledTimerKey, matchesTimerKey } from './timerKey.ts';
+import {
+  getScheduledTimerKey,
+  matchesScheduledTimerKey,
+  matchesTimerKey
+} from './timerKey.ts';
 import { addSub, isFn, isStr, noop, toObserver } from './utils.ts';
 import { reportUnhandledError } from './reportUnhandledError.ts';
 import { attachAmbientInspector } from './inspectionAmbient.ts';
@@ -848,8 +852,7 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     }, delay);
   }
 
-  public cancel(source: AnyActor, key: TimerKey): void {
-    const scheduledTimerId = createScheduledTimerId(source, key);
+  private cancelScheduledTimer(scheduledTimerId: ScheduledTimerId): void {
     const timeout = this._timerMap?.[scheduledTimerId];
     if (this._timerMap) {
       delete this._timerMap[scheduledTimerId];
@@ -861,6 +864,24 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     if (timeout !== undefined) {
       this._clock.clearTimeout(timeout);
     }
+  }
+
+  public cancel(source: AnyActor, key: TimerKey): void {
+    if ('event' in key) {
+      if (this._snapshot._scheduledTimers !== emptyScheduledTimers) {
+        for (const id in this._snapshot._scheduledTimers) {
+          const timer = this._snapshot._scheduledTimers[id as ScheduledTimerId];
+          if (
+            timer.source.sessionId === source.sessionId &&
+            matchesScheduledTimerKey(timer.key, key)
+          ) {
+            this.cancelScheduledTimer(id as ScheduledTimerId);
+          }
+        }
+      }
+      return;
+    }
+    this.cancelScheduledTimer(createScheduledTimerId(source, key));
   }
 
   public cancelAll(actor: AnyActor): void {

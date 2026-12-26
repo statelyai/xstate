@@ -83,6 +83,23 @@ export function matchesTimerKey(timer: TimerIdentity, key: TimerKey): boolean {
   return true;
 }
 
+/** @internal Whether a scheduled `TimerKey` matches a cancellation `TimerKey`. */
+export function matchesScheduledTimerKey(
+  scheduled: TimerKey,
+  pattern: TimerKey
+): boolean {
+  if ('id' in pattern) {
+    return 'id' in scheduled && scheduled.id === pattern.id;
+  }
+  if ('seq' in pattern) {
+    return 'seq' in scheduled && scheduled.seq === pattern.seq;
+  }
+  if (!('event' in scheduled)) {
+    return false;
+  }
+  return matchesTimerKey({ event: scheduled.event }, pattern);
+}
+
 /** @internal A private string form of a timer key, for in-memory maps. */
 export function serializeTimerKey(key: TimerKey): string {
   if ('id' in key) {
