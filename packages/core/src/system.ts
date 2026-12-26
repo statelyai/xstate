@@ -17,7 +17,7 @@ import {
 } from './types.ts';
 import type { HomomorphicOmit } from './typeUtils.ts';
 import { XSTATE_TIMER } from './constants.ts';
-import { getScheduledTimerKey, matchesTimerKey } from './timerKey.ts';
+import { getScheduledTimerKey, matchesTimerOccurrence } from './timerKey.ts';
 import { addSub, isFn, isStr, noop, toObserver } from './utils.ts';
 import { reportUnhandledError } from './reportUnhandledError.ts';
 import { attachAmbientInspector } from './inspectionAmbient.ts';
@@ -420,7 +420,7 @@ function findLogicalTimer(
 ): LogicalTimer | undefined {
   return (
     source.getSnapshot()?.timers as readonly LogicalTimer[] | undefined
-  )?.find((timer) => matchesTimerKey(timer, key));
+  )?.find((timer) => matchesTimerOccurrence(timer, key));
 }
 
 /** @public */
