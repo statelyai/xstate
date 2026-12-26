@@ -45,7 +45,7 @@ function ignorePromiseRejection(value: PromiseLike<unknown>) {
   Promise.resolve(value).catch(() => {});
 }
 
-function createTransitionResult<
+export function createTransitionResult<
   TSnapshot extends StoreSnapshot<any>,
   TEmitted extends EventObject
 >(
