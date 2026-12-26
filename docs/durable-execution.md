@@ -318,22 +318,23 @@ let logicalNow = startedAt;
 const durable = createDurable(machine, {
   ...adapter,
   now: () => logicalNow,
-  // Restoring a checkpoint schedules its timers again. Keep a deadline that is
-  // already stored for the timer instead of moving it to `logicalNow + delay`.
+  // Restoring a checkpoint schedules its timers again. If this `occurrence` is
+  // already stored, keep its deadline. A new one replaces the timer's old record.
   scheduleTimer: (source, timer, delay) =>
-    db.insertTimerIfMissing({
+    db.saveTimerOccurrence({
       address: source.address,
       dueAt: logicalNow + delay,
       event: { type: 'xstate.timer', ...timer }
     })
 });
 
-// Read both lists in one query or transaction, so a command accepted between
-// two separate reads cannot be skipped in favor of a later timer.
+// Take the time first, then read both lists in one query or transaction. A
+// command accepted before `now` is then always part of the selection.
+const now = host.now();
 const { commands, timers } = await db.pendingDeliveries();
 // commands: { acceptedAt, event }[], timers: { address, dueAt, event }[]
 
-const next = selectNextDelivery({ commands, timers, now: host.now() });
+const next = selectNextDelivery({ commands, timers, now });
 
 switch (next.type) {
   case 'command':
@@ -371,10 +372,11 @@ it only because the wakeup was late.
 
 The host keeps the pending records accurate:
 
-- Read pending commands and timers from one consistent snapshot.
-- When a restored checkpoint schedules a timer that is already stored, keep its
-  stored deadline. Only a new timer gets `logicalNow + delay`.
-
+- Take `now` before reading, and read pending commands and timers from one
+  consistent snapshot.
+- When a restored checkpoint schedules an `occurrence` that is already stored,
+  keep its stored deadline. A new `occurrence` replaces the timer's record and
+  gets `logicalNow + delay`.
 - Remove the delivered command or timer together with saving the resulting
   checkpoint. A timer that fires is not reported through `cancelTimer`.
 - Remove a timer when `cancelTimer` runs, and every timer of `source.address`
