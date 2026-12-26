@@ -33,10 +33,14 @@ function resetFromLogic<
     getInitialSnapshot: () => logic.getInitialSnapshot(),
     transition: (snapshot, event) => {
       if (event.type === 'reset') {
-        const initialSnapshot = logic.getInitialSnapshot();
+        const initialSnapshot: any = logic.getInitialSnapshot();
+        // `persist` loads stored data into `context` and keeps the default apart
+        const initialContext: TContext =
+          initialSnapshot[Symbol.for('xstate-store-default-context')] ??
+          initialSnapshot.context;
         const resetContext = options?.to
-          ? options.to(initialSnapshot.context, snapshot.context)
-          : initialSnapshot.context;
+          ? options.to(initialContext, snapshot.context)
+          : initialContext;
 
         return [{ ...snapshot, context: resetContext }, []];
       }
