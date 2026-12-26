@@ -82,6 +82,29 @@ describe('@xstate/store-svelte', () => {
       unsubscribe();
     });
 
+    it('should receive a change made while handling the initial value', () => {
+      const store = createStore({
+        context: { count: 0 },
+        on: {
+          inc: (ctx) => ({ ...ctx, count: ctx.count + 1 })
+        }
+      });
+
+      const count$ = useSelector(store, (s) => s.context.count);
+
+      const values: number[] = [];
+      const unsubscribe = count$.subscribe((v) => {
+        values.push(v);
+        if (v === 0) {
+          store.trigger.inc();
+        }
+      });
+
+      expect(values).toEqual([0, 1]);
+
+      unsubscribe();
+    });
+
     it('should clean up subscription on unsubscribe', () => {
       const store = createStore({
         context: { count: 0 },

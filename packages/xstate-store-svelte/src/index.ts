@@ -65,7 +65,6 @@ export function useSelector<TStore extends XStateReadable<any>, TSelected>(
   return {
     subscribe(run) {
       let currentValue = selector(store.get());
-      run(currentValue);
 
       const { unsubscribe } = store.subscribe((state) => {
         const nextValue = selector(state);
@@ -74,6 +73,9 @@ export function useSelector<TStore extends XStateReadable<any>, TSelected>(
           run(currentValue);
         }
       });
+
+      // Subscribed first, so changes made while handling this value arrive.
+      run(currentValue);
 
       return unsubscribe;
     }
