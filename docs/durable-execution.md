@@ -318,19 +318,22 @@ let logicalNow = startedAt;
 const durable = createDurable(machine, {
   ...adapter,
   now: () => logicalNow,
+  // Restoring a checkpoint schedules its timers again. Keep a deadline that is
+  // already stored for the timer instead of moving it to `logicalNow + delay`.
   scheduleTimer: (source, timer, delay) =>
-    db.putTimer({
+    db.insertTimerIfMissing({
       address: source.address,
       dueAt: logicalNow + delay,
       event: { type: 'xstate.timer', ...timer }
     })
 });
 
-const next = selectNextDelivery({
-  commands: await db.pendingCommands(), // { acceptedAt, event }[]
-  timers: await db.pendingTimers(), // { address, dueAt, event }[]
-  now: host.now()
-});
+// Read both lists in one query or transaction, so a command accepted between
+// two separate reads cannot be skipped in favor of a later timer.
+const { commands, timers } = await db.pendingDeliveries();
+// commands: { acceptedAt, event }[], timers: { address, dueAt, event }[]
+
+const next = selectNextDelivery({ commands, timers, now: host.now() });
 
 switch (next.type) {
   case 'command':
@@ -367,6 +370,10 @@ is 2,000. Using 5,000 as the start would let a command accepted at 2,500 overtak
 it only because the wakeup was late.
 
 The host keeps the pending records accurate:
+
+- Read pending commands and timers from one consistent snapshot.
+- When a restored checkpoint schedules a timer that is already stored, keep its
+  stored deadline. Only a new timer gets `logicalNow + delay`.
 
 - Remove the delivered command or timer together with saving the resulting
   checkpoint. A timer that fires is not reported through `cancelTimer`.
