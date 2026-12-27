@@ -295,9 +295,11 @@ type NormalizeActorRef<TActorRef> =
     ? ActorRef<TSnapshot, TEvent, TEmitted, TSendEvent>
     : never;
 
-type DistributiveOmit<T, K extends keyof any> = T extends any
-  ? Omit<T, K>
-  : never;
+// Forks and joins require a parent. Exclude them before expanding the root
+// configuration so they do not multiply the machine's schema combinations.
+type RootStateConfig<T> = T extends { type: 'fork' | 'join' }
+  ? never
+  : Omit<T, 'output' | 'schemas'>;
 
 /**
  * Runtime options for state machine execution.
@@ -424,7 +426,7 @@ export type Next_MachineConfig<
     string,
     StandardSchemaV1
   >
-> = (DistributiveOmit<
+> = (RootStateConfig<
   Next_StateNodeConfig<
     TContext,
     DoNotInfer<TEvent>,
@@ -452,8 +454,7 @@ export type Next_MachineConfig<
         schemas: { rejections: TRejectionSchemaMap };
       }>
     >
-  >,
-  'output' | 'schemas'
+  >
 > & {
   /**
    * Declared only so that a leftover v5 `types` key is rejected instead of

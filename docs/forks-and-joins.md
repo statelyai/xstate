@@ -61,6 +61,8 @@ actor.getSnapshot().value;
 
 The machine never rests in the fork or the join itself. Subscribers see the state after the fork's targets or the join's target are entered.
 
+Declare forks and joins inside `states`. Neither can be the machine root.
+
 ## Forks
 
 A fork declares `type: 'fork'` and a `target` array with one state in each region it enters. Regions that are not listed start at their `initial` state. The targets must be in different regions of the same parallel state, or machine creation throws.

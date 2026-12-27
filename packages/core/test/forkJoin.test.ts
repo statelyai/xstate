@@ -1073,6 +1073,17 @@ describe('fork and join types', () => {
     expect(restored.getSnapshot().value).toBe('done');
   });
 
+  it('rejects forks and joins at the machine root', () => {
+    expect(() => {
+      // @ts-expect-error a fork requires a parent state
+      createMachine({ type: 'fork', target: ['a', 'b'] });
+    }).toThrow("A machine cannot have `type: 'fork'`.");
+    expect(() => {
+      // @ts-expect-error a join requires a parent state
+      createMachine({ type: 'join', target: 'a' });
+    }).toThrow("A machine cannot have `type: 'join'`.");
+  });
+
   it('rejects invalid configs', () => {
     const invalid = () => {
       createMachine({
