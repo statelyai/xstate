@@ -726,7 +726,10 @@ export function getJoinRegion(
 export function resolveJoinTargets(
   source: AnyStateNode,
   targets: readonly AnyStateNode[],
-  dynamicTransition?: Pick<AnyTransitionDefinition, 'target' | '_wrappedTarget'>
+  // Spelled out, because declarations are published without internal fields.
+  dynamicTransition?: Pick<AnyTransitionDefinition, 'target'> & {
+    _wrappedTarget?: string | readonly string[];
+  }
 ): readonly AnyStateNode[] {
   const join = targets.find((target) => target.type === 'join');
   if (!join) return targets;
