@@ -1,7 +1,7 @@
 import { createActor } from 'xstate';
 import { createMachineFromSCXML } from '../src/index.ts';
 
-function start(assignments: string) {
+function start(assignments: string, data = '') {
   return createActor(
     createMachineFromSCXML(`
     <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="editing">
@@ -9,9 +9,13 @@ function start(assignments: string) {
         <data id="scores" expr="[0, , 0]"/>
         <data id="user" expr="({ name: 'a', items: [{}] })"/>
         <data id="cursor" expr="({ index: 0 })"/>
+        ${data}
       </datamodel>
       <state id="editing">
         <transition event="GO">${assignments}</transition>
+        <transition event="SAVE">
+          <assign location="user.name" expr="_event.data.cursor.index"/>
+        </transition>
         <transition event="error.execution" target="failed"/>
       </state>
       <final id="failed"/>
@@ -108,5 +112,184 @@ it.each([
     expected === 'ok' ? 1 : 0
   );
   expect(before.context).toEqual({ scores: [0], cursor: { index: 0 } });
+  actor.stop();
+});
+
+it.each(['scores[++index]', 'scores[index += 1]'])(
+  'keeps the counter update in %s',
+  (location) => {
+    const actor = start(
+      `<assign location="${location}" expr="index + 6"/>
+       <assign location="user.name" expr="index"/>`,
+      '<data id="index" expr="0"/>'
+    );
+    const before = actor.getSnapshot();
+    actor.send({ type: 'GO' });
+    const { index, scores, user } = actor.getSnapshot().context;
+    expect(index).toBe(1);
+    expect(scores[1]).toBe(7);
+    expect(user.name).toBe(1);
+    expect(before.context.index).toBe(0);
+    actor.stop();
+  }
+);
+
+it.each([
+  ['cursor.index++', 0],
+  ['scores.push(1)', 4],
+  ['delete cursor.index', true]
+])('preserves earlier snapshots when evaluating %s', (expr, value) => {
+  const actor = start(`<assign location="user.name" expr="${expr}"/>`);
+  const before = actor.getSnapshot();
+  const { cursor, scores } = before.context;
+  actor.send({ type: 'GO' });
+  const after = actor.getSnapshot().context;
+  expect(after.user.name).toBe(value);
+  expect([after.cursor, after.scores]).not.toEqual([cursor, scores]);
+  expect(before.context.cursor).toEqual({ index: 0 });
+  expect(before.context.scores).toHaveLength(3);
+  actor.stop();
+});
+
+it('discards the mutations of a failed assignment', () => {
+  const actor = start(`
+    <assign location="cursor.index" expr="1"/>
+    <assign location="user.items[cursor.index++].name" expr="1"/>
+  `);
+  actor.send({ type: 'GO' });
+  expect(actor.getSnapshot().value).toBe('failed');
+  expect(actor.getSnapshot().context.cursor.index).toBe(1);
+  actor.stop();
+});
+
+it('does not copy unrelated data', () => {
+  const actor = start(
+    `<assign location="user.name" expr="box.get()"/>
+     <assign location="scores[0]" expr="metadata.version"/>`,
+    `<data id="box" expr="new (class { #n = 3; get() { return this.#n; } })()"/>
+     <data id="metadata" expr="Object.defineProperty({ [Symbol.for('tag')]: 'a' }, 'version', { value: 1 })"/>`
+  );
+  const before = actor.getSnapshot().context;
+  actor.send({ type: 'GO' });
+  const after = actor.getSnapshot().context;
+  expect(after.user.name).toBe(3);
+  expect(after.scores[0]).toBe(1);
+  expect(after.box).toBe(before.box);
+  expect(after.metadata).toBe(before.metadata);
+  expect(after.cursor).toBe(before.cursor);
+  actor.stop();
+});
+
+it('keeps non-enumerable and symbol-keyed fields of the assigned object', () => {
+  const actor = start(
+    '<assign location="metadata.name" expr="1"/>',
+    `<data id="metadata" expr="Object.defineProperty({ [Symbol.for('tag')]: 'a' }, 'version', { value: 1 })"/>`
+  );
+  actor.send({ type: 'GO' });
+  const { metadata } = actor.getSnapshot().context;
+  expect(metadata.name).toBe(1);
+  expect(metadata.version).toBe(1);
+  expect(Object.keys(metadata)).toEqual(['name']);
+  expect(metadata[Symbol.for('tag')]).toBe('a');
+  actor.stop();
+});
+
+it('updates every reference to an assigned object', () => {
+  const actor = start(`
+    <assign location="user.self" expr="({ user })"/>
+    <assign location="user.items[0].name" expr="'b'"/>
+    <assign location="cursor.item" expr="user.items[0]"/>
+    <assign location="cursor.item.name" expr="'c'"/>
+  `);
+  const before = actor.getSnapshot().context;
+  actor.send({ type: 'GO' });
+  const { user, cursor } = actor.getSnapshot().context;
+  expect(user.self.user).toBe(user);
+  expect(user.items[0]).toBe(cursor.item);
+  expect(user.items[0].name).toBe('c');
+  expect(before.user).toEqual({ name: 'a', items: [{}] });
+  actor.stop();
+});
+
+it('assigns through an object created by a computed key', () => {
+  const actor = start(
+    `<assign location="user.items[(user.items.push({}), 1)].name" expr="'b'"/>`
+  );
+  const before = actor.getSnapshot().context;
+  actor.send({ type: 'GO' });
+  expect(actor.getSnapshot().context.user.items).toEqual([{}, { name: 'b' }]);
+  expect(before.user.items).toEqual([{}]);
+  actor.stop();
+});
+
+it('assigns to a symbol key', () => {
+  const actor = start(
+    '<assign location="user[key]" expr="3"/>',
+    `<data id="key" expr="Symbol.for('n')"/>`
+  );
+  actor.send({ type: 'GO' });
+  const { user } = actor.getSnapshot().context;
+  expect(user[Symbol.for('n')]).toBe(3);
+  expect(Object.keys(user)).toEqual(['name', 'items']);
+  actor.stop();
+});
+
+it('keeps foreach items aligned with the array', () => {
+  const actor = start(
+    `<foreach array="rows" item="item" index="i">
+       <assign location="user.same" expr="(user.same ?? true) &amp;&amp; item === rows[i]"/>
+     </foreach>`,
+    '<data id="rows" expr="[{}, {}, {}]"/><data id="item"/><data id="i"/>'
+  );
+  actor.send({ type: 'GO' });
+  expect(actor.getSnapshot().context.user.same).toBe(true);
+  actor.stop();
+});
+
+it('reads unrelated data at most once per loop', () => {
+  let reads = 0;
+  const rows = Array.from(
+    { length: 50 },
+    () =>
+      new Proxy(
+        {},
+        {
+          ownKeys: () => {
+            reads++;
+            return [];
+          }
+        }
+      )
+  );
+  const actor = createActor(
+    createMachineFromSCXML(`
+      <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="a">
+        <datamodel><data id="rows"/><data id="item"/><data id="stats" expr="({ count: 0 })"/></datamodel>
+        <state id="a">
+          <transition event="GO">
+            <foreach array="rows" item="item"><assign location="stats.count" expr="stats.count + 1"/></foreach>
+          </transition>
+        </state>
+      </scxml>
+    `),
+    { input: { rows } }
+  ).start();
+  reads = 0;
+  actor.send({ type: 'GO' });
+  expect(actor.getSnapshot().context.stats.count).toBe(50);
+  expect(reads).toBeLessThanOrEqual(rows.length);
+  actor.stop();
+});
+
+it('does not change data already sent in an event', () => {
+  const actor = start(`
+    <assign location="cursor.index" expr="1"/>
+    <send event="SAVE" target="#_internal"><param name="cursor" expr="cursor"/></send>
+    <assign location="cursor.index" expr="2"/>
+  `);
+  actor.send({ type: 'GO' });
+  const { cursor, user } = actor.getSnapshot().context;
+  expect(cursor.index).toBe(2);
+  expect(user.name).toBe(1);
   actor.stop();
 });

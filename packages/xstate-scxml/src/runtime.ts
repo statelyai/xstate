@@ -1,4 +1,4 @@
-import { parseExpressionAt, type MemberExpression } from 'acorn';
+import { parseExpressionAt, type MemberExpression, type Node } from 'acorn';
 import {
   _parseDelayToMilliseconds as parseDelayToMilliseconds,
   _createMachineFromCompiledConfig as createMachineFromCompiledConfig,
@@ -874,19 +874,24 @@ function getFunctionDeclarations(code: string): string[] {
   return declarations;
 }
 
+function createDataScope(context: MachineContext): MachineContext {
+  return Object.fromEntries(
+    Object.entries(context).filter(([key]) => !SCXML_SYSTEM_VARIABLES.has(key))
+  );
+}
+
 /** Evaluates an SCXML expression with context variables available via `with`. */
 function evaluateExpr(
   context: MachineContext,
   expr: string,
   event: AnyEventObject | null,
-  self?: AnyActorRef
+  self?: AnyActorRef,
+  dataContext = createDataScope(context),
+  own?: (value: unknown) => unknown
 ): unknown {
   const normalizedExpr = expr.replace(/;+\s*$/, '');
   const sessionId = (self as any)?.sessionId ?? 'session_scxml';
   const machineName = self ? (scxmlMachineNames.get(self) ?? '') : '';
-  const dataContext = Object.fromEntries(
-    Object.entries(context).filter(([key]) => !SCXML_SYSTEM_VARIABLES.has(key))
-  );
   const fnBody = `
 ${self ? (scxmlScriptEnvironments.get(self)?.declarations.join('\n') ?? '') : ''}
 with (context) {
@@ -902,6 +907,7 @@ with (context) {
     '_name',
     '_ioprocessors',
     'In',
+    '_xstateOwn',
     fnBody
   );
   const In = (stateId: string) => {
@@ -980,15 +986,70 @@ with (context) {
     self
       ? getScxmlIoProcessors(self, sessionId)
       : { scxml: { location: `#_scxml_${sessionId}` } },
-    In
+    In,
+    own
   );
 
   return result;
 }
 
-// Keep the parsed path out of the serializable SCXML config. Only computed
-// keys are expressions. The receiver must start at a datamodel identifier.
-function parseLocation(location: string) {
+const MUTATING_ARRAY_METHODS = new Set([
+  'copyWithin',
+  'fill',
+  'pop',
+  'push',
+  'reverse',
+  'shift',
+  'sort',
+  'splice',
+  'unshift'
+]);
+
+/**
+ * Wraps each object an expression mutates in `_xstateOwn(...)`, so
+ * `cursor.index++` updates a copy of `cursor`. Function bodies are left alone
+ * because they can run after the assignment.
+ */
+function isolateMutations(source: string): string {
+  const inserts: Array<[index: number, text: string]> = [];
+  const visit = (node: Node & Record<string, any>) => {
+    if (/Function/.test(node.type)) return;
+    const target =
+      node.type === 'AssignmentExpression'
+        ? node.left
+        : node.type === 'UpdateExpression' ||
+            (node.type === 'UnaryExpression' && node.operator === 'delete')
+          ? node.argument
+          : node.type === 'CallExpression' &&
+              MUTATING_ARRAY_METHODS.has(node.callee.property?.name)
+            ? node.callee
+            : undefined;
+    if (target?.type === 'MemberExpression') {
+      inserts.push([target.object.start, '_xstateOwn(']);
+      inserts.push([target.object.end, ')']);
+    }
+    for (const child of Object.values(node).flat()) {
+      if (typeof child?.type === 'string') visit(child);
+    }
+  };
+  try {
+    visit(parseExpressionAt(source, 0, { ecmaVersion: 'latest' }));
+  } catch {
+    // Evaluating the expression reports the syntax error.
+    return source;
+  }
+  return inserts
+    .sort(([a], [b]) => b - a)
+    .reduce(
+      (result, [index, text]) =>
+        result.slice(0, index) + text + result.slice(index),
+      source
+    );
+}
+
+// Keep the parsed action out of the serializable SCXML config. The receiver
+// must start at a datamodel identifier.
+function parseAssign({ location, expr }: ScxmlAssignJSON) {
   const source = location.trim();
   let node = parseExpressionAt(source, 0, { ecmaVersion: 'latest' });
   const path: MemberExpression[] = [];
@@ -1005,59 +1066,144 @@ function parseLocation(location: string) {
   ) {
     throw new Error(`Invalid assign location: ${location}`);
   }
-  return { source, root: node.name, path };
+  const keys = path.map(({ computed, property }) => {
+    const text = source.slice(property.start, property.end);
+    return computed
+      ? { expr: isolateMutations(text) }
+      : { name: property.type === 'Identifier' ? property.name : text };
+  });
+  const value = isolateMutations(expr);
+  return {
+    root: node.name,
+    keys,
+    expr: value,
+    mutates: [value, ...keys.map((key) => key.expr)].some((text) =>
+      text?.includes('_xstateOwn(')
+    )
+  };
 }
 
-const locations = new WeakMap<
+const parsedAssigns = new WeakMap<
   ScxmlAssignJSON,
-  ReturnType<typeof parseLocation>
+  ReturnType<typeof parseAssign>
 >();
+
+function isPlainObject(value: unknown): value is object {
+  if (!value || typeof value !== 'object') return false;
+  if (Array.isArray(value)) return true;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+/** Copies own properties, without reading accessors. */
+function copyObject(value: object): object {
+  const copy = Array.isArray(value)
+    ? new Array(value.length)
+    : Object.create(Object.getPrototypeOf(value));
+  for (const key of Reflect.ownKeys(value)) {
+    if (key === 'length' && Array.isArray(value)) continue;
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
+    // The copy of a frozen object is writable.
+    if ('value' in descriptor) descriptor.writable = true;
+    descriptor.configurable = true;
+    Object.defineProperty(copy, key, descriptor);
+  }
+  return copy;
+}
 
 function assignLocation(
   context: MachineContext,
   action: ScxmlAssignJSON,
   event: AnyEventObject,
-  self: AnyActorRef
+  self: AnyActorRef,
+  /** Objects created by earlier assignments that only `context` refers to. */
+  owned = new WeakSet<object>()
 ): MachineContext {
-  let parsed = locations.get(action);
+  let parsed = parsedAssigns.get(action);
   if (!parsed) {
-    parsed = parseLocation(action.location);
-    locations.set(action, parsed);
+    parsed = parseAssign(action);
+    parsedAssigns.set(action, parsed);
   }
-  const { source, root, path } = parsed;
-  if (!path.length) {
-    return {
-      ...context,
-      [root]: evaluateExpr(context, action.expr, event, self)
-    };
+  // A failed assignment must not leave its mutations in shared copies.
+  if (parsed.mutates) owned = new WeakSet();
+  // Expressions share one scope, so `scores[++index]` updates `index`.
+  const scope = createDataScope(context);
+  // References that must follow an object when it is copied.
+  const held: { receiver: any; value?: unknown } = { receiver: scope };
+  const path = new Set<object>();
+  owned.add(scope).add(held);
+  const canCopy = (value: unknown): value is object =>
+    isPlainObject(value) ||
+    path.has(value as object) ||
+    owned.has(value as object);
+
+  /**
+   * Replaces an object with a copy everywhere the datamodel refers to it.
+   * Copies only that object and the objects that lead to it, so earlier
+   * snapshots and unrelated data stay as they are.
+   */
+  function own(target: unknown): unknown {
+    if (!canCopy(target) || owned.has(target)) return target;
+    const references = new Map<object, Array<[object, PropertyKey]>>([
+      [scope, []],
+      [held, []]
+    ]);
+    for (const holder of references.keys()) {
+      for (const key of Reflect.ownKeys(holder)) {
+        const value = Object.getOwnPropertyDescriptor(holder, key)!.value;
+        if (!canCopy(value)) continue;
+        const known = references.get(value);
+        if (known) known.push([holder, key]);
+        else references.set(value, [[holder, key]]);
+      }
+    }
+    if (!references.has(target)) return target;
+
+    const copies = new Map([[target, copyObject(target)]]);
+    for (const original of copies.keys()) {
+      for (const [holder] of references.get(original)!) {
+        if (!owned.has(holder) && !copies.has(holder)) {
+          copies.set(holder, copyObject(holder));
+        }
+      }
+    }
+    for (const [original, copy] of copies) {
+      for (const [holder, key] of references.get(original)!) {
+        Reflect.set(copies.get(holder) ?? holder, key, copy);
+      }
+    }
+    for (const copy of copies.values()) owned.add(copy);
+    return copies.get(target);
   }
 
-  // Computed keys can update other datamodel entries. Clone once for the
-  // whole assignment so aliases and cycles point into the same snapshot.
-  const receivers = new WeakSet<object>();
-  const next = cloneDatamodelValue(
-    context,
-    new WeakMap(),
-    receivers
-  ) as MachineContext;
-  let receiver: MachineContext = next;
-  let key = root;
-  for (const { computed, property } of path) {
-    const child = Object.hasOwn(receiver, key) && receiver[key];
-    if (!receivers.has(child)) {
-      throw new Error(`Invalid assign location: ${source}`);
+  const evaluate = (expr: string) =>
+    evaluateExpr(context, expr, event, self, scope, own);
+  let key: PropertyKey = parsed.root;
+  for (const segment of parsed.keys) {
+    const child: unknown =
+      Object.hasOwn(held.receiver, key) && held.receiver[key];
+    // Assignments can also address own fields of script-created objects
+    // (W3C test 452), but not of built-ins such as `Date`.
+    if (
+      !Array.isArray(child) &&
+      Object.prototype.toString.call(child) !== '[object Object]'
+    ) {
+      throw new Error(`Invalid assign location: ${action.location}`);
     }
-    receiver = child;
-    const text = source.slice(property.start, property.end);
-    key = computed
-      ? String(evaluateExpr(next, text, event, self))
-      : property.type === 'Identifier'
-        ? property.name
-        : text;
+    path.add(child as object);
+    held.receiver = child;
+    if (segment.expr === undefined) {
+      key = segment.name;
+    } else {
+      const value = evaluate(segment.expr);
+      key = typeof value === 'symbol' ? value : String(value);
+    }
     if (key === '__proto__')
-      throw new Error(`Invalid assign location: ${source}`);
+      throw new Error(`Invalid assign location: ${action.location}`);
   }
-  const value = evaluateExpr(next, action.expr, event, self);
+  held.value = evaluate(parsed.expr);
+  own(held.receiver);
+  const { receiver, value } = held;
   if (Object.hasOwn(receiver, key)) {
     receiver[key] = value;
   } else {
@@ -1068,23 +1214,19 @@ function assignLocation(
       configurable: true
     });
   }
-  return next;
+  return { ...context, ...scope };
 }
 
 function cloneDatamodelValue(
   value: unknown,
-  seen = new WeakMap<object, unknown>(),
-  receivers?: WeakSet<object>
+  seen = new WeakMap<object, unknown>()
 ): unknown {
   if (!value || typeof value !== 'object') return value;
   const prototype = Object.getPrototypeOf(value);
-  // Assignments can also address own fields of script-created objects
-  // (W3C test 452). Never write through an uncopyable receiver.
   if (
     !Array.isArray(value) &&
     prototype !== Object.prototype &&
-    prototype !== null &&
-    !(receivers && Object.prototype.toString.call(value) === '[object Object]')
+    prototype !== null
   ) {
     return value;
   }
@@ -1093,10 +1235,9 @@ function cloneDatamodelValue(
     ? new Array(value.length)
     : Object.create(prototype);
   seen.set(value, clone);
-  receivers?.add(clone);
   for (const key of Object.keys(value)) {
     Object.defineProperty(clone, key, {
-      value: cloneDatamodelValue(Reflect.get(value, key), seen, receivers),
+      value: cloneDatamodelValue(Reflect.get(value, key), seen),
       writable: true,
       enumerable: true,
       configurable: true
@@ -1618,6 +1759,8 @@ export function createMachineFromSCXMLConfig(
     enq: any;
     self: AnyActorRef;
     errored: boolean;
+    /** Lets consecutive assignments reuse their copies. */
+    owned?: WeakSet<object>;
   }
 
   function executeActionDefinition(
@@ -1669,6 +1812,13 @@ export function createMachineFromSCXMLConfig(
     let context: MachineContext | undefined;
     for (const action of actions) {
       if (state.errored) break;
+      // Other actions can keep a reference to the data, for example in an event.
+      if (
+        isResolvable(action) ||
+        !['scxml.assign', 'scxml.foreach', 'scxml.if'].includes(action.type)
+      ) {
+        state.owned = undefined;
+      }
       if (isResolvable(action)) {
         const result = evaluateResolvable(
           action,
@@ -1793,7 +1943,8 @@ export function createMachineFromSCXMLConfig(
             { ...x.context, ...context },
             action as ScxmlAssignJSON,
             x.event,
-            x.self
+            x.self,
+            (state.owned ??= new WeakSet())
           );
         } catch (err) {
           raiseErrorExecution(state, 'assign', err);
