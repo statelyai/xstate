@@ -14,7 +14,7 @@ import type {
   AnyStateNode,
   AnyTransitionDefinition
 } from './types.ts';
-import { defineOwnProperty, fail, normalizeTarget, toArray } from './utils.ts';
+import { defineOwnProperty, fail, normalizeTarget } from './utils.ts';
 import { xstateError } from './xstateError.ts';
 
 /**
@@ -95,30 +95,12 @@ export function formatJoins(root: AnyStateNode): void {
 
   for (const join of joins) {
     const regions = incoming.get(join)!;
-    const siblings = Object.values(join.parent!.states);
-    const declared = toArray((join.config as { regions?: string[] }).regions);
-    for (const key of declared) {
-      const owners = regions.size
-        ? [[...regions][0].parent!]
-        : siblings.filter(
-            (node) =>
-              node.type === 'parallel' &&
-              declared.every((region) => Object.hasOwn(node.states, region))
-          );
-      if (owners.length !== 1 || !Object.hasOwn(owners[0].states, key)) {
-        invalidJoin(
-          join,
-          `region "${key}" was not found in one parallel state beside the join.`
-        );
-      }
-      regions.add(owners[0].states[key]);
-    }
 
     const owner = [...regions][0]?.parent;
     if (!owner || regions.size < 2) {
       invalidJoin(
         join,
-        'at least two regions must lead to it. If a transition function returns the join as its target, list the keys of the participating regions in `regions`.'
+        'at least two regions must lead to it. A transition function cannot: use a transition object such as `{ target }`.'
       );
     }
     join._joinRegions = new Map();

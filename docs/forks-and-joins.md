@@ -5,6 +5,8 @@ description: Enter several parallel regions at once and leave when every region 
 
 A fork enters several regions of a [parallel state](parallel-states.md) at chosen states. A join leaves a parallel state once every participating region is ready. They match the fork and join pseudostates in UML and the `<<fork>>` and `<<join>>` states in Mermaid.
 
+Use them mainly to represent diagrams that have forks and joins. In other machines, a transition can [target several regions](parallel-states.md#targeting-several-regions-at-once) without a fork, and `onDone` on the parallel state is simpler than a join when every region finishes.
+
 ```ts
 import { createActor, createMachine } from 'xstate';
 
@@ -84,26 +86,31 @@ The transition into the join decides what a region does while it waits.
 
 In the example, `paid` uses `always`. After `PAID`, the region stays in `paid` until stock is reserved, so `REFUND` still works. `checking` uses an event, so after `RESERVED` the value of `stock` is `'ready'`.
 
-The actions and context updates of an `always` transition run when the join is taken, not when the region starts to wait. Those of a triggered transition run with its event. An `always` function that leads to a join must not read from an actor reference returned by `enq.spawn(...)`, because the actor does not exist until the join is taken. If it does, the region leaves its state and waits at the join.
+The context update of an `always` transition runs when the join is taken, not when the region starts to wait. That of a triggered transition runs with its event.
 
 Invocations declared on the region itself keep running while the region waits. They stop when the parallel state is left.
+
+### Transition functions
+
+Only a transition object can target a join, so that the machine knows every region that leads to it when it is created. A [transition function](transitions.md) or a [choice state](choice-states.md) that returns a join throws when it runs. Return a state that leads to the join instead.
+
+```ts
+card: {
+  on: {
+    PAID: ({ context, event }) =>
+      event.amount >= context.total
+        ? { target: 'paid' }
+        : { target: 'underpaid' }
+  }
+},
+paid: { always: { target: '#ready' } }
+```
+
+The object can still update context, as in `{ target: '#ready', context: { paid: true } }`. To run actions, use the `entry` of the join's target, or the `exit` of the source state, which also runs when the region leaves it another way. Any transition, including a function, can target a fork.
 
 ## Participating regions
 
 Every region with a transition to the join participates. Other regions do not hold the join back, and are exited when it is taken.
-
-Targets returned from a transition function are not known when the machine is created. List the regions that use them in `regions`.
-
-```ts
-ready: {
-  id: 'ready',
-  type: 'join',
-  target: 'shipping',
-  regions: ['payment', 'stock']
-}
-```
-
-`regions` adds to the regions found from other transitions. Returning a join from a region that does not participate throws.
 
 ## Several joins
 
@@ -137,12 +144,12 @@ payment: {
 
 ## Join rules
 
-Machine creation throws when any of these rules is broken.
+Machine creation throws when any of these rules is broken, except that a function returning a join throws when it runs.
 
 - At least two regions lead to the join, and all belong to the same parallel state.
 - The join and the parallel state have the same parent.
 - Each participating region has child states, and none of them has the same key as the join.
-- A transition to a join has no other target.
+- A transition to a join is a transition object with no other target.
 - A join is not an `initial` state or a default history target.
 
 Forks and joins accept `id`, `description`, `meta` and `order`. They cannot declare behavior such as `on`, `entry`, `invoke` or `states`.
@@ -173,7 +180,4 @@ paid: { always: { target: '#ready' } }
 
 // leave the state and wait at the join
 checking: { on: { RESERVED: { target: '#ready' } } }
-
-// targets returned from functions
-ready: { id: 'ready', type: 'join', target: 'shipping', regions: ['payment', 'stock'] }
 ```

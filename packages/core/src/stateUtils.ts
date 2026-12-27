@@ -725,22 +725,26 @@ export function getJoinRegion(
 /** Replaces a join target with the waiting state of the source's region. */
 export function resolveJoinTargets(
   source: AnyStateNode,
-  targets: readonly AnyStateNode[]
+  targets: readonly AnyStateNode[],
+  dynamicTransition?: Pick<AnyTransitionDefinition, 'target' | '_wrappedTarget'>
 ): readonly AnyStateNode[] {
   const join = targets.find((target) => target.type === 'join');
   if (!join) return targets;
+  if (
+    dynamicTransition &&
+    !dynamicTransition._wrappedTarget &&
+    dynamicTransition.target?.[0]?._waitingFor !== join
+  ) {
+    invalidJoin(
+      join,
+      `a function in "${source.id}" returned it as a target. Use a transition object, such as \`{ target: '#${join.id}' }\`, or return a state that has one.`
+    );
+  }
   if (targets.length > 1) {
     invalidJoin(join, 'a transition to a join cannot have other targets.');
   }
   const region = getJoinRegion(source, join);
-  const waiting = region && join._joinRegions?.get(region);
-  if (!waiting) {
-    invalidJoin(
-      join,
-      `"${source.id}" is not in a participating region. List the region's key in the \`regions\` of the join.`
-    );
-  }
-  return [waiting];
+  return [join._joinRegions!.get(region!)!];
 }
 
 function resolveHistoryDefaultTransition(
@@ -2370,7 +2374,8 @@ export function getTransitionResult(
       targets: res?.target
         ? resolveJoinTargets(
             transition.source,
-            resolveTarget(transition.source, toArray(res.target) as string[])!
+            resolveTarget(transition.source, toArray(res.target) as string[])!,
+            transition
           )
         : undefined,
       context: res?.context,
@@ -2984,33 +2989,11 @@ function cleanupResources(
   return resolveActionsWithContext(snapshot, actorScope, actions);
 }
 
-/**
- * The join that an eventless transition leads to, if its source waits in place.
- * A choice or fork cannot wait, so it moves its region to the join at once.
- */
+/** The join that an eventless transition leads to. Its source waits in place. */
 function getAwaitedJoin(
-  transition: AnyTransitionDefinition,
-  resolveTransition: TransitionResultResolver
+  transition: AnyTransitionDefinition
 ): AnyStateNode | undefined {
-  const { source } = transition;
-  if (transition._join || source.type === 'choice') return;
-  if (!transition.to) return transition.target?.[0]?._waitingFor;
-  // Resolving the target can run the function again, so it is limited to the
-  // regions of a join.
-  const isInJoinRegion = [
-    source,
-    ...getProperAncestors(source, undefined)
-  ].some((node) =>
-    Object.values(node.states).some((child) => child._waitingFor)
-  );
-  if (!isInJoinRegion) return;
-  try {
-    return resolveTransition(transition).targets?.[0]?._waitingFor;
-  } catch {
-    // The function read an actor reference that does not exist yet. Taking the
-    // transition runs it with a real one, and reports any other error.
-    return;
-  }
+  return transition._join ? undefined : transition.target?.[0]?._waitingFor;
 }
 
 /**
@@ -3025,7 +3008,6 @@ function getReadyJoins(
   event: AnyEventObject,
   actorScope: AnyActorScope,
   selectionResults: TransitionSelectionResults,
-  resolveTransition: TransitionResultResolver,
   blockedJoins: Set<AnyStateNode>
 ): Set<AnyStateNode> {
   const arrivals = new Map<AnyStateNode, Set<AnyStateNode>>();
@@ -3060,7 +3042,7 @@ function getReadyJoins(
         ) {
           continue;
         }
-        const join = getAwaitedJoin(transition, resolveTransition);
+        const join = getAwaitedJoin(transition);
         if (!join) break loop;
         arrive(join, stateNode);
       }
@@ -3149,7 +3131,7 @@ function selectEventlessTransitions(
             )
           ) {
             if (readyJoins) {
-              const join = getAwaitedJoin(transition, resolveTransition);
+              const join = getAwaitedJoin(transition);
               // Until the join can be taken, the source stays active and its
               // other eventless transitions remain candidates.
               if (
@@ -3179,7 +3161,8 @@ function selectEventlessTransitions(
   if (!snapshot.machine._hasJoins) return select();
 
   // A selected transition can remove an arrival that a join needs, by conflicting
-  // with it or by leaving the waiting state. That join is then blocked for this microstep, so that its other regions stay in place.
+  // with it or by leaving the waiting state. That join is then blocked for this
+  // microstep, so that its other regions stay in place.
   const blockedJoins = new Set<AnyStateNode>();
   while (true) {
     const readyJoins = getReadyJoins(
@@ -3188,7 +3171,6 @@ function selectEventlessTransitions(
       event,
       actorScope,
       results,
-      resolveTransition,
       blockedJoins
     );
     const transitions = select(readyJoins);
@@ -3197,10 +3179,7 @@ function selectEventlessTransitions(
     const incomplete = [...readyJoins].find((join) => {
       const arrivedRegions = new Set(
         transitions
-          .filter(
-            (transition) =>
-              getAwaitedJoin(transition, resolveTransition) === join
-          )
+          .filter((transition) => getAwaitedJoin(transition) === join)
           .map((transition) => getJoinRegion(transition.source, join))
       );
       return (

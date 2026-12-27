@@ -186,8 +186,6 @@ export interface StateNodeJSON {
   onTimeout?: TransitionConfigJSON | TransitionConfigJSON[];
   history?: 'shallow' | 'deep';
   target?: string | [string, ...string[]];
-  /** Join only: keys of participating regions that no static target implies. */
-  regions?: string[];
   output?: unknown;
   context?: Record<string, unknown>;
 }
@@ -509,7 +507,6 @@ const stateNodeJSONKeys = [
   'onTimeout',
   'history',
   'target',
-  'regions',
   'output',
   'context'
 ];
@@ -1144,8 +1141,8 @@ export function machineFromJSON(
       const dynamic = !!context || !!item.actions?.length;
       return {
         matches: item.matches,
-        // Kept beside `to`, which takes precedence, so that a join can infer
-        // its regions.
+        // Kept beside `to`, which takes precedence, so that a join can find
+        // the regions that lead to it.
         target: item.target,
         to: dynamic
           ? (x: any, enq: any) => {
@@ -1225,7 +1222,6 @@ export function machineFromJSON(
       type: node.type,
       history: node.history,
       target: node.target,
-      regions: node.regions,
       description: node.description,
       tags: node.tags,
       input: node.input,

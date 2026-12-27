@@ -204,10 +204,11 @@ describe('join states', () => {
             a: {
               initial: 'one',
               // The region itself is the source.
-              always: ({ context }, enq) => {
-                enq(effect, 'a');
-                return { target: '#j', context: { a: context.a + 1 } };
+              always: {
+                target: '#j',
+                context: ({ context }) => ({ a: context.a + 1 })
               },
+              exit: (_, enq) => enq(effect, 'a'),
               states: { one: {} }
             },
             b: {
@@ -215,17 +216,18 @@ describe('join states', () => {
               states: {
                 one: {
                   on: {
-                    B: ({ context }, enq) => {
-                      enq(effect, 'b');
-                      return { target: '#j', context: { b: context.b + 1 } };
+                    B: {
+                      target: '#j',
+                      context: ({ context }) => ({ b: context.b + 1 })
                     }
-                  }
+                  },
+                  exit: (_, enq) => enq(effect, 'b')
                 }
               }
             }
           }
         },
-        j: { id: 'j', type: 'join', target: 'done', regions: ['a', 'b'] },
+        j: { id: 'j', type: 'join', target: 'done' },
         done: {}
       }
     });
@@ -237,7 +239,7 @@ describe('join states', () => {
     expect(effect.mock.calls).toEqual([['b'], ['a']]);
   });
 
-  it('re-evaluates a guarded incoming transition', () => {
+  it('waits for a condition that leads to the source state', () => {
     const machine = createMachine({
       context: { ok: false },
       initial: 'p',
@@ -251,8 +253,9 @@ describe('join states', () => {
                 one: {
                   on: { OK: { context: { ok: true } } },
                   always: ({ context }) =>
-                    context.ok ? { target: '#j' } : undefined
-                }
+                    context.ok ? { target: 'two' } : undefined
+                },
+                two: { always: { target: '#j' } }
               }
             },
             b: {
@@ -261,7 +264,7 @@ describe('join states', () => {
             }
           }
         },
-        j: { id: 'j', type: 'join', target: 'done', regions: ['a'] },
+        j: { id: 'j', type: 'join', target: 'done' },
         done: {}
       }
     });
@@ -481,12 +484,8 @@ describe('join states', () => {
               initial: 'one',
               states: {
                 one: {
-                  on: {
-                    GO: (_, enq) => {
-                      enq.raise({ type: 'CANCEL' });
-                      return { target: '#j' };
-                    }
-                  }
+                  on: { GO: { target: '#j' } },
+                  exit: (_, enq) => enq.raise({ type: 'CANCEL' })
                 }
               }
             },
@@ -496,7 +495,7 @@ describe('join states', () => {
             }
           }
         },
-        j: { id: 'j', type: 'join', target: 'done', regions: ['a', 'b'] },
+        j: { id: 'j', type: 'join', target: 'done' },
         done: {},
         cancelled: {}
       }
@@ -511,7 +510,7 @@ describe('join states', () => {
     expect(actor.getSnapshot().value).toBe('done');
   });
 
-  it('accepts a choice as a source', () => {
+  it('accepts a state chosen by a choice as a source', () => {
     const machine = createMachine({
       initial: 'p',
       states: {
@@ -522,7 +521,8 @@ describe('join states', () => {
               initial: 'one',
               states: {
                 one: { on: { A: { target: 'check' } } },
-                check: { type: 'choice', choice: () => ({ target: '#j' }) }
+                check: { type: 'choice', choice: () => ({ target: 'ready' }) },
+                ready: { always: { target: '#j' } }
               }
             },
             b: {
@@ -531,13 +531,13 @@ describe('join states', () => {
             }
           }
         },
-        j: { id: 'j', type: 'join', target: 'done', regions: ['a'] },
+        j: { id: 'j', type: 'join', target: 'done' },
         done: {}
       }
     });
     const actor = createActor(machine).start();
     actor.send({ type: 'A' });
-    expect(actor.getSnapshot().value).toEqual({ p: { a: 'j', b: 'one' } });
+    expect(actor.getSnapshot().value).toEqual({ p: { a: 'ready', b: 'one' } });
     actor.send({ type: 'B' });
     expect(actor.getSnapshot().value).toBe('done');
   });
@@ -576,13 +576,57 @@ describe('join states', () => {
     expect(actor.getSnapshot().context).toEqual({ paid: true });
   });
 
+  it('accepts JSON transitions with context, whose targets are always static', async () => {
+    const json = {
+      context: { paid: false, sent: false },
+      initial: 'p',
+      states: {
+        p: {
+          type: 'parallel',
+          states: {
+            a: {
+              initial: 'one',
+              states: {
+                one: { always: { target: '#j', context: { paid: true } } }
+              }
+            },
+            b: {
+              initial: 'one',
+              states: {
+                one: {
+                  invoke: {
+                    src: 'send',
+                    timeout: 1000,
+                    onTimeout: { target: 'late' },
+                    onDone: { target: '#j', context: { sent: true } }
+                  }
+                },
+                late: {}
+              }
+            }
+          }
+        },
+        j: { id: 'j', type: 'join', target: 'done' },
+        done: {}
+      }
+    };
+    const machine = machineFromJSON(json as any, {
+      actors: { send: createAsyncLogic({ run: async () => 1 }) }
+    });
+    const actor = createActor(machine).start();
+    expect(actor.getSnapshot().value).toEqual({ p: { a: 'one', b: 'one' } });
+    expect(actor.getSnapshot().context).toEqual({ paid: false, sent: false });
+    await vi.waitFor(() => expect(actor.getSnapshot().value).toBe('done'));
+    expect(actor.getSnapshot().context).toEqual({ paid: true, sent: true });
+  });
+
   const joinedBy = (a: object, b: object, extra: object = {}) =>
     createMachine({
       context: { approved: true },
       initial: 'p',
       states: {
         p: { type: 'parallel', states: { a, b, ...extra } },
-        j: { id: 'j', type: 'join', target: 'done', regions: ['a', 'b'] },
+        j: { id: 'j', type: 'join', target: 'done' },
         done: {}
       }
     } as any);
@@ -637,8 +681,7 @@ describe('join states', () => {
       },
       {
         initial: 'nested',
-        always: ({ context }: any) =>
-          context.approved ? { target: '#j' } : undefined,
+        always: { target: '#j' },
         states: {
           nested: {
             type: 'parallel',
@@ -661,37 +704,18 @@ describe('join states', () => {
         }
       }
     );
-    const actor = createActor(machine).start();
-    actor.send({ type: 'PAID' } as any);
-    expect(actor.getSnapshot().value).toEqual({
-      p: { a: 'paid', b: { nested: { x: 'three', y: 'idle' } } }
-    });
-    actor.send({ type: 'REFUND' } as any);
-    expect((actor.getSnapshot().value as any).p.a).toBe('card');
-  });
-
-  it('does not spawn from a waiting transition until the join is taken', () => {
-    const started = vi.fn();
-    const machine = joinedBy(
-      {
-        initial: 'paid',
-        states: {
-          paid: {
-            always: (_: any, enq: any) => {
-              enq.spawn(createCallbackLogic(started));
-              return { target: '#j' };
-            }
-          }
-        }
-      },
-      { initial: 'one', states: { one: { on: { B: { target: '#j' } } } } }
+    const steps = getMicrosteps(
+      machine,
+      createActor(machine).start().getSnapshot(),
+      { type: 'PAID' } as any
     );
-    const actor = createActor(machine).start();
-    expect(actor.getSnapshot().value).toEqual({ p: { a: 'paid', b: 'one' } });
-    expect(started).not.toHaveBeenCalled();
-    actor.send({ type: 'B' } as any);
-    expect(actor.getSnapshot().value).toBe('done');
-    expect(started).toHaveBeenCalledOnce();
+    expect(steps.map(([snapshot]) => snapshot.value)).toEqual([
+      { p: { a: 'paid', b: { nested: { x: 'two', y: 'idle' } } } },
+      // `two` moves on first, and `paid` does not leave without its region.
+      { p: { a: 'paid', b: { nested: { x: 'three', y: 'idle' } } } },
+      { p: { a: 'j', b: 'j' } },
+      'done'
+    ]);
   });
 
   it('keeps a source in place when another region stops waiting', () => {
@@ -721,12 +745,18 @@ describe('join states', () => {
     const machine = joinedBy(
       {
         initial: 'one',
-        states: { one: { always: read('two') }, two: {} }
+        states: {
+          one: { always: read('two') },
+          two: { on: { A: { target: '#j' } } }
+        }
       },
-      { initial: 'one', states: { one: {} } }
+      { initial: 'one', states: { one: { always: { target: '#j' } } } },
+      { c: { initial: 'one', states: { one: {} } } }
     );
     const actor = createActor(machine).start();
-    expect(actor.getSnapshot().value).toEqual({ p: { a: 'two', b: 'one' } });
+    expect(actor.getSnapshot().value).toEqual({
+      p: { a: 'two', b: 'one', c: 'one' }
+    });
     expect((actor.getSnapshot().context as any).count).toBe(42);
   });
 
@@ -942,9 +972,13 @@ describe('join states', () => {
         'already has a child state "j"'
       ],
       [
-        'an unknown declared region',
-        () => create({ a: region(), b: region() }, { regions: ['nope'] }),
-        'region "nope" was not found'
+        'a region that leads to it only from a function',
+        () =>
+          create({
+            a: region(),
+            b: region({ on: { GO: () => ({ target: '#j' }) } })
+          }),
+        'A transition function cannot'
       ],
       [
         'several targets',
@@ -984,18 +1018,29 @@ describe('join states', () => {
       warn.mockRestore();
     });
 
-    it('rejects a computed target from an undeclared region', () => {
+    it.each([
+      ['event', { on: { GO: () => ({ target: '#j' }) } }],
+      [
+        'choice',
+        {
+          initial: 'x',
+          states: {
+            x: { on: { GO: { target: 'y' } } },
+            y: { type: 'choice', choice: () => ({ target: '#j' }) }
+          }
+        }
+      ]
+    ])('rejects a join returned from an %s function', (_, state) => {
       const machine = create({
         a: region(),
-        b: region(),
-        c: region({ on: { C: () => ({ target: '#j' }) } })
+        b: { ...region(), states: { one: state, two: region().states.one } }
       });
       const actor = createActor(machine);
       const errors: any[] = [];
       actor.subscribe({ error: (error) => errors.push(error) });
       actor.start();
-      actor.send({ type: 'C' } as any);
-      expect(errors[0].message).toContain("List the region's key");
+      actor.send({ type: 'GO' } as any);
+      expect(errors[0].message).toContain('returned it as a target');
     });
   });
 });

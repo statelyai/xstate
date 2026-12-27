@@ -464,7 +464,7 @@ function validateForkOrJoinConfig(stateNode: AnyStateNode) {
     );
   }
   if (isDevelopment) {
-    for (const key of FORK_JOIN_CONFIG_KEYS.concat(isFork ? 'regions' : [])) {
+    for (const key of FORK_JOIN_CONFIG_KEYS) {
       if (config[key] !== undefined) {
         fail(
           `${isFork ? 'Fork' : 'Join'} "${stateNode.id}" cannot declare \`${key}\`.`
@@ -622,7 +622,7 @@ function formatTransitions<
     const { target, to, reenter, ...rest } = transitionConfig;
     return formatTransition(stateNode, descriptor, {
       ...rest,
-      _wrappedTarget: to ? undefined : target,
+      _wrappedTarget: target,
       reenter,
       to: (args: any, enq: any) => {
         if (to) {

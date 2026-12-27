@@ -4,7 +4,7 @@
 
 Added `type: 'fork'` and `type: 'join'` states.
 
-A fork enters several regions of a parallel state at chosen states. A join leaves the parallel state once every participating region is ready.
+A fork enters several regions of a parallel state at chosen states. A join leaves the parallel state once every participating region is ready. Only transition objects can target a join, not functions.
 
 ```ts
 const machine = createMachine({

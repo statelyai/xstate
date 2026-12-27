@@ -1434,7 +1434,6 @@ export interface ForkStateNodeConfig<
   type: 'fork';
   /** One target in each region to enter. Other regions start by default. */
   target: readonly [string, string, ...string[]];
-  regions?: never;
 }
 
 /**
@@ -1449,12 +1448,6 @@ export interface JoinStateNodeConfig<
   type: 'join';
   /** The state to enter once every participating region is ready. */
   target: string;
-  /**
-   * Keys of the participating regions. Regions with a static transition to the
-   * join are included automatically, so this is needed only for regions whose
-   * transition functions return the join as their target.
-   */
-  regions?: readonly string[];
 }
 
 /** @public Referenced by emitted declarations of `Next_StateNodeConfig`. */

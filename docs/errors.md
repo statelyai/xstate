@@ -873,7 +873,8 @@ Value: the join state ID.
 
 The development build names the reason. The common ones are:
 
-- Fewer than two regions lead to the join. Regions whose transition functions return the join must be listed in the join's `regions`.
+- Fewer than two regions lead to the join. Regions that reach it only from a transition function do not count.
+- A transition function or choice state returned the join as its target. Use a transition object, or return a state that has one.
 - The join is not beside the parallel state. Both must have the same parent state.
 - A source is a `final` state, or is outside the parallel state's regions.
 - A region has no child states, or has a child state with the same key as the join.

@@ -382,10 +382,6 @@
             }
           ]
         },
-        "regions": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1 }
-        },
         "output": {},
         "input": {},
         "tags": {

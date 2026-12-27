@@ -3140,7 +3140,6 @@ export type StateSchema = {
   after?: unknown;
   always?: unknown;
   choice?: unknown;
-  regions?: unknown;
   meta?: unknown;
   output?: unknown;
   tags?: unknown;
