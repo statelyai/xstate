@@ -20,7 +20,7 @@ pnpm start
 
 The harness prints every generated path, any invariant violations, and state coverage. It exits non-zero if an invariant fails or a state is unreachable.
 
-This harness checks the model only. To drive a separate implementation with the same paths and compare it with the model after every step, use `testPaths()` from `@xstate/test`.
+This harness checks the model only. To drive a separate implementation with the same paths and compare it with the model after every step, use `testPaths()` from `@statelyai/test`.
 
 ## Inspect it
 

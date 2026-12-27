@@ -1,4 +1,5 @@
-import type { Effect, Scope } from 'effect';
+import type * as Effect from 'effect/Effect';
+import type * as Scope from 'effect/Scope';
 import type { EffectLogicBrand } from './effectLogic.ts';
 import type { ActorScope } from './actorScope.ts';
 

@@ -459,30 +459,6 @@ const { createAsyncLogic } = require('xstate/actors');
 const { useActorRef } = require('@xstate/react');`)
   );
 
-  writeFileSync(
-    join(consumer, 'test-paths.mts'),
-    `import { createMachine, types } from 'xstate';
-import { replayTest, testPaths, type TestFixture, type TestGenerator } from '@xstate/test/paths';
-
-const machine = createMachine({
-  schemas: { events: { APPROVE: types<{ requestId: string }>() } },
-  initial: 'pending',
-  states: {
-    pending: { on: { APPROVE: { target: 'approved' } } },
-    approved: { type: 'final' }
-  }
-});
-
-const approvals: TestGenerator<{ requestId: string }> = () => ({ requestId: '1' });
-await testPaths(machine, {
-  events: { APPROVE: approvals },
-  cover: { requirements: { approved: ({ event }) => event.requestId === '1' } }
-});
-export const replay = (fixture: TestFixture) =>
-  replayTest(machine, fixture, { expect: 'pass' });
-`
-  );
-
   const configs = {
     bundler: {
       module: 'ESNext',
@@ -540,7 +516,7 @@ export const replay = (fixture: TestFixture) =>
                 lib: ['ES2022', 'DOM'],
                 outDir: `out-${label}`
               },
-              files: [...files, 'test-paths.mts']
+              files
             })
           );
           run(
