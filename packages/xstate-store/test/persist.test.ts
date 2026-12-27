@@ -474,6 +474,19 @@ describe('persist', () => {
     expect(store.getSnapshot().context.count).toBe(42);
   });
 
+  it('should restore values that were set to undefined', () => {
+    const storage = createMockStorage();
+    const createFilterStore = () =>
+      createStore({
+        context: { filter: 'all' as string | undefined },
+        on: { clear: () => ({ filter: undefined }) }
+      }).with(persist({ name: 'test', storage }));
+
+    createFilterStore().trigger.clear();
+
+    expect(createFilterStore().getSnapshot().context.filter).toBeUndefined();
+  });
+
   it('should set _persist.hydrated to true on sync hydration', () => {
     const storage = createMockStorage();
     const store = createStore({
@@ -527,6 +540,28 @@ describe('persist - pick', () => {
     const stored = JSON.parse(storage.getItem('test') as string);
     expect(stored.context).toEqual({ count: 1 });
     expect(stored.context.secret).toBeUndefined();
+  });
+
+  it('should keep the initial value of fields that pick sets to undefined', () => {
+    const storage = createMockStorage();
+    const createPickStore = () =>
+      createStore({
+        context: { count: 0, secret: 'initial' },
+        on: { inc: (ctx) => ({ ...ctx, count: ctx.count + 1 }) }
+      }).with(
+        persist({
+          name: 'test',
+          storage,
+          pick: (ctx) => ({ ...ctx, secret: undefined })
+        })
+      );
+
+    createPickStore().trigger.inc();
+
+    expect(createPickStore().getSnapshot().context).toEqual({
+      count: 1,
+      secret: 'initial'
+    });
   });
 
   it('should merge picked data with full context on restore', () => {

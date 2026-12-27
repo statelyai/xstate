@@ -164,6 +164,36 @@ describe('broadcast storage', () => {
     unsubscribe();
   });
 
+  it('clears values that another tab set to undefined', async () => {
+    const baseStorage = createMemoryStorage();
+    const createSessionStore = () =>
+      createStore({
+        context: { user: undefined as string | undefined },
+        on: {
+          login: (_, event: { user: string }) => ({ user: event.user }),
+          logout: () => ({ user: undefined })
+        }
+      }).with(
+        persist({
+          name: 'session',
+          storage: createBroadcastStorage(baseStorage)
+        })
+      );
+    const store1 = createSessionStore();
+    const store2 = createSessionStore();
+    const unsubscribe = subscribeToBroadcastStorage(store2);
+
+    store1.trigger.login({ user: 'Ada' });
+    await waitForMicrotask();
+    expect(store2.getSnapshot().context.user).toBe('Ada');
+
+    store1.trigger.logout();
+    await waitForMicrotask();
+    expect(store2.getSnapshot().context.user).toBeUndefined();
+
+    unsubscribe();
+  });
+
   it('does not rehydrate from unrelated storage names', async () => {
     const baseStorage = createMemoryStorage();
     const storage = createBroadcastStorage(baseStorage);
