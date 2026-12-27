@@ -1985,6 +1985,47 @@ describe.each(['snapshot', 'event'] as const)(
         expect(store.getSnapshot().context.items).toEqual(['Milk']);
       });
 
+      it('keeps undo history when nested object keys change order', async () => {
+        const storage = createMockStorage();
+        type Item = { name: string; quantity: number };
+        const createCart = () =>
+          createStore({
+            context: { items: [] as Item[] },
+            on: {
+              replace: (_, event: { items: Item[] }) => ({ items: event.items })
+            }
+          })
+            .with(persist({ name: 'cart', strategy, storage }))
+            .with(undoRedo(undoOptions));
+
+        const store = createCart();
+        const items = [{ name: 'Milk', quantity: 2 }];
+        store.trigger.replace({ items });
+        createCart().trigger.replace({
+          items: [{ quantity: 2, name: 'Milk' }]
+        });
+        await rehydrateStore(store);
+
+        store.trigger.undo();
+        expect(store.getSnapshot().context.items).toEqual([]);
+        store.trigger.redo();
+        expect(store.getSnapshot().context.items).toEqual(items);
+      });
+
+      it('clears undo history when array items change order', async () => {
+        const storage = createMockStorage();
+        const store = createListStore(storage);
+        const other = createListStore(storage);
+        store.trigger.add({ item: 'Milk' });
+        store.trigger.add({ item: 'Bread' });
+        other.trigger.add({ item: 'Bread' });
+        other.trigger.add({ item: 'Milk' });
+        await rehydrateStore(store);
+
+        store.trigger.undo();
+        expect(store.getSnapshot().context.items).toEqual(['Bread', 'Milk']);
+      });
+
       it('resets to the initial context after syncing', async () => {
         const storage = createMockStorage();
         const store = createListStore(storage).with(reset());
