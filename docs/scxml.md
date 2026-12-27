@@ -62,9 +62,11 @@ ECMAScript `<assign>` locations can use dot notation, bracket notation, or both.
 <assign location="user['score']" expr="scores[index]"/>
 ```
 
-Declare the root data and create intermediate objects before assigning nested fields. Missing intermediate objects, inherited paths, and writes to SCXML system variables raise `error.execution`. Use side-effect-free expressions in `<finalize>` because the importer evaluates assignments when checking guards and again when running the selected transition. The second evaluation runs after exit handlers, so a finalizer location or expression must not read data that those handlers change.
+Declare the root data and create intermediate objects before assigning nested fields. Missing intermediate objects, inherited paths, getters that return an object the importer cannot copy, and writes to SCXML system variables raise `error.execution`. Use side-effect-free expressions in `<finalize>` because the importer evaluates assignments when checking guards and again when running the selected transition. The second evaluation runs after exit handlers, so a finalizer location or expression must not read data that those handlers change.
 
-Assignments keep earlier XState snapshots unchanged. This includes operators such as `++` and array methods such as `push()` in the location or expression. It does not include changes that a called function makes to its arguments. Make those changes in a `<script>`.
+Assignments keep earlier XState snapshots unchanged for arrays and plain objects in the data model. This includes operators such as `++` and array methods such as `push()` in the location or expression. It does not include changes that a called function makes to its arguments. Make those changes in a `<script>`.
+
+Store arrays and plain objects in the data model rather than class instances. An expression that changes a class instance or a built-in object such as a `Map` also changes it in earlier snapshots. A location that goes through a class instance, such as `box.x`, replaces the instance with a copy that has no private fields, so methods that read private fields then raise `error.execution`.
 
 ECMAScript `<script>` elements can mutate declared arrays and plain objects. Those mutations preserve earlier XState snapshots, including shared references and cycles within the data model.
 

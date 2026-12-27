@@ -137,6 +137,11 @@ it.each(['scores[++index]', 'scores[index += 1]'])(
 it.each([
   ['cursor.index++', 0],
   ['scores.push(1)', 4],
+  ["scores['push'](1)", 4],
+  ["scores[['push'][0]](1)", 4],
+  ['([scores[0], cursor.index] = [1, 2]).length', 2],
+  ['({ a: scores[0], ...cursor.rest } = { a: 1 }).a', 1],
+  ['delete cursor?.index', true],
   ['delete cursor.index', true]
 ])('preserves earlier snapshots when evaluating %s', (expr, value) => {
   const actor = start(`<assign location="user.name" expr="${expr}"/>`);
@@ -161,6 +166,67 @@ it('discards the mutations of a failed assignment', () => {
   expect(actor.getSnapshot().context.cursor.index).toBe(1);
   actor.stop();
 });
+
+it('discards a computed array method call of a failed assignment', () => {
+  const actor = start(`
+    <assign location="scores[0]" expr="1"/>
+    <assign location="user[(scores['push'](1), 'missing')].n" expr="1"/>
+  `);
+  const before = actor.getSnapshot().context;
+  actor.send({ type: 'GO' });
+  expect(actor.getSnapshot().value).toBe('failed');
+  expect(actor.getSnapshot().context.scores).toHaveLength(3);
+  expect(before.scores).toHaveLength(3);
+  actor.stop();
+});
+
+it.each([
+  ['list.indexOf(list.pop())', -1],
+  ['rows[cursor.index].indexOf(rows[cursor.index].pop())', -1],
+  ['list.concat(list.push(3)).length', 4]
+])('reads one version of the data in %s', (expr, value) => {
+  const actor = start(
+    `<assign location="user.name" expr="${expr}"/>`,
+    '<data id="list" expr="[1, 2]"/><data id="rows" expr="[[1, 2]]"/>'
+  );
+  const before = actor.getSnapshot().context;
+  actor.send({ type: 'GO' });
+  expect(actor.getSnapshot().context.user.name).toBe(value);
+  expect(before.list).toEqual([1, 2]);
+  expect(before.rows).toEqual([[1, 2]]);
+  actor.stop();
+});
+
+it('assigns through a getter that reads the data model object', () => {
+  const actor = start(
+    '<assign location="box.first.n" expr="5"/>',
+    '<data id="box" expr="({ items: [{ n: 0 }], get first() { return this.items[0]; } })"/>'
+  );
+  const before = actor.getSnapshot().context;
+  actor.send({ type: 'GO' });
+  const { box } = actor.getSnapshot().context;
+  expect(box.first.n).toBe(5);
+  expect(box.items[0].n).toBe(5);
+  expect(before.box.first.n).toBe(0);
+  actor.stop();
+});
+
+it.each([
+  '({ get child() { return c; } })',
+  '({ c, get child() { return c; } })'
+])(
+  'raises error.execution when a getter keeps returning the original: %s',
+  (box) => {
+    const actor = start(
+      '<assign location="box.child.n" expr="5"/>',
+      `<data id="box" expr="((c) => ${box})({ n: 0 })"/>`.replace('=>', '=&gt;')
+    );
+    actor.send({ type: 'GO' });
+    expect(actor.getSnapshot().value).toBe('failed');
+    expect(actor.getSnapshot().context.box.child.n).toBe(0);
+    actor.stop();
+  }
+);
 
 it('does not copy unrelated data', () => {
   const actor = start(

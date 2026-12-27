@@ -1005,15 +1005,48 @@ const MUTATING_ARRAY_METHODS = new Set([
   'unshift'
 ]);
 
+/** Whether reading the expression twice gives the same object. */
+function isStableRead(node: Node & Record<string, any>): boolean {
+  return (
+    node.type === 'Identifier' ||
+    node.type === 'Literal' ||
+    (node.type === 'MemberExpression' &&
+      isStableRead(node.object) &&
+      isStableRead(node.property))
+  );
+}
+
+/** A computed method name can be any method, unless it is a literal. */
+function mayMutateReceiver({ computed, property }: Record<string, any>) {
+  return computed && property.type !== 'Literal'
+    ? true
+    : MUTATING_ARRAY_METHODS.has(computed ? property.value : property.name);
+}
+
 /**
  * Wraps each object an expression mutates in `_xstateOwn(...)`, so
  * `cursor.index++` updates a copy of `cursor`. Function bodies are left alone
  * because they can run after the assignment.
+ *
+ * `receivers` are the mutated objects that can be copied before evaluation, so
+ * both reads of `scores` in `scores.indexOf(scores.pop())` see the same array.
  */
-function isolateMutations(source: string): string {
+function isolateMutations(source: string): {
+  expr: string;
+  receivers: string[];
+} {
   const inserts: Array<[index: number, text: string]> = [];
-  const visit = (node: Node & Record<string, any>) => {
+  const receivers: string[] = [];
+  const visit = (node: Node & Record<string, any>, mutated = false) => {
     if (/Function/.test(node.type)) return;
+    if (mutated && node.type === 'MemberExpression') {
+      const { object } = node;
+      inserts.push([object.start, '_xstateOwn(']);
+      inserts.push([object.end, ')']);
+      if (isStableRead(object)) {
+        receivers.push(source.slice(object.start, object.end));
+      }
+    }
     const target =
       node.type === 'AssignmentExpression'
         ? node.left
@@ -1021,30 +1054,36 @@ function isolateMutations(source: string): string {
             (node.type === 'UnaryExpression' && node.operator === 'delete')
           ? node.argument
           : node.type === 'CallExpression' &&
-              MUTATING_ARRAY_METHODS.has(node.callee.property?.name)
+              node.callee.type === 'MemberExpression' &&
+              mayMutateReceiver(node.callee)
             ? node.callee
             : undefined;
-    if (target?.type === 'MemberExpression') {
-      inserts.push([target.object.start, '_xstateOwn(']);
-      inserts.push([target.object.end, ')']);
-    }
-    for (const child of Object.values(node).flat()) {
-      if (typeof child?.type === 'string') visit(child);
+    // `[scores[0], user.n] = [1, 2]` and `delete user?.n` mutate nested targets.
+    const nested =
+      mutated && /Pattern|RestElement|Property|ChainExpression/.test(node.type);
+    for (const [name, value] of Object.entries(node)) {
+      const isTarget = nested && name !== 'key' && name !== 'right';
+      for (const child of [value].flat()) {
+        if (typeof child?.type === 'string') {
+          visit(child, isTarget || child === target);
+        }
+      }
     }
   };
   try {
     visit(parseExpressionAt(source, 0, { ecmaVersion: 'latest' }));
   } catch {
     // Evaluating the expression reports the syntax error.
-    return source;
+    return { expr: source, receivers: [] };
   }
-  return inserts
+  const expr = inserts
     .sort(([a], [b]) => b - a)
     .reduce(
       (result, [index, text]) =>
         result.slice(0, index) + text + result.slice(index),
       source
     );
+  return { expr, receivers };
 }
 
 // Keep the parsed action out of the serializable SCXML config. The receiver
@@ -1069,16 +1108,16 @@ function parseAssign({ location, expr }: ScxmlAssignJSON) {
   const keys = path.map(({ computed, property }) => {
     const text = source.slice(property.start, property.end);
     return computed
-      ? { expr: isolateMutations(text) }
+      ? { value: isolateMutations(text) }
       : { name: property.type === 'Identifier' ? property.name : text };
   });
   const value = isolateMutations(expr);
   return {
     root: node.name,
     keys,
-    expr: value,
-    mutates: [value, ...keys.map((key) => key.expr)].some((text) =>
-      text?.includes('_xstateOwn(')
+    value,
+    mutates: [value, ...keys.map((key) => key.value)].some((part) =>
+      part?.expr.includes('_xstateOwn(')
     )
   };
 }
@@ -1128,8 +1167,9 @@ function assignLocation(
   if (parsed.mutates) owned = new WeakSet();
   // Expressions share one scope, so `scores[++index]` updates `index`.
   const scope = createDataScope(context);
-  // References that must follow an object when it is copied.
-  const held: { receiver: any; value?: unknown } = { receiver: scope };
+  // The objects along the location, then the assigned value. These references
+  // follow an object when it is copied.
+  const held: any[] = [scope];
   const path = new Set<object>();
   owned.add(scope).add(held);
   const canCopy = (value: unknown): value is object =>
@@ -1176,12 +1216,24 @@ function assignLocation(
     return copies.get(target);
   }
 
-  const evaluate = (expr: string) =>
-    evaluateExpr(context, expr, event, self, scope, own);
+  const evaluate = ({ expr, receivers }: typeof parsed.value) => {
+    const run = (source: string) =>
+      evaluateExpr(context, source, event, self, scope, own);
+    for (const receiver of receivers) {
+      try {
+        own(run(receiver));
+      } catch {
+        // The expression might not reach this receiver.
+      }
+    }
+    return run(expr);
+  };
+  const accessors: Array<[index: number, key: PropertyKey]> = [];
   let key: PropertyKey = parsed.root;
   for (const segment of parsed.keys) {
-    const child: unknown =
-      Object.hasOwn(held.receiver, key) && held.receiver[key];
+    const parent = held[held.length - 1];
+    const descriptor = Object.getOwnPropertyDescriptor(parent, key);
+    const child: unknown = descriptor && parent[key];
     // Assignments can also address own fields of script-created objects
     // (W3C test 452), but not of built-ins such as `Date`.
     if (
@@ -1190,25 +1242,29 @@ function assignLocation(
     ) {
       throw new Error(`Invalid assign location: ${action.location}`);
     }
+    if (descriptor!.get) accessors.push([held.length - 1, key]);
     path.add(child as object);
-    held.receiver = child;
-    if (segment.expr === undefined) {
+    held.push(child);
+    if (segment.value === undefined) {
       key = segment.name;
     } else {
-      const value = evaluate(segment.expr);
+      const value = evaluate(segment.value);
       key = typeof value === 'symbol' ? value : String(value);
     }
     if (key === '__proto__')
       throw new Error(`Invalid assign location: ${action.location}`);
   }
-  held.value = evaluate(parsed.expr);
-  own(held.receiver);
-  const { receiver, value } = held;
+  const value = held.push(evaluate(parsed.value)) - 1;
+  own(held[value - 1]);
+  // A getter can keep returning the original instead of the copy.
+  if (accessors.some(([index, name]) => held[index][name] !== held[index + 1]))
+    throw new Error(`Invalid assign location: ${action.location}`);
+  const receiver = held[value - 1];
   if (Object.hasOwn(receiver, key)) {
-    receiver[key] = value;
+    receiver[key] = held[value];
   } else {
     Object.defineProperty(receiver, key, {
-      value,
+      value: held[value],
       writable: true,
       enumerable: true,
       configurable: true
