@@ -43,6 +43,7 @@
     "xstate": "workspace:^"
   },
   "dependencies": {
+    "acorn": "^8.18.0",
     "saxes": "^6.0.0"
   },
   "devDependencies": {

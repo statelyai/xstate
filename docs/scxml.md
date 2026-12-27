@@ -55,6 +55,15 @@ Both use XState's macrostep bound, which is unbounded unless the machine sets `o
 
 Imported machines finish all state exits before running selected transition content in document order, then enter states. Transition content sees context changes from exit handlers. The `In(...)` condition during transition content reflects the active states after exits and before entry. Initial and history-default transition content runs during entry, after the parent state's entry content.
 
+ECMAScript `<assign>` locations can use dot notation, bracket notation, or both. For example, if `scores` is `[0, 0]` and `index` is `1`, the first assignment updates `scores` to `[0, 5]`. The second reads that updated value.
+
+```xml
+<assign location="scores[index]" expr="5"/>
+<assign location="user['score']" expr="scores[index]"/>
+```
+
+Declare the root data and create intermediate objects before assigning nested fields. Missing intermediate objects, inherited paths, and writes to SCXML system variables raise `error.execution`. Use side-effect-free expressions in `<finalize>` because the importer evaluates assignments when checking guards and again when running the selected transition.
+
 ECMAScript `<script>` elements can mutate declared arrays and plain objects. Those mutations preserve earlier XState snapshots, including shared references and cycles within the data model.
 
 Both process enabled eventless transitions before queued internal events and finish the macrostep before the next external event. Leaving a state stops its invoked actors. Restoring history recreates those actors rather than resuming the stopped instances.

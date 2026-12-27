@@ -1,3 +1,4 @@
+import { parseExpressionAt, type MemberExpression } from 'acorn';
 import {
   _parseDelayToMilliseconds as parseDelayToMilliseconds,
   _createMachineFromCompiledConfig as createMachineFromCompiledConfig,
@@ -985,16 +986,105 @@ with (context) {
   return result;
 }
 
+// Keep the parsed path out of the serializable SCXML config. Only computed
+// keys are expressions. The receiver must start at a datamodel identifier.
+function parseLocation(location: string) {
+  const source = location.trim();
+  let node = parseExpressionAt(source, 0, { ecmaVersion: 'latest' });
+  const path: MemberExpression[] = [];
+  if (node.end !== source.length)
+    throw new Error(`Invalid assign location: ${location}`);
+  while (node.type === 'MemberExpression' && node.object.type !== 'Super') {
+    path.unshift(node);
+    node = node.object;
+  }
+  if (
+    node.type !== 'Identifier' ||
+    node.name === '__proto__' ||
+    SCXML_SYSTEM_VARIABLES.has(node.name)
+  ) {
+    throw new Error(`Invalid assign location: ${location}`);
+  }
+  return { source, root: node.name, path };
+}
+
+const locations = new WeakMap<
+  ScxmlAssignJSON,
+  ReturnType<typeof parseLocation>
+>();
+
+function assignLocation(
+  context: MachineContext,
+  action: ScxmlAssignJSON,
+  event: AnyEventObject,
+  self: AnyActorRef
+): MachineContext {
+  let parsed = locations.get(action);
+  if (!parsed) {
+    parsed = parseLocation(action.location);
+    locations.set(action, parsed);
+  }
+  const { source, root, path } = parsed;
+  if (!path.length) {
+    return {
+      ...context,
+      [root]: evaluateExpr(context, action.expr, event, self)
+    };
+  }
+
+  // Computed keys can update other datamodel entries. Clone once for the
+  // whole assignment so aliases and cycles point into the same snapshot.
+  const receivers = new WeakSet<object>();
+  const next = cloneDatamodelValue(
+    context,
+    new WeakMap(),
+    receivers
+  ) as MachineContext;
+  let receiver: MachineContext = next;
+  let key = root;
+  for (const { computed, property } of path) {
+    const child = Object.hasOwn(receiver, key) && receiver[key];
+    if (!receivers.has(child)) {
+      throw new Error(`Invalid assign location: ${source}`);
+    }
+    receiver = child;
+    const text = source.slice(property.start, property.end);
+    key = computed
+      ? String(evaluateExpr(next, text, event, self))
+      : property.type === 'Identifier'
+        ? property.name
+        : text;
+    if (key === '__proto__')
+      throw new Error(`Invalid assign location: ${source}`);
+  }
+  const value = evaluateExpr(next, action.expr, event, self);
+  if (Object.hasOwn(receiver, key)) {
+    receiver[key] = value;
+  } else {
+    Object.defineProperty(receiver, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  }
+  return next;
+}
+
 function cloneDatamodelValue(
   value: unknown,
-  seen = new WeakMap<object, unknown>()
+  seen = new WeakMap<object, unknown>(),
+  receivers?: WeakSet<object>
 ): unknown {
   if (!value || typeof value !== 'object') return value;
   const prototype = Object.getPrototypeOf(value);
+  // Assignments can also address own fields of script-created objects
+  // (W3C test 452). Never write through an uncopyable receiver.
   if (
     !Array.isArray(value) &&
     prototype !== Object.prototype &&
-    prototype !== null
+    prototype !== null &&
+    !(receivers && Object.prototype.toString.call(value) === '[object Object]')
   ) {
     return value;
   }
@@ -1003,9 +1093,10 @@ function cloneDatamodelValue(
     ? new Array(value.length)
     : Object.create(prototype);
   seen.set(value, clone);
+  receivers?.add(clone);
   for (const key of Object.keys(value)) {
     Object.defineProperty(clone, key, {
-      value: cloneDatamodelValue(Reflect.get(value, key), seen),
+      value: cloneDatamodelValue(Reflect.get(value, key), seen, receivers),
       writable: true,
       enumerable: true,
       configurable: true
@@ -1237,6 +1328,22 @@ export function createMachineFromSCXMLConfig(
     }
     return scratch;
   }
+  function queueGuardError(self: AnyActorRef, tagname: string, err: unknown) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'string'
+          ? err
+          : 'unknown error';
+    getScratch(self).pendingPlatformErrors.push({
+      tagname,
+      message,
+      line: NaN,
+      column: NaN,
+      reason: message
+    });
+  }
+
   const transitionContent = new WeakMap<
     NonNullable<AnyTransitionDefinition['to']>,
     ActionJSON[]
@@ -1681,70 +1788,16 @@ export function createMachineFromSCXMLConfig(
           raiseErrorExecution(state, 'log', err);
         }
       } else if (action.type === 'scxml.assign') {
-        const scxmlAction = action as ScxmlAssignJSON;
-        const mergedContext = { ...x.context, ...context };
-        let value: unknown;
         try {
-          value = evaluateExpr(
-            mergedContext,
-            scxmlAction.expr,
+          context = assignLocation(
+            { ...x.context, ...context },
+            action as ScxmlAssignJSON,
             x.event,
             x.self
           );
         } catch (err) {
           raiseErrorExecution(state, 'assign', err);
-          continue;
         }
-        if (SCXML_SYSTEM_VARIABLES.has(scxmlAction.location.split('.')[0])) {
-          raiseErrorExecution(
-            state,
-            'assign',
-            new Error(
-              `Cannot assign to SCXML system variable: ${scxmlAction.location}`
-            )
-          );
-          continue;
-        }
-        if (scxmlAction.location.includes('.')) {
-          const path = scxmlAction.location.split('.');
-          const root = path.shift()!;
-          let target = mergedContext[root];
-          if (!target || typeof target !== 'object') {
-            raiseErrorExecution(
-              state,
-              'assign',
-              new Error(`Invalid assign location: ${scxmlAction.location}`)
-            );
-            continue;
-          }
-          const clonedRoot = Array.isArray(target)
-            ? [...target]
-            : { ...target };
-          target = clonedRoot;
-          for (const segment of path.slice(0, -1)) {
-            const child = (target as Record<string, unknown>)[segment];
-            if (!child || typeof child !== 'object') {
-              raiseErrorExecution(
-                state,
-                'assign',
-                new Error(`Invalid assign location: ${scxmlAction.location}`)
-              );
-              break;
-            }
-            const clonedChild = Array.isArray(child)
-              ? [...child]
-              : { ...child };
-            (target as Record<string, unknown>)[segment] = clonedChild;
-            target = clonedChild;
-          }
-          if (state.errored) continue;
-          (target as Record<string, unknown>)[path.at(-1)!] = value;
-          context ??= {};
-          context[root] = clonedRoot;
-          continue;
-        }
-        context ??= {};
-        context[scxmlAction.location] = value;
       } else if (action.type === 'scxml.datamodel') {
         const scxmlAction = action as ScxmlDatamodelJSON;
         context ??= {};
@@ -2192,15 +2245,14 @@ export function createMachineFromSCXMLConfig(
     finalizers: NonNullable<TransitionJSON['_scxml']>['finalize']
   ): MachineContext {
     const invokeId = (event as any)._scxmlInvokeId ?? (event as any).actorId;
-    const finalized = { ...context };
+    let finalized = context;
     for (const finalizer of finalizers ?? []) {
       if (finalizer.invokeId !== invokeId) continue;
       for (const action of finalizer.actions) {
         if (!('type' in action) || action.type !== 'scxml.assign') continue;
-        const assignAction = action as ScxmlAssignJSON;
-        finalized[assignAction.location] = evaluateExpr(
+        finalized = assignLocation(
           finalized,
-          assignAction.expr,
+          action as ScxmlAssignJSON,
           event,
           self
         );
@@ -2237,16 +2289,21 @@ export function createMachineFromSCXMLConfig(
       );
       const guard =
         resolvedGuard && t._scxml?.finalize?.length
-          ? (args: any) =>
-              resolvedGuard({
-                ...args,
-                context: getFinalizedGuardContext(
+          ? (args: any) => {
+              let context;
+              try {
+                context = getFinalizedGuardContext(
                   args.context,
                   args.event,
                   args.self,
                   t._scxml!.finalize
-                )
-              })
+                );
+              } catch (err) {
+                queueGuardError(args.self, 'assign', err);
+                return false;
+              }
+              return resolvedGuard({ ...args, context });
+            }
           : resolvedGuard;
       const resolveTransitionContext = (x: any) =>
         t.context
@@ -2355,7 +2412,6 @@ export function createMachineFromSCXMLConfig(
   // Register SCXML guard sources
   const providedGuards: Record<string, (args: any, params: any) => boolean> = {
     'scxml.cond': ({ context, event, self, _snapshot }: any, params: any) => {
-      const scratch = getScratch(self);
       const expr = params?.expr as string;
       if (!expr) return true;
       const previousStates = scxmlTransitionStates.get(self);
@@ -2372,19 +2428,7 @@ export function createMachineFromSCXMLConfig(
         // Per SCXML spec, a cond that fails to evaluate is treated as false
         // AND raises error.execution. We can't enqueue from a guard, so
         // queue it for the current microstep to drain, even without entry.
-        const message =
-          err instanceof Error
-            ? err.message
-            : typeof err === 'string'
-              ? err
-              : 'unknown error';
-        scratch.pendingPlatformErrors.push({
-          tagname: 'cond',
-          message,
-          line: NaN,
-          column: NaN,
-          reason: message
-        });
+        queueGuardError(self, 'cond', err);
         return false;
       } finally {
         if (previousStates) scxmlTransitionStates.set(self, previousStates);
