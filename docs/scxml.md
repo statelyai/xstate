@@ -62,7 +62,7 @@ ECMAScript `<assign>` locations can use dot notation, bracket notation, or both.
 <assign location="user['score']" expr="scores[index]"/>
 ```
 
-Declare the root data and create intermediate objects before assigning nested fields. Missing intermediate objects, inherited paths, getters that return an object the importer cannot copy, and writes to SCXML system variables raise `error.execution`. Use side-effect-free expressions in `<finalize>` because the importer evaluates assignments when checking guards and again when running the selected transition. The second evaluation runs after exit handlers, so a finalizer location or expression must not read data that those handlers change.
+Declare the root data and create intermediate objects before assigning nested fields. Missing intermediate objects, inherited paths, getters that return an object the importer cannot copy, class instances with a custom `Symbol.toStringTag`, and writes to SCXML system variables raise `error.execution`. Use side-effect-free expressions in `<finalize>` because the importer evaluates assignments when checking guards and again when running the selected transition. The second evaluation runs after exit handlers, so a finalizer location or expression must not read data that those handlers change.
 
 Assignments keep earlier XState snapshots unchanged for arrays and plain objects in the data model. This includes operators such as `++` and array methods such as `push()` in the location or expression. It does not include changes that a called function makes to its arguments, or changes to objects reached through `_event`. Make those changes in a `<script>`.
 

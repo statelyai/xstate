@@ -1208,7 +1208,7 @@ function assignLocation(
     // Assignments can also address own fields of script-created objects
     // (W3C test 452), but not of built-ins such as `Date`.
     if (
-      !Array.isArray(child) &&
+      !isPlainObject(child) &&
       Object.prototype.toString.call(child) !== '[object Object]'
     ) {
       throw new Error(`Invalid assign location: ${action.location}`);
@@ -1226,6 +1226,12 @@ function assignLocation(
       throw new Error(`Invalid assign location: ${action.location}`);
   }
   const value = held.push(evaluate(action.expr)) - 1;
+  const target = Object.getOwnPropertyDescriptor(held[value - 1], key);
+  // Accessors and array lengths can reject the assignment after the copy. Copy
+  // the objects from earlier assignments too, so that a failure changes none.
+  if (accessors.length || target?.get || target?.set || key === 'length') {
+    owned = new WeakSet(roots);
+  }
   own([held[value - 1]]);
   // A getter can keep returning the original instead of the copy.
   if (accessors.some(([index, name]) => held[index][name] !== held[index + 1]))

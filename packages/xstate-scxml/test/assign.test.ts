@@ -298,6 +298,62 @@ it.each([
 );
 
 it.each([
+  ['a getter returns the original', 'box.child.n', '5'],
+  ['a field has no setter', 'box.c.fixed', '5'],
+  ['a setter throws', 'box.c.checked', '5'],
+  ['an array length is invalid', 'box.c.list.length', '-1']
+])('keeps shared references and data when %s', (_, location, expr) => {
+  const actor = start(
+    `<assign location="box.tag" expr="1"/>
+       <assign location="${location}" expr="${expr}"/>`,
+    `<data id="box" expr="((c) =&gt; ({ c, get child() { return c; } }))({
+         n: 0,
+         list: [1],
+         get fixed() { return 1; },
+         set checked(value) { this.n = value; throw new Error('invalid'); }
+       })"/>
+       <data id="alias" expr="box.c"/>
+       <data id="list" expr="box.c.list"/>`
+  );
+  actor.send({ type: 'GO' });
+  expect(actor.getSnapshot().value).toBe('failed');
+  const { box, alias, list } = actor.getSnapshot().context;
+  expect(box.tag).toBe(1);
+  expect(box.c).toBe(alias);
+  expect(box.c.list).toBe(list);
+  expect(box.c.n).toBe(0);
+  actor.stop();
+});
+
+it('discards the changes of a setter that throws on an object assigned earlier', () => {
+  const actor = start(
+    `<assign location="box.tag" expr="1"/>
+     <assign location="box.checked" expr="5"/>`,
+    `<data id="box" expr="({ n: 0, set checked(value) { this.n = value; throw new Error('invalid'); } })"/>`
+  );
+  actor.send({ type: 'GO' });
+  expect(actor.getSnapshot().value).toBe('failed');
+  expect(actor.getSnapshot().context.box.n).toBe(0);
+  expect(actor.getSnapshot().context.box.tag).toBe(1);
+  actor.stop();
+});
+
+it('assigns to a plain object with a custom Symbol.toStringTag', () => {
+  const actor = start(
+    `<assign location="box.n" expr="1"/>
+     <assign location="box.child['n']" expr="2"/>`,
+    `<data id="box" expr="({ [Symbol.toStringTag]: 'Box', n: 0, child: { [Symbol.toStringTag]: 'Child', n: 0 } })"/>`
+  );
+  const before = actor.getSnapshot().context;
+  actor.send({ type: 'GO' });
+  const { box } = actor.getSnapshot().context;
+  expect([box.n, box.child.n]).toEqual([1, 2]);
+  expect(box[Symbol.toStringTag]).toBe('Box');
+  expect([before.box.n, before.box.child.n]).toEqual([0, 0]);
+  actor.stop();
+});
+
+it.each([
   ['() => a', 'box().pop()'],
   ['({ get arr() { return a; } })', 'box.arr.pop()']
 ])(
