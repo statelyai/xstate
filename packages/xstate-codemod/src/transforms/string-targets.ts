@@ -71,6 +71,13 @@ function wrapTransitionMap(value: Node): number {
   return count;
 }
 
+function unwrapParentheses(node: Node): Node {
+  while (Node.isParenthesizedExpression(node)) {
+    node = node.getExpression();
+  }
+  return node;
+}
+
 /**
  * Recursively walk a state config object literal wrapping string transitions.
  * We recurse into `states`, `on`/`after`/`onDone`/`onError`/`onSnapshot`/
@@ -117,13 +124,15 @@ function walkStateNode(obj: ObjectLiteralExpression, notes: string[]): number {
       }
     } else if (key === 'invoke') {
       // invoke configs carry their own onDone/onError/onSnapshot transitions
-      const invokeObjects = Node.isArrayLiteralExpression(init)
-        ? init.getElements().filter(Node.isObjectLiteralExpression)
-        : Node.isObjectLiteralExpression(init)
-          ? [init]
-          : [];
-      for (const invokeObj of invokeObjects) {
-        count += walkStateNode(invokeObj, notes);
+      const invoke = unwrapParentheses(init);
+      const entries = Node.isArrayLiteralExpression(invoke)
+        ? invoke.getElements()
+        : [invoke];
+      for (const entry of entries) {
+        const config = unwrapParentheses(entry);
+        if (Node.isObjectLiteralExpression(config)) {
+          count += walkStateNode(config, notes);
+        }
       }
     }
   }

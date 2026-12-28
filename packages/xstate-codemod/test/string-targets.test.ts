@@ -77,6 +77,23 @@ someOtherFn({ on: { EVT: 'b' } });`;
     expect(normalize(output)).toBe(normalize(input));
   });
 
+  it.each([
+    "({ src: 'loader', onSnapshot: 'progress' })",
+    "[(({ src: 'loader', onSnapshot: 'progress' }))]",
+    "([{ src: 'loader', onSnapshot: 'progress' }])"
+  ])(
+    'wraps onSnapshot inside invoke: %s without removing parentheses',
+    (invoke) => {
+      const input = `import { createMachine } from 'xstate';
+createMachine({ invoke: ${invoke}, states: { progress: {} } });`;
+      const { output } = applyTransform(stringTargets, input);
+      expect(output).toContain(
+        invoke.replace("'progress'", "{ target: 'progress' }")
+      );
+      expect(applyTransform(stringTargets, output).changed).toBe(false);
+    }
+  );
+
   it('wraps onDone/onError/onSnapshot string transitions inside invoke (object and array form)', () => {
     const input = `import { createMachine } from 'xstate';
 createMachine({
