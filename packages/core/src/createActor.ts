@@ -31,6 +31,7 @@ import {
   createErrorActorEvent,
   createInitEvent
 } from './eventUtils.ts';
+import { stopActor as stopActorLocally } from './runtimeHelpers.ts';
 import { reportUnhandledError } from './reportUnhandledError.ts';
 import { symbolObservable } from './symbolObservable.ts';
 import {
@@ -245,6 +246,19 @@ function executeAction(a: any, action: ExecutableEffect): void {
           }
         });
       }
+    } catch (error) {
+      // The committed snapshot no longer owns the removed child. Finish a
+      // failed runtime stop locally before recovery can start its replacement.
+      if (
+        isBuiltInExecutableEffect(action) &&
+        action.type === XSTATE_STOP_EFFECT &&
+        action.actor._parent === a &&
+        action.actor._processingStatus !== ProcessingStatus.Stopped &&
+        a.system.runtime?.stopActor
+      ) {
+        safeCall(stopActorLocally, action.actor);
+      }
+      throw error;
     } finally {
       executingCustomAction = save;
     }

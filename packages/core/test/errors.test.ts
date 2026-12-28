@@ -1461,6 +1461,69 @@ describe('error handling', () => {
     }
   );
 
+  it.each([false, true])(
+    'cleans up the original child once when runtime.stopActor throws (already stopped: %s)',
+    (stopFirst) => {
+      const cleanup = vi.fn();
+      const start = vi.fn(() => cleanup);
+      const worker = createCallbackLogic(start);
+      const failure = new Error('runtime stop failed');
+      const caught = vi.fn();
+      const actor = createActor(
+        createMachine({
+          context: ({ spawn }) => ({
+            ref: spawn(worker, { id: 'worker', registryKey: 'worker' })
+          }),
+          initial: 'active',
+          states: {
+            active: {
+              on: {
+                RESTART: ({ context }, enq) => {
+                  enq.stop(context.ref);
+                  const ref = enq.spawn(worker, {
+                    id: 'worker',
+                    registryKey: 'worker'
+                  });
+                  return { context: { ref } };
+                }
+              },
+              onError: ({ event }) => {
+                caught(event.error);
+                return { target: 'recovered' };
+              }
+            },
+            recovered: {}
+          }
+        })
+      ).start();
+      const original = actor.getSnapshot().context.ref;
+      const runtimeStop = vi.fn((child: AnyActor) => {
+        if (child !== original) return stopActor(child);
+        if (stopFirst) stopActor(child);
+        throw failure;
+      });
+      actor.system.runtime = { stopActor: runtimeStop };
+      try {
+        actor.send({ type: 'RESTART' });
+        const replacement = actor.getSnapshot().context.ref;
+        expect(actor.getSnapshot().value).toBe('recovered');
+        expect(caught).toHaveBeenCalledExactlyOnceWith(failure);
+        expect(runtimeStop).toHaveBeenCalledExactlyOnceWith(original);
+        expect(original.getSnapshot().status).toBe('stopped');
+        expect(cleanup).toHaveBeenCalledTimes(1);
+        expect(replacement).not.toBe(original);
+        expect(actor.system.get('worker')).toBe(replacement);
+        expect(start).toHaveBeenCalledTimes(2);
+        actor.stop();
+        expect(cleanup).toHaveBeenCalledTimes(2);
+        expect(actor.system.get('worker')).toBeUndefined();
+      } finally {
+        actor.stop();
+        stopActor(original as AnyActor);
+      }
+    }
+  );
+
   it('does not start a pending replacement when the throwing effect is unhandled', () => {
     const stopped = vi.fn();
     const started = vi.fn(() => stopped);
