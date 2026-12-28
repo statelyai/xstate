@@ -250,10 +250,11 @@ function writeSnapshotToStorage<TContext>(
     context: contextToPersist,
     version: options.version ?? 0
   };
-  // A key that `pick` blanks out still has a value, so it is not listed.
+  // A key that only `pick` sets to `undefined` is not listed.
   const undefinedKeys = Object.keys(contextToPersist as object).filter(
     (key) =>
       contextToPersist[key as keyof TContext] === undefined &&
+      key in (context as object) &&
       context[key as keyof TContext] === undefined
   );
   if (undefinedKeys.length) {
@@ -361,8 +362,14 @@ function persistSnapshotFromLogic<
     try {
       const parsed = deserializeValue(options, raw);
       let persistedContext = parsed.context;
-      for (const key of parsed.undefinedKeys ?? []) {
-        persistedContext = { ...persistedContext, [key]: undefined };
+      if (parsed.undefinedKeys?.length) {
+        // A custom serializer can store these keys itself, so `context` wins.
+        persistedContext = {
+          ...Object.fromEntries(
+            parsed.undefinedKeys.map((key) => [key, undefined])
+          ),
+          ...persistedContext
+        };
       }
       const persisted = migrateIfNeeded(
         options,

@@ -487,6 +487,26 @@ describe('persist', () => {
     expect(createFilterStore().getSnapshot().context.filter).toBeUndefined();
   });
 
+  it('should keep the value a custom serializer stores for undefined', () => {
+    const storage = createMockStorage();
+    const createFilterStore = () =>
+      createStore({
+        context: { filter: 'all' as string | null | undefined },
+        on: { clear: () => ({ filter: undefined }) }
+      }).with(
+        persist({
+          name: 'test',
+          storage,
+          serialize: (value) =>
+            JSON.stringify(value, (_, v) => (v === undefined ? null : v))
+        })
+      );
+
+    createFilterStore().trigger.clear();
+
+    expect(createFilterStore().getSnapshot().context.filter).toBeNull();
+  });
+
   it('should set _persist.hydrated to true on sync hydration', () => {
     const storage = createMockStorage();
     const store = createStore({
@@ -561,6 +581,31 @@ describe('persist - pick', () => {
     expect(createPickStore().getSnapshot().context).toEqual({
       count: 1,
       secret: 'initial'
+    });
+  });
+
+  it('should keep the initial value of absent fields that pick sets to undefined', () => {
+    const storage = createMockStorage();
+    const createPickStore = () =>
+      createStore({
+        context: { count: 0, local: 'default' } as {
+          count: number;
+          local?: string;
+        },
+        on: { inc: (ctx) => ({ count: ctx.count + 1 }) }
+      }).with(
+        persist({
+          name: 'test',
+          storage,
+          pick: (ctx) => ({ ...ctx, local: undefined })
+        })
+      );
+
+    createPickStore().trigger.inc();
+
+    expect(createPickStore().getSnapshot().context).toEqual({
+      count: 1,
+      local: 'default'
     });
   });
 
