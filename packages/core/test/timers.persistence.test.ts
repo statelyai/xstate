@@ -299,6 +299,68 @@ describe('persisted logical timers', () => {
     );
   });
 
+  it('keeps snapshot order for equal delays restarted on a simulated clock', () => {
+    vi.useFakeTimers();
+    try {
+      const machine = createMachine({
+        context: { order: '' },
+        entry: (_, enq) => {
+          enq.raise({ type: 'A' }, { id: 'first', delay: 100 });
+          enq.raise({ type: 'B' }, { delay: 100 });
+        },
+        on: {
+          REPLACE: (_, enq) =>
+            enq.raise({ type: 'A' }, { id: 'first', delay: 100 }),
+          A: ({ context }) => ({ context: { order: context.order + 'A' } }),
+          B: ({ context }) => ({ context: { order: context.order + 'B' } })
+        }
+      });
+      const original = createActor(machine).start();
+      vi.advanceTimersByTime(10);
+      original.send({ type: 'REPLACE' });
+      const persisted = original.getPersistedSnapshot();
+      original.stop();
+      vi.advanceTimersByTime(200);
+
+      const clock = new SimulatedClock();
+      const restored = restoreActor(machine, persisted, { clock }).start();
+      clock.increment(99);
+      expect(restored.getSnapshot().context.order).toBe('');
+      clock.increment(1);
+      expect(restored.getSnapshot().context.order).toBe('AB');
+      restored.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps future timers in their original slots among overdue timers', () => {
+    vi.useFakeTimers();
+    try {
+      const machine = createMachine({
+        entry: (_, enq) => {
+          for (const delay of [500, 200, 400, 100]) {
+            enq.raise({ type: 'TICK' }, { delay });
+          }
+        },
+        on: { TICK: {} }
+      });
+      const actor = createActor(machine).start();
+      const persisted = actor.getPersistedSnapshot();
+      actor.stop();
+      vi.advanceTimersByTime(300);
+
+      const clock = { setTimeout: vi.fn(setTimeout), clearTimeout };
+      const restored = restoreActor(machine, persisted, { clock }).start();
+      expect(clock.setTimeout.mock.calls.map(([, delay]) => delay)).toEqual([
+        200, 0, 100, 0
+      ]);
+      restored.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('delivers overdue timers in deadline order when restored', () => {
     vi.useFakeTimers();
     const machine = createMachine({
