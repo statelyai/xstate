@@ -197,6 +197,75 @@ it.each([
   actor.stop();
 });
 
+it.each([
+  ['delete box?.child.n', 'null', true],
+  ['delete box?.child.n', '({ child: { n: 1 } })', true],
+  ['list.indexOf([list][0].pop())', 'null', -1],
+  ['[list][0].indexOf(list.pop())', 'null', -1],
+  ['(list.forEach((_, i) => { list[i]++; }), list[0])', 'null', 2]
+])(
+  'evaluates %s with ECMAScript semantics when box is %s',
+  (expr, box, value) => {
+    const actor = start(
+      `<assign location="user.name" expr="${expr.replace('=>', '=&gt;')}"/>`,
+      `<data id="list" expr="[1, 2]"/><data id="box" expr="${box}"/>`
+    );
+    const before = actor.getSnapshot().context;
+    const boxBefore = structuredClone(before.box);
+    actor.send({ type: 'GO' });
+    expect(actor.getSnapshot().context.user.name).toBe(value);
+    expect(before.list).toEqual([1, 2]);
+    expect(before.box).toEqual(boxBefore);
+    actor.stop();
+  }
+);
+
+it('raises error.execution when an optional chain reaches a missing child', () => {
+  const actor = start(
+    '<assign location="user.name" expr="delete box?.child.n"/>',
+    '<data id="box" expr="({})"/>'
+  );
+  actor.send({ type: 'GO' });
+  expect(actor.getSnapshot().value).toBe('failed');
+  actor.stop();
+});
+
+it.each([
+  ['box.arr.pop()', 2, 1],
+  ['false &amp;&amp; box.arr.pop()', false, 0]
+])('invokes getters only when %s reaches them', (expr, value, count) => {
+  const reads = { count: 0 };
+  const box = {
+    items: [1, 2],
+    other: [3, 4],
+    get arr() {
+      return reads.count++ ? this.other : this.items;
+    }
+  };
+  const actor = start(
+    `<assign location="box" expr="_event.data.box"/>
+     <assign location="user.name" expr="${expr}"/>
+     <assign location="user.reads" expr="_event.data.reads.count"/>`,
+    '<data id="box"/>'
+  );
+  actor.send({ type: 'GO', box, reads });
+  expect(actor.getSnapshot().context.user.name).toBe(value);
+  expect(actor.getSnapshot().context.user.reads).toBe(count);
+  expect(box.items).toEqual([1, 2]);
+  actor.stop();
+});
+
+it('keeps the identity of data that a mutating expression does not mention', () => {
+  const actor = start('<assign location="user.name" expr="cursor.index++"/>');
+  const before = actor.getSnapshot().context;
+  actor.send({ type: 'GO' });
+  const after = actor.getSnapshot().context;
+  expect(after.cursor.index).toBe(1);
+  expect(after.scores).toBe(before.scores);
+  expect(after.user.items).toBe(before.user.items);
+  actor.stop();
+});
+
 it('assigns through a getter that reads the data model object', () => {
   const actor = start(
     '<assign location="box.first.n" expr="5"/>',
@@ -309,6 +378,49 @@ it('keeps foreach items aligned with the array', () => {
   );
   actor.send({ type: 'GO' });
   expect(actor.getSnapshot().context.user.same).toBe(true);
+  actor.stop();
+});
+
+it.each([
+  ['item.n', 'i'],
+  ['item.n', '(item.count = i, i)'],
+  ['item.n', '(rows.reverse(), i)']
+])(
+  'keeps foreach items aligned with repeated references for %s = %s',
+  (location, expr) => {
+    const actor = start(
+      `<foreach array="rows" item="item" index="i">
+         <assign location="user.same" expr="(user.same ?? true) &amp;&amp; item === rows[i]"/>
+         <assign location="${location}" expr="${expr}"/>
+       </foreach>`,
+      `<data id="rows" expr="((shared) =&gt; [shared, shared])({ n: -1 })"/>
+       <data id="item"/><data id="i"/>`
+    );
+    const before = actor.getSnapshot().context;
+    actor.send({ type: 'GO' });
+    const { rows, user } = actor.getSnapshot().context;
+    expect(user.same).toBe(true);
+    expect(rows[0]).toBe(rows[1]);
+    expect(rows[1].n).toBe(1);
+    expect(before.rows[0]).toEqual({ n: -1 });
+    actor.stop();
+  }
+);
+
+it('keeps the items of an outer foreach aligned with copies made in an inner one', () => {
+  const actor = start(
+    `<foreach array="rows" item="item" index="i">
+       <foreach array="[1, 2]" item="step">
+         <assign location="item.n" expr="item.n + step"/>
+       </foreach>
+     </foreach>`,
+    `<data id="rows" expr="((shared) =&gt; [shared, shared])({ n: 0 })"/>
+     <data id="item"/><data id="i"/><data id="step"/>`
+  );
+  actor.send({ type: 'GO' });
+  const { rows } = actor.getSnapshot().context;
+  expect(rows).toEqual([{ n: 6 }, { n: 6 }]);
+  expect(rows[0]).toBe(rows[1]);
   actor.stop();
 });
 
