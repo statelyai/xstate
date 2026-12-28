@@ -591,6 +591,19 @@ function stripSnapshot(snapshot: AnyMachineSnapshot) {
   return jsonValues;
 }
 
+function serializeHistoryValue(
+  historyValue: Readonly<HistoryValue>
+): PersistedHistoryValue {
+  const serialized: PersistedHistoryValue = {};
+  for (const key in historyValue) {
+    const value = historyValue[key];
+    if (Array.isArray(value)) {
+      serialized[key] = value.map((item) => ({ id: item.id }));
+    }
+  }
+  return serialized;
+}
+
 const snapshotMethods = {
   matches(this: AnyMachineSnapshot, testValue: StateValue) {
     return isStr(testValue) && isStateId(testValue)
@@ -614,7 +627,11 @@ const snapshotMethods = {
     );
   },
   toJSON(this: AnyMachineSnapshot) {
-    return { ...stripSnapshot(this), tags: [...this.tags] };
+    return {
+      ...stripSnapshot(this),
+      historyValue: serializeHistoryValue(this.historyValue),
+      tags: [...this.tags]
+    };
   },
   getMeta(this: AnyMachineSnapshot) {
     const meta: Record<string, any> = {};
@@ -862,14 +879,6 @@ export function getPersistedSnapshot<
     });
   }
 
-  const historyValue: PersistedHistoryValue = {};
-  for (const key in jsonValues.historyValue) {
-    const value = jsonValues.historyValue[key];
-    if (Array.isArray(value)) {
-      historyValue[key] = value.map((item) => ({ id: item.id }));
-    }
-  }
-
   return {
     ...jsonValues,
     context: persistContext(
@@ -878,7 +887,7 @@ export function getPersistedSnapshot<
     ) as any,
     children: childrenJson,
     timers: timersJson,
-    historyValue,
+    historyValue: serializeHistoryValue(jsonValues.historyValue),
     ...(_stateInputs && Object.keys(_stateInputs).length
       ? { stateInputs: _stateInputs }
       : {}),

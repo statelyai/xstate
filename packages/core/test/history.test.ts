@@ -1597,6 +1597,13 @@ describe('revive history states', () => {
     consoleSpy.mockRestore();
   });
 
+  it('should stringify a live snapshot with recorded history', () => {
+    expect(JSON.parse(JSON.stringify(snapshot)).historyValue).toEqual({
+      'on.hist': [{ id: 'on.second' }]
+    });
+    expect(snapshot.historyValue['on.hist'][0]).toBeInstanceOf(StateNode);
+  });
+
   it('should not re-resolve already-instantiated StateNode', () => {
     expect(snapshot.value).toBe('off');
     expect(snapshot.historyValue['on.hist'][0]).toBeInstanceOf(StateNode);
