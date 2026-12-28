@@ -389,6 +389,54 @@ it('keeps a CDATA function with a quoted closing brace available to later guards
   actor.stop();
 });
 
+it.each([
+  [
+    'a variable local to a function expression',
+    'var answer = (function () { var local = 42; return local; })();',
+    'answer === 42'
+  ],
+  [
+    'a variable local to an arrow function',
+    'var answer = (() => { var local = 42; return local; })();',
+    'answer === 42'
+  ],
+  [
+    'a function declared in a block',
+    'if (true) { function helper() { return true; } }',
+    'helper()'
+  ],
+  [
+    'a top-level return',
+    'var answer = 42; if (answer === 0) { return; }',
+    'answer === 42'
+  ],
+  [
+    'a function that takes data model values',
+    'function canRetry(attempts, online) { return attempts < 3 && online; }',
+    'canRetry(attempts, online)'
+  ]
+])('runs a global script with %s', (_, script, cond) => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="idle">
+      <datamodel>
+        <data id="attempts" expr="1"/>
+        <data id="online" expr="true"/>
+      </datamodel>
+      <script><![CDATA[${script}]]></script>
+      <state id="idle">
+        <transition event="CHECK" cond="${cond}" target="passed"/>
+        <transition event="error.execution" target="failed"/>
+      </state>
+      <final id="passed"/>
+      <final id="failed"/>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  actor.send({ type: 'CHECK' });
+  expect(actor.getSnapshot().value).toBe('passed');
+  actor.stop();
+});
+
 it('keeps later guards usable after a CDATA script fails to compile', () => {
   const machine = createMachineFromSCXML(`
     <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="idle">

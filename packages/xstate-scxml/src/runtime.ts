@@ -11,7 +11,7 @@ import {
   type MachineContext,
   type MetaObject
 } from 'xstate';
-import { parse } from 'acorn';
+import { parse, type AnyNode } from 'acorn';
 
 function delayToMs(delay: string | number): number {
   // Preserve the numeric fallback for saved delay values.
@@ -858,11 +858,39 @@ function getScxmlIoProcessors(self: AnyActorRef, sessionId: string): object {
   return processors;
 }
 
-function getFunctionDeclarations(code: string): string[] {
-  const { body } = parse(code, { ecmaVersion: 'latest' });
-  return body
-    .filter((statement) => statement.type === 'FunctionDeclaration')
-    .map(({ start, end }) => code.slice(start, end));
+/** Finds the functions and `var` names that a script adds to its own scope. */
+function getScriptDeclarations(code: string): {
+  functions: string[];
+  variables: string[];
+} {
+  const functions: string[] = [];
+  const variables: string[] = [];
+  const visit = (node: AnyNode): void => {
+    switch (node.type) {
+      case 'FunctionDeclaration':
+        functions.push(code.slice(node.start, node.end));
+        return;
+      // These have their own `var` scope.
+      case 'FunctionExpression':
+      case 'ArrowFunctionExpression':
+      case 'StaticBlock':
+        return;
+      case 'VariableDeclaration':
+        if (node.kind === 'var') {
+          for (const { id } of node.declarations) {
+            if (id.type === 'Identifier') variables.push(id.name);
+          }
+        }
+    }
+    for (const child of Object.values(node).flat()) {
+      if (typeof child?.type === 'string') visit(child);
+    }
+  };
+  // Scripts run as a function body, where a top-level `return` is valid.
+  visit(
+    parse(code, { ecmaVersion: 'latest', allowReturnOutsideFunction: true })
+  );
+  return { functions, variables };
 }
 
 /** Evaluates an SCXML expression with context variables available via `with`. */
@@ -1027,17 +1055,8 @@ function executeScript(
   const captureUpdates = mutableContextKeys
     .map((k) => `updates.${k} = ${k};`)
     .join('\n');
-  const codeWithoutComments = code.replace(/\/\/.*$/gm, '');
-  const declarations = getFunctionDeclarations(code);
-  const codeWithoutFunctions = declarations.reduce(
-    (source, declaration) => source.replace(declaration, ''),
-    codeWithoutComments
-  );
-  const declaredVariables = global
-    ? [
-        ...codeWithoutFunctions.matchAll(/\bvar\s+([$_a-zA-Z][$_a-zA-Z0-9]*)/g)
-      ].map((match) => match[1])
-    : [];
+  const { functions: declarations, variables } = getScriptDeclarations(code);
+  const declaredVariables = global ? variables : [];
   const captureVariables = declaredVariables
     .filter(
       (name) => !contextKeys.includes(name) && !SCXML_SYSTEM_VARIABLES.has(name)
