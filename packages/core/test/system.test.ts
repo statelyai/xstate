@@ -496,6 +496,40 @@ describe('system', () => {
     }
   );
 
+  it('keeps a replaced descendant address live until its parent stops', () => {
+    const leaf = createCallbackLogic(() => {});
+    const worker = createMachine({
+      invoke: { id: 'leaf', src: leaf, registryKey: 'leaf' }
+    });
+    const observed = vi.fn();
+    const machine = createMachine({
+      context: ({ spawn }) => ({ ref: spawn(worker, { id: 'old' }) }),
+      on: {
+        restart: ({ context, system }, enq) => {
+          const original = system.get('leaf')!;
+          enq(() => observed(system._getByAddress?.(original.address)?.id));
+          enq.stop(context.ref);
+          enq.spawn(worker, { id: 'new' });
+        }
+      }
+    });
+    const actor = createActor(machine).start();
+    try {
+      const original = actor.system.get('leaf')!;
+      expect(actor.system._getByAddress?.(original.address)).toBe(original);
+      actor.send({ type: 'restart' });
+      const replacement = actor.system.get('leaf')!;
+      expect(observed).toHaveBeenCalledExactlyOnceWith(original.id);
+      expect(actor.system._getByAddress?.(original.address)).toBeUndefined();
+      expect(replacement).not.toBe(original);
+      expect(actor.system._getByAddress?.(replacement.address)).toBe(
+        replacement
+      );
+    } finally {
+      actor.stop();
+    }
+  });
+
   it('keeps an unclaimed descendant key available until its parent stops', () => {
     const leaf = createMachine({});
     const worker = createMachine({

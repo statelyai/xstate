@@ -24,7 +24,7 @@ import { attachAmbientInspector } from './inspectionAmbient.ts';
 import {
   assertRegistryKeyAvailable,
   markSystemSnapshotDirty,
-  releaseStoppedRegistryActor
+  isStoppedRegistryActor
 } from './snapshotActorRef.ts';
 import {
   createMissingAddressError,
@@ -632,7 +632,7 @@ function notifySet<T>(
 }
 
 type RegistryUpdate<TKey> =
-  | { type: 'set'; key: TKey; actor: AnyActor }
+  | { type: 'set'; key: TKey; actor: AnyActor; replaces?: AnyActor }
   | { type: 'unregister'; key: TKey | undefined; actor: AnyActor };
 
 interface RuntimeSystemOptions<T extends ActorSystemInfo> {
@@ -677,7 +677,7 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
         this.registryUpdates = undefined;
         for (const update of updates) {
           if (update.type === 'set') {
-            this._set(update.key, update.actor);
+            this._set(update.key, update.actor, update.replaces);
           } else {
             this._unregister(update.actor);
           }
@@ -776,12 +776,9 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     const actors = new Map(this._keyedActors);
     for (const update of updates) {
       if (update.type === 'set') {
-        if (checkConflicts) {
-          assertRegistryKeyAvailable(
-            update.key,
-            actors.get(update.key),
-            update.actor
-          );
+        const existing = actors.get(update.key);
+        if (checkConflicts && existing !== update.replaces) {
+          assertRegistryKeyAvailable(update.key, existing, update.actor);
         }
         actors.set(update.key, update.actor);
       } else if (
@@ -964,22 +961,38 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
 
   public _set<K extends keyof T['actors']>(
     registryKey: K,
-    actor: AnyActor
+    actor: AnyActor,
+    replaces?: AnyActor
   ): void {
-    const existing = releaseStoppedRegistryActor(
-      this,
-      this.getRegistryActor(registryKey),
-      actor
-    );
-    assertRegistryKeyAvailable(registryKey, existing, actor);
+    const existing = this.getRegistryActor(registryKey);
+    if (
+      existing &&
+      existing !== replaces &&
+      !isStoppedRegistryActor(this, existing)
+    ) {
+      assertRegistryKeyAvailable(registryKey, existing, actor);
+    }
 
     if (this.registryUpdates) {
       if (existing !== actor) {
-        this.registryUpdates.push({ type: 'set', key: registryKey, actor });
+        this.registryUpdates.push({
+          type: 'set',
+          key: registryKey,
+          actor,
+          replaces: existing
+        });
       }
       return;
     }
 
+    // Replacing a key does not stop or unregister the original live actor.
+    if (
+      existing &&
+      existing !== actor &&
+      this._reverseKeyedActors?.get(existing) === registryKey
+    ) {
+      this._reverseKeyedActors.delete(existing);
+    }
     (this._keyedActors ??= new Map()).set(registryKey, actor);
     (this._reverseKeyedActors ??= new WeakMap()).set(actor, registryKey);
     if (existing !== actor) {

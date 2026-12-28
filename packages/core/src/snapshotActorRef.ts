@@ -47,12 +47,10 @@ export function withStoppedRegistryActors<T>(
 }
 
 /** @internal */
-export function releaseStoppedRegistryActor(
+export function isStoppedRegistryActor(
   system: AnyActor['system'],
-  existing: AnyActor | undefined,
-  actor: AnyActor
-): AnyActor | undefined {
-  if (!existing || existing === actor) return existing;
+  existing: AnyActor
+): boolean {
   const stopped = stoppedRegistryActors.get(system);
   if (stopped) {
     for (
@@ -61,12 +59,11 @@ export function releaseStoppedRegistryActor(
       ancestor = ancestor._parent
     ) {
       if (stopped.has(ancestor)) {
-        system._unregister(existing);
-        return undefined;
+        return true;
       }
     }
   }
-  return existing;
+  return false;
 }
 
 /** Snapshot-scoped actor identity and system view. @internal */
@@ -246,14 +243,15 @@ export function createSnapshotSystem(
         markSystemSnapshotDirty(system);
       },
       _set: (registryKey: PropertyKey, actor: AnyActor) => {
-        const existing = releaseStoppedRegistryActor(
-          system,
-          keyedActors.get(registryKey),
-          actor
-        );
-        assertRegistryKeyAvailable(registryKey, existing, actor);
+        const existing = keyedActors.get(registryKey);
+        if (existing && !isStoppedRegistryActor(system, existing)) {
+          assertRegistryKeyAvailable(registryKey, existing, actor);
+        }
         if (existing !== actor) {
           committedKeys ??= new Map(keyedActors);
+          if (existing && reverseKeyedActors.get(existing) === registryKey) {
+            reverseKeyedActors.delete(existing);
+          }
         }
         keyedActors.set(registryKey, actor);
         reverseKeyedActors.set(actor, registryKey);
