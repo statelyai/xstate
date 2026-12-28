@@ -85,6 +85,10 @@ A non-reentering transition from the enclosing parallel state can target several
 
 With `reenter: true`, a transition from a descendant of the region or from the enclosing parallel state exits and reenters the target region and restarts its siblings. When a region targets itself with `reenter: true`, it exits and reenters while its sibling regions stay active.
 
+## Leave when several regions are ready
+
+Use a [join](forks-and-joins.md) to leave a parallel state once chosen regions reach chosen states. A region can stay responsive while it waits for the others.
+
 ## Transitions between regions
 
 A transition whose source and target are in different regions exits and reenters their common parallel state. The exit domain extends to the nearest compound ancestor, which can enclose more than one parallel state. Untargeted regions restart at their initial states. Exit and entry handlers run again, and invoked actors in exited states stop.
