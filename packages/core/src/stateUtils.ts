@@ -198,12 +198,15 @@ export function isAtomicStateNode(stateNode: AnyStateNode) {
   return (
     stateNode.type === 'atomic' ||
     stateNode.type === 'final' ||
-    stateNode.type === 'choice'
+    stateNode.type === 'choice' ||
+    stateNode.type === 'fork'
   );
 }
 
 function getChildren(stateNode: AnyStateNode): Array<AnyStateNode> {
-  return Object.values(stateNode.states).filter((sn) => sn.type !== 'history');
+  return Object.values(stateNode.states).filter(
+    (sn) => sn.type !== 'history' && sn.type !== 'join'
+  );
 }
 
 export function getProperAncestors(
@@ -349,7 +352,7 @@ export function isInFinalState(
     );
   }
 
-  return stateNode.type === 'final';
+  return stateNode.type === 'final' && stateNodeSet.has(stateNode);
 }
 
 export const isStateId = (str: string) => str[0] === STATE_IDENTIFIER;
@@ -659,7 +662,7 @@ export function formatRouteTransitions(root: AnyStateNode): void {
   }
 }
 
-function resolveTarget(
+export function resolveTarget(
   stateNode: AnyStateNode,
   targets: ReadonlyArray<string | AnyStateNode> | undefined
 ): ReadonlyArray<AnyStateNode> | undefined {
@@ -698,6 +701,53 @@ function resolveTarget(
       );
     }
   });
+}
+
+export function invalidJoin(join: AnyStateNode, reason: string): never {
+  return fail(
+    isDevelopment
+      ? `Invalid join "${join.id}": ${reason}`
+      : xstateError(82, join.id)
+  );
+}
+
+/** The ancestor of `source` that is a region of a parallel state beside `join`. */
+export function getJoinRegion(
+  source: AnyStateNode,
+  join: AnyStateNode
+): AnyStateNode | undefined {
+  return [source, ...getProperAncestors(source, undefined)].find(
+    (node) =>
+      node.parent?.type === 'parallel' && node.parent.parent === join.parent
+  );
+}
+
+/** Replaces a join target with the waiting state of the source's region. */
+export function resolveJoinTargets(
+  source: AnyStateNode,
+  targets: readonly AnyStateNode[],
+  // Spelled out, because declarations are published without internal fields.
+  dynamicTransition?: Pick<AnyTransitionDefinition, 'target'> & {
+    _wrappedTarget?: string | readonly string[];
+  }
+): readonly AnyStateNode[] {
+  const join = targets.find((target) => target.type === 'join');
+  if (!join) return targets;
+  if (
+    dynamicTransition &&
+    !dynamicTransition._wrappedTarget &&
+    dynamicTransition.target?.[0]?._waitingFor !== join
+  ) {
+    invalidJoin(
+      join,
+      `a function in "${source.id}" returned it as a target. Use a transition object, such as \`{ target: '#${join.id}' }\`, or return a state that has one.`
+    );
+  }
+  if (targets.length > 1) {
+    invalidJoin(join, 'a transition to a join cannot have other targets.');
+  }
+  const region = getJoinRegion(source, join);
+  return [join._joinRegions!.get(region!)!];
 }
 
 function resolveHistoryDefaultTransition(
@@ -920,7 +970,7 @@ export function selectEventTransitions(
   return transitions;
 }
 
-function isDescendant(
+export function isDescendant(
   childStateNode: AnyStateNode,
   parentStateNode: AnyStateNode
 ): boolean {
@@ -1425,6 +1475,9 @@ function computeEntrySet(
   };
 
   const addDescendantStatesToEnter = (stateNode: AnyStateNode) => {
+    if (stateNode.type === 'join') {
+      invalidJoin(stateNode, 'it cannot be an initial or history target.');
+    }
     if (isHistoryNode(stateNode)) {
       if (historyValue[stateNode.id]) {
         addTargetsToEnter(historyValue[stateNode.id], stateNode.parent);
@@ -1695,6 +1748,11 @@ function microstep(
       statesToExit.sort((a, b) => b.order - a.order);
 
       let changedHistory: HistoryValue | undefined;
+      const takenJoins = new Map(
+        filteredTransitions
+          .filter((transition) => transition._join)
+          .map((transition) => [transition.source, transition._join])
+      );
 
       // From SCXML algorithm: https://www.w3.org/TR/scxml/#exitStates
       for (const exitStateNode of statesToExit) {
@@ -1710,8 +1768,16 @@ function microstep(
               : (sn: AnyStateNode) => sn.parent === exitStateNode;
 
           changedHistory ??= { ...historyValue };
-          changedHistory[historyNode.id] =
-            currentSnapshot.nodes.filter(predicate);
+          // A region that waited at the join being taken is recorded as the region
+          // itself. Its waiting state would take the join again when restored.
+          changedHistory[historyNode.id] = currentSnapshot.nodes
+            .filter(predicate)
+            .map((node) =>
+              node._waitingFor &&
+              node._waitingFor === takenJoins.get(node.parent!.parent!)
+                ? node.parent!
+                : node
+            );
         }
       }
 
@@ -2313,7 +2379,11 @@ export function getTransitionResult(
 
     return {
       targets: res?.target
-        ? resolveTarget(transition.source, toArray(res.target) as string[])
+        ? resolveJoinTargets(
+            transition.source,
+            resolveTarget(transition.source, toArray(res.target) as string[])!,
+            transition
+          )
         : undefined,
       context: res?.context,
       reenter: res?.reenter,
@@ -2926,29 +2996,49 @@ function cleanupResources(
   return resolveActionsWithContext(snapshot, actorScope, actions);
 }
 
-function selectEventlessTransitions(
+/** The join that an eventless transition leads to. Its source waits in place. */
+function getAwaitedJoin(
+  transition: AnyTransitionDefinition
+): AnyStateNode | undefined {
+  return transition._join ? undefined : transition.target?.[0]?._waitingFor;
+}
+
+/**
+ * The joins whose eventless incoming transitions can be taken now, because every
+ * participating region is waiting or has such a transition. At most one join is
+ * returned per parallel state, so that its regions never leave for different
+ * joins.
+ */
+function getReadyJoins(
+  atomicStates: AnyStateNode[],
   snapshot: AnyMachineSnapshot,
   event: AnyEventObject,
   actorScope: AnyActorScope,
-  selectionResults?: TransitionSelectionResults
-) {
-  snapshot.machine._microstepHooks?.begin(actorScope.self);
-  selectionResults ??= new Map();
-  const enabledTransitionSet: Set<AnyTransitionDefinition> = new Set();
-  const atomicStates = snapshot.nodes
-    .filter(isAtomicStateNode)
-    .sort((a, b) => a.order - b.order);
-
+  selectionResults: TransitionSelectionResults,
+  blockedJoins: Set<AnyStateNode>
+): Set<AnyStateNode> {
+  const arrivals = new Map<AnyStateNode, Set<AnyStateNode>>();
+  const arrive = (join: AnyStateNode, node: AnyStateNode) => {
+    for (const [region, waiting] of join._joinRegions!) {
+      if (node === waiting || node === region || isDescendant(node, region)) {
+        if (!arrivals.has(join)) arrivals.set(join, new Set());
+        arrivals.get(join)!.add(region);
+      }
+    }
+  };
   for (const atomicStateNode of atomicStates) {
+    if (atomicStateNode._waitingFor) {
+      arrive(atomicStateNode._waitingFor, atomicStateNode);
+      continue;
+    }
     loop: for (
       let stateNode: AnyStateNode | undefined = atomicStateNode;
       stateNode;
       stateNode = stateNode.parent
     ) {
-      if (!stateNode.always) continue;
-      for (const transition of stateNode.always) {
+      for (const transition of stateNode.always ?? []) {
         if (
-          evaluateCandidate(
+          !evaluateCandidate(
             transition,
             event,
             snapshot,
@@ -2957,22 +3047,168 @@ function selectEventlessTransitions(
             selectionResults
           )
         ) {
-          if (!isRejection(selectionResults.get(transition)?.result)) {
-            enabledTransitionSet.add(transition);
-          }
-          break loop;
+          continue;
         }
+        const join = getAwaitedJoin(transition);
+        if (!join) break loop;
+        arrive(join, stateNode);
       }
     }
   }
 
-  return selectNonConflictingTransitions(
-    [...enabledTransitionSet],
+  const ready = new Set<AnyStateNode>();
+  const owners = new Set<AnyStateNode>();
+  for (const join of [...arrivals.keys()].sort((a, b) => a.order - b.order)) {
+    const owner = join._joinRegions!.keys().next().value!.parent!;
+    if (
+      !blockedJoins.has(join) &&
+      arrivals.get(join)!.size === join._joinRegions!.size &&
+      !owners.has(owner)
+    ) {
+      ready.add(join);
+      owners.add(owner);
+    }
+  }
+  return ready;
+}
+
+/**
+ * The outermost parallel state around a state node with a join whose regions are
+ * all waiting.
+ */
+function getCompletedJoinOwner(
+  stateNode: AnyStateNode,
+  snapshot: AnyMachineSnapshot
+): AnyStateNode | undefined {
+  return getProperAncestors(stateNode, undefined)
+    .reverse()
+    .find((ancestor) =>
+      ancestor.always?.some(
+        (transition) =>
+          transition._join &&
+          [...transition._join._joinRegions!.values()].every((waiting) =>
+            snapshot.nodes.includes(waiting)
+          )
+      )
+    );
+}
+
+function selectEventlessTransitions(
+  snapshot: AnyMachineSnapshot,
+  event: AnyEventObject,
+  actorScope: AnyActorScope,
+  selectionResults?: TransitionSelectionResults
+) {
+  snapshot.machine._microstepHooks?.begin(actorScope.self);
+  selectionResults ??= new Map();
+  const results = selectionResults;
+  const atomicStates = snapshot.nodes
+    .filter(isAtomicStateNode)
+    .sort((a, b) => a.order - b.order);
+  const resolveTransition = createTransitionResultResolver(
     snapshot,
     event,
     actorScope,
-    selectionResults
+    false,
+    results
   );
+
+  const select = (readyJoins?: Set<AnyStateNode>) => {
+    const enabledTransitionSet: Set<AnyTransitionDefinition> = new Set();
+    for (const atomicStateNode of atomicStates) {
+      loop: for (
+        // Once every region of a join is waiting, nothing inside the parallel
+        // state can pre-empt it, since the effects of the arrivals already ran.
+        let stateNode: AnyStateNode | undefined =
+          (readyJoins && getCompletedJoinOwner(atomicStateNode, snapshot)) ??
+          atomicStateNode;
+        stateNode;
+        stateNode = stateNode.parent
+      ) {
+        if (!stateNode.always) continue;
+        for (const transition of stateNode.always) {
+          if (
+            evaluateCandidate(
+              transition,
+              event,
+              snapshot,
+              stateNode,
+              actorScope,
+              results
+            )
+          ) {
+            if (readyJoins) {
+              const join = getAwaitedJoin(transition);
+              // Until the join can be taken, the source stays active and its
+              // other eventless transitions remain candidates.
+              if (
+                join &&
+                (atomicStateNode._waitingFor || !readyJoins.has(join))
+              ) {
+                continue;
+              }
+            }
+            if (!isRejection(results.get(transition)?.result)) {
+              enabledTransitionSet.add(transition);
+            }
+            break loop;
+          }
+        }
+      }
+    }
+    return selectNonConflictingTransitions(
+      [...enabledTransitionSet],
+      snapshot,
+      event,
+      actorScope,
+      results
+    );
+  };
+
+  if (!snapshot.machine._hasJoins) return select();
+
+  // A selected transition can remove an arrival that a join needs, by conflicting
+  // with it or by leaving the waiting state. That join is then blocked for this
+  // microstep, so that its other regions stay in place.
+  const blockedJoins = new Set<AnyStateNode>();
+  while (true) {
+    const readyJoins = getReadyJoins(
+      atomicStates,
+      snapshot,
+      event,
+      actorScope,
+      results,
+      blockedJoins
+    );
+    const transitions = select(readyJoins);
+    const nodeSet = new Set(snapshot.nodes);
+    const activeChildren = indexActiveChildren(nodeSet);
+    const incomplete = [...readyJoins].find((join) => {
+      const arrivedRegions = new Set(
+        transitions
+          .filter((transition) => getAwaitedJoin(transition) === join)
+          .map((transition) => getJoinRegion(transition.source, join))
+      );
+      return (
+        arrivedRegions.size > 0 &&
+        [...join._joinRegions!].some(([region, waiting]) =>
+          nodeSet.has(waiting)
+            ? transitions.some((transition) =>
+                computeExitSet(
+                  [transition],
+                  nodeSet,
+                  activeChildren,
+                  snapshot,
+                  resolveTransition
+                ).includes(waiting)
+              )
+            : !arrivedRegions.has(region)
+        )
+      );
+    });
+    if (!incomplete) return transitions;
+    blockedJoins.add(incomplete);
+  }
 }
 
 export function evaluateCandidate(
