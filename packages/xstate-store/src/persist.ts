@@ -381,13 +381,24 @@ function persistSnapshotFromLogic<
         const restored = event.state
           ? restoreContext(event.state, snapshot)
           : undefined;
+        const { pendingContext } = internals;
+        // A throttled write from before this read would overwrite newer data
+        const updatePendingWrite = () => {
+          if (
+            restored &&
+            pendingContext &&
+            internals.pendingContext === pendingContext
+          ) {
+            internals.pendingContext = restored.context;
+          }
+        };
         return [
           {
             ...snapshot,
             ...restored,
             _persist: { ...snapshot._persist, hydrated: true }
           },
-          []
+          [updatePendingWrite]
         ];
       }
 
@@ -509,6 +520,14 @@ function persistEventFromLogic<
             []
           ];
         }
+        const { pendingEvents } = internals;
+        // A throttled write from before this read would overwrite newer data
+        const dropPendingWrite = () => {
+          if (internals.pendingEvents === pendingEvents) {
+            internals.pendingEvents = null;
+            internals.pendingCheckpoint = null;
+          }
+        };
         return [
           {
             ...restored,
@@ -517,7 +536,7 @@ function persistEventFromLogic<
             _persist,
             [PERSIST_INTERNALS]: internals
           },
-          []
+          [dropPendingWrite]
         ];
       }
 

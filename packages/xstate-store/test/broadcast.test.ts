@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../src/index.ts';
 import {
   createBroadcastStorage,
@@ -162,6 +162,78 @@ describe('broadcast storage', () => {
     expect(store2.getSnapshot().context.count).toBe(1);
 
     unsubscribe();
+  });
+
+  describe('with a throttled write pending', () => {
+    type Todos = { items: string[] };
+
+    function createTodoStore(
+      baseStorage: StateStorage,
+      options?: Partial<Parameters<typeof persist<Todos, any, any>>[0]>
+    ) {
+      const store = createStore({
+        context: { items: [] } as Todos,
+        on: {
+          add: (context, event: { item: string }) => ({
+            items: [...context.items, event.item]
+          })
+        }
+      }).with(
+        persist({
+          name: 'todos',
+          storage: createBroadcastStorage(baseStorage),
+          throttle: 1000,
+          ...options
+        } as any)
+      );
+      subscribeToBroadcastStorage(store);
+      return store;
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each(['snapshot', 'event'] as const)(
+      'does not overwrite a newer write from another tab (%s strategy)',
+      async (strategy) => {
+        const baseStorage = createMemoryStorage();
+        const store1 = createTodoStore(baseStorage, { strategy });
+        const store2 = createTodoStore(baseStorage, { strategy });
+
+        store1.trigger.add({ item: 'old' });
+        store2.trigger.add({ item: 'new' });
+        await flushStorage(store2);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(store1.getSnapshot().context.items).toEqual(['new']);
+        expect(store2.getSnapshot().context.items).toEqual(['new']);
+        const reloaded = createTodoStore(baseStorage, { strategy });
+        expect(reloaded.getSnapshot().context.items).toEqual(['new']);
+      }
+    );
+
+    it('writes the result of a custom merge', async () => {
+      const baseStorage = createMemoryStorage();
+      const merge = (persisted: Partial<Todos>, current: Todos) => ({
+        items: [...new Set([...(persisted.items ?? []), ...current.items])]
+      });
+      const store1 = createTodoStore(baseStorage, { merge });
+      const store2 = createTodoStore(baseStorage, { merge });
+
+      store1.trigger.add({ item: 'a' });
+      store2.trigger.add({ item: 'b' });
+      await flushStorage(store2);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const reloaded = createTodoStore(baseStorage, { merge });
+      expect(reloaded.getSnapshot().context.items).toEqual(['b', 'a']);
+      expect(store2.getSnapshot().context.items).toEqual(['b', 'a']);
+    });
   });
 
   it('does not rehydrate from unrelated storage names', async () => {
