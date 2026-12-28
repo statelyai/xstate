@@ -33,7 +33,10 @@ import {
   getPersistedSnapshot,
   MachineSnapshot
 } from './State.ts';
-import { setSnapshotActorRef } from './snapshotActorRef.ts';
+import {
+  peekSnapshotActorRef,
+  setSnapshotActorRef
+} from './snapshotActorRef.ts';
 import { StateNode } from './StateNode.ts';
 import {
   getAllStateNodes,
@@ -882,11 +885,15 @@ export class StateMachine<
     event: TEvent
   ): TransitionCheck<EventObject> {
     if (snapshot.status !== 'active') return { status: 'unhandled' };
-    // Plan from the snapshot's actor, as `transition()` does, so that `self`,
-    // `system` and `parent` match what the event would see when sent.
+    // Siblings can register or stop without changing this actor's snapshot.
+    // Only the current snapshot of a running actor sees the live registry.
+    const actor = peekSnapshotActorRef(snapshot)?.actor;
     const scope = createInertActorScope(
       this,
-      snapshot as SnapshotFrom<this>
+      snapshot as SnapshotFrom<this>,
+      actor?._isRunning() && actor.getSnapshot() === snapshot
+        ? actor
+        : undefined
     ) as AnyActorScope;
     setInertActorScopeSnapshot(scope, snapshot, false);
     // Refs spawned while only checking the event get no address.

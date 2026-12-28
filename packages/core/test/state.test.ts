@@ -521,6 +521,59 @@ describe('State', () => {
       expect(actorRef.getSnapshot().value).toBe('locked');
     });
 
+    it('checks the live registry for the current snapshot and the captured registry for earlier snapshots', () => {
+      const child = createMachine({
+        initial: 'idle',
+        states: {
+          idle: { on: { ADVANCE: { target: 'waiting' } } },
+          waiting: {},
+          done: {}
+        },
+        on: {
+          WITH: ({ system }) => {
+            if (system.get('sibling')) return { target: '.done' };
+          },
+          WITHOUT: ({ system }) => {
+            if (!system.get('sibling')) return { target: '.done' };
+          }
+        }
+      });
+      const parent = createActor(
+        createMachine({
+          invoke: { id: 'child', src: child },
+          initial: 'together',
+          states: {
+            together: {
+              invoke: { src: createMachine({}), registryKey: 'sibling' },
+              on: { REMOVE: { target: 'alone' } }
+            },
+            alone: {}
+          }
+        })
+      ).start();
+      const ref = parent.getSnapshot().children.child!;
+      const earlier = ref.getSnapshot();
+      const withSibling = { type: 'WITH' } as const;
+      const withoutSibling = { type: 'WITHOUT' } as const;
+      ref.send({ type: 'ADVANCE' });
+      const current = ref.getSnapshot();
+      expect(current.can(withSibling)).toBe(true);
+
+      parent.send({ type: 'REMOVE' });
+      expect(ref.getSnapshot()).toBe(current);
+      expect(earlier.can(withSibling)).toBe(true);
+      expect(earlier.check(withSibling).status).toBe('accepted');
+      expect(current.can(withSibling)).toBe(false);
+      expect(current.check(withSibling).status).toBe('unhandled');
+      expect(current.can(withoutSibling)).toBe(true);
+      expect(current.check(withoutSibling).status).toBe('accepted');
+      ref.send(withSibling);
+      expect(ref.getSnapshot().value).toBe('waiting');
+      ref.send(withoutSibling);
+      expect(ref.getSnapshot().value).toBe('done');
+      parent.stop();
+    });
+
     it('should evaluate transition functions with the system and parent of the actor', () => {
       const childMachine = createMachine({
         on: {
