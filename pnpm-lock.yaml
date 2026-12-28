@@ -3108,6 +3108,9 @@ importers:
 
   packages/xstate-scxml:
     dependencies:
+      acorn:
+        specifier: ^8.18.0
+        version: 8.18.0
       saxes:
         specifier: ^6.0.0
         version: 6.0.0

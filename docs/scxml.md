@@ -63,7 +63,15 @@ The [parallel states guide](parallel-states.md) describes native region preserva
 
 ## Supported execution profile
 
-The importer evaluates ECMAScript expressions and `<script>` elements as JavaScript. It also handles null data model documents, including the `In(...)` condition. It does not provide an XPath data model engine.
+The importer evaluates ECMAScript expressions and `<script>` elements as JavaScript. Scripts can mix XML text and CDATA sections. Use CDATA to write operators such as `<` and `&&` without XML escaping. Later guards can call top-level functions declared in a script.
+
+```xml
+<script><![CDATA[
+  function canRetry() { return attempts < 3 && online; }
+]]></script>
+```
+
+The importer also handles null data model documents, including the `In(...)` condition. It does not provide an XPath data model engine.
 
 The supported event processor is the SCXML Event I/O Processor, with nested SCXML invocations. The optional [Basic HTTP Event I/O Processor](https://www.w3.org/TR/scxml/#BasicHTTPEventProcessor) is not implemented. External data, scripts, and invoked documents require the synchronous resolver described below.
 

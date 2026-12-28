@@ -11,6 +11,7 @@ import {
   type MachineContext,
   type MetaObject
 } from 'xstate';
+import { parse } from 'acorn';
 
 function delayToMs(delay: string | number): number {
   // Preserve the numeric fallback for saved delay values.
@@ -858,19 +859,10 @@ function getScxmlIoProcessors(self: AnyActorRef, sessionId: string): object {
 }
 
 function getFunctionDeclarations(code: string): string[] {
-  const declarations: string[] = [];
-  const pattern = /\bfunction\s+[$_a-zA-Z][$_a-zA-Z0-9]*\s*\([^)]*\)\s*\{/g;
-  for (const match of code.matchAll(pattern)) {
-    let depth = 1;
-    let index = match.index! + match[0].length;
-    while (index < code.length && depth) {
-      if (code[index] === '{') depth++;
-      if (code[index] === '}') depth--;
-      index++;
-    }
-    declarations.push(code.slice(match.index, index));
-  }
-  return declarations;
+  const { body } = parse(code, { ecmaVersion: 'latest' });
+  return body
+    .filter((statement) => statement.type === 'FunctionDeclaration')
+    .map(({ start, end }) => code.slice(start, end));
 }
 
 /** Evaluates an SCXML expression with context variables available via `with`. */
@@ -1055,13 +1047,6 @@ function executeScript(
   const environment = scxmlScriptEnvironments.get(self) ?? {
     declarations: []
   };
-  scxmlScriptEnvironments.set(self, environment);
-  for (const declaration of declarations) {
-    if (!environment.declarations.includes(declaration)) {
-      environment.declarations.push(declaration);
-    }
-  }
-
   const fnBody = `
 ${varDeclarations}
 ${environment.declarations.join('\n')}
@@ -1081,6 +1066,15 @@ return updates;
     '_ioprocessors',
     fnBody
   );
+  // Publish declarations only after the script compiles. A failed script
+  // must not invalidate guards that handle error.execution.
+  scxmlScriptEnvironments.set(self, environment);
+  for (const declaration of declarations) {
+    if (!environment.declarations.includes(declaration)) {
+      environment.declarations.push(declaration);
+    }
+  }
+
   return fn(
     cloneDatamodelValue(context),
     updates,

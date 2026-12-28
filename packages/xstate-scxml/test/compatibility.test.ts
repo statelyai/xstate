@@ -367,6 +367,50 @@ it('allows an SCXML script to mutate a declared ECMAScript array', () => {
   actor.stop();
 });
 
+it('keeps a CDATA function with a quoted closing brace available to later guards', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="idle">
+      <state id="idle">
+        <onentry>
+          <script><![CDATA[
+            function marker() { return "}"; }
+          ]]></script>
+        </onentry>
+        <transition event="CHECK" cond="marker() === '}'" target="passed"/>
+        <transition event="error.execution" target="failed"/>
+      </state>
+      <final id="passed"/>
+      <final id="failed"/>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  actor.send({ type: 'CHECK' });
+  expect(actor.getSnapshot().value).toBe('passed');
+  actor.stop();
+});
+
+it('keeps later guards usable after a CDATA script fails to compile', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="idle">
+      <state id="idle">
+        <onentry><script><![CDATA[function broken() {]]></script></onentry>
+        <transition event="error.execution" target="recovered"/>
+      </state>
+      <state id="recovered">
+        <transition event="CHECK" cond="true" target="passed"/>
+        <transition event="error.execution" target="failed"/>
+      </state>
+      <final id="passed"/>
+      <final id="failed"/>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  expect(actor.getSnapshot().value).toBe('recovered');
+  actor.send({ type: 'CHECK' });
+  expect(actor.getSnapshot().value).toBe('passed');
+  actor.stop();
+});
+
 it.each([
   ['plain text', 'count = 2;'],
   ['a CDATA section', '<![CDATA[if (count < 1 && true) { count = 2; }]]>'],
