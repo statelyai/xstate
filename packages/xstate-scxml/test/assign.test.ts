@@ -297,6 +297,27 @@ it.each([
   }
 );
 
+it.each([
+  ['() => a', 'box().pop()'],
+  ['({ get arr() { return a; } })', 'box.arr.pop()']
+])(
+  'raises error.execution in development when the array returned by %s is mutated',
+  (box, expr) => {
+    const actor = start(
+      `<assign location="user.name" expr="${expr}"/>`,
+      `<data id="list" expr="[1, 2]"/><data id="box" expr="((a) => ${box})(list)"/>`.replace(
+        /=>/g,
+        '=&gt;'
+      )
+    );
+    const before = actor.getSnapshot().context;
+    actor.send({ type: 'GO' });
+    expect(actor.getSnapshot().value).toBe('failed');
+    expect(before.list).toEqual([1, 2]);
+    actor.stop();
+  }
+);
+
 it('does not copy unrelated data', () => {
   const actor = start(
     `<assign location="user.name" expr="box.get()"/>
@@ -366,6 +387,24 @@ it('assigns to a symbol key', () => {
   const { user } = actor.getSnapshot().context;
   expect(user[Symbol.for('n')]).toBe(3);
   expect(Object.keys(user)).toEqual(['name', 'items']);
+  actor.stop();
+});
+
+it.each([
+  ["Object(Symbol.for('n'))", Symbol.for('n')],
+  ["({ [Symbol.toPrimitive]: () => Symbol.for('n') })", Symbol.for('n')],
+  ['({ [Symbol.toPrimitive]: (hint) => hint })', 'string'],
+  ["({ toString: () => 'n', valueOf: () => 'other' })", 'n']
+])('converts the computed key %s like ECMAScript', (key, property) => {
+  const actor = start(
+    '<assign location="user[key]" expr="3"/>',
+    `<data id="key" expr="${key.replace(/=>/g, '=&gt;')}"/>`
+  );
+  actor.send({ type: 'GO' });
+  const { user } = actor.getSnapshot().context;
+  expect(actor.getSnapshot().value).toBe('editing');
+  expect(user[property]).toBe(3);
+  expect(Reflect.ownKeys(user)).toEqual(['name', 'items', property]);
   actor.stop();
 });
 

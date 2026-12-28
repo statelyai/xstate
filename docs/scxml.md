@@ -66,6 +66,8 @@ Declare the root data and create intermediate objects before assigning nested fi
 
 Assignments keep earlier XState snapshots unchanged for arrays and plain objects in the data model. This includes operators such as `++` and array methods such as `push()` in the location or expression. It does not include changes that a called function makes to its arguments, or changes to objects reached through `_event`. Make those changes in a `<script>`.
 
+Do not change an array or object that a function or getter returns from its closure, as in `lookup().pop()`. The importer cannot copy it first. If an earlier snapshot contains that object, production builds change the earlier snapshot. Development builds [freeze snapshot context](./context.md), so array methods raise `error.execution` and operators such as `++` have no effect.
+
 An expression that contains such an operator or array method runs on copies of the arrays and plain objects in every variable it mentions. Those objects are no longer `===` to references held outside the data model, by a class instance, or by a `Map`.
 
 Store arrays and plain objects in the data model rather than class instances. An expression that changes a class instance or a built-in object such as a `Map` also changes it in earlier snapshots. A location that goes through a class instance, such as `box.x`, replaces the instance with a copy that has no private fields, so methods that read private fields then raise `error.execution`.

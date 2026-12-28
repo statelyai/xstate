@@ -1219,8 +1219,8 @@ function assignLocation(
     if (segment.expr === undefined) {
       key = segment.name;
     } else {
-      const value = evaluate(segment.expr);
-      key = typeof value === 'symbol' ? value : String(value);
+      // An object literal converts the value to a property key.
+      [key] = Reflect.ownKeys({ [evaluate(segment.expr) as PropertyKey]: 0 });
     }
     if (key === '__proto__')
       throw new Error(`Invalid assign location: ${action.location}`);
@@ -2315,10 +2315,11 @@ export function createMachineFromSCXMLConfig(
           continue;
         }
         context ??= {};
-        const items = [...arr];
+        // Reversed, so that removing the next item does not move the others.
+        const items = [...arr].reverse();
         (state.loops ??= []).push(items);
         for (let i = 0; items.length; i++) {
-          context[scxmlAction.item] = items.shift();
+          context[scxmlAction.item] = items.pop();
           if (scxmlAction.index) {
             context[scxmlAction.index] = i;
           }
