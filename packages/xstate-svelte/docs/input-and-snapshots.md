@@ -77,7 +77,7 @@ function loadSnapshot() {
 }
 ```
 
-The `typeof localStorage` check matters in SvelteKit, where component scripts also run on the server. Stored snapshots are untrusted input. `loadSnapshot()` rejects invalid JSON; the actor setup above also falls back to a fresh actor when restoration reports an incompatible snapshot. See [Persist and restore actors](../persist-and-restore-actors.md) for versioning.
+The `typeof localStorage` check matters in SvelteKit, where component scripts also run on the server. Stored snapshots are untrusted input. `loadSnapshot()` rejects invalid JSON, and the actor setup above falls back to a fresh actor when restoration fails. Neither validates your application's context fields, so validate stored snapshots before restoring them. See [Persist and restore actors](../persist-and-restore-actors.md) for versioning.
 
 ## What restoring does
 
