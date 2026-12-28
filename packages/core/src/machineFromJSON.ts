@@ -1,4 +1,5 @@
 import { reject } from './rejections.ts';
+import { diagnoseRemovedSystemId } from './devDiagnostics.ts';
 import { cloneJSON } from './serialize';
 import {
   AnyActorLogic,
@@ -1170,6 +1171,7 @@ export function machineFromJSON(
     path: string
   ): any {
     return (Array.isArray(invokes) ? invokes : [invokes]).map((inv, index) => {
+      diagnoseRemovedSystemId(inv);
       const invokePath = `${path}.invoke${Array.isArray(invokes) ? `[${index}]` : ''}`;
       return {
         src: inv.src,

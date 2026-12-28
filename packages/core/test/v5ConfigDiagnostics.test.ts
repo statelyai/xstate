@@ -3,6 +3,7 @@ import {
   createActor,
   createMachine,
   machineFromJSON,
+  StateMachine,
   setup
 } from '../src/index.ts';
 
@@ -556,6 +557,46 @@ describe('v5 config diagnostics', () => {
           invoke: { src: 'logic', systemId: 'x' }
         } as any)
       ).toThrowError('Use "registryKey"');
+    });
+
+    it('rejects nested invoke systemId in the StateMachine constructor', () => {
+      expect(
+        () =>
+          new StateMachine({
+            initial: 'active',
+            states: { active: { invoke: { src: logic, systemId: 'worker' } } }
+          } as any)
+      ).toThrowError('Use "registryKey"');
+    });
+
+    it('rejects systemId before converting JSON invoke definitions', () => {
+      expect(() =>
+        machineFromJSON(
+          {
+            id: 'parent',
+            invoke: [{ src: 'worker', systemId: 'worker' }]
+          } as any,
+          { actors: { worker: logic } }
+        )
+      ).toThrowError('Use "registryKey"');
+    });
+
+    it('discards earlier context spawns if a later spawn uses systemId', () => {
+      const machine = createMachine({
+        context: ({ spawn }) => {
+          const first = spawn(logic, { registryKey: 'first' });
+          const second = spawn(logic, { systemId: 'second' } as any);
+          return { first, second };
+        }
+      });
+      const actor = createActor(machine);
+      expect(actor.getSnapshot()).toMatchObject({
+        status: 'error',
+        error: expect.objectContaining({
+          message: expect.stringContaining('Use "registryKey"')
+        })
+      });
+      expect(actor.system.get('first')).toBeUndefined();
     });
 
     it('throws on enq.spawn `systemId`', () => {

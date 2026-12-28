@@ -177,7 +177,6 @@ function checkStateNode(node: any, stateId: string): void {
   if (node.invoke) {
     for (const invoke of toArray(node.invoke)) {
       if (!isObj(invoke)) continue;
-      diagnoseRemovedSystemId(invoke);
       for (const key of INVOKE_TRANSITION_KEYS) {
         checkTransitions(invoke[key], `invoke.${key}`, stateId);
       }
