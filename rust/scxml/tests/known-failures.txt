@@ -1,0 +1,2 @@
+# Charts that are expected to fail: one per line, the chart's name and then why.
+# The test fails when a chart listed here passes, so the list stays exact.

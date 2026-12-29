@@ -246,6 +246,7 @@ impl<C, E> StateBuilder<C, E> {
     }
 
     /// Calls `action` when this state is exited.
+    /// A machine that finishes exits its active states, so this also runs then.
     pub fn exit<F>(mut self, action: F) -> Self
     where
         F: Fn(&C, &mut Enqueue<'_, C, E>) + Send + Sync + 'static,
@@ -289,6 +290,19 @@ impl<C, E: EventType> StateBuilder<C, E> {
         output: impl Fn(&C) -> O + Send + Sync + 'static,
     ) -> Result<Machine<C, E, O>, BuildError> {
         self.build_inner(Arc::new(move |snapshot| output(&snapshot.context)), None)
+    }
+
+    /// Builds a machine that tells itself about each completed state with
+    /// the event `done_event` makes from that state's id and the id of the
+    /// final state that completed it, in place of `on_done`. The SCXML test
+    /// runner uses it for `done.state.*` events.
+    #[doc(hidden)]
+    pub fn build_announcing_done<O>(
+        self,
+        output: impl Fn(&crate::Snapshot<C>) -> O + Send + Sync + 'static,
+        done_event: impl Fn(&str, Option<&str>) -> E + Send + Sync + 'static,
+    ) -> Result<Machine<C, E, O>, BuildError> {
+        self.build_inner(Arc::new(output), Some(Arc::new(done_event)))
     }
 
     pub(crate) fn build_inner<O>(

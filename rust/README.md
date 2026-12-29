@@ -426,7 +426,7 @@ The semantics follow XState v6: transition functions with an effect queue, no `g
 
 When several parallel regions handle the same event, each transition function sees the context returned by the ones before it.
 
-Not in this version: exporting a machine to JSON, expressions in JSON definitions, join and route states, state input, rejection reasons, the ask pattern, inspection, persisting child actors, and SCXML. Choice and fork states, `timeout` and `onTimeout` exist for machines loaded from JSON; in Rust code, write an `always` or `after` transition.
+Not in this version: exporting a machine to JSON, expressions in JSON definitions, join and route states, state input, rejection reasons, the ask pattern, inspection, persisting child actors, and an SCXML import. Choice and fork states, `timeout` and `onTimeout` exist for machines loaded from JSON; in Rust code, write an `always` or `after` transition.
 
 ## Conformance and speed
 
@@ -435,8 +435,8 @@ This crate follows the repository's [guide for language implementations](https:/
 | Level | Result |
 | --- | --- |
 | 1. Transition tables from `packages/core/test` | 110 of 110 (`xstate/tests/upstream.rs`) |
-| 2. Step-by-step comparison with the JavaScript package | 1,950 of 1,950 steps over 24 machines match `xstate@6.0.0-beta.16` (`xstate/tests/reference.rs`) |
-| 3. SCXML (W3C tests) | Not yet. There is no SCXML import |
+| 2. Step-by-step comparison with the JavaScript package | 2,030 of 2,030 steps over 26 machines match `xstate@6.0.0-beta.16` (`xstate/tests/reference.rs`) |
+| 3. SCXML (W3C tests) | 316 of 316 SCION charts pass, 189 of them the W3C ECMAScript tests: the same pinned set Python runs. A test runner in `scxml/` builds the machines; there is no SCXML import for applications yet |
 
 `cargo run --release --example bench` measures a pure transition. On a shared cloud Linux container it took about 0.35 µs for a two-state toggle, 2 µs for an event that four parallel regions each handle, and about 0.5 µs per event through an actor. A transition takes no lock and does no I/O. Its sets of states live on the stack for machines of up to 128 states, and its cost depends on the active states, not on how many states the machine has. What still allocates is the new snapshot's state value.
 

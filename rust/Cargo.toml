@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["xstate", "xstate-derive"]
+# The SCXML test runner needs a JavaScript engine and a newer compiler, so it
+# is a workspace of its own.
+exclude = ["scxml"]
 
 [workspace.package]
 version = "1.0.0-alpha.0"

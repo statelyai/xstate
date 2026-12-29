@@ -1244,5 +1244,107 @@
       "go",
       "skip"
     ]
+  },
+  {
+    "name": "exit-when-done",
+    "definition": {
+      "initial": "a",
+      "context": {
+        "log": "start"
+      },
+      "exit": {
+        "type": "@xstate.assign",
+        "context": {
+          "root": "left"
+        }
+      },
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "target": "end"
+            },
+            "deep": {
+              "target": "b"
+            }
+          }
+        },
+        "b": {
+          "initial": "c",
+          "exit": {
+            "type": "@xstate.assign",
+            "context": {
+              "b": "left",
+              "log": "b"
+            }
+          },
+          "states": {
+            "c": {
+              "on": {
+                "go": {
+                  "target": "d"
+                }
+              }
+            },
+            "d": {
+              "type": "final",
+              "exit": {
+                "type": "@xstate.assign",
+                "context": {
+                  "d": "left",
+                  "log": "d"
+                }
+              }
+            }
+          },
+          "on": {
+            "xstate.done.state": {
+              "target": "end"
+            }
+          }
+        },
+        "end": {
+          "type": "final",
+          "exit": {
+            "type": "@xstate.assign",
+            "context": {
+              "end": "left",
+              "log": "end"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "deep"
+    ]
+  },
+  {
+    "name": "done-at-start",
+    "definition": {
+      "initial": "end",
+      "context": {},
+      "states": {
+        "end": {
+          "type": "final",
+          "entry": {
+            "type": "@xstate.assign",
+            "context": {
+              "in": true
+            }
+          },
+          "exit": {
+            "type": "@xstate.assign",
+            "context": {
+              "out": true
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go"
+    ]
   }
 ]

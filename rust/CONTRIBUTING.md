@@ -22,6 +22,7 @@ The code blocks in `README.md` are the crate's front page on docs.rs and run as 
 | `xstate/src/engine.rs` | The statechart algorithm: selecting transitions, exit and entry sets, settling |
 | `xstate/src/set.rs`, `few.rs` | The bit set and short list that keep a transition off the heap |
 | `xstate/src/actor.rs` | `Actor`: the mailbox, running effects, timers, subscriptions |
+| `scxml/` | The SCXML test runner: charts become machines whose functions call a JavaScript datamodel |
 | `xstate/src/json.rs` | `Machine::from_json`: XState's JSON format, loaded onto the builder |
 | `xstate/src/child.rs` | Invoked and spawned children: futures, machines, callbacks |
 | `xstate/src/clock.rs`, `spawner.rs` | `SystemClock`, `SimulatedClock`, `ThreadSpawner`, `TokioSpawner` |
@@ -34,6 +35,16 @@ The code blocks in `README.md` are the crate's front page on docs.rs and run as 
 ## Shared tests
 
 `xstate/tests/upstream.rs` runs the transition tables in `python/tests/upstream`. `xstate/tests/reference.rs` runs the machines in [`conformance/reference`](../conformance/README.md) and compares every step with what JavaScript recorded in `expected.json`. When JavaScript and Rust disagree, fix Rust. To cover a new behavior, add a case to `cases.json` and regenerate `expected.json` as that folder's README describes.
+
+`scxml/` runs the SCION SCXML charts, which include the W3C tests. It is a workspace of its own, because it needs a JavaScript engine for the charts' expressions and a newer compiler than the library does. It is a test runner and is not published:
+
+```sh
+sh ../python/tests/upstream/fetch.sh   # the pinned charts, into .audit/scion
+cd scxml
+SCXML_TESTS=../.audit/scion/package/test cargo test -- --nocapture
+```
+
+Every chart must pass. If one cannot, list it with the reason in `scxml/tests/known-failures.txt`; the test fails when a listed chart passes, so the list stays exact. `SCXML_ONLY=history` runs only the charts whose name contains that text.
 
 ## Releases
 

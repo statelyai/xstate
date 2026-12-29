@@ -107,6 +107,9 @@ where
         let mut enter = NodeSet::new();
         inner.add_descendants(&work, 0, &mut enter, false);
         inner.enter_states(&mut work, enter);
+        if work.done {
+            inner.leave_when_done(&mut work);
+        }
         inner.settle(&mut work);
         inner.finish(work)
     }
@@ -664,9 +667,6 @@ where
             if let Some(next) = &taken.context {
                 context = Some(next.clone());
             }
-            if let Some(update) = &taken.update {
-                context = Some((update.0)(context.as_ref().unwrap_or(&work.context)));
-            }
             result.push(taken);
         }
         result
@@ -949,6 +949,26 @@ where
         }
     }
 
+    /// A finished machine runs the exit actions of its active states,
+    /// children first, and stops their timers and invoked actors. The states
+    /// stay in the snapshot.
+    fn leave_when_done(&self, work: &mut Work<C, E>) {
+        let active: Vec<usize> = work.config.iter().collect();
+        for &state in active.iter().rev() {
+            self.run_actions(work, &self.nodes[state].exit);
+            for index in 0..self.nodes[state].after.len() {
+                work.effects.push(Effect::Cancel {
+                    id: self.timer_id(state, index),
+                });
+            }
+            for child in &self.nodes[state].invoke {
+                work.effects.push(Effect::Stop {
+                    id: child.id.clone(),
+                });
+            }
+        }
+    }
+
     fn announce_done(&self, work: &mut Work<C, E>, state: usize, by: Option<usize>) {
         match &self.done_event {
             Some(event) => {
@@ -1016,6 +1036,9 @@ where
 
         let enter = self.entry_set(work, &taken);
         self.enter_states(work, enter);
+        if work.done {
+            self.leave_when_done(work);
+        }
     }
 
     /// Runs eventless transitions and raised events until none are left.

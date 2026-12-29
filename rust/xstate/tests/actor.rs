@@ -163,6 +163,35 @@ fn scheduled_events_debounce_and_cancel() {
 struct Receipt(u32);
 
 #[test]
+fn a_finished_machine_runs_its_exit_actions() {
+    let machine = Machine::<(), &'static str>::builder("job", ())
+        .initial("working")
+        .exit(|_, enq| enq.emit("left job"))
+        .state("working", |s| {
+            s.on("finish", "finished")
+                .exit(|_, enq| enq.emit("left working"))
+        })
+        .state("finished", |s| {
+            s.final_state().exit(|_, enq| enq.emit("left finished"))
+        })
+        .build()
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let actor = Actor::new(machine);
+    let log = seen.clone();
+    let _sub = actor.on::<&'static str>(move |text| log.lock().unwrap().push(*text));
+    actor.start();
+    actor.send("finish");
+    assert!(actor.snapshot().is_done());
+    // The final state stays in the snapshot after its exit action ran.
+    assert!(actor.snapshot().matches("finished"));
+    assert_eq!(
+        *seen.lock().unwrap(),
+        ["left working", "left finished", "left job"]
+    );
+}
+
+#[test]
 fn emitted_values_reach_typed_listeners() {
     let machine = Machine::<u32, Event>::builder("m", 0)
         .on_with(Event::TICK, |count, _, enq| {

@@ -91,6 +91,15 @@ impl<C> Transition<C> {
         self
     }
 
+    /// Applies `update` to the context once the exit actions have run. The
+    /// SCXML test runner uses it; a typed machine has no need for it, because
+    /// its exit actions cannot change the context.
+    #[doc(hidden)]
+    pub fn after_exit(mut self, update: impl Fn(&C) -> C + Send + Sync + 'static) -> Self {
+        self.update = Some(Update(Arc::new(update)));
+        self
+    }
+
     /// Exit and enter the source state again, even if the target is that
     /// state or one below it.
     pub fn reenter(mut self) -> Self {

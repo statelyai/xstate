@@ -61,6 +61,24 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  # The SCION charts, which include the W3C SCXML tests. The runner is a
+  # workspace of its own because it needs a JavaScript engine.
+  scxml:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      # The same pinned, checksummed archive the Python tests use.
+      - run: sh ../python/tests/upstream/fetch.sh
+      - run: cargo test --locked
+        working-directory: rust/scxml
+        env:
+          SCXML_TESTS: ${{ github.workspace }}/rust/.audit/scion/package/test
+      - run: cargo clippy --all-targets --locked -- -D warnings
+        working-directory: rust/scxml
+      - run: cargo fmt --check
+        working-directory: rust/scxml
+
   # The recorded JavaScript results must be what the pinned package produces.
   reference:
     runs-on: ubuntu-latest
