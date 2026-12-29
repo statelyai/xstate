@@ -2012,6 +2012,31 @@ describe.each(['snapshot', 'event'] as const)(
         expect(store.getSnapshot().context.items).toEqual(items);
       });
 
+      it('keeps undo history when JSON drops an undefined property', async () => {
+        type Item = { name: string; note: string | undefined };
+        const store = createStore({
+          context: { items: [] as Item[] },
+          on: {
+            replace: (_, event: { items: Item[] }) => ({ items: event.items })
+          }
+        })
+          .with(
+            persist({ name: 'cart', strategy, storage: createMockStorage() })
+          )
+          .with(undoRedo(undoOptions));
+
+        store.trigger.replace({ items: [{ name: 'Milk', note: undefined }] });
+        await rehydrateStore(store);
+        expect(store.getSnapshot().context.items).toStrictEqual([
+          { name: 'Milk' }
+        ]);
+
+        store.trigger.undo();
+        expect(store.getSnapshot().context.items).toEqual([]);
+        store.trigger.redo();
+        expect(store.getSnapshot().context.items).toEqual([{ name: 'Milk' }]);
+      });
+
       it('clears undo history when array items change order', async () => {
         const storage = createMockStorage();
         const store = createListStore(storage);
@@ -2074,6 +2099,103 @@ describe.each(['event', 'snapshot'] as const)(
 
       store.trigger.undo();
       expect(store.getSnapshot().context.value).toStrictEqual(create(2));
+    });
+  }
+);
+
+describe.each(['event', 'snapshot'] as const)(
+  'undo history after rehydrating a value (%s undo)',
+  (undoStrategy) => {
+    // Sets `current`, then rehydrates `loaded` in its place
+    async function keepsHistory(current: unknown, loaded: unknown) {
+      const store = createStore({
+        context: { value: null as unknown },
+        on: { set: (_, event: { value: unknown }) => ({ value: event.value }) }
+      })
+        .with(
+          persist({
+            name: 'value',
+            storage: createMockStorage(),
+            serialize: () => '{"context":{}}',
+            merge: () => ({ value: loaded })
+          })
+        )
+        .with(undoRedo({ strategy: undoStrategy }));
+      store.trigger.set({ value: current });
+      await rehydrateStore(store);
+      expect(store.getSnapshot().context.value).toBe(loaded);
+
+      store.trigger.undo();
+      const { value } = store.getSnapshot().context;
+      if (value !== null) expect(value).toBe(loaded);
+      return value === null;
+    }
+
+    it.each<[string, unknown, unknown, boolean]>([
+      ['[undefined] and []', [undefined], [], false],
+      ['[undefined] and [null]', [undefined], [null], false],
+      ['[undefined] and a sparse array', [undefined], new Array(1), false],
+      ['two [undefined] arrays', [undefined], [undefined], true],
+      ['two sparse arrays', new Array(1), new Array(1), true],
+      [
+        'objects with different undefined properties',
+        { a: undefined, c: 1 },
+        { b: undefined, c: 1 },
+        true
+      ],
+      ['undefined and defined properties', { a: undefined }, { a: 1 }, false],
+      [
+        'objects with different defined properties',
+        { a: 1, b: undefined },
+        { a: undefined, b: 1 },
+        false
+      ]
+    ])('compares %s', async (_, a, b, same) => {
+      expect(await keepsHistory(a, b)).toBe(same);
+      expect(await keepsHistory(b, a)).toBe(same);
+    });
+
+    it('compares shared objects once', async () => {
+      let reads = 0;
+      const createShared = () => {
+        let node: object = {
+          get value() {
+            reads++;
+            return 1;
+          }
+        };
+        for (let depth = 0; depth < 10; depth++) {
+          node = { left: node, right: node };
+        }
+        return node;
+      };
+
+      expect(await keepsHistory(createShared(), createShared())).toBe(true);
+      // Comparing every path would read the value over a thousand times
+      expect(reads).toBeLessThan(10);
+    });
+
+    it('compares a shared object with each of its counterparts', async () => {
+      const child = { value: 1 };
+      const current = { left: child, right: child };
+
+      expect(
+        await keepsHistory(current, { left: { value: 1 }, right: { value: 1 } })
+      ).toBe(true);
+      expect(
+        await keepsHistory(current, { left: { value: 1 }, right: { value: 2 } })
+      ).toBe(false);
+    });
+
+    it('treats a cycle through shared objects as different', async () => {
+      const createCycle = () => {
+        const child = { value: 1 };
+        const node: Record<string, unknown> = { left: child, right: child };
+        node.self = node;
+        return node;
+      };
+
+      expect(await keepsHistory(createCycle(), createCycle())).toBe(false);
     });
   }
 );

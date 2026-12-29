@@ -89,17 +89,32 @@ type UndoRedoStrategyOptions<
 const START_SNAPSHOT: unique symbol = Symbol('xstate-store-undo-start');
 
 // Rehydration recreates plain data. Compare object keys by name and array
-// entries by index. Cycles and non-JSON objects require the same reference.
+// entries by index. A JSON round trip drops object properties that are
+// `undefined`, so those count as missing. Cycles and non-JSON objects require
+// the same reference.
 function isSameData(a: unknown, b: unknown): boolean {
   try {
-    return equalData(a, b, new Set());
+    return equalData(a, b, new Set(), new Map());
   } catch {
     // A custom storage adapter may return an object that cannot be inspected.
     return false;
   }
 }
 
-function equalData(a: unknown, b: unknown, ancestors: Set<object>): boolean {
+function definedKeys(value: object): string[] {
+  const keys = Object.keys(value);
+  return Array.isArray(value)
+    ? keys
+    : keys.filter((key) => Reflect.get(value, key) !== undefined);
+}
+
+function equalData(
+  a: unknown,
+  b: unknown,
+  ancestors: Set<object>,
+  // Pairs already found equal, so shared objects are compared once
+  equalPairs: Map<object, Set<object>>
+): boolean {
   if (Object.is(a, b)) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
   if (Array.isArray(a)) {
@@ -112,15 +127,21 @@ function equalData(a: unknown, b: unknown, ancestors: Set<object>): boolean {
   }
 
   if (ancestors.has(a)) return false;
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
+  const equalToA = equalPairs.get(a);
+  if (equalToA?.has(b)) return true;
+  const keys = definedKeys(a);
+  if (keys.length !== definedKeys(b).length) return false;
   ancestors.add(a);
   const same = keys.every(
     (key) =>
       Object.hasOwn(b, key) &&
-      equalData(Reflect.get(a, key), Reflect.get(b, key), ancestors)
+      equalData(Reflect.get(a, key), Reflect.get(b, key), ancestors, equalPairs)
   );
   ancestors.delete(a);
+  if (same) {
+    if (equalToA) equalToA.add(b);
+    else equalPairs.set(a, new Set([b]));
+  }
   return same;
 }
 
