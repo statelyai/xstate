@@ -129,9 +129,10 @@ it('counts restored children only once when allocating the next session', () => 
   const original = createDurable(parent, adapter('queue'));
   const [initial] = original.initialTransition();
   const [active] = original.transition(initial, { type: 'RESTART' });
+  const checkpoint = roundTrip(original.checkpoint(active));
   const [expected] = original.transition(active, { type: 'RESTART' });
   const resumed = createDurable(parent, adapter('queue'));
-  const [restored] = resumed.restore(roundTrip(original.checkpoint(active)));
+  const [restored] = resumed.restore(checkpoint);
   const [next] = resumed.transition(restored, { type: 'RESTART' });
   expect(next.children.worker!.sessionId).toBe(
     expected.children.worker!.sessionId
