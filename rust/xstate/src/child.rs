@@ -51,7 +51,7 @@ type StartFn<C, E> = Arc<dyn Fn(&C, ChildEnv<E>) -> Arc<dyn RunningChild> + Send
 ///     .initial("loading")
 ///     .state("loading", |s| {
 ///         s.invoke(Child::future("load", |id| load_user(*id)).on_done(Event::Loaded))
-///             .on("Loaded", "ready")
+///             .on(Event::LOADED, "ready")
 ///     })
 ///     .state("ready", |s| s)
 ///     .build()?;

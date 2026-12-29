@@ -84,6 +84,50 @@ impl<C> From<String> for Transition<C> {
     }
 }
 
+/// A state name as a Rust value, so that a misspelled state does not compile.
+///
+/// Derive it for an enum with one variant per state, then use the variants
+/// wherever a state key or a sibling target is expected:
+///
+/// ```
+/// use xstate::{EventType, Machine, StateKey};
+///
+/// #[derive(Clone, Copy, StateKey)]
+/// enum Light {
+///     Green,
+///     Red,
+/// }
+///
+/// #[derive(EventType)]
+/// enum Event {
+///     Change,
+/// }
+///
+/// let machine = Machine::<(), Event>::builder("light", ())
+///     .initial(Light::Green)
+///     .state(Light::Green, |s| s.on(Event::CHANGE, Light::Red))
+///     .state(Light::Red, |s| s.on(Event::CHANGE, Light::Green))
+///     .build()?;
+///
+/// let (snapshot, _) = machine.initial();
+/// assert!(snapshot.matches(Light::Green));
+/// # Ok::<(), xstate::BuildError>(())
+/// ```
+///
+/// A key names one state. Whether that state is a sibling of the state that
+/// targets it is still checked when the machine is built. For a nested or
+/// distant state, write the path or id as a string.
+pub trait StateKey {
+    /// The state's key in its parent.
+    fn key(&self) -> &'static str;
+}
+
+impl<C, K: StateKey> From<K> for Transition<C> {
+    fn from(target: K) -> Self {
+        Self::to(target.key())
+    }
+}
+
 pub(crate) type HandlerFn<C, E> =
     Arc<dyn Fn(&C, Option<&E>, &mut Enqueue<'_, C, E>) -> Option<Transition<C>> + Send + Sync>;
 pub(crate) type ActionFn<C, E> = Arc<dyn Fn(&C, &mut Enqueue<'_, C, E>) + Send + Sync>;
@@ -156,9 +200,9 @@ pub(crate) struct Inner<C, E, O> {
 ///
 /// let machine = Machine::<u32, Event>::builder("toggle", 0)
 ///     .initial("off")
-///     .state("off", |s| s.on("Toggle", "on"))
+///     .state("off", |s| s.on(Event::TOGGLE, "on"))
 ///     .state("on", |s| {
-///         s.on_with("Toggle", |count, _event, _enq| {
+///         s.on_with(Event::TOGGLE, |count, _event, _enq| {
 ///             Some(Transition::to("off").context(count + 1))
 ///         })
 ///     })

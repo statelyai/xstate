@@ -129,8 +129,8 @@ struct Inner<C, E, O> {
 ///
 /// let machine = Machine::<(), Event>::builder("toggle", ())
 ///     .initial("off")
-///     .state("off", |s| s.on("Toggle", "on"))
-///     .state("on", |s| s.on("Toggle", "off"))
+///     .state("off", |s| s.on(Event::TOGGLE, "on"))
+///     .state("on", |s| s.on(Event::TOGGLE, "off"))
 ///     .build()?;
 ///
 /// let actor = Actor::new(machine).start();

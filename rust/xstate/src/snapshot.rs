@@ -19,8 +19,8 @@ pub enum StateValue {
 impl StateValue {
     /// Whether the state at `path` is active. `path` is a dot-separated list
     /// of state keys from the root, such as `"playing.paused"`.
-    pub fn matches(&self, path: &str) -> bool {
-        let keys: Vec<&str> = path.split('.').collect();
+    pub fn matches(&self, path: impl AsRef<str>) -> bool {
+        let keys: Vec<&str> = path.as_ref().split('.').collect();
         self.matches_keys(&keys)
     }
 
@@ -118,8 +118,8 @@ impl<C> Snapshot<C> {
     }
 
     /// Whether the state at `path` is active, such as `"playing.paused"`.
-    pub fn matches(&self, path: &str) -> bool {
-        self.value.matches(path)
+    pub fn matches(&self, path: impl AsRef<str>) -> bool {
+        self.value.matches(path.as_ref())
     }
 
     /// Whether any active state has this tag.

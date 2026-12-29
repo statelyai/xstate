@@ -38,8 +38,8 @@ fn send<C: Clone + Send + 'static, O>(
 fn moves_between_states() {
     let machine = M::builder("toggle", 0)
         .initial("off")
-        .state("off", |s| s.on("Toggle", "on"))
-        .state("on", |s| s.on("Toggle", "off"))
+        .state("off", |s| s.on(Event::TOGGLE, "on"))
+        .state("on", |s| s.on(Event::TOGGLE, "off"))
         .build()
         .unwrap();
 
@@ -56,7 +56,7 @@ fn moves_between_states() {
 fn an_unhandled_event_changes_nothing() {
     let machine = M::builder("m", 0)
         .initial("a")
-        .state("a", |s| s.on("Next", "b"))
+        .state("a", |s| s.on(Event::NEXT, "b"))
         .state("b", |s| s)
         .build()
         .unwrap();
@@ -73,8 +73,7 @@ fn transition_functions_update_context_and_decline() {
     let machine = M::builder("counter", 0)
         .initial("counting")
         .state("counting", |s| {
-            s.on_with("Add", |count, event, _enq| {
-                let Event::Add(by) = event else { return None };
+            s.on_with(Event::ADD, |count, by, _enq| {
                 if *by == 0 {
                     return None;
                 }
@@ -106,13 +105,13 @@ fn a_declined_event_goes_to_the_parent() {
         .initial("parent")
         .state("parent", |s| {
             s.initial("child")
-                .on("Next", "done")
-                .on("Reset", "done")
+                .on(Event::NEXT, "done")
+                .on(Event::RESET, "done")
                 .state("child", |s| {
-                    s.on_with("Next", |count, _, _| {
+                    s.on_with(Event::NEXT, |count, _, _| {
                         (*count == 0).then(|| Transition::stay().context(1))
                     })
-                    .forbid("Reset")
+                    .forbid(Event::RESET)
                 })
         })
         .state("done", |s| s)
@@ -132,9 +131,9 @@ fn a_declined_event_goes_to_the_parent() {
 fn queueing_an_effect_handles_the_event() {
     let machine = M::builder("m", 0)
         .initial("a")
-        .on("Next", "b")
+        .on(Event::NEXT, "b")
         .state("a", |s| {
-            s.on_with("Next", |_, _, enq| {
+            s.on_with(Event::NEXT, |_, _, enq| {
                 enq.action(|| {});
                 None
             })
@@ -154,15 +153,17 @@ fn nested_states_and_targets() {
         .initial("a")
         .state("a", |s| {
             s.initial("one")
-                .state("one", |s| s.on("Next", "two"))
-                .state("two", |s| s.on("Next", "#m.b.deep").on("Back", "#top"))
-                .on("Reset", ".one")
+                .state("one", |s| s.on(Event::NEXT, "two"))
+                .state("two", |s| {
+                    s.on(Event::NEXT, "#m.b.deep").on(Event::BACK, "#top")
+                })
+                .on(Event::RESET, ".one")
         })
         .state("b", |s| {
             s.id("top")
                 .initial("shallow")
                 .state("shallow", |s| s)
-                .state("deep", |s| s.on("Back", "#m.a.two"))
+                .state("deep", |s| s.on(Event::BACK, "#m.a.two"))
         })
         .build()
         .unwrap();
@@ -197,19 +198,19 @@ fn player() -> M {
             s.parallel()
                 .state("playback", |s| {
                     s.initial("stopped")
-                        .state("stopped", |s| s.on("Toggle", "playing"))
-                        .state("playing", |s| s.on("Toggle", "stopped").tag("busy"))
+                        .state("stopped", |s| s.on(Event::TOGGLE, "playing"))
+                        .state("playing", |s| s.on(Event::TOGGLE, "stopped").tag("busy"))
                 })
                 .state("volume", |s| {
                     s.initial("audible")
-                        .state("audible", |s| s.on("Pause", "muted"))
-                        .state("muted", |s| s.on("Resume", "audible"))
+                        .state("audible", |s| s.on(Event::PAUSE, "muted"))
+                        .state("muted", |s| s.on(Event::RESUME, "audible"))
                 })
                 .on(
-                    "Reset",
+                    Event::RESET,
                     Transition::to_all([".playback.playing", ".volume.muted"]),
                 )
-                .on("Stop", "off")
+                .on(Event::STOP, "off")
         })
         .state("off", |s| s)
         .build()
@@ -240,15 +241,15 @@ fn parallel_regions_are_active_together() {
 #[test]
 fn regions_that_handle_one_event_each_see_the_others_context() {
     let add = |by: u32| {
-        move |count: &u32, _: &Event, _: &mut xstate::Enqueue<'_, u32, Event>| {
+        move |count: &u32, _: &(), _: &mut xstate::Enqueue<'_, u32, Event>| {
             Some(Transition::stay().context(count + by))
         }
     };
     let machine = M::builder("m", 0)
         .parallel()
-        .state("a", |s| s.on_with("Next", add(1)))
-        .state("b", |s| s.on_with("Next", add(10)))
-        .state("c", |s| s.on_with("Next", add(100)))
+        .state("a", |s| s.on_with(Event::NEXT, add(1)))
+        .state("b", |s| s.on_with(Event::NEXT, add(10)))
+        .state("c", |s| s.on_with(Event::NEXT, add(100)))
         .build()
         .unwrap();
     assert_eq!(*send(&machine, [Event::Next]).context(), 111);
@@ -275,7 +276,7 @@ fn entry_exit_and_transition_effects_run_in_order() {
                 .entry(note("enter a"))
                 .exit(note("exit a"))
                 .state("a1", |s| s.entry(note("enter a1")).exit(note("exit a1")))
-                .on_with("Next", {
+                .on_with(Event::NEXT, {
                     let log = log.clone();
                     move |_, _, enq| {
                         let log = log.clone();
@@ -322,8 +323,8 @@ fn self_transitions_only_reenter_when_asked() {
             s.entry(move |_, _| {
                 entries.fetch_add(1, Ordering::SeqCst);
             })
-            .on("Next", "a")
-            .on("Reset", Transition::to("a").reenter())
+            .on(Event::NEXT, "a")
+            .on(Event::RESET, Transition::to("a").reenter())
         })
         .build()
         .unwrap();
@@ -340,17 +341,16 @@ fn always_transitions_and_raised_events_settle_in_one_step() {
     let machine = M::builder("m", 0)
         .initial("idle")
         .state("idle", |s| {
-            s.on_with("Add", |_, event, enq| {
-                let Event::Add(n) = event else { return None };
+            s.on_with(Event::ADD, |_, n, enq| {
                 enq.raise(Event::Next);
                 Some(Transition::to("checking").context(*n))
             })
         })
         .state("checking", |s| {
             s.always_with(|n, _| (*n > 5).then(|| Transition::to("big")))
-                .on("Next", "small")
+                .on(Event::NEXT, "small")
         })
-        .state("big", |s| s.on("Next", "bigger"))
+        .state("big", |s| s.on(Event::NEXT, "bigger"))
         .state("bigger", |s| s)
         .state("small", |s| s.always("idle"))
         .build()
@@ -368,12 +368,12 @@ fn final_states_complete_their_parent_and_the_machine() {
             s.parallel()
                 .state("left", |s| {
                     s.initial("busy")
-                        .state("busy", |s| s.on("Next", "done"))
+                        .state("busy", |s| s.on(Event::NEXT, "done"))
                         .state("done", |s| s.final_state())
                 })
                 .state("right", |s| {
                     s.initial("busy")
-                        .state("busy", |s| s.on("Back", "done"))
+                        .state("busy", |s| s.on(Event::BACK, "done"))
                         .state("done", |s| s.final_state())
                 })
                 .on_done("finished")
@@ -402,16 +402,16 @@ fn history_states_remember_where_a_state_was() {
             s.initial("first")
                 .history("hist", "first")
                 .deep_history("deep", "first")
-                .state("first", |s| s.on("Next", "second"))
+                .state("first", |s| s.on(Event::NEXT, "second"))
                 .state("second", |s| {
                     s.initial("x")
-                        .state("x", |s| s.on("Next", "y"))
+                        .state("x", |s| s.on(Event::NEXT, "y"))
                         .state("y", |s| s)
                 })
-                .on("Pause", "paused")
+                .on(Event::PAUSE, "paused")
         })
         .state("paused", |s| {
-            s.on("Resume", "on.hist").on("Back", "on.deep")
+            s.on(Event::RESUME, "on.hist").on(Event::BACK, "on.deep")
         })
         .build()
         .unwrap();
@@ -453,7 +453,8 @@ fn delays_are_effects() {
     let machine = M::builder("m", 0)
         .initial("waiting")
         .state("waiting", |s| {
-            s.after(Duration::from_secs(5), "late").on("Next", "early")
+            s.after(Duration::from_secs(5), "late")
+                .on(Event::NEXT, "early")
         })
         .state("late", |s| s)
         .state("early", |s| s)
@@ -493,7 +494,7 @@ fn build_rejects_broken_machines() {
 
     let unknown_target = M::builder("m", 0)
         .initial("a")
-        .state("a", |s| s.on("Next", "nowhere"))
+        .state("a", |s| s.on(Event::NEXT, "nowhere"))
         .build()
         .unwrap_err();
     assert_eq!(
@@ -529,7 +530,7 @@ fn a_function_that_returns_an_unknown_target_panics() {
     let machine = M::builder("m", 0)
         .initial("a")
         .state("a", |s| {
-            s.on_with("Next", |_, _, _| Some(Transition::to("nowhere")))
+            s.on_with(Event::NEXT, |_, _, _| Some(Transition::to("nowhere")))
         })
         .build()
         .unwrap();

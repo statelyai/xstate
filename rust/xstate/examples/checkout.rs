@@ -16,9 +16,14 @@ struct Cart {
     charge_id: Option<String>,
 }
 
+#[derive(Debug)]
+struct Item {
+    price_cents: u32,
+}
+
 #[derive(Debug, EventType)]
 enum Event {
-    AddItem { price_cents: u32 },
+    AddItem(Item),
     Pay,
     Charged(Result<String, String>),
 }
@@ -48,16 +53,13 @@ fn checkout() -> Machine<Cart, Event, Option<String>> {
     Machine::<Cart, Event>::builder("checkout", empty)
         .initial("shopping")
         .state("shopping", |s| {
-            s.on_with("AddItem", |cart, event, _enq| {
-                let Event::AddItem { price_cents } = event else {
-                    return None;
-                };
+            s.on_with(Event::ADD_ITEM, |cart, item, _enq| {
                 Some(Transition::stay().context(Cart {
-                    total_cents: cart.total_cents + price_cents,
+                    total_cents: cart.total_cents + item.price_cents,
                     ..cart.clone()
                 }))
             })
-            .on_with("Pay", |cart, _event, _enq| {
+            .on_with(Event::PAY, |cart, _, _enq| {
                 // Returning `None` refuses the event: an empty cart cannot pay.
                 (cart.total_cents > 0).then(|| Transition::to("paying"))
             })
@@ -76,10 +78,7 @@ fn checkout() -> Machine<Cart, Event, Option<String>> {
                         })
                         .on_done(Event::Charged),
                     )
-                    .on_with("Charged", |cart, event, enq| {
-                        let Event::Charged(result) = event else {
-                            return None;
-                        };
+                    .on_with(Event::CHARGED, |cart, result, enq| {
                         let attempts = cart.attempts + 1;
                         match result {
                             Ok(charge_id) => {
@@ -129,8 +128,8 @@ async fn main() {
     actor.start();
 
     assert!(!actor.can(&Event::Pay));
-    actor.send(Event::AddItem { price_cents: 1250 });
-    actor.send(Event::AddItem { price_cents: 400 });
+    actor.send(Event::AddItem(Item { price_cents: 1250 }));
+    actor.send(Event::AddItem(Item { price_cents: 400 }));
     actor.send(Event::Pay);
 
     let done = actor

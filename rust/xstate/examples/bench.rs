@@ -18,18 +18,20 @@ fn main() {
     let flat = Machine::<u64, Event>::builder("flat", 0)
         .initial("off")
         .state("off", |s| {
-            s.on_with("Toggle", |n, _, _| {
+            s.on_with(Event::TOGGLE, |n, _, _| {
                 Some(Transition::to("on").context(n + 1))
             })
         })
-        .state("on", |s| s.on("Toggle", "off"))
+        .state("on", |s| s.on(Event::TOGGLE, "off"))
         .build()
         .unwrap();
 
     let region = |s: xstate::StateBuilder<u64, Event>| {
         s.initial("a")
-            .state("a", |s| s.initial("x").state("x", |s| s).on("Toggle", "b"))
-            .state("b", |s| s.on("Toggle", "a"))
+            .state("a", |s| {
+                s.initial("x").state("x", |s| s).on(Event::TOGGLE, "b")
+            })
+            .state("b", |s| s.on(Event::TOGGLE, "a"))
     };
     let deep = Machine::<u64, Event>::builder("deep", 0)
         .initial("p")

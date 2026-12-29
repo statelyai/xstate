@@ -1,4 +1,4 @@
-use xstate::EventType;
+use xstate::{EventKey, EventType, StateKey, Transition};
 
 #[derive(EventType)]
 enum Plain {
@@ -53,4 +53,34 @@ fn rename_rules_apply() {
 fn strings_are_events_too() {
     assert_eq!("go".event_type(), "go");
     assert!(<&str as EventType>::TYPES.is_empty());
+}
+
+#[test]
+fn each_variant_gets_a_typed_key() {
+    // The payload type is part of the key's type.
+    let submit: EventKey<Plain, ()> = Plain::SUBMIT;
+    let file_added: EventKey<Plain, Plain> = Plain::FILE_ADDED;
+    let add_item: EventKey<Camel<u8>, u8> = Camel::ADD_ITEM;
+    assert_eq!(submit.event_type(), "Submit");
+    assert_eq!(file_added.event_type(), "FileAdded");
+    assert_eq!(add_item.event_type(), "addItem");
+    assert_eq!(Dotted::FILE_ADDED.event_type(), "file.added");
+}
+
+#[derive(Clone, Copy, StateKey)]
+#[state(rename_all = "snake_case")]
+enum Screen {
+    SignIn,
+    #[state(rename = "home")]
+    Dashboard,
+}
+
+#[test]
+fn state_keys_name_states() {
+    assert_eq!(Screen::SignIn.key(), "sign_in");
+    assert_eq!(String::from(Screen::Dashboard), "home");
+    assert_eq!(
+        Transition::<()>::from(Screen::SignIn),
+        Transition::to("sign_in")
+    );
 }

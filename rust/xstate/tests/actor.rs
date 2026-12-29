@@ -37,13 +37,13 @@ fn runs_effects_and_tells_subscribers() {
         .initial("idle")
         .state("idle", |s| {
             let log = log.clone();
-            s.on_with("Start", move |count, _, enq| {
+            s.on_with(Event::START, move |count, _, enq| {
                 let log = log.clone();
                 enq.action(move || log.lock().unwrap().push("started".into()));
                 Some(Transition::to("running").context(count + 1))
             })
         })
-        .state("running", |s| s.on("Stop", "idle"))
+        .state("running", |s| s.on(Event::STOP, "idle"))
         .build()
         .unwrap();
 
@@ -78,7 +78,7 @@ fn delayed_transitions_follow_the_clock() {
         .initial("green")
         .state("green", |s| s.after(Duration::from_secs(30), "yellow"))
         .state("yellow", |s| s.after(Duration::from_secs(5), "red"))
-        .state("red", |s| s.on("Start", "green"))
+        .state("red", |s| s.on(Event::START, "green"))
         .build()
         .unwrap();
     let clock = SimulatedClock::new();
@@ -97,7 +97,8 @@ fn leaving_a_state_cancels_its_timer() {
     let machine = Machine::<u32, Event>::builder("m", 0)
         .initial("waiting")
         .state("waiting", |s| {
-            s.after(Duration::from_secs(1), "late").on("Stop", "idle")
+            s.after(Duration::from_secs(1), "late")
+                .on(Event::STOP, "idle")
         })
         .state("idle", |s| s)
         .state("late", |s| s)
@@ -113,10 +114,7 @@ fn leaving_a_state_cancels_its_timer() {
 #[test]
 fn scheduled_events_debounce_and_cancel() {
     let machine = Machine::<Vec<String>, Event>::builder("search", Vec::new())
-        .on_with("Type", |_, event, enq| {
-            let Event::Type(text) = event else {
-                return None;
-            };
+        .on_with(Event::TYPE, |_, text, enq| {
             enq.schedule(
                 "debounce",
                 Duration::from_millis(300),
@@ -124,19 +122,16 @@ fn scheduled_events_debounce_and_cancel() {
             );
             None
         })
-        .on_with("Search", |queries, event, _| {
-            let Event::Search(query) = event else {
-                return None;
-            };
+        .on_with(Event::SEARCH, |queries, query, _| {
             let mut queries = queries.clone();
             queries.push(query.clone());
             Some(Transition::stay().context(queries))
         })
-        .on_with("Stop", |_, _, enq| {
+        .on_with(Event::STOP, |_, _, enq| {
             enq.cancel("debounce");
             None
         })
-        .on_with("Tick", |_, _, enq| {
+        .on_with(Event::TICK, |_, _, enq| {
             enq.raise_after(Duration::from_millis(100), Event::Search("tick".into()));
             None
         })
@@ -170,7 +165,7 @@ struct Receipt(u32);
 #[test]
 fn emitted_values_reach_typed_listeners() {
     let machine = Machine::<u32, Event>::builder("m", 0)
-        .on_with("Tick", |count, _, enq| {
+        .on_with(Event::TICK, |count, _, enq| {
             enq.emit(Receipt(*count));
             enq.emit("text");
             Some(Transition::stay().context(count + 1))
@@ -189,7 +184,7 @@ fn emitted_values_reach_typed_listeners() {
 fn loader(result: Result<u32, String>) -> Machine<u32, Event> {
     Machine::<u32, Event>::builder("loader", 0)
         .initial("idle")
-        .state("idle", |s| s.on("Start", "loading"))
+        .state("idle", |s| s.on(Event::START, "loading"))
         .state("loading", |s| {
             let result = result.clone();
             s.invoke(
@@ -199,9 +194,9 @@ fn loader(result: Result<u32, String>) -> Machine<u32, Event> {
                 })
                 .on_done(Event::Loaded),
             )
-            .on_with("Loaded", |_, event, _| match event {
-                Event::Loaded(Ok(n)) => Some(Transition::to("ready").context(*n)),
-                _ => Some(Transition::to("failed")),
+            .on_with(Event::LOADED, |_, result, _| match result {
+                Ok(n) => Some(Transition::to("ready").context(*n)),
+                Err(_) => Some(Transition::to("failed")),
             })
         })
         .state("ready", |s| s)
@@ -266,7 +261,7 @@ fn a_future_is_dropped_when_its_state_is_left() {
                 })
                 .on_done(Event::Loaded),
             )
-            .on("Stop", "idle")
+            .on(Event::STOP, "idle")
         })
         .state("idle", |s| s)
         .build()
@@ -285,8 +280,7 @@ fn worker(start: u32) -> Machine<u32, ChildEvent, u32> {
     Machine::<u32, ChildEvent>::builder("worker", start)
         .initial("working")
         .state("working", |s| {
-            s.on_with("Work", |total, event, enq| {
-                let ChildEvent::Work(n) = event;
+            s.on_with(ChildEvent::WORK, |total, n, enq| {
                 enq.emit(format!("working on {n}"));
                 let total = total + n;
                 Some(if total >= 10 {
@@ -311,22 +305,16 @@ fn a_child_machine_talks_to_its_parent() {
                     .on_done(Event::ChildDone)
                     .listen::<String>(|said| Some(Event::ChildSaid(said.clone()))),
             )
-            .on_with("Tick", |_, _, enq| {
+            .on_with(Event::TICK, |_, _, enq| {
                 enq.send_to("worker", ChildEvent::Work(3));
                 None
             })
-            .on_with("ChildSaid", |log, event, _| {
-                let Event::ChildSaid(said) = event else {
-                    return None;
-                };
+            .on_with(Event::CHILD_SAID, |log, said, _| {
                 let mut log = log.clone();
                 log.push(said.clone());
                 Some(Transition::stay().context(log))
             })
-            .on_with("ChildDone", |log, event, _| {
-                let Event::ChildDone(total) = event else {
-                    return None;
-                };
+            .on_with(Event::CHILD_DONE, |log, total, _| {
                 let mut log = log.clone();
                 log.push(format!("total {total}"));
                 Some(Transition::to("finished").context(log))
@@ -363,10 +351,10 @@ fn a_callback_child_sends_events_and_cleans_up() {
                 let log = log.clone();
                 move || log.lock().unwrap().push("cleaned up".into())
             }))
-            .on_with("Ping", |count, _, _| {
+            .on_with(Event::PING, |count, _, _| {
                 Some(Transition::stay().context(count + 1))
             })
-            .on("Stop", "idle")
+            .on(Event::STOP, "idle")
         })
         .state("idle", |s| s)
         .build()
@@ -385,7 +373,7 @@ fn a_callback_child_sends_events_and_cleans_up() {
 fn spawned_children_live_until_stopped() {
     let log = Log::default();
     let machine = Machine::<u32, Event>::builder("m", 0)
-        .on_with("Start", {
+        .on_with(Event::START, {
             let log = log.clone();
             move |_, _, enq| {
                 let log = log.clone();
@@ -397,7 +385,7 @@ fn spawned_children_live_until_stopped() {
                 Some(Transition::stay().context(5))
             }
         })
-        .on_with("Stop", |_, _, enq| {
+        .on_with(Event::STOP, |_, _, enq| {
             enq.stop("job");
             None
         })
@@ -422,7 +410,7 @@ fn spawned_children_live_until_stopped() {
 #[test]
 fn actors_are_shared_between_threads() {
     let machine = Machine::<u32, Event>::builder("m", 0)
-        .on_with("Tick", |count, _, _| {
+        .on_with(Event::TICK, |count, _, _| {
             Some(Transition::stay().context(count + 1))
         })
         .build()
@@ -471,7 +459,7 @@ async fn futures_can_run_on_tokio() {
                 })
                 .on_done(Event::Loaded),
             )
-            .on("Loaded", "ready")
+            .on(Event::LOADED, "ready")
         })
         .state("ready", |s| s)
         .build()
@@ -493,7 +481,7 @@ fn a_saved_snapshot_restarts_timers_but_not_entry_actions() {
         Machine::<u32, Event>::builder("m", 0)
             .initial("idle")
             .state("idle", |s| {
-                s.on_with("Start", |_, _, _| {
+                s.on_with(Event::START, |_, _, _| {
                     Some(Transition::to("waiting.inner").context(4))
                 })
             })

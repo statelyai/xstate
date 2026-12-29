@@ -89,9 +89,9 @@ As of 2026-12-29, from each folder's README and tests.
 | Level 3: SCXML | 316 SCION fixtures (127 supplemental, 189 W3C), through a test adapter. No import API | 180 of 196 W3C tests, through `XState.Scxml` | No |
 | Machine JSON import | Yes | Yes | No |
 | Persistence | Snapshots, children and timers | Snapshots, `persisted-snapshot/v1` JSON | Snapshots only |
-| Typed events and context | Dataclasses, checked by type checkers | Records, `On<Toggle>` | Enums. Event names and state names are strings checked when the machine is built |
-| Guide and example in the package | Yes | No | README and example in the repository, not yet in the crate |
-| Benchmark | No | No | `cargo run --release --example bench`, numbers not yet in the README |
+| Typed events and context | Dataclasses, checked by type checkers | Records, `On<Toggle>` | Enums. Event keys give handlers the typed payload; state names can be an enum. Paths, ids and reachability are checked when the machine is built |
+| Guide and example in the package | Yes | No | Yes (`AGENTS.md`, `examples/checkout.rs`) |
+| Benchmark | No | No | `cargo run --release --example bench`, numbers in the README, not tuned |
 
 ## Open questions
 

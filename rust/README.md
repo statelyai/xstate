@@ -35,14 +35,14 @@ enum Event {
 let machine = Machine::<Player, Event>::builder("player", Player { plays: 0 })
     .initial("stopped")
     .state("stopped", |s| {
-        s.on_with("Play", |player, _event, _enq| {
+        s.on_with(Event::PLAY, |player, _event, _enq| {
             Some(Transition::to("playing").context(Player {
                 plays: player.plays + 1,
             }))
         })
     })
-    .state("playing", |s| s.on("Pause", "paused").on("Stop", "stopped"))
-    .state("paused", |s| s.on("Play", "playing").on("Stop", "stopped"))
+    .state("playing", |s| s.on(Event::PAUSE, "paused").on(Event::STOP, "stopped"))
+    .state("paused", |s| s.on(Event::PLAY, "playing").on(Event::STOP, "stopped"))
     .build()
     .unwrap();
 
@@ -56,13 +56,56 @@ assert_eq!(snapshot.context().plays, 1);
 assert!(actor.can(&Event::Stop));
 ```
 
-`build()` checks the machine before it runs. A missing initial state, a target that does not exist, or a misspelled event type is a `BuildError`, not a surprise at run time.
+`build()` checks the machine before it runs. A missing initial state or a target that does not exist is a `BuildError`, not a surprise at run time. A misspelled event does not compile.
 
 ## Events
 
-Derive `EventType` for an enum with one variant per event. The event type is the variant name. Rename a variant with `#[event(rename = "file.added")]`, or all of them with `#[event(rename_all = "camelCase")]`.
+Derive `EventType` for an enum with one variant per event. Each variant gets a key named in capitals: `Event::Deposit(u32)` gets `Event::DEPOSIT`. States listen with the key, so the compiler checks that the event exists, and the handler gets the variant's payload already unpacked:
 
-A state listens for an event type, for a prefix such as `"pointer.*"`, or for `"*"`. The most specific match wins.
+| Variant | The handler gets |
+| --- | --- |
+| `Close` | `&()` |
+| `Deposit(u32)` | `&u32` |
+| `AddItem(Item)` | `&Item` |
+| `Resize(u32, u32)`, `Move { x: i32, y: i32 }` | The whole `&Event`. Wrap the fields in a struct to get them unpacked. |
+
+The event type, used in logs and wildcards, is the variant name. Rename a variant with `#[event(rename = "file.added")]`, or all of them with `#[event(rename_all = "camelCase")]`.
+
+A state can also listen with a string: a prefix such as `"pointer.*"`, or `"*"` for any event. The most specific match wins, and the handler gets the whole event.
+
+## State names
+
+State names can be strings, or the variants of an enum that derives `StateKey`. With an enum, a misspelled state does not compile:
+
+```rust
+use xstate::{EventType, Machine, StateKey};
+
+#[derive(Clone, Copy, StateKey)]
+enum Light {
+    Green,
+    Yellow,
+    Red,
+}
+
+#[derive(EventType)]
+enum Event {
+    Next,
+}
+
+let machine = Machine::<(), Event>::builder("light", ())
+    .initial(Light::Green)
+    .state(Light::Green, |s| s.on(Event::NEXT, Light::Yellow))
+    .state(Light::Yellow, |s| s.on(Event::NEXT, Light::Red))
+    .state(Light::Red, |s| s.on(Event::NEXT, Light::Green))
+    .build()
+    .unwrap();
+
+let (snapshot, _) = machine.initial();
+let (snapshot, _) = machine.transition(&snapshot, Event::Next);
+assert!(snapshot.matches(Light::Yellow));
+```
+
+A key names one state. `build()` still checks that the target is where the transition can reach it. For a nested or distant state, write a path or id as a string, as in the table under [Transitions](#transitions).
 
 ## Transitions
 
@@ -81,18 +124,16 @@ enum Event {
 let account = Machine::<u32, Event>::builder("account", 0)
     .initial("open")
     .state("open", |s| {
-        s.on_with("Deposit", |balance, event, _enq| {
-            let Event::Deposit(amount) = event else { return None };
+        s.on_with(Event::DEPOSIT, |balance, amount, _enq| {
             Some(Transition::stay().context(balance + amount))
         })
-        .on_with("Withdraw", |balance, event, enq| {
-            let Event::Withdraw(amount) = event else { return None };
+        .on_with(Event::WITHDRAW, |balance, amount, enq| {
             // `None` refuses the event. A parent state may still handle it.
             let rest = balance.checked_sub(*amount)?;
             enq.action(|| println!("dispensing cash"));
             Some(Transition::stay().context(rest))
         })
-        .on("Close", "closed")
+        .on(Event::CLOSE, "closed")
     })
     .state("closed", |s| s.final_state())
     .build()
@@ -138,19 +179,19 @@ enum Event {
 
 let machine = Machine::<u32, Event>::builder("order", 0)
     .initial("draft")
-    .state("draft", |s| s.on("Submit", "review"))
+    .state("draft", |s| s.on(Event::SUBMIT, "review"))
     // A parallel state: every region is active at once.
     .state("review", |s| {
         s.parallel()
             .tag("pending")
             .state("approval", |s| {
                 s.initial("waiting")
-                    .state("waiting", |s| s.on("Approve", "approved"))
+                    .state("waiting", |s| s.on(Event::APPROVE, "approved"))
                     .state("approved", |s| s.final_state())
             })
             .state("identity", |s| {
                 s.initial("unverified")
-                    .state("unverified", |s| s.on("Verify", "verified"))
+                    .state("unverified", |s| s.on(Event::VERIFY, "verified"))
                     .state("verified", |s| s.final_state())
             })
             // Taken when every region has reached a final state.
@@ -159,9 +200,9 @@ let machine = Machine::<u32, Event>::builder("order", 0)
             .after(Duration::from_secs(3600), "expired")
             // A history state goes back to where `review` was.
             .history("previous", "approval")
-            .on("Suspend", "suspended")
+            .on(Event::SUSPEND, "suspended")
     })
-    .state("suspended", |s| s.on("Resume", "review.previous"))
+    .state("suspended", |s| s.on(Event::RESUME, "review.previous"))
     // An eventless transition branches on the context.
     .state("routing", |s| {
         s.always_with(|total, _enq| {
@@ -221,7 +262,7 @@ let machine = Machine::<(), Event>::builder("light", ())
     .initial("green")
     .state("green", |s| s.after(Duration::from_secs(30), "yellow"))
     .state("yellow", |s| s.after(Duration::from_secs(5), "red"))
-    .state("red", |s| s.on("Reset", "green"))
+    .state("red", |s| s.on(Event::RESET, "green"))
     .build()
     .unwrap();
 
@@ -271,16 +312,16 @@ let machine = Machine::<Profile, Event>::builder("profile", Profile { user_id: 7
             Child::future("load", |profile: &Profile| load_name(profile.user_id))
                 .on_done(Event::Loaded),
         )
-        .on_with("Loaded", |profile, event, _enq| match event {
-            Event::Loaded(Ok(name)) => Some(Transition::to("ready").context(Profile {
+        .on_with(Event::LOADED, |profile, result, _enq| match result {
+            Ok(name) => Some(Transition::to("ready").context(Profile {
                 name: Some(name.clone()),
                 ..profile.clone()
             })),
-            _ => Some(Transition::to("failed")),
+            Err(_) => Some(Transition::to("failed")),
         })
     })
     .state("ready", |s| s)
-    .state("failed", |s| s.on("Retry", "loading"))
+    .state("failed", |s| s.on(Event::RETRY, "loading"))
     .build()
     .unwrap();
 
@@ -316,6 +357,7 @@ The semantics follow XState v6: transition functions with an effect queue, no `g
 | JavaScript | Rust |
 | --- | --- |
 | `{ type: 'submit', ... }` objects | An enum, one variant per event |
+| `on: { submit: ... }` | `.on(Event::SUBMIT, ..)`, a typed key |
 | `return { target, context }`, or `undefined` | `Some(Transition::to(..).context(..))`, or `None` |
 | Shallow context patch | The function returns the whole new context |
 | `input` | A function that takes the input and returns the machine |
@@ -340,7 +382,16 @@ This crate follows the repository's [guide for language implementations](https:/
 
 `cargo run --release --example bench` measures a pure transition. On a shared cloud Linux container it took about 1 µs for a two-state toggle and 5 µs for a parallel state with four nested regions, and about 1 µs per event through an actor. The engine allocates on every transition and has not been tuned.
 
-Type safety stops at two places. Event types and state names are strings, checked when the machine is built, not by the compiler. A transition function gets the whole event enum and matches the variant itself.
+What the compiler checks, and what `build()` checks:
+
+| | Checked by |
+| --- | --- |
+| Context, event payloads, output, emitted values | The compiler |
+| That an event exists, and the payload a handler gets | The compiler, with event keys |
+| That a state name exists | The compiler, with `StateKey` enums |
+| That a target is reachable from the transition, paths and ids written as strings, initial states | `build()` |
+| A target returned from a transition function | The first time that function runs; it panics |
+| The event type of `enq.send_to(child, event)` | Nothing: an event of the wrong type is dropped |
 
 ## Develop
 

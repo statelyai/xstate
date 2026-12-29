@@ -22,9 +22,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .state("green", |s| s.after(Duration::from_millis(600), "yellow"))
                 .state("yellow", |s| s.after(Duration::from_millis(200), "red"))
                 .state("red", |s| s.after(Duration::from_millis(600), "green"))
-                .on("PowerOutage", "flashing")
+                .on(Event::POWER_OUTAGE, "flashing")
         })
-        .state("flashing", |s| s.on("PowerRestored", "working"))
+        .state("flashing", |s| s.on(Event::POWER_RESTORED, "working"))
         .build()?;
 
     let actor = Actor::new(machine);

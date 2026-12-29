@@ -45,11 +45,11 @@ fn state(mut builder: Builder, config: &Value) -> Builder {
                 for (event, transition) in value.as_object().unwrap() {
                     let target = transition["target"].as_str().unwrap().to_owned();
                     builder = match transition.get("guard") {
-                        None => builder.on(event, target),
+                        None => builder.on(event.as_str(), target),
                         Some(guard) => {
                             assert_eq!(guard["type"], "@xstate.stateIn");
                             let required = guard["params"]["stateId"].as_str().unwrap().to_owned();
-                            builder.on_with(event, move |_, _, enq| {
+                            builder.on_with(event.as_str(), move |_, _, enq| {
                                 enq.is_in(&required).then(|| Transition::to(target.clone()))
                             })
                         }

@@ -6,6 +6,9 @@ use syn::{parse_macro_input, Data, DeriveInput, Error, LitStr};
 
 /// Implements `EventType` for an enum. Each variant becomes one event type.
 ///
+/// Each variant also gets an `EventKey` constant named in capitals, such as
+/// `Event::FILE_ADDED` for `Event::FileAdded`, for states to listen with.
+///
 /// The event type is the variant name. Change it with
 /// `#[event(rename = "file.added")]` on a variant, or with
 /// `#[event(rename_all = "camelCase")]` on the enum. `rename_all` accepts
@@ -45,6 +48,7 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
 
     let mut names = Vec::new();
     let mut arms = Vec::new();
+    let mut keys = Vec::new();
     for variant in &data.variants {
         let mut rename: Option<LitStr> = None;
         for attr in variant.attrs.iter().filter(|a| a.path().is_ident("event")) {
@@ -70,6 +74,48 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             ));
         }
         arms.push(quote! { Self::#ident { .. } => #name });
+
+        // `Event::Deposit(u32)` gets `Event::DEPOSIT: EventKey<Event, u32>`.
+        let key = syn::Ident::new(
+            &Case::ScreamingSnake.apply(&ident.to_string()),
+            ident.span(),
+        );
+        let doc = format!("Listens for [`{}::{ident}`].", input.ident);
+        keys.push(match &variant.fields {
+            syn::Fields::Unit => quote! {
+                #[doc = #doc]
+                pub const #key: ::xstate::EventKey<Self, ()> = ::xstate::EventKey::new(
+                    #name,
+                    |event| match event {
+                        Self::#ident => ::core::option::Option::Some(&()),
+                        _ => ::core::option::Option::None,
+                    },
+                );
+            },
+            syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
+                let ty = &fields.unnamed[0].ty;
+                quote! {
+                    #[doc = #doc]
+                    pub const #key: ::xstate::EventKey<Self, #ty> = ::xstate::EventKey::new(
+                        #name,
+                        |event| match event {
+                            Self::#ident(payload) => ::core::option::Option::Some(payload),
+                            _ => ::core::option::Option::None,
+                        },
+                    );
+                }
+            }
+            _ => quote! {
+                #[doc = #doc]
+                pub const #key: ::xstate::EventKey<Self, Self> = ::xstate::EventKey::new(
+                    #name,
+                    |event| match event {
+                        Self::#ident { .. } => ::core::option::Option::Some(event),
+                        _ => ::core::option::Option::None,
+                    },
+                );
+            },
+        });
         names.push(name);
     }
 
@@ -83,6 +129,105 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 match self {
                     #(#arms,)*
                 }
+            }
+        }
+
+        impl #impl_generics #ident #ty_generics #where_clause {
+            #(#keys)*
+        }
+    })
+}
+
+/// Implements `StateKey` for an enum of state names, so that a misspelled
+/// state is a compile error.
+///
+/// Each variant must be a unit variant. The key is the variant name. Change
+/// it with `#[state(rename = "..")]` on a variant or
+/// `#[state(rename_all = "camelCase")]` on the enum, as for `EventType`.
+#[proc_macro_derive(StateKey, attributes(state))]
+pub fn derive_state_key(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    expand_state_key(input)
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
+
+fn expand_state_key(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
+    let Data::Enum(data) = &input.data else {
+        return Err(Error::new_spanned(
+            &input.ident,
+            "StateKey can only be derived for enums; write one variant per state",
+        ));
+    };
+    let mut rename_all: Option<LitStr> = None;
+    for attr in input.attrs.iter().filter(|a| a.path().is_ident("state")) {
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("rename_all") {
+                rename_all = Some(meta.value()?.parse()?);
+                Ok(())
+            } else {
+                Err(meta.error("expected `rename_all = \"...\"`"))
+            }
+        })?;
+    }
+    let case = match &rename_all {
+        Some(lit) => Some(Case::parse(lit)?),
+        None => None,
+    };
+
+    let mut arms = Vec::new();
+    for variant in &data.variants {
+        if !matches!(variant.fields, syn::Fields::Unit) {
+            return Err(Error::new_spanned(
+                variant,
+                "a state key variant cannot have fields",
+            ));
+        }
+        let mut rename: Option<LitStr> = None;
+        for attr in variant.attrs.iter().filter(|a| a.path().is_ident("state")) {
+            attr.parse_nested_meta(|meta| {
+                if meta.path.is_ident("rename") {
+                    rename = Some(meta.value()?.parse()?);
+                    Ok(())
+                } else {
+                    Err(meta.error("expected `rename = \"...\"`"))
+                }
+            })?;
+        }
+        let ident = &variant.ident;
+        let name = match (rename, case) {
+            (Some(lit), _) => lit.value(),
+            (None, Some(case)) => case.apply(&ident.to_string()),
+            (None, None) => ident.to_string(),
+        };
+        if name.is_empty() || name.contains(['.', '#']) {
+            return Err(Error::new_spanned(
+                ident,
+                "a state key cannot be empty or contain `.` or `#`",
+            ));
+        }
+        arms.push(quote! { Self::#ident => #name });
+    }
+
+    let ident = &input.ident;
+    Ok(quote! {
+        impl ::xstate::StateKey for #ident {
+            fn key(&self) -> &'static str {
+                match self {
+                    #(#arms,)*
+                }
+            }
+        }
+
+        impl ::core::convert::From<#ident> for ::std::string::String {
+            fn from(state: #ident) -> Self {
+                ::xstate::StateKey::key(&state).to_owned()
+            }
+        }
+
+        impl ::core::convert::AsRef<str> for #ident {
+            fn as_ref(&self) -> &str {
+                ::xstate::StateKey::key(self)
             }
         }
     })

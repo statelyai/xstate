@@ -19,12 +19,12 @@ pub use child::{Child, FutureChild, MachineChild, Spawn};
 pub use clock::{Clock, SimulatedClock, SystemClock, TimerId};
 pub use effect::{Action, Effect, Emitted, Enqueue, Signal};
 pub use engine::RestoreError;
-pub use event::EventType;
-pub use machine::{BuildError, Machine, Transition};
+pub use event::{Descriptor, EventKey, EventType};
+pub use machine::{BuildError, Machine, StateKey, Transition};
 pub use snapshot::{Snapshot, StateValue, Status};
 #[cfg(feature = "tokio")]
 pub use spawner::TokioSpawner;
 pub use spawner::{BoxFuture, Spawner, ThreadSpawner};
 
 #[cfg(feature = "derive")]
-pub use xstate_derive::EventType;
+pub use xstate_derive::{EventType, StateKey};

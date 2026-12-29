@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::child::Child;
 use crate::effect::Enqueue;
-use crate::event::{is_wildcard, EventType};
+use crate::event::{is_wildcard, Descriptor, EventType};
 use crate::machine::{
     resolve_target, ActionFn, BuildError, Handler, HandlerFn, Inner, Machine, Node, NodeKind,
     Transition,
@@ -127,38 +127,51 @@ impl<C, E> StateBuilder<C, E> {
     }
 
     /// On this event, take `transition`. A string is a target:
-    /// `.on("submit", "loading")`.
+    /// `.on(Event::SUBMIT, "loading")`.
     ///
-    /// `event` is an event type, a prefix wildcard such as `"pointer.*"`, or
+    /// `event` is an [`EventKey`](crate::EventKey) such as `Event::SUBMIT`,
+    /// which the derive macro makes for each variant. It can also be a
+    /// string: an event type, a prefix wildcard such as `"pointer.*"`, or
     /// `"*"` for any event. The most specific one wins.
-    pub fn on(mut self, event: impl Into<String>, transition: impl Into<Transition<C>>) -> Self {
+    pub fn on(mut self, event: impl Descriptor<E>, transition: impl Into<Transition<C>>) -> Self {
         self.on
-            .push((event.into(), RawHandler::Static(transition.into())));
+            .push((event.descriptor(), RawHandler::Static(transition.into())));
         self
     }
 
-    /// On this event, call `transition` to decide what happens.
+    /// On this event, call `transition` to decide what happens. It gets the
+    /// context, the event's payload and the effect queue.
     ///
     /// Return `None` to leave the event to a parent state. Queueing something
     /// on `enq` handles the event even when the function returns `None`.
     ///
     /// The function must be deterministic and must not do I/O; queue that
     /// with [`Enqueue::action`]. [`Machine::can`] calls it too.
-    pub fn on_with<F>(mut self, event: impl Into<String>, transition: F) -> Self
+    pub fn on_with<K, F>(mut self, event: K, transition: F) -> Self
     where
-        F: Fn(&C, &E, &mut Enqueue<'_, C, E>) -> Option<Transition<C>> + Send + Sync + 'static,
+        K: Descriptor<E>,
+        K::Payload: 'static,
+        E: 'static,
+        F: Fn(&C, &K::Payload, &mut Enqueue<'_, C, E>) -> Option<Transition<C>>
+            + Send
+            + Sync
+            + 'static,
     {
+        let narrow = event.narrow();
         let handler: HandlerFn<C, E> = Arc::new(move |context, event, enq| {
-            transition(context, event.expect("`on` handlers run for an event"), enq)
+            let event = event.expect("`on` handlers run for an event");
+            // A wildcard matches by name; a key also has to match the variant.
+            transition(context, narrow(event)?, enq)
         });
-        self.on.push((event.into(), RawHandler::Dynamic(handler)));
+        self.on
+            .push((event.descriptor(), RawHandler::Dynamic(handler)));
         self
     }
 
     /// Ignores this event in this state, and keeps parent states from
     /// handling it.
-    pub fn forbid(mut self, event: impl Into<String>) -> Self {
-        self.on.push((event.into(), RawHandler::Forbidden));
+    pub fn forbid(mut self, event: impl Descriptor<E>) -> Self {
+        self.on.push((event.descriptor(), RawHandler::Forbidden));
         self
     }
 
