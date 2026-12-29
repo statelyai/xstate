@@ -145,7 +145,11 @@ runtime events. `xstate.route` is accepted only with a `to` destination identify
 an explicitly configured route. Route guards and current-state eligibility are
 evaluated during delivery, not schema validation.
 
-Without event schemas, application event names remain open. `types<T>()` provides
+`machineToJSON` preserves internal event names and wildcard patterns. After
+`machineFromJSON` restores them, `eventSchema(machine)` still rejects those
+events even if you don't supply payload schemas.
+
+Without event schemas, other application event names remain open. `types<T>()` provides
 type inference only; use a runtime schema such as Zod to validate payloads.
 Validation is not authorization: a well-formed public event may still require
 application permission checks.
