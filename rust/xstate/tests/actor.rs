@@ -529,3 +529,151 @@ fn a_saved_snapshot_restarts_timers_but_not_entry_actions() {
         "snapshot does not fit this machine: state `m` has no child `nowhere`"
     );
 }
+
+// ----- regressions from review -----
+
+#[test]
+fn stopping_a_finished_actor_keeps_its_output() {
+    let machine = Machine::<u32, Event>::builder("m", 7)
+        .initial("working")
+        .state("working", |s| s.on(Event::STOP, "finished"))
+        .state("finished", |s| s.final_state())
+        .build_with_output(|count| *count)
+        .unwrap();
+
+    let actor = Actor::new(machine).start();
+    let handle = actor.clone();
+    actor.subscribe(move |snapshot| {
+        if snapshot.is_done() {
+            handle.stop();
+        }
+    });
+    actor.send(Event::Stop);
+    assert_eq!(actor.snapshot().status(), Status::Done);
+    assert_eq!(actor.output(), Some(7));
+    actor.stop();
+    assert_eq!(actor.output(), Some(7));
+}
+
+#[test]
+fn a_timer_that_fired_before_its_state_restarted_is_dropped() {
+    let clock = Arc::new(SimulatedClock::new());
+    let slot: Arc<Mutex<Option<Actor<u32, Event>>>> = Arc::default();
+    let machine = Machine::<u32, Event>::builder("m", 0)
+        .initial("waiting")
+        .state("waiting", |s| {
+            let clock = clock.clone();
+            let slot = slot.clone();
+            s.after(Duration::from_secs(30), "timed_out")
+                .on_with(Event::TICK, move |_, _, enq| {
+                    let clock = clock.clone();
+                    let slot = slot.clone();
+                    // While the actor is busy: a restart is queued, and then
+                    // the old timer fires behind it.
+                    enq.action(move || {
+                        slot.lock().unwrap().as_ref().unwrap().send(Event::Start);
+                        clock.advance(Duration::from_secs(30));
+                    });
+                    Some(Transition::stay())
+                })
+                .on_with(Event::START, |_, _, _| {
+                    Some(Transition::to("waiting").reenter())
+                })
+        })
+        .state("timed_out", |s| s)
+        .build()
+        .unwrap();
+
+    let actor = Actor::with_options(machine, ActorOptions::new().clock(clock.clone())).start();
+    *slot.lock().unwrap() = Some(actor.clone());
+    actor.send(Event::Tick);
+    assert!(actor.snapshot().matches("waiting"));
+    // The new timer still works.
+    clock.advance(Duration::from_secs(30));
+    assert!(actor.snapshot().matches("timed_out"));
+    slot.lock().unwrap().take();
+}
+
+#[test]
+fn a_stopped_child_cannot_reach_the_run_that_replaced_it() {
+    let children: Arc<Mutex<Vec<ActorRef<Event>>>> = Arc::default();
+    let slot: Arc<Mutex<Option<Actor<u32, Event>>>> = Arc::default();
+    let machine = Machine::<u32, Event>::builder("m", 0)
+        .initial("loading")
+        .state("loading", |s| {
+            let children = children.clone();
+            let children2 = children.clone();
+            let slot = slot.clone();
+            s.invoke(Child::callback("load", move |_: &u32, parent| {
+                children.lock().unwrap().push(parent);
+                || {}
+            }))
+            .on_with(Event::TICK, move |_, _, enq| {
+                let children = children2.clone();
+                let slot = slot.clone();
+                // While the actor is busy: a restart is queued, and then the
+                // first child's result arrives behind it.
+                enq.action(move || {
+                    slot.lock().unwrap().as_ref().unwrap().send(Event::Start);
+                    children.lock().unwrap()[0].send(Event::Loaded(Ok(1)));
+                });
+                Some(Transition::stay())
+            })
+            .on_with(Event::START, |_, _, _| {
+                Some(Transition::to("loading").reenter())
+            })
+            .on_with(Event::LOADED, |_, result, _| {
+                Some(Transition::to("ready").context(result.clone().unwrap_or(0)))
+            })
+        })
+        .state("ready", |s| s)
+        .build()
+        .unwrap();
+
+    let actor = Actor::new(machine).start();
+    *slot.lock().unwrap() = Some(actor.clone());
+    actor.send(Event::Tick);
+    assert!(actor.snapshot().matches("loading"));
+    // The second run of the child still reports.
+    let second = children.lock().unwrap()[1].clone();
+    second.send(Event::Loaded(Ok(2)));
+    assert!(actor.snapshot().matches("ready"));
+    assert_eq!(*actor.snapshot().context(), 2);
+    slot.lock().unwrap().take();
+}
+
+#[test]
+fn a_panicking_timer_does_not_stop_the_clock() {
+    use xstate::{Clock, SystemClock};
+
+    let clock = SystemClock::new();
+    let (tx, rx) = mpsc::channel();
+    clock.set_timeout(Duration::ZERO, Box::new(|| panic!("expected in this test")));
+    clock.set_timeout(
+        Duration::from_millis(20),
+        Box::new(move || tx.send(()).unwrap()),
+    );
+    rx.recv_timeout(SOON)
+        .expect("the timer after the panic never fired");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wait_for_sees_a_change_made_while_it_registers() {
+    for _ in 0..300 {
+        let machine = Machine::<u32, Event>::builder("m", 0)
+            .initial("a")
+            .state("a", |s| s.on(Event::START, "b"))
+            .state("b", |s| s)
+            .build()
+            .unwrap();
+        let actor = Actor::new(machine).start();
+        let sender = actor.clone();
+        let thread = std::thread::spawn(move || sender.send(Event::Start));
+        let waiting = actor.wait_for(|s| s.matches("b"));
+        tokio::time::timeout(SOON, waiting)
+            .await
+            .expect("wait_for missed the change")
+            .unwrap();
+        thread.join().unwrap();
+    }
+}

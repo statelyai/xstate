@@ -147,7 +147,10 @@ impl SystemClock {
                 Some(key) if key.0 <= now => {
                     let callback = state.timers.remove(&key).expect("key was just read");
                     drop(state);
-                    callback();
+                    // A panic in one callback must not end the thread that
+                    // serves every other timer. The panic hook has already
+                    // reported it.
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(callback));
                     state = lock(&shared.state);
                 }
                 Some(key) => {

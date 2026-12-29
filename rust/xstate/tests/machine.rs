@@ -548,3 +548,139 @@ fn an_endless_always_loop_panics() {
         .unwrap();
     machine.initial();
 }
+
+// ----- regressions from review -----
+
+#[test]
+fn a_final_region_does_not_finish_a_parallel_state_alone() {
+    let machine = M::builder("m", 0)
+        .parallel()
+        .state("a", |s| s.final_state())
+        .state("b", |s| {
+            s.initial("b1")
+                .state("b1", |s| s.on(Event::NEXT, "b2"))
+                .state("b2", |s| s.final_state())
+        })
+        .build()
+        .unwrap();
+
+    let (snapshot, _) = machine.initial();
+    assert_eq!(snapshot.status(), Status::Active);
+    let (snapshot, _) = machine.transition(&snapshot, Event::Next);
+    assert_eq!(snapshot.status(), Status::Done);
+}
+
+#[test]
+fn nested_parallel_states_finish_from_the_inside_out() {
+    let region = |s: xstate::StateBuilder<u32, Event>, event: xstate::EventKey<Event, ()>| {
+        s.initial("working")
+            .state("working", |s| s.on(event, "finished"))
+            .state("finished", |s| s.final_state())
+    };
+    let machine = M::builder("m", 0)
+        .initial("outer")
+        .state("outer", |s| {
+            s.parallel()
+                .state("inner", |s| {
+                    s.parallel()
+                        .state("x", |s| region(s, Event::NEXT))
+                        .state("y", |s| region(s, Event::BACK))
+                })
+                .state("z", |s| region(s, Event::STOP))
+                .on_done("after")
+        })
+        .state("after", |s| s)
+        .build()
+        .unwrap();
+
+    let snapshot = send(&machine, [Event::Stop, Event::Next]);
+    assert!(snapshot.matches("outer"));
+    // The last region finishes `inner`, which finishes `outer`.
+    let snapshot = send(&machine, [Event::Stop, Event::Next, Event::Back]);
+    assert!(snapshot.matches("after"));
+}
+
+#[test]
+fn a_parallel_state_reports_done_once() {
+    let region = |s: xstate::StateBuilder<u32, Event>| {
+        s.initial("working")
+            .state("working", |s| s.on(Event::NEXT, "finished"))
+            .state("finished", |s| s.final_state())
+    };
+    let machine = M::builder("m", 0)
+        .initial("both")
+        .state("both", |s| {
+            s.parallel()
+                .state("x", region)
+                .state("y", region)
+                .on_done_with(|count, _| Some(Transition::stay().context(count + 1)))
+        })
+        .build()
+        .unwrap();
+
+    let snapshot = send(&machine, [Event::Next]);
+    assert_eq!(*snapshot.context(), 1);
+}
+
+#[test]
+fn targeting_a_region_keeps_the_other_regions() {
+    let machine = M::builder("m", 0)
+        .parallel()
+        .on(Event::RESET, "#left")
+        .state("left", |s| {
+            s.id("left")
+                .initial("a")
+                .state("a", |s| s.on(Event::NEXT, "b"))
+                .state("b", |s| s.on(Event::BACK, "#left"))
+        })
+        .state("right", |s| {
+            s.initial("x")
+                .state("x", |s| s.on(Event::NEXT, "y"))
+                .state("y", |s| s)
+        })
+        .build()
+        .unwrap();
+
+    for reset in [Event::Back, Event::Reset] {
+        let snapshot = send(&machine, [Event::Next, reset]);
+        assert!(snapshot.matches("left.a"));
+        assert!(snapshot.matches("right.y"));
+    }
+}
+
+#[test]
+fn a_region_that_changes_its_mind_cannot_leave_twice() {
+    // `left` sets the flag; `right` then sees it and wants to leave `work`,
+    // which `left` is moving inside of. The earlier transition wins.
+    let machine = Machine::<bool, Event>::builder("m", false)
+        .initial("work")
+        .state("work", |s| {
+            s.parallel()
+                .state("left", |s| {
+                    s.initial("a")
+                        .state("a", |s| {
+                            s.on_with(Event::NEXT, |_, _, _| {
+                                Some(Transition::to("b").context(true))
+                            })
+                        })
+                        .state("b", |s| s)
+                })
+                .state("right", |s| {
+                    s.initial("x")
+                        .state("x", |s| {
+                            s.on_with(Event::NEXT, |finished, _, _| {
+                                Some(Transition::to(if *finished { "#off" } else { "y" }))
+                            })
+                        })
+                        .state("y", |s| s)
+                })
+        })
+        .state("off", |s| s.id("off"))
+        .build()
+        .unwrap();
+
+    let snapshot = send(&machine, [Event::Next]);
+    assert!(snapshot.matches("work.left.b"));
+    assert!(snapshot.matches("work.right.x"));
+    assert!(!snapshot.matches("off"));
+}

@@ -42,6 +42,12 @@ enum Trigger<'a, E> {
     Done(usize),
 }
 
+#[derive(Clone, Copy)]
+struct Domain {
+    node: usize,
+    with_self: bool,
+}
+
 /// A transition that was selected, with what its function returned.
 struct Taken<C, E> {
     source: usize,
@@ -215,8 +221,9 @@ where
             .all(|c| !config.contains(c))
     }
 
-    /// Whether a state has completed: its active child is final, or all the
-    /// regions of a parallel state have completed.
+    /// Whether a state has completed: it is an active final state, its
+    /// active child is final, or all the regions of a parallel state have
+    /// completed.
     fn is_complete(&self, config: &BTreeSet<usize>, node: usize) -> bool {
         match self.nodes[node].kind {
             NodeKind::Compound => self.nodes[node]
@@ -224,6 +231,7 @@ where
                 .iter()
                 .any(|c| config.contains(c) && self.nodes[*c].kind == NodeKind::Final),
             NodeKind::Parallel => self.regions(node).all(|c| self.is_complete(config, c)),
+            NodeKind::Final => config.contains(&node),
             _ => false,
         }
     }
@@ -558,18 +566,28 @@ where
 
         // When several regions handle one event, each function sees the
         // context the earlier ones produced, so no update is lost.
+        // A function that now returns a different target is checked again:
+        // if it would exit a state an earlier transition exits, it is dropped.
         let mut result = Vec::with_capacity(kept.len());
         let mut context: Option<C> = None;
-        for (handler, taken, _) in kept {
-            let taken = match (&context, handler) {
+        let mut exited: BTreeSet<usize> = BTreeSet::new();
+        for (handler, taken, exits) in kept {
+            let (taken, exits) = match (&context, handler) {
                 (Some(updated), Handler::Dynamic(_)) => {
                     match self.eval(taken.source, handler, &work.config, updated, event) {
-                        Some(taken) => taken,
+                        Some(taken) => {
+                            let exits = self.exit_set(work, &taken);
+                            if !exits.is_disjoint(&exited) {
+                                continue;
+                            }
+                            (taken, exits)
+                        }
                         None => continue,
                     }
                 }
-                _ => taken,
+                _ => (taken, exits),
             };
+            exited.extend(exits);
             if let Some(next) = &taken.context {
                 context = Some(next.clone());
             }
@@ -580,36 +598,90 @@ where
 
     // ----- exiting and entering -----
 
-    /// The state whose descendants a transition exits. `None` when the
-    /// transition has no target and so exits nothing.
-    fn domain(&self, taken: &Taken<C, E>) -> Option<usize> {
-        if taken.targets.is_empty() {
-            return None;
-        }
-        let source = taken.source;
-        if !taken.reenter
-            && taken
-                .targets
-                .iter()
-                .all(|&t| t == source || self.is_descendant(t, source))
-        {
-            return Some(source);
-        }
-        let mut current = self.parent(source);
-        while let Some(ancestor) = current {
-            let can_hold =
-                self.nodes[ancestor].kind == NodeKind::Compound || self.parent(ancestor).is_none();
-            if can_hold
-                && taken
-                    .targets
+    /// Narrows a parallel domain to the one region that holds every target,
+    /// so that a transition inside one region leaves the others alone.
+    fn narrow(&self, mut domain: usize, targets: &[usize]) -> usize {
+        while self.nodes[domain].kind == NodeKind::Parallel {
+            let region = self.regions(domain).find(|&region| {
+                targets
                     .iter()
-                    .all(|&t| self.is_descendant(t, ancestor))
-            {
-                return Some(ancestor);
+                    .all(|&t| t == region || self.is_descendant(t, region))
+            });
+            match region {
+                Some(region) => domain = region,
+                None => break,
+            }
+        }
+        domain
+    }
+
+    /// The state whose descendants a transition exits, and whether that
+    /// state exits too. `None` when the transition has no target and so
+    /// exits nothing.
+    fn domain(&self, taken: &Taken<C, E>) -> Option<Domain> {
+        let targets = &taken.targets;
+        let &head = targets.first()?;
+        let source = taken.source;
+        let within = |node: usize, ancestor: usize| self.is_descendant(node, ancestor);
+
+        if targets.iter().all(|&t| t == source || within(t, source)) {
+            return Some(if taken.reenter {
+                Domain {
+                    node: source,
+                    with_self: true,
+                }
+            } else {
+                Domain {
+                    node: self.narrow(source, targets),
+                    with_self: false,
+                }
+            });
+        }
+
+        // The closest ancestor that holds the source and every target.
+        let mut current = self.parent(head);
+        while let Some(ancestor) = current {
+            if within(source, ancestor) && targets[1..].iter().all(|&t| within(t, ancestor)) {
+                if self.nodes[ancestor].kind == NodeKind::Parallel {
+                    let mut all = targets.clone();
+                    all.push(source);
+                    if self.narrow(ancestor, &all) == ancestor {
+                        // The transition crosses regions, so the parallel
+                        // state itself exits: the domain is the closest
+                        // compound state above it.
+                        let mut above = self.parent(ancestor);
+                        while let Some(node) = above {
+                            if self.nodes[node].kind == NodeKind::Compound {
+                                return Some(Domain {
+                                    node,
+                                    with_self: false,
+                                });
+                            }
+                            above = self.parent(node);
+                        }
+                        return Some(Domain {
+                            node: 0,
+                            with_self: true,
+                        });
+                    }
+                }
+                return Some(Domain {
+                    node: if taken.reenter {
+                        ancestor
+                    } else {
+                        self.narrow(ancestor, targets)
+                    },
+                    with_self: false,
+                });
             }
             current = self.parent(ancestor);
         }
-        Some(0)
+
+        // Only a transition that targets the machine itself gets here.
+        Some(Domain {
+            node: 0,
+            with_self: taken.reenter,
+        })
     }
 
     fn exit_set(&self, work: &Work<C, E>, taken: &Taken<C, E>) -> BTreeSet<usize> {
@@ -619,7 +691,9 @@ where
                 .config
                 .iter()
                 .copied()
-                .filter(|&n| self.is_descendant(n, domain))
+                .filter(|&n| {
+                    self.is_descendant(n, domain.node) || (domain.with_self && n == domain.node)
+                })
                 .collect(),
         }
     }
@@ -687,6 +761,9 @@ where
         stop: usize,
         set: &mut BTreeSet<usize>,
     ) {
+        if node == stop {
+            return;
+        }
         let mut current = self.parent(node);
         while let Some(ancestor) = current {
             let at_stop = ancestor == stop;
@@ -717,12 +794,15 @@ where
             // its initial child over an explicit target below it.
             let mut targets = t.targets.clone();
             targets.sort_unstable_by(|a, b| b.cmp(a));
+            if domain.with_self {
+                set.insert(domain.node);
+            }
             for &target in &targets {
-                let internal_self = target == t.source && domain == t.source;
+                let internal_self = target == t.source && !domain.with_self;
                 self.add_descendants(work, target, &mut set, internal_self);
             }
             for &target in &targets {
-                self.add_ancestors(work, target, domain, &mut set);
+                self.add_ancestors(work, target, domain.node, &mut set);
             }
         }
         set
@@ -771,25 +851,38 @@ where
             work.effects.extend(effects);
             entered.push(node);
         }
+        // A final state completes its parent, and a parallel state completes
+        // once every region has. Each state is reported once.
+        let mut completed: Vec<usize> = Vec::new();
         for node in entered {
             if self.nodes[node].kind != NodeKind::Final {
                 continue;
             }
             let parent = self.parent(node).expect("a final state has a parent");
-            let mut completed = vec![parent];
-            if let Some(grandparent) = self.parent(parent) {
-                if self.nodes[grandparent].kind == NodeKind::Parallel
-                    && self.is_complete(&work.config, grandparent)
-                {
-                    completed.push(grandparent);
+            let mut marker = if self.nodes[parent].kind == NodeKind::Parallel {
+                Some(parent)
+            } else {
+                if parent == 0 {
+                    work.done = true;
+                } else {
+                    work.internal.push_back(Sig::Done(parent));
                 }
-            }
-            for state in completed {
+                self.parent(parent)
+            };
+            while let Some(state) = marker {
+                if self.nodes[state].kind != NodeKind::Parallel
+                    || completed.contains(&state)
+                    || !self.is_complete(&work.config, state)
+                {
+                    break;
+                }
+                completed.push(state);
                 if state == 0 {
                     work.done = true;
                 } else {
                     work.internal.push_back(Sig::Done(state));
                 }
+                marker = self.parent(state);
             }
         }
     }

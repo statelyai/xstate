@@ -83,10 +83,19 @@ enum Lifecycle {
     Stopped,
 }
 
+/// Where a mailbox entry came from. An entry from a timer or a child is
+/// dropped if that timer was cancelled, or that child stopped or replaced,
+/// while the entry waited.
+enum Origin {
+    Outside,
+    Timer(String, u64),
+    Child(String, u64),
+}
+
 struct State<C, E> {
     snapshot: Arc<Snapshot<C>>,
     lifecycle: Lifecycle,
-    mailbox: VecDeque<Signal<E>>,
+    mailbox: VecDeque<(Signal<E>, Origin)>,
     /// Effects of the initial transition, held until the actor starts.
     pending: Vec<Effect<E>>,
     /// True while one thread is handling the mailbox.
@@ -94,7 +103,9 @@ struct State<C, E> {
     next_id: u64,
     listeners: Vec<(u64, Listener<C>)>,
     emit_listeners: Vec<(u64, TypeId, EmitListener)>,
-    children: HashMap<String, Arc<dyn RunningChild>>,
+    /// Running children by id. The number tells this run of a child from
+    /// an earlier one with the same id.
+    children: HashMap<String, (u64, Arc<dyn RunningChild>)>,
     /// Scheduled signals by id. The number tells a live timer from one that
     /// was replaced or cancelled while it was firing.
     timers: HashMap<String, (u64, Option<TimerId>)>,
@@ -252,7 +263,7 @@ where
     /// [`start`](Self::start) wait until then, and events sent after the
     /// actor has stopped are dropped.
     pub fn send(&self, event: E) {
-        self.inner.enqueue(Signal::from(event));
+        self.inner.enqueue(Signal::from(event), Origin::Outside);
     }
 
     /// The current snapshot.
@@ -328,6 +339,12 @@ where
             if state.lifecycle == Lifecycle::Stopped {
                 return;
             }
+            if state.snapshot.status != Status::Active {
+                // The machine finished. Keep that snapshot and its output.
+                drop(state);
+                self.inner.shut_down();
+                return;
+            }
             let mut snapshot = (*state.snapshot).clone();
             snapshot.status = Status::Stopped;
             state.snapshot = Arc::new(snapshot);
@@ -375,11 +392,13 @@ where
                 }
             }
         });
-        let current = lock(&self.inner.state).snapshot.clone();
+        // Subscribe before reading the snapshot, so that no change can fall
+        // between the two.
         let subscription = self.subscribe({
             let check = check.clone();
             move |snapshot| check(snapshot)
         });
+        let current = lock(&self.inner.state).snapshot.clone();
         check(&current);
         WaitFor {
             shared,
@@ -408,22 +427,34 @@ where
         let weak = Arc::downgrade(self);
         ActorRef::new(move |event| {
             if let Some(inner) = weak.upgrade() {
-                inner.enqueue(Signal::from(event));
+                inner.enqueue(Signal::from(event), Origin::Outside);
             }
         })
     }
 
-    fn enqueue(self: &Arc<Self>, signal: Signal<E>) {
+    /// The handle a child gets for its parent. What it sends is dropped
+    /// once that run of the child is stopped or replaced.
+    fn child_ref(self: &Arc<Self>, id: &str, run: u64) -> ActorRef<E> {
+        let weak = Arc::downgrade(self);
+        let id = id.to_owned();
+        ActorRef::new(move |event| {
+            if let Some(inner) = weak.upgrade() {
+                inner.enqueue(Signal::from(event), Origin::Child(id.clone(), run));
+            }
+        })
+    }
+
+    fn enqueue(self: &Arc<Self>, signal: Signal<E>, origin: Origin) {
         {
             let mut state = lock(&self.state);
             match state.lifecycle {
                 Lifecycle::Stopped => return,
                 Lifecycle::Idle => {
-                    state.mailbox.push_back(signal);
+                    state.mailbox.push_back((signal, origin));
                     return;
                 }
                 Lifecycle::Running => {
-                    state.mailbox.push_back(signal);
+                    state.mailbox.push_back((signal, origin));
                     if state.processing {
                         return;
                     }
@@ -447,7 +478,26 @@ where
                     return;
                 }
                 match state.mailbox.pop_front() {
-                    Some(signal) => (signal, state.snapshot.clone()),
+                    Some((signal, origin)) => {
+                        let live = match origin {
+                            Origin::Outside => true,
+                            Origin::Timer(id, token) => {
+                                let live =
+                                    matches!(state.timers.get(&id), Some((t, _)) if *t == token);
+                                if live {
+                                    state.timers.remove(&id);
+                                }
+                                live
+                            }
+                            Origin::Child(id, run) => {
+                                matches!(state.children.get(&id), Some((r, _)) if *r == run)
+                            }
+                        };
+                        if !live {
+                            continue;
+                        }
+                        (signal, state.snapshot.clone())
+                    }
                     None => {
                         state.processing = false;
                         return;
@@ -503,7 +553,7 @@ where
                 std::mem::take(&mut state.timers),
             )
         };
-        for child in children.into_values() {
+        for (_, child) in children.into_values() {
             child.stop();
         }
         for (_, timer) in timers.into_values() {
@@ -550,18 +600,10 @@ where
                         let Some(inner) = weak.upgrade() else {
                             return;
                         };
-                        let live = {
-                            let mut state = lock(&inner.state);
-                            let live =
-                                matches!(state.timers.get(&key), Some((t, _)) if *t == token);
-                            if live {
-                                state.timers.remove(&key);
-                            }
-                            live
-                        };
-                        if live {
-                            inner.enqueue(signal);
-                        }
+                        // The mailbox checks the token again when it takes
+                        // the signal, in case the timer is cancelled or
+                        // replaced while the signal waits.
+                        inner.enqueue(signal, Origin::Timer(key, token));
                     }),
                 );
                 let mut state = lock(&self.state);
@@ -578,9 +620,14 @@ where
             }
             Effect::Spawn(spawn) => {
                 let id = spawn.id().to_owned();
+                let run = {
+                    let mut state = lock(&self.state);
+                    state.next_id += 1;
+                    state.next_id
+                };
                 let child = (spawn.start)(ChildEnv {
                     id: id.clone(),
-                    parent: self.actor_ref(),
+                    parent: self.child_ref(&id, run),
                     clock: self.clock.clone(),
                     spawner: self.spawner.clone(),
                 });
@@ -589,25 +636,25 @@ where
                     if state.lifecycle == Lifecycle::Stopped {
                         (None, true)
                     } else {
-                        (state.children.insert(id, child.clone()), false)
+                        (state.children.insert(id, (run, child.clone())), false)
                     }
                 };
                 if stopped {
                     child.stop();
                 }
-                if let Some(replaced) = replaced {
+                if let Some((_, replaced)) = replaced {
                     replaced.stop();
                 }
             }
             Effect::Stop { id } => {
                 let child = lock(&self.state).children.remove(&id);
-                if let Some(child) = child {
+                if let Some((_, child)) = child {
                     child.stop();
                 }
             }
             Effect::SendTo { id, event } => {
                 let child = lock(&self.state).children.get(&id).cloned();
-                if let Some(child) = child {
+                if let Some((_, child)) = child {
                     child.send_any(event);
                 }
             }
@@ -618,7 +665,7 @@ where
 impl<C, E, O> Drop for Inner<C, E, O> {
     fn drop(&mut self) {
         let state = self.state.get_mut().unwrap_or_else(|p| p.into_inner());
-        for child in std::mem::take(&mut state.children).into_values() {
+        for (_, child) in std::mem::take(&mut state.children).into_values() {
             child.stop();
         }
         for (_, timer) in std::mem::take(&mut state.timers).into_values() {
