@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
@@ -37,11 +38,22 @@ pub struct Transition<C> {
 
 /// Makes the next context from the current one. Machines loaded from JSON
 /// use it, because their exit actions can assign too.
-pub(crate) struct Update<C>(pub Arc<dyn Fn(&C) -> C + Send + Sync>);
+pub(crate) enum Update<C> {
+    Plain(Arc<dyn Fn(&C) -> C + Send + Sync>),
+    /// A [`Queueing`] for the machine's event type, which a transition does
+    /// not know.
+    Queueing(Arc<dyn Any + Send + Sync>),
+}
+
+/// An update that can also queue effects.
+pub(crate) type Queueing<C, E> = Arc<dyn Fn(&C, &mut Enqueue<'_, C, E>) -> C + Send + Sync>;
 
 impl<C> Clone for Update<C> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        match self {
+            Self::Plain(update) => Self::Plain(update.clone()),
+            Self::Queueing(update) => Self::Queueing(update.clone()),
+        }
     }
 }
 
@@ -53,7 +65,11 @@ impl<C> fmt::Debug for Update<C> {
 
 impl<C> PartialEq for Update<C> {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        match (self, other) {
+            (Self::Plain(a), Self::Plain(b)) => Arc::ptr_eq(a, b),
+            (Self::Queueing(a), Self::Queueing(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
     }
 }
 
@@ -102,7 +118,22 @@ impl<C> Transition<C> {
     /// its exit actions cannot change the context.
     #[doc(hidden)]
     pub fn after_exit(mut self, update: impl Fn(&C) -> C + Send + Sync + 'static) -> Self {
-        self.update = Some(Update(Arc::new(update)));
+        self.update = Some(Update::Plain(Arc::new(update)));
+        self
+    }
+
+    /// Like [`after_exit`](Self::after_exit), for an update that also queues
+    /// effects. `E` has to be the machine's event type.
+    #[doc(hidden)]
+    pub fn after_exit_with<E: 'static>(
+        mut self,
+        update: impl Fn(&C, &mut Enqueue<'_, C, E>) -> C + Send + Sync + 'static,
+    ) -> Self
+    where
+        C: 'static,
+    {
+        let update: Queueing<C, E> = Arc::new(update);
+        self.update = Some(Update::Queueing(Arc::new(update)));
         self
     }
 

@@ -144,10 +144,9 @@ fn run(case: &str, path: &Path) -> Result<(), String> {
     let source =
         std::fs::read_to_string(path.with_extension("scxml")).map_err(|e| e.to_string())?;
     let server = source.contains(HTTP).then(http);
-    let session = Session::new(xml::parse(&source)?, path.parent().unwrap(), server)?;
+    let (session, machine) = Session::new(xml::parse(&source)?, path.parent().unwrap(), server)?;
     let clock = SimulatedClock::new();
-    let actor =
-        Actor::with_options(session.machine(), ActorOptions::new().clock(clock.clone())).start();
+    let actor = Actor::with_options(machine, ActorOptions::new().clock(clock.clone())).start();
     clock.advance(Duration::ZERO);
 
     let w3c = case.starts_with("w3c-ecma/");
@@ -268,11 +267,14 @@ fn scion() {
         eprintln!("FAIL {name}: {reason}");
     }
     eprintln!("{} of {ran} charts pass", ran - failed.len());
-    if only.is_some() {
-        return;
-    }
+    assert!(ran > 0, "SCXML_ONLY selects no chart");
+    let selected = |name: &&String| only.as_ref().is_none_or(|o| name.contains(o.as_str()));
     let unexpected: Vec<_> = failed.keys().filter(|n| !known.contains_key(*n)).collect();
-    let fixed: Vec<_> = known.keys().filter(|n| !failed.contains_key(*n)).collect();
+    let fixed: Vec<_> = known
+        .keys()
+        .filter(selected)
+        .filter(|n| !failed.contains_key(*n))
+        .collect();
     assert!(
         unexpected.is_empty(),
         "charts that should pass: {unexpected:?}"

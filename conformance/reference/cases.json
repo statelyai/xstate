@@ -1661,5 +1661,115 @@
     "events": [
       "go"
     ]
+  },
+  {
+    "name": "declaration-order",
+    "definition": {
+      "type": "parallel",
+      "context": {},
+      "states": {
+        "z": {
+          "entry": {
+            "type": "@xstate.assign",
+            "context": {
+              "last": "z"
+            }
+          },
+          "initial": "one",
+          "states": {
+            "one": {
+              "on": {
+                "go": {
+                  "target": "two",
+                  "context": {
+                    "won": "z"
+                  }
+                }
+              }
+            },
+            "two": {}
+          }
+        },
+        "m": {
+          "entry": {
+            "type": "@xstate.assign",
+            "context": {
+              "last": "m"
+            }
+          },
+          "on": {
+            "go": {
+              "context": {
+                "won": "m"
+              }
+            }
+          }
+        },
+        "a": {
+          "entry": {
+            "type": "@xstate.assign",
+            "context": {
+              "last": "a"
+            }
+          },
+          "exit": {
+            "type": "@xstate.assign",
+            "context": {
+              "left": "a"
+            }
+          },
+          "initial": "one",
+          "states": {
+            "one": {
+              "on": {
+                "go": {
+                  "target": "two",
+                  "context": {
+                    "won": "a"
+                  }
+                }
+              }
+            },
+            "two": {}
+          }
+        }
+      }
+    },
+    "events": [
+      "go"
+    ]
+  },
+  {
+    "name": "matches-on-type",
+    "definition": {
+      "initial": "a",
+      "states": {
+        "a": {
+          "on": {
+            "*": [
+              {
+                "matches": {
+                  "type": "GO"
+                },
+                "target": "b"
+              },
+              {
+                "matches": {
+                  "type": "OTHER"
+                },
+                "target": "c"
+              }
+            ]
+          }
+        },
+        "b": {},
+        "c": {}
+      }
+    },
+    "events": [
+      "GO",
+      "OTHER",
+      "NONE"
+    ]
   }
 ]

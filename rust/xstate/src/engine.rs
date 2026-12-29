@@ -7,7 +7,7 @@ use std::fmt;
 use crate::effect::{Effect, Enqueue, Sig, Signal};
 use crate::event::{descriptor_score, EventType};
 use crate::few::Few;
-use crate::machine::{resolve_target, Handler, Inner, Machine, NodeKind, Update};
+use crate::machine::{resolve_target, Handler, Inner, Machine, NodeKind, Queueing, Update};
 use crate::set::NodeSet;
 use crate::snapshot::{Cache, Cached, Snapshot, StateValue, Status};
 
@@ -1109,8 +1109,23 @@ where
                 work.context = context;
             }
             // Applied to the context the exit actions left behind.
-            if let Some(update) = t.update.take() {
-                work.context = (update.0)(&work.context);
+            match t.update.take() {
+                Some(Update::Plain(update)) => work.context = update(&work.context),
+                Some(Update::Queueing(update)) => {
+                    let update = update
+                        .downcast_ref::<Queueing<C, E>>()
+                        .expect("the update was made for this machine's event type");
+                    let active = self.active_check(&work.config);
+                    let mut enq = Enqueue::new(&work.context, &active);
+                    let context = update(&work.context, &mut enq);
+                    let Enqueue {
+                        effects, raised, ..
+                    } = enq;
+                    work.context = context;
+                    work.effects.extend(effects);
+                    work.internal.extend(raised.into_iter().map(Sig::Event));
+                }
+                None => {}
             }
         }
 

@@ -8,7 +8,7 @@ Describe a statechart with a typed context and an event enum. Compute transition
 
 ## Install
 
-Rust 1.75 or later; the `tokio` feature needs the Rust version Tokio needs. Until the first release, depend on the repository:
+Rust 1.75 or later; the `tokio` feature needs the Rust version Tokio needs. The `json` feature keeps a definition's states in order through `indexmap`, whose newest releases need a newer Rust: on 1.75, pin it with `cargo update -p indexmap --precise 2.9.0`. Until the first release, depend on the repository:
 
 ```toml
 [dependencies]
@@ -435,7 +435,7 @@ This crate follows the repository's [guide for language implementations](https:/
 | Level | Result |
 | --- | --- |
 | 1. Transition tables from `packages/core/test` | 110 of 110 (`xstate/tests/upstream.rs`) |
-| 2. Step-by-step comparison with the JavaScript package | 2,290 of 2,290 steps over 34 machines match `xstate@6.0.0-beta.16` (`xstate/tests/reference.rs`) |
+| 2. Step-by-step comparison with the JavaScript package | 2,416 of 2,416 steps over 36 machines match `xstate@6.0.0-beta.16` (`xstate/tests/reference.rs`) |
 | 3. SCXML (W3C tests) | 316 of 316 SCION charts pass, 189 of them the W3C ECMAScript tests: the same pinned set Python runs. A test runner in `scxml/` builds the machines; there is no SCXML import for applications yet |
 
 `cargo run --release --example bench` measures a pure transition. On a shared cloud Linux container it took about 0.4 µs for a two-state toggle, 2.3 µs for an event that four parallel regions each handle, and about 0.5 µs per event through an actor. A transition takes no lock and does no I/O. Its sets of states live on the stack for machines of up to 128 states, and its cost depends on the active states, not on how many states the machine has. What still allocates is the new snapshot's state value.

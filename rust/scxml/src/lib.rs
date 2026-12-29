@@ -10,7 +10,7 @@ pub mod xml;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
@@ -52,6 +52,8 @@ struct ToParent(Ev);
 
 type Enq<'a, 'b> = &'a mut Enqueue<'b, (), Ev>;
 type Builder = StateBuilder<(), Ev>;
+/// A session and the machine that runs it.
+pub type Built = (Arc<Session>, Machine<(), Ev, Value>);
 pub type Logs = Arc<Mutex<Vec<(Option<String>, Option<String>, Value)>>>;
 
 /// Sends one event to an address and returns the event that came back.
@@ -95,7 +97,6 @@ pub struct Session {
     parents: HashMap<usize, Arc<El>>,
     by_id: HashMap<String, Arc<El>>,
     st: Mutex<St>,
-    machine: OnceLock<Machine<(), Ev, Value>>,
 }
 
 fn key(name: &str) -> String {
@@ -162,11 +163,10 @@ pub fn leaves(value: &StateValue) -> Vec<String> {
 }
 
 impl Session {
-    pub fn new(
-        root: Arc<El>,
-        directory: &Path,
-        http: Option<Http>,
-    ) -> Result<Arc<Session>, String> {
+    /// The session and the machine that runs it. The machine's functions
+    /// hold the session; the session does not hold the machine, so both go
+    /// away, with the datamodel's thread, once the machine is dropped.
+    pub fn new(root: Arc<El>, directory: &Path, http: Option<Http>) -> Result<Built, String> {
         Self::create(
             root,
             directory,
@@ -184,7 +184,7 @@ impl Session {
         invoke_id: Option<String>,
         params: Map<String, Value>,
         logs: Logs,
-    ) -> Result<Arc<Session>, String> {
+    ) -> Result<Built, String> {
         let session_id = invoke_id.clone().unwrap_or_else(|| "root".to_owned());
         let location = format!("#_scxml_{session_id}");
         let js = Js::new();
@@ -249,7 +249,6 @@ impl Session {
             parents,
             by_id,
             st: Mutex::new(St::default()),
-            machine: OnceLock::new(),
         });
         let mut builder = Machine::<(), Ev>::builder(session.root_id.clone(), ());
         builder = session.state(&session.root.clone(), builder)?;
@@ -290,12 +289,7 @@ impl Session {
                 },
             )
             .map_err(|e| e.to_string())?;
-        let _ = session.machine.set(machine);
-        Ok(session)
-    }
-
-    pub fn machine(&self) -> Machine<(), Ev, Value> {
-        self.machine.get().expect("built in `create`").clone()
+        Ok((session, machine))
     }
 
     fn st(&self) -> MutexGuard<'_, St> {
@@ -657,7 +651,7 @@ impl Session {
             Value::Object(map) => map,
             _ => Map::new(),
         };
-        let child = Session::create(
+        let (child, machine) = Session::create(
             chart,
             &self.directory,
             self.http.clone(),
@@ -665,7 +659,6 @@ impl Session {
             args,
             self.logs.clone(),
         )?;
-        let machine = child.machine();
         self.st().invokes.push(Invoked {
             id: id.clone(),
             parent: parent.uid,
@@ -806,17 +799,16 @@ impl Session {
                 .children
                 .iter()
                 .all(|a| a.tag == "assign" || a.tag == "log");
-        let update = only_assigns.then(|| el.clone());
         if el.get("target").is_none() {
-            return Ok(match update {
-                Some(update) => Plan::Go {
-                    targets: Vec::new(),
-                    reenter: false,
-                    update: Some(update),
-                },
-                None => Plan::Run,
+            // The content runs once every transition for the event has
+            // been chosen and the exits are done, never while choosing.
+            return Ok(Plan {
+                targets: Vec::new(),
+                reenter: false,
+                content: (!el.children.is_empty()).then(|| el.clone()),
             });
         }
+        let update = only_assigns.then(|| el.clone());
         let destinations: Vec<Arc<El>> = el
             .get("target")
             .unwrap_or("")
@@ -851,16 +843,16 @@ impl Session {
                 .is_some_and(|p| p.tag == "parallel")
             && destinations.iter().all(|t| self.contains(source, t));
         if cross_parallel || (!el.children.is_empty() && update.is_none()) {
-            return Ok(Plan::Go {
+            return Ok(Plan {
                 targets: vec![format!("#{}", self.bridge(&parent, el))],
                 reenter: false,
-                update: None,
+                content: None,
             });
         }
-        Ok(Plan::Go {
+        Ok(Plan {
             targets: self.targets(el)?,
             reenter: parent.uid != source.uid,
-            update,
+            content: update,
         })
     }
 
@@ -906,42 +898,24 @@ impl Session {
                         }
                     }
                 }
-                return Some(match plan {
-                    Plan::Run => {
-                        this.actions(&el.children, enq, false).ok();
-                        Transition::stay()
-                    }
-                    Plan::Go {
-                        targets,
-                        reenter,
-                        update,
-                    } => {
-                        let mut transition = if targets.is_empty() {
-                            Transition::stay()
-                        } else {
-                            Transition::to_all(targets.iter().cloned())
-                        };
-                        if *reenter {
-                            transition = transition.reenter();
-                        }
-                        if let Some(update) = update {
-                            // Assignments run in transition order after
-                            // every exit, also across parallel regions.
-                            let this = this.clone();
-                            let update = update.clone();
-                            transition = transition.after_exit(move |_| {
-                                for action in &update.children {
-                                    let _ = if action.tag == "log" {
-                                        this.log(action)
-                                    } else {
-                                        this.assign(action)
-                                    };
-                                }
-                            });
-                        }
-                        transition
-                    }
-                });
+                let mut transition = if plan.targets.is_empty() {
+                    Transition::stay()
+                } else {
+                    Transition::to_all(plan.targets.iter().cloned())
+                };
+                if plan.reenter {
+                    transition = transition.reenter();
+                }
+                if let Some(content) = &plan.content {
+                    // In transition order after every exit, also across
+                    // parallel regions.
+                    let this = this.clone();
+                    let content = content.clone();
+                    transition = transition.after_exit_with(move |_, enq: Enq| {
+                        this.actions(&content.children, enq, false).ok();
+                    });
+                }
+                return Some(transition);
             }
             None
         })
@@ -1153,13 +1127,11 @@ impl Session {
     }
 }
 
-enum Plan {
-    /// No target: run the actions where the transition is chosen.
-    Run,
-    Go {
-        targets: Vec<String>,
-        reenter: bool,
-        /// A transition whose assignments run after the exits.
-        update: Option<Arc<El>>,
-    },
+/// What taking a transition does, apart from its guard.
+struct Plan {
+    targets: Vec<String>,
+    reenter: bool,
+    /// Executable content that runs after the exits: all of a targetless
+    /// transition's, or the assignments of one that has only those.
+    content: Option<Arc<El>>,
 }

@@ -25,7 +25,9 @@ tokio = ["dep:tokio"]
 [dependencies]
 xstate-derive = { version = "=1.0.0-alpha.0", path = "../xstate-derive", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
-serde_json = { version = "1", optional = true }
+# `preserve_order` keeps states in the order the definition declares them,
+# which decides the order of entry actions and which transition wins.
+serde_json = { version = "1", optional = true, features = ["preserve_order"] }
 tokio = { version = "1", features = ["rt"], optional = true }
 
 [dev-dependencies]

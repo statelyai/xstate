@@ -481,7 +481,12 @@ fn handler(branches: Vec<Branch>) -> HandlerFn<Value, JsonEvent> {
                 let fits = event.is_some_and(|event| {
                     expected
                         .iter()
-                        .all(|(key, value)| event.get(key) == Some(value))
+                        .all(|(key, value)| match (key.as_str(), value) {
+                            // The type is a field of the event like any other.
+                            ("type", Value::String(expected)) => event.event_type() == expected,
+                            ("type", _) => false,
+                            _ => event.get(key) == Some(value),
+                        })
                 });
                 if !fits {
                     continue;
@@ -511,7 +516,7 @@ fn handler(branches: Vec<Branch>) -> HandlerFn<Value, JsonEvent> {
                 refused: false,
                 update: assigns.then(|| {
                     let branch = branch.clone();
-                    Update(Arc::new(move |context| branch.assign(context)))
+                    Update::Plain(Arc::new(move |context| branch.assign(context)))
                 }),
             });
         }
