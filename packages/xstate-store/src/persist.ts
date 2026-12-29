@@ -354,7 +354,14 @@ function persistSnapshotFromLogic<
         parsed.context,
         parsed.version
       );
-      return { context: mergeContext(options, persisted, snapshot.context) };
+      const context = mergeContext(options, persisted, snapshot.context);
+      const contextToPersist = options.pick ? options.pick(context) : context;
+      return {
+        context,
+        hasUnsavedData: Object.entries(contextToPersist).some(
+          ([key, value]) => persisted?.[key as keyof TContext] !== value
+        )
+      };
     } catch (error) {
       options.onError?.(error);
       return undefined;
@@ -370,7 +377,7 @@ function persistSnapshotFromLogic<
       const restored = raw == null ? undefined : restoreContext(raw, base);
       return {
         ...base,
-        ...restored,
+        context: restored ? restored.context : base.context,
         _persist: { hydrated: raw !== undefined },
         [PERSIST_INTERNALS]: internals
       };
@@ -382,20 +389,24 @@ function persistSnapshotFromLogic<
           ? restoreContext(event.state, snapshot)
           : undefined;
         const { pendingContext } = internals;
-        // A throttled write from before this read would overwrite newer data
+        // A throttled write from before this read would overwrite newer data.
+        // Write only what the merge kept from this store: writing the stored
+        // data back would make other tabs reload it over their own changes.
         const updatePendingWrite = () => {
           if (
             restored &&
             pendingContext &&
             internals.pendingContext === pendingContext
           ) {
-            internals.pendingContext = restored.context;
+            internals.pendingContext = restored.hasUnsavedData
+              ? restored.context
+              : null;
           }
         };
         return [
           {
             ...snapshot,
-            ...restored,
+            context: restored ? restored.context : snapshot.context,
             _persist: { ...snapshot._persist, hydrated: true }
           },
           [updatePendingWrite]
@@ -900,7 +911,16 @@ export async function rehydrateStore(store: {
   send: (event: any) => void;
 }): Promise<void> {
   const internals = getPersistInternals(store, 'rehydrateStore');
-  const data = await internals.storage.getItem(internals.options.name);
+  const { options, storage } = internals;
+  const revision = internals.lastScheduledRevision;
+  const data = await storage.getItem(options.name);
+  if (
+    internals.lastScheduledRevision !== revision &&
+    (isEventStrategy(options) || !options.merge)
+  ) {
+    // A change saved during the read is newer than the data that was read
+    return;
+  }
   store.send({ type: PERSIST_REHYDRATE_EVENT_TYPE, state: data });
 }
 

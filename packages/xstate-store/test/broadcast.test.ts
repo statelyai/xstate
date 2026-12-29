@@ -4,6 +4,7 @@ import {
   createBroadcastStorage,
   persist,
   flushStorage,
+  rehydrateStore,
   subscribeToBroadcastStorage,
   type StateStorage
 } from '../src/persist.ts';
@@ -214,6 +215,95 @@ describe('broadcast storage', () => {
         expect(store2.getSnapshot().context.items).toEqual(['new']);
         const reloaded = createTodoStore(baseStorage, { strategy });
         expect(reloaded.getSnapshot().context.items).toEqual(['new']);
+      }
+    );
+
+    it('does not write received data back over an edit in another tab', async () => {
+      const baseStorage = createMemoryStorage();
+      const store1 = createTodoStore(baseStorage);
+      const store2 = createTodoStore(baseStorage);
+
+      store1.trigger.add({ item: 'old' });
+      await vi.advanceTimersByTimeAsync(500);
+      store2.trigger.add({ item: 'new' });
+      await flushStorage(store2);
+      await vi.advanceTimersByTimeAsync(100);
+      store2.trigger.add({ item: 'newer' });
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(store1.getSnapshot().context.items).toEqual(['new', 'newer']);
+      expect(store2.getSnapshot().context.items).toEqual(['new', 'newer']);
+    });
+
+    it('writes an unsaved change to a key that the stored data does not have', async () => {
+      const baseStorage = createMemoryStorage();
+      const createNoteStore = () => {
+        const store = createStore({
+          context: { count: 0, note: undefined as string | undefined },
+          on: {
+            inc: (context) => ({ ...context, count: context.count + 1 }),
+            write: (context, event: { note: string }) => ({
+              ...context,
+              note: event.note
+            })
+          }
+        }).with(
+          persist({
+            name: 'notes',
+            storage: createBroadcastStorage(baseStorage),
+            throttle: 1000
+          })
+        );
+        subscribeToBroadcastStorage(store);
+        return store;
+      };
+      const store1 = createNoteStore();
+      const store2 = createNoteStore();
+
+      store1.trigger.write({ note: 'draft' });
+      store2.trigger.inc();
+      await flushStorage(store2);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(createNoteStore().getSnapshot().context).toEqual({
+        count: 1,
+        note: 'draft'
+      });
+    });
+
+    it.each([
+      ['snapshot', 0],
+      ['snapshot', 1000],
+      ['event', 0],
+      ['event', 1000]
+    ] as const)(
+      'keeps an edit made while stored data is being read (%s strategy, throttle %i)',
+      async (strategy, throttle) => {
+        const memoryStorage = createMemoryStorage();
+        const baseStorage: StateStorage = {
+          ...memoryStorage,
+          getItem: async (name) => {
+            const value = await memoryStorage.getItem(name);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            return value;
+          }
+        };
+        const options = { strategy, throttle };
+        const store1 = createTodoStore(baseStorage, options);
+        const store2 = createTodoStore(baseStorage, options);
+        const hydrated = [rehydrateStore(store1), rehydrateStore(store2)];
+        await vi.advanceTimersByTimeAsync(100);
+        await Promise.all(hydrated);
+
+        store2.trigger.add({ item: 'saved' });
+        await flushStorage(store2);
+        await vi.advanceTimersByTimeAsync(50);
+        store1.trigger.add({ item: 'edit' });
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(store1.getSnapshot().context.items).toEqual(['edit']);
+        expect(store2.getSnapshot().context.items).toEqual(['edit']);
+        expect(await memoryStorage.getItem('todos')).toContain('edit');
       }
     );
 

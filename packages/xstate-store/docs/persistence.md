@@ -83,7 +83,7 @@ isHydrated(persistedStore); // true
 
 ## Sync across tabs
 
-Wrap the storage with `createBroadcastStorage(storage)` to announce each write on a `BroadcastChannel`, then call `subscribeToBroadcastStorage(store)` in every tab. When another tab writes the same key, the store rehydrates from storage:
+Wrap the storage with `createBroadcastStorage(storage)` to announce each write on a `BroadcastChannel`, then call `subscribeToBroadcastStorage(store)` in every tab. When another tab writes the same key, the store rehydrates from storage. Without a custom `merge`, the last change wins: a change saved while the stored data is being read is kept, and the data that was read is ignored:
 
 ```ts
 import {
