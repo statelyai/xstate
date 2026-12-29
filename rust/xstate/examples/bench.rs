@@ -2,7 +2,7 @@
 //! two-state toggle and a parallel state with four nested regions.
 //!
 //! ```sh
-//! cargo run --release --example bench
+//! cargo run --release --example bench [transitions]
 //! ```
 
 use std::time::Instant;
@@ -46,20 +46,24 @@ fn main() {
         .build()
         .unwrap();
 
-    const N: u32 = 1_000_000;
+    // Pass a number to change how many transitions are timed.
+    let n: u32 = std::env::args()
+        .nth(1)
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(1_000_000);
     for (name, machine) in [("flat, pure", &flat), ("4 regions, pure", &deep)] {
         let (mut snapshot, _) = machine.initial();
         let start = Instant::now();
-        for _ in 0..N {
+        for _ in 0..n {
             snapshot = machine.transition(&snapshot, Event::Toggle).0;
         }
-        let per = start.elapsed() / N;
+        let per = start.elapsed() / n;
         println!("{name}: {per:?} per transition");
     }
     let actor = Actor::new(flat).start();
     let start = Instant::now();
-    for _ in 0..N {
+    for _ in 0..n {
         actor.send(Event::Toggle);
     }
-    println!("flat, actor: {:?} per event", start.elapsed() / N);
+    println!("flat, actor: {:?} per event", start.elapsed() / n);
 }

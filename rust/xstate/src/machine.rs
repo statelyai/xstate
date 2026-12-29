@@ -160,6 +160,9 @@ pub(crate) struct Node<C, E> {
     pub key: String,
     pub id: String,
     pub parent: Option<usize>,
+    /// The index of this state's last descendant, or its own. States are
+    /// stored parents first, so its descendants are the indices up to it.
+    pub last: usize,
     pub children: Vec<usize>,
     pub kind: NodeKind,
     pub initial: Option<usize>,
@@ -185,6 +188,10 @@ pub(crate) struct Inner<C, E, O> {
     /// When set, a completed state is announced with this event, which
     /// states handle like any other, instead of through `on_done`.
     pub done_event: Option<DoneEventFn<E>>,
+    /// Whether any state has an eventless transition.
+    pub has_always: bool,
+    /// Tells this machine's snapshots from any other machine's.
+    pub serial: u64,
 }
 
 /// A statechart: states, the transitions between them, and the starting

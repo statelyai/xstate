@@ -9,9 +9,11 @@ mod clock;
 mod effect;
 mod engine;
 mod event;
+mod few;
 #[cfg(feature = "json")]
 pub mod json;
 mod machine;
+mod set;
 mod snapshot;
 mod spawner;
 

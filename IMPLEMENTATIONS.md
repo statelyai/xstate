@@ -101,7 +101,7 @@ As of 2026-12-29, from each folder's README and tests.
 | Persistence | Snapshots, children and timers | Snapshots, `persisted-snapshot/v1` JSON | Snapshots only |
 | Typed events and context | Dataclasses, checked by type checkers | Records, `On<Toggle>` | Enums. Event keys give handlers the typed payload; state names can be an enum. Paths, ids and reachability are checked when the machine is built |
 | Guide and example in the package | Yes | No | Yes (`AGENTS.md`, `examples/checkout.rs`) |
-| Benchmark | No | No | `cargo run --release --example bench`, numbers in the README, not tuned |
+| Benchmark | No | No | `cargo run --release --example bench`: about 0.35 µs for the toggle and 2 µs for the four regions |
 
 ## Open questions
 

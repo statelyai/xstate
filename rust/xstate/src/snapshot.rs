@@ -94,6 +94,36 @@ pub struct Snapshot<C> {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub(crate) history: BTreeMap<String, Vec<String>>,
+    /// What the machine that made this snapshot already worked out.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) cache: Cache,
+}
+
+/// The active states of a snapshot as the machine that made it holds them,
+/// so that its next transition does not read them from the state value
+/// again. It is not part of the snapshot's value: it is not saved, and two
+/// snapshots are equal with or without it.
+#[derive(Clone, Default)]
+pub(crate) struct Cache(pub Option<Cached>);
+
+#[derive(Clone)]
+pub(crate) struct Cached {
+    /// The machine the indices belong to.
+    pub machine: u64,
+    pub config: crate::set::NodeSet,
+    pub history: BTreeMap<usize, Vec<usize>>,
+}
+
+impl PartialEq for Cache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl fmt::Debug for Cache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.0.is_some() { "cached" } else { "none" })
+    }
 }
 
 impl<C> Snapshot<C> {

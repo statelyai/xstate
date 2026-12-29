@@ -20,6 +20,7 @@ The code blocks in `README.md` are the crate's front page on docs.rs and run as 
 | --- | --- |
 | `xstate/src/builder.rs` | `StateBuilder`, and the checks `build()` makes |
 | `xstate/src/engine.rs` | The statechart algorithm: selecting transitions, exit and entry sets, settling |
+| `xstate/src/set.rs`, `few.rs` | The bit set and short list that keep a transition off the heap |
 | `xstate/src/actor.rs` | `Actor`: the mailbox, running effects, timers, subscriptions |
 | `xstate/src/json.rs` | `Machine::from_json`: XState's JSON format, loaded onto the builder |
 | `xstate/src/child.rs` | Invoked and spawned children: futures, machines, callbacks |

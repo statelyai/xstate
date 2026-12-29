@@ -10,6 +10,8 @@ use crate::machine::{
     NodeKind, Transition,
 };
 
+static NEXT_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 pub(crate) enum RawHandler<C, E> {
     Forbidden,
     Static(Transition<C>),
@@ -329,11 +331,15 @@ impl<C, E: EventType> StateBuilder<C, E> {
                     RawHandler::Forbidden => Handler::Forbidden,
                     RawHandler::Dynamic(f) => Handler::Dynamic(f),
                     RawHandler::Static(t) => Handler::Static {
-                        targets: t
-                            .targets
-                            .iter()
-                            .map(|target| resolve_one(target))
-                            .collect::<Result<_, _>>()?,
+                        targets: {
+                            let mut targets = t
+                                .targets
+                                .iter()
+                                .map(|target| resolve_one(target))
+                                .collect::<Result<Vec<_>, _>>()?;
+                            targets.sort_unstable_by(|a, b| b.cmp(a));
+                            targets
+                        },
                         context: t.context,
                         reenter: t.reenter,
                     },
@@ -413,6 +419,8 @@ impl<C, E: EventType> StateBuilder<C, E> {
             inner: Arc::new(Inner {
                 id,
                 context,
+                has_always: nodes.iter().any(|node| !node.always.is_empty()),
+                serial: NEXT_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 nodes,
                 ids,
                 output,
@@ -475,6 +483,7 @@ fn flatten<C, E>(
         key: state.key,
         id,
         parent,
+        last: index,
         children: Vec::new(),
         kind,
         initial: None,
@@ -501,5 +510,6 @@ fn flatten<C, E>(
         let child = flatten(child, Some(index), nodes, raw)?;
         nodes[index].children.push(child);
     }
+    nodes[index].last = nodes.len() - 1;
     Ok(index)
 }
