@@ -47,7 +47,9 @@ export type SetupStateType =
   | 'parallel'
   | 'final'
   | 'history'
-  | 'choice';
+  | 'choice'
+  | 'fork'
+  | 'join';
 
 /** @public */
 export type SetupSchemas = {
