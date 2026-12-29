@@ -4,7 +4,7 @@
 
 Define a statechart in Python or load an XState v6 JSON definition. Replay events in a test, run a local actor, or connect a workflow host.
 
-XState for Python 1.0 targets JavaScript `xstate@6.0.0-beta.12`. The Python API has changed since 0.0.1. See [compatibility and limits](https://github.com/statelyai/xstate-python/blob/v1.0.0/docs/compatibility.md) before migrating.
+XState for Python targets JavaScript `xstate@6.0.0-beta.16` and runs the [tests shared by every implementation](https://github.com/statelyai/xstate/tree/next/conformance). The Python API has changed since 0.0.1. See [compatibility and limits](https://github.com/statelyai/xstate-python/blob/v1.0.0/docs/compatibility.md) before migrating.
 
 ## Install
 

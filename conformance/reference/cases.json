@@ -1771,5 +1771,164 @@
       "OTHER",
       "NONE"
     ]
+  },
+  {
+    "name": "parallel-machine-output",
+    "definition": {
+      "type": "parallel",
+      "states": {
+        "left": {
+          "initial": "working",
+          "states": {
+            "working": {
+              "on": {
+                "go": {
+                  "target": "ok"
+                }
+              }
+            },
+            "ok": {
+              "type": "final",
+              "output": "PAY"
+            }
+          }
+        },
+        "right": {
+          "initial": "working",
+          "states": {
+            "working": {
+              "on": {
+                "go": {
+                  "target": "ok"
+                }
+              }
+            },
+            "ok": {
+              "type": "final",
+              "output": "SHIP"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
+  },
+  {
+    "name": "parallel-machine-declared-output",
+    "definition": {
+      "type": "parallel",
+      "output": {
+        "done": true
+      },
+      "states": {
+        "left": {
+          "initial": "working",
+          "states": {
+            "working": {
+              "on": {
+                "go": {
+                  "target": "ok"
+                }
+              }
+            },
+            "ok": {
+              "type": "final",
+              "output": "PAY"
+            }
+          }
+        },
+        "right": {
+          "initial": "working",
+          "states": {
+            "working": {
+              "on": {
+                "go": {
+                  "target": "ok"
+                }
+              }
+            },
+            "ok": {
+              "type": "final",
+              "output": "SHIP"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
+  },
+  {
+    "name": "reenter-runs-exit",
+    "definition": {
+      "initial": "a",
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "target": "a",
+              "reenter": true
+            }
+          },
+          "exit": {
+            "type": "@xstate.assign",
+            "context": {
+              "left": true
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
+  },
+  {
+    "name": "history-true-is-shallow",
+    "definition": {
+      "initial": "A",
+      "states": {
+        "A": {
+          "initial": "B",
+          "on": {
+            "out": {
+              "target": "F"
+            }
+          },
+          "states": {
+            "B": {
+              "on": {
+                "next": {
+                  "target": "C"
+                }
+              }
+            },
+            "C": {},
+            "hist": {
+              "history": true,
+              "target": "B"
+            }
+          }
+        },
+        "F": {
+          "on": {
+            "back": {
+              "target": "A.hist"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "next",
+      "out",
+      "back"
+    ]
   }
 ]

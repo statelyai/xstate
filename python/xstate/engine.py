@@ -22,6 +22,7 @@ class _Move:
     result: dict
     targets: list[Path]
     exits: set[Path]
+    claims: set[Path]
 
 
 class Engine(Chart):
@@ -338,7 +339,7 @@ class _Turn:
                 if move is None:
                     continue
                 if move:
-                    conflicts = [m for m in chosen if m.exits & move.exits]
+                    conflicts = [m for m in chosen if m.claims & move.claims]
                     if all(under(path, m.source) for m in conflicts):
                         chosen = [m for m in chosen if m not in conflicts]
                         chosen.append(move)
@@ -347,35 +348,80 @@ class _Turn:
 
     def move(self, source, result):
         if "target" not in result:
-            return _Move(source, result, [], set())
-        targets = self.chart.targets(source, result["target"])
+            return _Move(source, result, [], set(), set())
+        chart = self.chart
+        targets = chart.targets(source, result["target"])
         reenter = result.get("reenter", False)
-        if all(under(t, source) for t in targets):
-            domain = source
-            # A local target in one region leaves sibling regions active.
-            while not reenter and self.chart.kind[domain] == "parallel":
-                region = targets[0][: len(domain) + 1]
-                if region not in self.chart.children[domain] or not all(
-                    under(t, region) for t in targets
-                ):
+        effective = self.effective(targets)
+
+        def narrow(domain, paths):
+            # A transition confined to one region leaves sibling regions active.
+            while chart.kind[domain] == "parallel":
+                region = next(
+                    (c for c in chart.children[domain] if all(under(t, c) for t in paths)), None
+                )
+                if region is None:
                     break
                 domain = region
+            return domain
+
+        # A history target that restores the source exits and re-enters it.
+        restores = source in effective and any(chart.kind[t] == "history" for t in targets)
+        whole = False
+        if not restores and all(under(t, source) for t in effective):
+            domain = source if reenter else narrow(source, effective)
         else:
-            domain = next(
-                (
-                    p
-                    for p in ancestors(source[:-1])
-                    if self.chart.kind[p] == "compound"
-                    and all(t != p and under(t, p) for t in targets)
-                ),
-                (),
+            both = [*effective, source]
+            shared = (
+                next(
+                    (
+                        p
+                        for p in ancestors(both[0][:-1])
+                        if all(t != p and under(t, p) for t in both[1:])
+                    ),
+                    None,
+                )
+                if both[0]
+                else None
             )
-        exits = {p for p in self.active if p != domain and under(p, domain)}
-        # A direct region target restarts the region itself. Targeting
-        # a descendant keeps the region's input, timers and children.
-        if (reenter and domain == source) or (domain != source and domain in targets):
+            if shared is None:
+                # No common ancestor below the root: a root transition.
+                whole = reenter
+                domain = () if reenter else narrow((), effective)
+            elif chart.kind[shared] == "parallel" and narrow(shared, both) == shared:
+                # Crossing regions exits the parallel state itself.
+                outer = next(
+                    (p for p in ancestors(shared[:-1]) if shared and chart.kind[p] == "compound"),
+                    None,
+                )
+                whole = outer is None
+                domain = () if whole else outer
+            else:
+                domain = shared if reenter else narrow(shared, effective)
+        exits = {p for p in self.active if whole or (p != domain and under(p, domain))}
+        if reenter and domain == source:
             exits.add(domain)
-        return _Move(source, result, targets, exits)
+        # A transition that exits nothing but would enter its narrowed domain
+        # still conflicts with one that exits that state.
+        claims = exits or ({domain} if domain != source else set())
+        return _Move(source, result, targets, exits, claims)
+
+    def effective(self, targets, seen=frozenset()):
+        chart = self.chart
+        paths = []
+        for t in targets:
+            if chart.kind[t] != "history":
+                paths.append(t)
+                continue
+            if t in seen:
+                raise ValueError("History target cycle")
+            remembered = self.history.get(chart.names[t])
+            paths += (
+                [chart.ids[name] for name in remembered]
+                if remembered
+                else self.effective(chart.targets(t, chart.nodes[t]["target"]), seen | {t})
+            )
+        return paths
 
     def take(self, moves):
         checks = [check for m in moves for check in m.result.get("ensures", {}).items()]
@@ -506,6 +552,10 @@ class _Turn:
                 self.output = (
                     resolve(root["output"], replace(self.scope(()), output=output))
                     if "output" in root and path
+                    # Without an `output` of its own, a parallel machine has none:
+                    # only a top-level final state passes its output on.
+                    else None
+                    if chart.kind[()] == "parallel"
                     else output
                 )
                 return

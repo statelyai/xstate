@@ -7,17 +7,13 @@ on:
     branches: [next]
     paths:
       - 'rust/**'
-      # The transition tables shared with JavaScript and Python.
-      - 'python/tests/upstream/**'
-      # The machines compared step by step with JavaScript.
+      # The tests every implementation runs.
       - 'conformance/**'
       - '.github/workflows/rust.yml'
   pull_request:
     paths:
       - 'rust/**'
-      # The transition tables shared with JavaScript and Python.
-      - 'python/tests/upstream/**'
-      # The machines compared step by step with JavaScript.
+      # The tests every implementation runs.
       - 'conformance/**'
       - '.github/workflows/rust.yml'
 
@@ -69,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       # The same pinned, checksummed archive the Python tests use.
-      - run: sh ../python/tests/upstream/fetch.sh
+      - run: sh ../conformance/scxml/fetch.sh
       - run: cargo test --locked
         working-directory: rust/scxml
         env:
@@ -78,19 +74,3 @@ jobs:
         working-directory: rust/scxml
       - run: cargo fmt --check
         working-directory: rust/scxml
-
-  # The recorded JavaScript results must be what the pinned package produces.
-  reference:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: conformance/reference
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm install --prefix "$RUNNER_TEMP/reference" xstate@6.0.0-beta.16
-      - run: node generate.cjs --check
-        env:
-          XSTATE_JS: ${{ runner.temp }}/reference/node_modules/xstate

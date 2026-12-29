@@ -1,7 +1,7 @@
 //! Replays the pinned SCION charts, which include the W3C ECMAScript tests.
 //!
 //! Set `SCXML_TESTS` to the `test` directory of
-//! `@scion-scxml/test-framework@2.0.16` (see `python/tests/upstream/fetch.sh`).
+//! `@scion-scxml/test-framework@2.0.16` (see `conformance/scxml/fetch.sh`).
 //! Charts listed in `tests/known-failures.txt` are expected to fail.
 
 use std::collections::BTreeMap;

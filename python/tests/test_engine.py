@@ -114,7 +114,8 @@ def test_parallel_output_after_checkpoint():
     assert snapshot.status == "active"
     final, _ = machine.transition(machine.restore(snapshot.to_dict()), "SHIP")
     assert final.status == "done"
-    assert final.output == {"left": "PAY", "right": "SHIP"}
+    # As in JavaScript: a parallel machine has no output unless it declares one.
+    assert final.output is None
 
 
 def test_region_preempts_ancestor_only_when_exit_sets_overlap():
@@ -607,8 +608,7 @@ def test_parallel_region_input_and_timer_lifetime(target):
     )
     start, _ = machine.initial()
     result, effects = machine.transition(start, "reset")
-    assert result.inputs == {"p" + target: {"n": 2}}
-    if target == ".work":
-        assert [effect.kind for effect in effects] == ["cancel", "schedule"]
-    else:
-        assert not effects
+    # As in JavaScript, targeting an active region does not restart it: its
+    # timer keeps running, and input goes only to a state that is entered.
+    assert result.inputs == ({} if target == ".work" else {"p.work.idle": {"n": 2}})
+    assert not effects

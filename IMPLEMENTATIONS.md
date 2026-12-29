@@ -9,8 +9,8 @@ Status: draft. The [status table](#where-each-implementation-stands) records wha
 - One top-level folder named after the language: `python/`, `csharp/`, `rust/`. Call it "XState for Python", not a port.
 - The package is named `xstate` in the language's registry, in that registry's casing.
 - The folder has `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `LICENSE`, and nothing from pnpm. No changesets.
-- One workflow per language in `.github/workflows/`, filtered to the folder, the workflow file, `conformance/**` and `python/tests/upstream/**` (the shared tables, until they move; see [open questions](#open-questions)).
-- The README names the JavaScript version it follows, such as `xstate@6.0.0-beta.12`, and the tests pin the same version.
+- One workflow per language in `.github/workflows/`, filtered to the folder, the workflow file and `conformance/**`, so a change to a shared test runs every implementation.
+- The README names the JavaScript version it follows, such as `xstate@6.0.0-beta.16`. The shared tests in `conformance/` pin one version for everyone.
 
 ## 2. Same behavior
 
@@ -61,19 +61,23 @@ An agent with no prior knowledge of the library should be able to write a correc
 
 ## 6. The same tests
 
+The tests of how a statechart behaves are shared. They live in [`conformance/`](conformance/README.md) as data files that belong to no language, and every implementation reads them from there. Tests of a language's own API, actors, persistence format and error messages stay in its folder.
+
 Three levels. An implementation states which it passes, in its README.
 
 | Level | What | Source |
 | --- | --- | --- |
-| 1. Tables | The transition tables taken from `packages/core/test`: 110 rows of machine, start state, events, expected state. | `python/tests/upstream/*.json` |
-| 2. Reference | Shared JSON definitions, loaded through the implementation's JSON import. Every sequence of up to four events is compared with what the pinned JavaScript package recorded: value, context, status, output and tags after every step. | [`conformance/reference`](conformance/README.md): 36 machines, 2,416 steps |
-| 3. SCXML | The W3C SCXML 1.0 IRP tests, through the implementation's SCXML import. | `packages/xstate-scxml/test`, `csharp/tests/XState.Scxml.Tests/w3c` |
+| 1. Tables | The transition tables taken from `packages/core/test`: 110 rows of machine, start state, events, expected state. | [`conformance/tables`](conformance/README.md) |
+| 2. Reference | Shared JSON definitions, loaded through the implementation's JSON import. Every sequence of up to four events is compared with what the pinned JavaScript package recorded: value, context, status, output and tags after every step. | [`conformance/reference`](conformance/README.md): 40 machines, 2,630 steps |
+| 3. SCXML | The W3C SCXML 1.0 IRP tests, through the implementation's SCXML import. | `conformance/scxml/fetch.sh` (Python, Rust), `csharp/tests/XState.Scxml.Tests/w3c` |
 
 Rules for all three:
 
+- The implementation reads the shared files in place. It does not copy them or keep its own version of a shared case.
 - Failures are an exact list with a reason each. A listed test that starts passing fails the suite, so the list cannot go stale.
 - No test is skipped to get green.
 - A behavior bug found in one implementation becomes a shared case, so every implementation gets the test.
+- A new test of statechart behavior goes in `conformance/` first. It goes in a language's folder only when it cannot be written as data.
 
 ## 7. Fast enough to say so
 
@@ -93,9 +97,9 @@ As of 2026-12-29, from each folder's README and tests.
 
 | | Python | C# | Rust |
 | --- | --- | --- | --- |
-| Follows | `6.0.0-beta.12` | v6, version not pinned | `6.0.0-beta.16` |
-| Level 1: tables | 110 of 110 | Not run. Has its own ported tests | 110 of 110 |
-| Level 2: reference | Its own 11 machines against `6.0.0-beta.12` (`tests/test_reference.py`), not yet the shared cases | No | 2,416 of 2,416 steps |
+| Follows | `6.0.0-beta.16` | `6.0.0-beta.16` for the shared tests | `6.0.0-beta.16` |
+| Level 1: tables | 110 of 110 | 110 of 110 | 110 of 110 |
+| Level 2: reference | 39 of 40 machines. Not `fork` | 35 of 40 machines. Not JSON `matches` (3), `fork`, JSON `choice` | 40 of 40 machines, 2,630 steps |
 | Level 3: SCXML | 316 SCION fixtures (127 supplemental, 189 W3C), through a test adapter. No import API | 180 of 196 W3C tests, through `XState.Scxml` | The same 316 SCION fixtures as Python, all passing, through a test runner (`rust/scxml`). No import API |
 | Machine JSON import | Yes, without expressions | Yes | Yes, without expressions, join or route states (`json` feature) |
 | Persistence | Snapshots, children and timers | Snapshots, `persisted-snapshot/v1` JSON | Snapshots only |
@@ -105,7 +109,7 @@ As of 2026-12-29, from each folder's README and tests.
 
 ## Open questions
 
-- **Where the shared tests live.** The level 2 cases are in a top-level `conformance/` folder that belongs to no one language. The level 1 tables still sit in `python/tests/upstream` because Python extracted them first, and could move there too.
-- **Python and C# on the shared cases.** Python compares its own machines with an older JavaScript version, and C# has no comparison. Both should run `conformance/reference`.
+- **Tests that are still per language.** Entry and exit order, effects, timers and children are tested in each folder, because the shared cases only compare snapshots. Recording the effects of each step in `expected.json` would let those tests be shared too.
+- **JavaScript on the shared files.** `packages/core` produces the expected results but does not run the tables or cases as part of `pnpm test`. The Conformance workflow checks them against the published package instead.
 - **One SCXML suite.** Python and Rust run the SCION fixtures and C# the W3C IRP files. They overlap but are not the same set.
 - **Expressions.** `@expr` and `@code` need an evaluator per language. Until one expression language is chosen for all, a definition that uses them is not portable.

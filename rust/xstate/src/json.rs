@@ -999,7 +999,14 @@ impl<'a> Loader<'a> {
         let history = match json.get("history") {
             Some(Value::String(history)) if history == "deep" => Some(true),
             Some(Value::String(history)) if history == "shallow" => Some(false),
-            Some(_) => return invalid(&format!("{path}.history"), "expected `shallow` or `deep`"),
+            // JavaScript reads `true` as shallow.
+            Some(Value::Bool(true)) => Some(false),
+            Some(_) => {
+                return invalid(
+                    &format!("{path}.history"),
+                    "expected `shallow`, `deep` or `true`",
+                )
+            }
             None => None,
         };
         let targets = match json.get("target") {

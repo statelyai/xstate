@@ -1,6 +1,6 @@
-# Compatibility with XState 6.0.0-beta.12
+# Compatibility with XState 6.0.0-beta.16
 
-[The comparison test](../tests/test_reference.py) sends the same event sequences to Python and the published JavaScript package. It compares state value, context, status, output, and tags after initialization and each event. It also saves and restores the Python snapshot after each step.
+[The comparison test](../tests/test_reference.py) runs the machines in [`conformance/reference`](../../conformance/README.md), which every implementation of XState runs. It sends the same event sequences that were recorded from the published JavaScript package and compares state value, context, status, output, and tags after initialization and each event. It also saves and restores the Python snapshot after each step.
 
 The cases cover flat and parallel states, wildcard events, eventless transitions, deep history, final output, state guards, assignments, raised events, escaped state keys, choice, rejection, and reentry. They cover the supplied events through four steps. They do not establish full parity.
 

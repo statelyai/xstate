@@ -1,8 +1,8 @@
-//! The transition tables that XState for JavaScript and Python also run.
+//! The transition tables that every implementation of XState runs.
 //!
-//! Each file in `python/tests/upstream` holds a data-only machine and rows of
+//! Each file in `conformance/tables` holds a data-only machine and rows of
 //! start state, events and expected state, taken from `packages/core/test`.
-//! See `python/tests/upstream/README.md`.
+//! See `conformance/README.md`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -77,7 +77,7 @@ fn value(json: &Value) -> StateValue {
 
 #[test]
 fn upstream_transition_tables() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../python/tests/upstream");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/tables");
     let mut rows = 0;
     let mut files: Vec<_> = std::fs::read_dir(&dir)
         .expect("run from a checkout of the XState repository")

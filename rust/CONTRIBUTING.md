@@ -34,12 +34,12 @@ The code blocks in `README.md` are the crate's front page on docs.rs and run as 
 
 ## Shared tests
 
-`xstate/tests/upstream.rs` runs the transition tables in `python/tests/upstream`. `xstate/tests/reference.rs` runs the machines in [`conformance/reference`](../conformance/README.md) and compares every step with what JavaScript recorded in `expected.json`. When JavaScript and Rust disagree, fix Rust. To cover a new behavior, add a case to `cases.json` and regenerate `expected.json` as that folder's README describes.
+`xstate/tests/upstream.rs` runs the transition tables in [`conformance/tables`](../conformance/README.md). `xstate/tests/reference.rs` runs the machines in [`conformance/reference`](../conformance/README.md) and compares every step with what JavaScript recorded in `expected.json`. When JavaScript and Rust disagree, fix Rust. To cover a new behavior, add a case to `cases.json` and regenerate `expected.json` as that folder's README describes.
 
 `scxml/` runs the SCION SCXML charts, which include the W3C tests. It is a workspace of its own, because it needs a JavaScript engine for the charts' expressions and a newer compiler than the library does. It is a test runner and is not published:
 
 ```sh
-sh ../python/tests/upstream/fetch.sh   # the pinned charts, into .audit/scion
+sh ../conformance/scxml/fetch.sh   # the pinned charts, into .audit/scion
 cd scxml
 SCXML_TESTS=../.audit/scion/package/test cargo test -- --nocapture
 ```

@@ -1,0 +1,38 @@
+name: Conformance
+
+# The tests every implementation of XState runs (conformance/). This workflow
+# checks the shared files against the JavaScript package they were recorded
+# from. Each language's own workflow runs them when conformance/ changes.
+on:
+  push:
+    branches: [next]
+    paths:
+      - 'conformance/**'
+      - '.github/workflows/conformance.yml'
+  pull_request:
+    paths:
+      - 'conformance/**'
+      - '.github/workflows/conformance.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  javascript:
+    runs-on: ubuntu-latest
+    env:
+      XSTATE_JS: ${{ runner.temp }}/reference/node_modules/xstate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --prefix "$RUNNER_TEMP/reference" --ignore-scripts xstate@6.0.0-beta.16
+      # The recorded results must be what the pinned package produces.
+      - run: node conformance/reference/generate.cjs --check
+      # The transition tables must hold in the pinned package.
+      - run: node conformance/tables/check.cjs
