@@ -6,6 +6,7 @@ import {
   transition,
   type AnyActorRef
 } from '../src';
+import { restoreActor } from '../src/persist/index.ts';
 
 const worker = createMachine({
   initial: 'running',
@@ -224,7 +225,8 @@ function parallelParent(
   layout: 'same' | 'nested' | 'ambiguous' = 'same',
   restart = false,
   onTimeout?: (region: string) => void,
-  timeSecond = true
+  timeSecond = true,
+  stopOnEntry = false
 ) {
   const invocation = (region: string) =>
     ({
@@ -247,12 +249,22 @@ function parallelParent(
   return createMachine({
     actors: { worker: restart ? worker.provide({}) : worker },
     type: 'parallel',
+    on: timeSecond
+      ? undefined
+      : {
+          'xstate.timeout.actor': () => {
+            onTimeout?.('root');
+          }
+        },
     states: {
       first: {
         initial: 'running',
         states: {
           running: {
             invoke: invocation('first'),
+            entry: ({ children }, enq) => {
+              if (stopOnEntry) enq.stop(children.slot);
+            },
             on: {
               halt: ({ children }, enq) => {
                 enq.stop(children.slot);
@@ -333,19 +345,44 @@ it('leaves the running machine intact when a moved invocation has two possible o
   actor.stop();
 });
 
-it.each([false, true])(
-  'cancels only the previous session’s deadline on exit (second timed: %s)',
-  (timed) => {
+it.each([
+  ['live', false],
+  ['live', true],
+  ['restored after halt', false],
+  ['restored after halt', true],
+  ['restored after entry stop', false],
+  ['restored after entry stop', true]
+] as const)(
+  'cancels only the previous session’s deadline on exit (%s, second timed: %s)',
+  (scenario, timed) => {
     const clock = new SimulatedClock();
     const fired = vi.fn();
-    const machine = parallelParent('same', false, fired, timed);
-    const actor = createActor(machine, { clock }).start();
+    const stopOnEntry = scenario === 'restored after entry stop';
+    const machine = parallelParent('same', false, fired, timed, stopOnEntry);
+    let actor = createActor(machine, { clock }).start();
     clock.increment(20);
-    actor.send({ type: 'halt' });
+    if (!stopOnEntry) actor.send({ type: 'halt' });
+    if (scenario !== 'live') {
+      const persisted = JSON.parse(
+        JSON.stringify(actor.getPersistedSnapshot())
+      );
+      actor.stop();
+      actor = restoreActor(machine, persisted, { clock }).start();
+      expect(actor.getSnapshot().children.slot).toBeUndefined();
+      expect(actor.getSnapshot().timers[0].event).not.toHaveProperty(
+        'sessionId'
+      );
+    }
     actor.send({ type: 'start' });
     const before = actor.getSnapshot();
     const child = before.children.slot!;
     expect(before.timers).toHaveLength(1);
+    if (timed) {
+      expect(before.timers[0].event).toHaveProperty(
+        'sessionId',
+        child.sessionId
+      );
+    }
     const [next, effects] = transition(machine, before, { type: 'leave' });
     expect(next.children.slot).toBe(child);
     expect(next.timers).toHaveLength(timed ? 1 : 0);
@@ -354,13 +391,20 @@ it.each([false, true])(
     );
     actor.send({ type: 'leave' });
     expect(actor.getSnapshot().children.slot).toBe(child);
+    expect(child.getSnapshot().status).toBe('active');
     expect(actor.getSnapshot().timers).toHaveLength(timed ? 1 : 0);
-    clock.increment(99);
-    expect(fired).not.toHaveBeenCalled();
-    clock.increment(1);
-    if (timed) expect(fired).toHaveBeenCalledExactlyOnceWith('second');
-    else expect(fired).not.toHaveBeenCalled();
+    if (timed) {
+      clock.increment(99);
+      expect(fired).not.toHaveBeenCalled();
+      clock.increment(1);
+      expect(fired).toHaveBeenCalledExactlyOnceWith('second');
+    }
     actor.send({ type: 'stop' });
+    expect(actor.getSnapshot().timers).toHaveLength(0);
+    if (!timed) {
+      clock.increment(100);
+      expect(fired).not.toHaveBeenCalled();
+    }
     expect(child.getSnapshot().status).toBe('stopped');
     actor.stop();
   }

@@ -476,7 +476,15 @@ function cancelInvokeTimeouts(
     const owner = child && getInvokeOwners(snapshot.machine).get(child);
     if (owner && owner !== node.path) {
       const timer = snapshot.timers.find((t) => matchesTimerKey(t, key));
-      if (timer && matchesActorSession(timer.event, snapshot, id)) continue;
+      // A restored timer can lack a session if its child stopped before persistence.
+      // Only a positive match identifies the other invocation's deadline.
+      if (
+        timer &&
+        'sessionId' in timer.event &&
+        timer.event.sessionId === child.sessionId &&
+        child.sessionId !== undefined
+      )
+        continue;
     }
     enqueue.cancel(key);
   }
