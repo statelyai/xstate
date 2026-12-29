@@ -2051,6 +2051,7 @@ function microstep(
             const resolvedInput = isFn(input)
               ? input({
                   self: actorScope.self,
+                  system: actorScope.system,
                   context: nextState.context,
                   event,
                   input: stateInput,

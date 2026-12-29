@@ -1,3 +1,4 @@
+import type { IsUnion } from './typeUtils.ts';
 import isDevelopment from '#is-development';
 import {
   EventDescriptor,
@@ -29,11 +30,6 @@ import { xstateError } from './xstateError.ts';
 // Catch-all unions keep the existing ExtractEvent behavior. Open descriptors
 // keep every event type that can overlap, including a wildcard's bare prefix.
 // Exact descriptors use the supplemental narrowing when specified alone.
-type IsUnion<TType, TComparison = TType> = TType extends TComparison
-  ? [TComparison] extends [TType]
-    ? false
-    : true
-  : never;
 
 // An open string type creates an index signature instead of required keys.
 type OpenString<TType extends string> = TType extends unknown

@@ -453,7 +453,11 @@ export interface InvokeDefinition<
   src: string | undefined;
 
   input?:
-    | Mapper<TContext, TEvent, NonReducibleUnknown, TEvent>
+    | ((
+        args: Parameters<
+          Mapper<TContext, TEvent, NonReducibleUnknown, TEvent>
+        >[0] & { system: AnyActorSystem }
+      ) => NonReducibleUnknown)
     | NonReducibleUnknown;
   /**
    * The transition to take upon the invoked child machine reaching its final
@@ -3046,6 +3050,22 @@ export interface ActorSystemInfo {
 
 /** @public */
 export type SystemRegistry = Record<string, AnyActorLogic>;
+
+/** @public */
+export type SystemActorMap<TSystemRegistry extends SystemRegistry> = {
+  [K in keyof TSystemRegistry & string]: ActorRefFrom<TSystemRegistry[K]>;
+};
+
+/** @public */
+export type SystemRuntime<TSystemRegistry extends SystemRegistry> = Omit<
+  AnyActorSystem,
+  'get' | 'getAll'
+> & {
+  get<K extends keyof SystemActorMap<TSystemRegistry> & string>(
+    key: K
+  ): SystemActorMap<TSystemRegistry>[K] | undefined;
+  getAll(): Partial<SystemActorMap<TSystemRegistry>>;
+};
 
 /** @public */
 export type RegistryKeyForLogic<

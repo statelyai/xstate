@@ -56,6 +56,8 @@ import {
   ErrorFrom,
   ErrorActorEvent,
   SystemRegistry,
+  SystemActorMap,
+  SystemRuntime,
   RegistryKeyForLogic,
   ActorOptions,
   Observer,
@@ -506,27 +508,11 @@ export type SystemConfig<TSystemRegistry extends SystemRegistry> = {
   onEmitted?: Parameters<AnyActorSystem['onEmitted']>[0];
 };
 
-/** @public */
-export type SystemActorMap<TSystemRegistry extends SystemRegistry> = {
-  [K in keyof TSystemRegistry & string]: ActorRefFrom<TSystemRegistry[K]>;
-};
-
 type MachineIdentity<TConfig> = {
   readonly id: TConfig extends { id: infer TId extends string } ? TId : '';
   readonly version: TConfig extends { version: infer TVersion extends string }
     ? TVersion
     : undefined;
-};
-
-/** @public */
-export type SystemRuntime<TSystemRegistry extends SystemRegistry> = Omit<
-  AnyActorSystem,
-  'get' | 'getAll'
-> & {
-  get<K extends keyof SystemActorMap<TSystemRegistry> & string>(
-    key: K
-  ): SystemActorMap<TSystemRegistry>[K] | undefined;
-  getAll(): Partial<SystemActorMap<TSystemRegistry>>;
 };
 
 type LogicMatchesRegistryKey<TLogic, TSystemLogic> =
@@ -4386,7 +4372,14 @@ export type CreateInvokeConfig<
 > = CreatedInvokeId<NoInfer<TLogic>, TChildren> &
   CreatedInvokeInput<
     TLogic,
-    InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TStateInput>
+    InvokeInputArgs<
+      TContext,
+      TEvent,
+      TEmitted,
+      TChildren,
+      TStateInput,
+      TSystemRegistry
+    >
   > &
   Omit<
     Next_InvokeConfigBase<
@@ -4559,7 +4552,14 @@ export type CreateAsyncInvokeConfig<
       unknown,
       AsyncInvokeSchemaOutput<NoInfer<TInputSchema>, NonReducibleUnknown>
     >,
-    InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TStateInput>
+    InvokeInputArgs<
+      TContext,
+      TEvent,
+      TEmitted,
+      TChildren,
+      TStateInput,
+      TSystemRegistry
+    >
   > &
   Omit<
     Next_InvokeConfigBase<

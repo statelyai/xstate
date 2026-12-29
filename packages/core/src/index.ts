@@ -145,9 +145,7 @@ export type {
   SetupReturn,
   SetupReturnFromConfig,
   SetupSchemas,
-  SystemActorMap,
   SystemConfig,
-  SystemRuntime,
   SetupStateSchema,
   SetupStateSchemas,
   SetupStateType

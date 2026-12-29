@@ -48,6 +48,12 @@ export type Equals<A1, A2> =
     ? true
     : false;
 
+export type IsUnion<TType, TComparison = TType> = TType extends TComparison
+  ? [TComparison] extends [TType]
+    ? false
+    : true
+  : never;
+
 export type IsAny<T> = Equals<T, any>;
 
 export type Cast<A, B> = A extends B ? A : B;
