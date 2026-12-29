@@ -532,6 +532,29 @@ fn build_rejects_broken_machines() {
 }
 
 #[test]
+fn an_explicit_id_replaces_the_implicit_one() {
+    let build = |target: &'static str| {
+        M::builder("m", 0)
+            .initial("parent")
+            .state("parent", |s| {
+                s.initial("child")
+                    .state("child", |s| s.id("other"))
+                    .state("idle", |s| s)
+                    .on(Event::NEXT, target)
+            })
+            .build()
+    };
+
+    let error = build("#m.parent.child").unwrap_err();
+    assert!(
+        matches!(&error, BuildError::UnknownTarget { target, .. } if target == "#m.parent.child"),
+        "{error:?}"
+    );
+    assert!(build("#other").is_ok());
+    assert!(build("#m.parent.idle").is_ok());
+}
+
+#[test]
 #[should_panic(expected = "returned the target `nowhere`")]
 fn a_function_that_returns_an_unknown_target_panics() {
     let machine = M::builder("m", 0)
