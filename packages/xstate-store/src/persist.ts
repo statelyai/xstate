@@ -364,14 +364,15 @@ function persistSnapshotFromLogic<
   const internals = createInternals(options);
   const throttleMs = options.throttle ?? 0;
 
-  function readContext(raw: string): Partial<TContext> {
-    const parsed = deserializeValue(options, raw);
-    return migrateIfNeeded(options, parsed.context, parsed.version);
-  }
-
   function restoreContext(raw: string, snapshot: StoreSnapshot<TContext>) {
     try {
-      return mergeContext(options, readContext(raw), snapshot.context);
+      const parsed = deserializeValue(options, raw);
+      const persisted = migrateIfNeeded(
+        options,
+        parsed.context,
+        parsed.version
+      );
+      return mergeContext(options, persisted, snapshot.context);
     } catch (error) {
       options.onError?.(error);
       return undefined;
@@ -379,12 +380,17 @@ function persistSnapshotFromLogic<
   }
 
   function isStored(context: TContext, raw: string) {
+    const { pick, migrate, version = 0 } = options;
     try {
       // Read again, because `merge` may have changed the first copy
-      return isEqual(
-        options.pick ? options.pick(context) : context,
-        readContext(raw)
-      );
+      const parsed = deserializeValue(options, raw);
+      let stored = parsed.context;
+      if (migrate && parsed.version !== version) {
+        // Unlike stored data, migrated data has not been through `pick`
+        const migrated = migrate(stored, parsed.version);
+        stored = pick ? pick(migrated) : migrated;
+      }
+      return isEqual(pick ? pick(context) : context, stored);
     } catch {
       return false;
     }

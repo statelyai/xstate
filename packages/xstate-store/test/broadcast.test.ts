@@ -729,6 +729,103 @@ describe('broadcast storage', () => {
           JSON.parse(baseStorage.getItem('counts') as string).context
         ).toEqual({ count: 50 });
       });
+
+      it.each([
+        [
+          'a key',
+          ({ count }: any) => ({ count, user: { name: '' }, total: count }),
+          ({ count, user }: any) => ({ count, user })
+        ],
+        [
+          'a nested key',
+          ({ count }: any) => ({ count, user: { name: '', total: count } }),
+          ({ count, user }: any) => ({ count, user: { name: user.name } })
+        ]
+      ])(
+        'does not write received data back when a migration adds %s that `pick` leaves out',
+        async (_, migrate, pick) => {
+          const baseStorage = createMemoryStorage();
+          const store1 = createProfileStore(baseStorage, {
+            version: 1,
+            migrate,
+            pick
+          });
+          const store2 = createProfileStore(baseStorage);
+          const setCount = (store: typeof store1, count: number) =>
+            store.trigger.set({ context: { count, user: { name: '' } } });
+
+          setCount(store1, 1);
+          await vi.advanceTimersByTimeAsync(500);
+          setCount(store2, 2);
+          await flushStorage(store2);
+          await vi.advanceTimersByTimeAsync(100);
+          setCount(store2, 3);
+          await vi.advanceTimersByTimeAsync(1000);
+
+          expect(store1.getSnapshot().context.count).toBe(3);
+          expect(store2.getSnapshot().context.count).toBe(3);
+        }
+      );
+
+      it('writes the removal of a key that a custom merge keeps out of migrated data', async () => {
+        const baseStorage = createMemoryStorage();
+        const user = { name: '' };
+        const store = createProfileStore(baseStorage, {
+          version: 1,
+          migrate: (persisted: any) => persisted,
+          pick: (context) => context,
+          merge: ({ note: _, ...persisted }, current) => ({
+            ...current,
+            ...persisted
+          })
+        });
+
+        store.trigger.set({ context: { count: 0, user } });
+        baseStorage.setItem(
+          'profile',
+          JSON.stringify({ context: { count: 1, user, note: 'a' }, version: 0 })
+        );
+        await rehydrateStore(store);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(
+          JSON.parse(baseStorage.getItem('profile') as string).context
+        ).toEqual({ count: 1, user });
+      });
+
+      it('writes a change that makes `pick` leave out a stored key', async () => {
+        const baseStorage = createMemoryStorage();
+        const createSessionStore = () => {
+          const store = createStore({
+            context: { token: 'a', count: 0, remember: true },
+            on: {
+              forget: (context) => ({ ...context, remember: false }),
+              inc: (context) => ({ ...context, count: context.count + 1 })
+            }
+          }).with(
+            persist({
+              name: 'session',
+              storage: createBroadcastStorage(baseStorage),
+              throttle: 1000,
+              pick: ({ token, count, remember }) =>
+                remember ? { token, count } : { count }
+            })
+          );
+          subscribeToBroadcastStorage(store);
+          return store;
+        };
+        const store1 = createSessionStore();
+        const store2 = createSessionStore();
+
+        store1.trigger.forget();
+        store2.trigger.inc();
+        await flushStorage(store2);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(
+          JSON.parse(baseStorage.getItem('session') as string).context
+        ).toEqual({ count: 1 });
+      });
     });
   });
 
