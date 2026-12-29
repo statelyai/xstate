@@ -223,4 +223,95 @@ describe('invoke src functions choosing between actors', () => {
       }
     });
   });
+
+  it('ignores registered actors the function cannot return when checking the id', () => {
+    const { a, b } = steps;
+    const s = setup({
+      schemas: {
+        ...schemas,
+        children: {
+          step: types<ActorRefFrom<typeof a> | ActorRefFrom<typeof b>>()
+        }
+      },
+      actors: { a, b, cart }
+    });
+    const input = { index: 0 };
+    s.createMachine({
+      context,
+      invoke: {
+        id: 'step',
+        src: ({ context }) => (context.index ? 'a' : 'b'),
+        input
+      }
+    });
+    s.createMachine({
+      context,
+      invoke: {
+        id: 'step',
+        src: ({ context }) => (context.index ? a : b),
+        input: ({ context }) => ({ index: context.index })
+      }
+    });
+    s.createMachine({
+      context,
+      // @ts-expect-error `cart` does not match the `step` child
+      invoke: {
+        id: 'step',
+        src: ({ context }) => (context.index ? 'a' : 'cart'),
+        input
+      }
+    });
+    s.createMachine({
+      context,
+      // @ts-expect-error `other` is not a declared child
+      invoke: { id: 'other', src: () => 'a', input }
+    });
+  });
+
+  it('accepts unregistered logic matching a declared child', () => {
+    const x = createMachine({
+      schemas: { context: types<{ x: string }>() },
+      context: { x: '' }
+    });
+    const y = createMachine({
+      schemas: { context: types<{ y: number }>() },
+      context: { y: 0 }
+    });
+    const z = createMachine({
+      schemas: { context: types<{ z: boolean }>() },
+      context: { z: true }
+    });
+    const s = setup({
+      schemas: {
+        ...schemas,
+        children: {
+          one: types<ActorRefFrom<typeof x>>(),
+          either: types<ActorRefFrom<typeof x> | ActorRefFrom<typeof y>>()
+        }
+      },
+      actors: { cart }
+    });
+    s.createMachine({ context, invoke: { id: 'one', src: () => x } });
+    s.createMachine({
+      context,
+      invoke: {
+        id: 'either',
+        src: ({ context }) => (context.index ? x : y)
+      }
+    });
+    s.createMachine({
+      context,
+      // @ts-expect-error `z` does not match the `one` child
+      invoke: { id: 'one', src: () => z }
+    });
+    s.createMachine({
+      context,
+      invoke: {
+        id: 'one',
+        src: () => x,
+        // @ts-expect-error unregistered logic cannot take input
+        input: { anything: 1 }
+      }
+    });
+  });
 });
