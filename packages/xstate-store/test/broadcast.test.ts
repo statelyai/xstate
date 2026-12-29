@@ -287,6 +287,47 @@ describe('broadcast storage', () => {
       expect(reloaded.getSnapshot().context.items).toEqual(['old']);
     });
 
+    it.each([true, false])(
+      'writes a change that a subscriber makes during a rehydration with the old context (flush: %s)',
+      async (flush) => {
+        const baseStorage = createMemoryStorage();
+        const createItemsStore = () => {
+          const store = createStore({
+            context: { items: [] } as Todos,
+            on: { set: (_, event: { context: Todos }) => event.context }
+          }).with(
+            persist({
+              name: 'todos',
+              storage: createBroadcastStorage(baseStorage),
+              throttle: 1000
+            })
+          );
+          subscribeToBroadcastStorage(store);
+          return store;
+        };
+        const store1 = createItemsStore();
+        const store2 = createItemsStore();
+        const context = { items: ['old'] };
+
+        store1.trigger.set({ context });
+        let restored = false;
+        store1.subscribe((snapshot) => {
+          if (restored || snapshot.context.items[0] !== 'new') return;
+          restored = true;
+          store1.trigger.set({ context });
+          if (flush) void flushStorage(store1);
+        });
+        store2.trigger.set({ context: { items: ['new'] } });
+        await flushStorage(store2);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(restored).toBe(true);
+        expect(store1.getSnapshot().context.items).toEqual(['old']);
+        const reloaded = createItemsStore();
+        expect(reloaded.getSnapshot().context.items).toEqual(['old']);
+      }
+    );
+
     it('does not write received data back over an edit in another tab', async () => {
       const baseStorage = createMemoryStorage();
       const store1 = createTodoStore(baseStorage);

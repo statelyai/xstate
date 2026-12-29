@@ -405,21 +405,20 @@ function persistSnapshotFromLogic<
         const restored = event.state
           ? restoreContext(event.state, snapshot)
           : undefined;
-        let { pendingContext } = internals;
+        const revision = internals.lastScheduledRevision;
         // A throttled write from before this read would overwrite newer data.
         // Write only what the merge kept from this store: writing the stored
         // data back would make other tabs reload it over their own changes.
         const updatePendingWrite = () => {
           if (
             restored &&
-            pendingContext &&
-            internals.pendingContext === pendingContext
+            internals.pendingContext &&
+            internals.lastScheduledRevision === revision
           ) {
             internals.pendingContext = restored.hasUnsavedData
               ? restored.context
               : null;
           }
-          pendingContext = null;
         };
         return [
           {
@@ -550,14 +549,13 @@ function persistEventFromLogic<
             []
           ];
         }
-        let { pendingEvents } = internals;
+        const revision = internals.lastScheduledRevision;
         // A throttled write from before this read would overwrite newer data
         const dropPendingWrite = () => {
-          if (pendingEvents && internals.pendingEvents === pendingEvents) {
+          if (internals.lastScheduledRevision === revision) {
             internals.pendingEvents = null;
             internals.pendingCheckpoint = null;
           }
-          pendingEvents = null;
         };
         return [
           {
