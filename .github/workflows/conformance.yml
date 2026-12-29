@@ -24,14 +24,13 @@ concurrency:
 jobs:
   javascript:
     runs-on: ubuntu-latest
-    env:
-      XSTATE_JS: ${{ runner.temp }}/reference/node_modules/xstate
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm install --prefix "$RUNNER_TEMP/reference" --ignore-scripts xstate@6.0.0-beta.16
+      - run: echo "XSTATE_JS=$RUNNER_TEMP/reference/node_modules/xstate" >> "$GITHUB_ENV"
       # The recorded results must be what the pinned package produces.
       - run: node conformance/reference/generate.cjs --check
       # The transition tables must hold in the pinned package.
