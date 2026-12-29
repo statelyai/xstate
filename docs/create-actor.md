@@ -110,7 +110,7 @@ const subscription = actor.subscribe({
 subscription.unsubscribe();
 ```
 
-`complete` runs when the actor reaches a final state or is stopped. `error` runs when the actor errors. Subscribing to an already-finished actor calls `complete` or `error` immediately.
+`complete` runs when the actor reaches a final state or is stopped. `error` runs when the actor errors. Subscribing to an actor that has already finished or stopped calls `complete` or `error` immediately.
 
 Every processed event notifies subscribers, including an event that takes no transition. In that case subscribers receive the same snapshot object as before, so a reference check is enough to skip re-rendering.
 

@@ -37,6 +37,7 @@ import {
   peekSnapshotActorRef,
   setSnapshotActorRef
 } from './snapshotActorRef.ts';
+import { formatJoins } from './joins.ts';
 import { StateNode } from './StateNode.ts';
 import {
   getAllStateNodes,
@@ -387,6 +388,8 @@ export class StateMachine<
   public internalEventDescriptors: ReadonlyArray<string>;
   /** @internal Skips eventless-selection scans for machines without `always`. */
   public _hasEventlessTransitions: boolean;
+  /** @internal */
+  public _hasJoins?: boolean;
 
   /**
    * Adapter hooks for actor-local transition evaluation state. Used by
@@ -458,6 +461,7 @@ export class StateMachine<
     );
 
     this.root._initialize();
+    formatJoins(this.root);
     this._hasEventlessTransitions = [...this.idMap.values()].some(
       (n) => !!n.always?.length
     );
