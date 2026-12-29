@@ -57,7 +57,7 @@ use crate::builder::{RawHandler, StateBuilder};
 use crate::child::Child;
 use crate::effect::Enqueue;
 use crate::event::EventType;
-use crate::machine::{ActionFn, BuildError, HandlerFn, Machine, NodeKind, Transition};
+use crate::machine::{ActionFn, BuildError, HandlerFn, Machine, NodeKind, Transition, Update};
 use crate::snapshot::{Snapshot, StateValue};
 
 /// An event for a machine loaded from JSON: a type and any other fields.
@@ -394,36 +394,39 @@ enum Act {
 fn run_acts(
     acts: &[Act],
     context: &Value,
-    mut next: Option<Value>,
     enq: &mut Enqueue<'_, Value, JsonEvent>,
 ) -> Option<Value> {
+    let mut next = None;
     for act in acts {
         match act {
-            Act::Assign(patch) => {
-                let target = next.get_or_insert_with(|| context.clone());
-                merge(target, patch);
-            }
-            Act::Raise { event, id, delay } => match (id, delay) {
-                (Some(id), delay) => {
-                    enq.schedule(id.clone(), delay.unwrap_or_default(), event.clone())
-                }
-                (None, Some(delay)) => enq.raise_after(*delay, event.clone()),
-                (None, None) => enq.raise(event.clone()),
-            },
-            Act::Emit(event) => enq.emit(event.clone()),
-            Act::Cancel(id) => enq.cancel(id.clone()),
-            Act::Log(args) => {
-                let args = args.clone();
-                enq.action(move || eprintln!("{args}"));
-            }
-            Act::Custom { run, params } => {
-                let run = run.clone();
-                let params = params.clone();
-                enq.action(move || run(&params));
-            }
+            Act::Assign(patch) => merge(next.get_or_insert_with(|| context.clone()), patch),
+            other => run_effect(other, enq),
         }
     }
     next
+}
+
+/// Queues what an action does other than assigning.
+fn run_effect(act: &Act, enq: &mut Enqueue<'_, Value, JsonEvent>) {
+    match act {
+        Act::Assign(_) => {}
+        Act::Raise { event, id, delay } => match (id, delay) {
+            (Some(id), delay) => enq.schedule(id.clone(), delay.unwrap_or_default(), event.clone()),
+            (None, Some(delay)) => enq.raise_after(*delay, event.clone()),
+            (None, None) => enq.raise(event.clone()),
+        },
+        Act::Emit(event) => enq.emit(event.clone()),
+        Act::Cancel(id) => enq.cancel(id.clone()),
+        Act::Log(args) => {
+            let args = args.clone();
+            enq.action(move || eprintln!("{args}"));
+        }
+        Act::Custom { run, params } => {
+            let run = run.clone();
+            let params = params.clone();
+            enq.action(move || run(&params));
+        }
+    }
 }
 
 /// Assigning merges the top-level keys.
@@ -449,7 +452,25 @@ struct Branch {
     reenter: bool,
 }
 
+impl Branch {
+    /// The context after this branch: its `context`, then its assign
+    /// actions, on top of what the exit actions left.
+    fn assign(&self, context: &Value) -> Value {
+        let mut next = context.clone();
+        if let Some(patch) = &self.context {
+            merge(&mut next, patch);
+        }
+        for act in &self.acts {
+            if let Act::Assign(patch) = act {
+                merge(&mut next, patch);
+            }
+        }
+        next
+    }
+}
+
 fn handler(branches: Vec<Branch>) -> HandlerFn<Value, JsonEvent> {
+    let branches: Vec<Arc<Branch>> = branches.into_iter().map(Arc::new).collect();
     Arc::new(move |context, event, enq| {
         for branch in &branches {
             if let Some(expected) = &branch.matches {
@@ -470,15 +491,19 @@ fn handler(branches: Vec<Branch>) -> HandlerFn<Value, JsonEvent> {
             if branch.reject {
                 return Some(Transition::stay());
             }
-            let mut next = None;
-            if let Some(patch) = &branch.context {
-                merge(next.insert(context.clone()), patch);
+            for act in &branch.acts {
+                run_effect(act, enq);
             }
-            let next = run_acts(&branch.acts, context, next, enq);
+            let assigns = branch.context.is_some()
+                || branch.acts.iter().any(|act| matches!(act, Act::Assign(_)));
             return Some(Transition {
                 targets: branch.targets.clone(),
-                context: next,
+                context: None,
                 reenter: branch.reenter,
+                update: assigns.then(|| {
+                    let branch = branch.clone();
+                    Update(Arc::new(move |context| branch.assign(context)))
+                }),
             });
         }
         None
@@ -486,7 +511,7 @@ fn handler(branches: Vec<Branch>) -> HandlerFn<Value, JsonEvent> {
 }
 
 fn action(acts: Vec<Act>) -> ActionFn<Value, JsonEvent> {
-    Arc::new(move |context, enq| run_acts(&acts, context, None, enq))
+    Arc::new(move |context, enq| run_acts(&acts, context, enq))
 }
 
 struct Loader<'a> {

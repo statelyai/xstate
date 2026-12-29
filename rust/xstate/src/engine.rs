@@ -7,7 +7,7 @@ use std::fmt;
 use crate::effect::{Effect, Enqueue, Sig, Signal};
 use crate::event::{descriptor_score, EventType};
 use crate::few::Few;
-use crate::machine::{resolve_target, Handler, Inner, Machine, NodeKind};
+use crate::machine::{resolve_target, Handler, Inner, Machine, NodeKind, Update};
 use crate::set::NodeSet;
 use crate::snapshot::{Cache, Cached, Snapshot, StateValue, Status};
 
@@ -83,6 +83,7 @@ struct Taken<'a, C, E> {
     targets: Targets<'a>,
     reenter: bool,
     context: Option<C>,
+    update: Option<Update<C>>,
     effects: Vec<Effect<E>>,
     raised: Vec<E>,
 }
@@ -445,6 +446,7 @@ where
                 targets: Targets::Fixed(targets),
                 reenter: *reenter,
                 context: context.clone(),
+                update: None,
                 effects: Vec::new(),
                 raised: Vec::new(),
             }),
@@ -479,6 +481,7 @@ where
                     targets: Targets::Returned(targets),
                     reenter: transition.reenter,
                     context: transition.context,
+                    update: transition.update,
                     effects: enq.effects,
                     raised: enq.raised,
                 })
@@ -660,6 +663,9 @@ where
             exited.extend(&exits);
             if let Some(next) = &taken.context {
                 context = Some(next.clone());
+            }
+            if let Some(update) = &taken.update {
+                context = Some((update.0)(context.as_ref().unwrap_or(&work.context)));
             }
             result.push(taken);
         }
@@ -1001,6 +1007,10 @@ where
             work.internal.extend(t.raised.drain(..).map(Sig::Event));
             if let Some(context) = t.context.take() {
                 work.context = context;
+            }
+            // Applied to the context the exit actions left behind.
+            if let Some(update) = t.update.take() {
+                work.context = (update.0)(&work.context);
             }
         }
 

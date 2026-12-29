@@ -1123,5 +1123,126 @@
       "go",
       "up"
     ]
+  },
+  {
+    "name": "exit-then-transition-assign",
+    "definition": {
+      "initial": "a",
+      "context": {
+        "order": "start",
+        "n": 0
+      },
+      "states": {
+        "a": {
+          "exit": {
+            "type": "@xstate.assign",
+            "context": {
+              "order": "exit",
+              "left": true
+            }
+          },
+          "on": {
+            "go": {
+              "target": "b",
+              "context": {
+                "moved": true
+              },
+              "actions": [
+                {
+                  "type": "@xstate.assign",
+                  "context": {
+                    "order": "transition"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "b": {
+          "entry": {
+            "type": "@xstate.assign",
+            "context": {
+              "order": "entry",
+              "arrived": true
+            }
+          },
+          "on": {
+            "go": {
+              "target": "a",
+              "actions": [
+                {
+                  "type": "@xstate.assign",
+                  "context": {
+                    "n": 1
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
+  },
+  {
+    "name": "parallel-exit-assign",
+    "definition": {
+      "type": "parallel",
+      "context": {},
+      "states": {
+        "l": {
+          "initial": "a",
+          "states": {
+            "a": {
+              "exit": {
+                "type": "@xstate.assign",
+                "context": {
+                  "la": "exit"
+                }
+              },
+              "on": {
+                "go": {
+                  "target": "b",
+                  "context": {
+                    "l": "moved"
+                  }
+                }
+              }
+            },
+            "b": {}
+          }
+        },
+        "r": {
+          "initial": "x",
+          "states": {
+            "x": {
+              "exit": {
+                "type": "@xstate.assign",
+                "context": {
+                  "rx": "exit"
+                }
+              },
+              "on": {
+                "go": {
+                  "target": "y",
+                  "context": {
+                    "r": "moved",
+                    "la": "transition"
+                  }
+                }
+              }
+            },
+            "y": {}
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
   }
 ]

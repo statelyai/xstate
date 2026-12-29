@@ -28,6 +28,30 @@ pub struct Transition<C> {
     pub(crate) targets: Vec<String>,
     pub(crate) context: Option<C>,
     pub(crate) reenter: bool,
+    /// A change to the context as it is once the exit actions have run.
+    pub(crate) update: Option<Update<C>>,
+}
+
+/// Makes the next context from the current one. Machines loaded from JSON
+/// use it, because their exit actions can assign too.
+pub(crate) struct Update<C>(pub Arc<dyn Fn(&C) -> C + Send + Sync>);
+
+impl<C> Clone for Update<C> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<C> fmt::Debug for Update<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Update")
+    }
+}
+
+impl<C> PartialEq for Update<C> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl<C> Transition<C> {
@@ -37,6 +61,7 @@ impl<C> Transition<C> {
             targets: vec![target.into()],
             context: None,
             reenter: false,
+            update: None,
         }
     }
 
@@ -46,6 +71,7 @@ impl<C> Transition<C> {
             targets: targets.into_iter().map(Into::into).collect(),
             context: None,
             reenter: false,
+            update: None,
         }
     }
 
@@ -55,6 +81,7 @@ impl<C> Transition<C> {
             targets: Vec::new(),
             context: None,
             reenter: false,
+            update: None,
         }
     }
 
