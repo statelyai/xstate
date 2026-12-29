@@ -122,6 +122,9 @@ const PERSIST_REVISION: unique symbol = Symbol('xstate-store-persist-revision');
 const PERSIST_HISTORY_VERSION: unique symbol = Symbol(
   'xstate-store-persist-history-version'
 );
+const PERSIST_UPDATE_PENDING_WRITE: unique symbol = Symbol(
+  'xstate-store-persist-update-pending-write'
+);
 
 interface PersistInternals<TContext, TEvent extends EventObject = EventObject> {
   options: PersistOptions<TContext, TEvent>;
@@ -388,7 +391,7 @@ function persistSnapshotFromLogic<
         const restored = event.state
           ? restoreContext(event.state, snapshot)
           : undefined;
-        const { pendingContext } = internals;
+        let { pendingContext } = internals;
         // A throttled write from before this read would overwrite newer data.
         // Write only what the merge kept from this store: writing the stored
         // data back would make other tabs reload it over their own changes.
@@ -402,12 +405,14 @@ function persistSnapshotFromLogic<
               ? restored.context
               : null;
           }
+          pendingContext = null;
         };
         return [
           {
             ...snapshot,
             context: restored ? restored.context : snapshot.context,
-            _persist: { ...snapshot._persist, hydrated: true }
+            _persist: { ...snapshot._persist, hydrated: true },
+            [PERSIST_UPDATE_PENDING_WRITE]: updatePendingWrite
           },
           [updatePendingWrite]
         ];
@@ -531,13 +536,14 @@ function persistEventFromLogic<
             []
           ];
         }
-        const { pendingEvents } = internals;
+        let { pendingEvents } = internals;
         // A throttled write from before this read would overwrite newer data
         const dropPendingWrite = () => {
-          if (internals.pendingEvents === pendingEvents) {
+          if (pendingEvents && internals.pendingEvents === pendingEvents) {
             internals.pendingEvents = null;
             internals.pendingCheckpoint = null;
           }
+          pendingEvents = null;
         };
         return [
           {
@@ -545,7 +551,8 @@ function persistEventFromLogic<
             [PERSIST_REVISION]: snapshot[PERSIST_REVISION],
             [PERSIST_HISTORY_VERSION]: snapshot[PERSIST_HISTORY_VERSION],
             _persist,
-            [PERSIST_INTERNALS]: internals
+            [PERSIST_INTERNALS]: internals,
+            [PERSIST_UPDATE_PENDING_WRITE]: dropPendingWrite
           },
           [dropPendingWrite]
         ];
@@ -858,7 +865,11 @@ export function clearStorage(store: {
 export function flushStorage(store: {
   getSnapshot: () => any;
 }): void | Promise<void> {
-  return drain(getPersistInternals(store, 'flushStorage'));
+  const internals = getPersistInternals(store, 'flushStorage');
+  // Subscribers run before effects, so a rehydration may not have updated the
+  // pending write yet
+  store.getSnapshot()[PERSIST_UPDATE_PENDING_WRITE]?.();
+  return drain(internals);
 }
 
 // Callbacks such as `onDone` may send events that queue more writes; wait

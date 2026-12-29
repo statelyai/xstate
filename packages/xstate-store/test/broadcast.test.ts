@@ -218,6 +218,75 @@ describe('broadcast storage', () => {
       }
     );
 
+    it.each(['snapshot', 'event'] as const)(
+      'does not write the old change when a subscriber flushes during a rehydration (%s strategy)',
+      async (strategy) => {
+        const baseStorage = createMemoryStorage();
+        const store1 = createTodoStore(baseStorage, { strategy });
+        const store2 = createTodoStore(baseStorage, { strategy });
+
+        store1.trigger.add({ item: 'old' });
+        store1.subscribe(() => void flushStorage(store1));
+        store2.trigger.add({ item: 'new' });
+        await flushStorage(store2);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(store1.getSnapshot().context.items).toEqual(['new']);
+        expect(store2.getSnapshot().context.items).toEqual(['new']);
+        const reloaded = createTodoStore(baseStorage, { strategy });
+        expect(reloaded.getSnapshot().context.items).toEqual(['new']);
+      }
+    );
+
+    it('writes the result of a custom merge when a subscriber flushes during a rehydration', async () => {
+      const baseStorage = createMemoryStorage();
+      const merge = (persisted: Partial<Todos>, current: Todos) => ({
+        items: [...new Set([...(persisted.items ?? []), ...current.items])]
+      });
+      const store1 = createTodoStore(baseStorage, { merge });
+      const store2 = createTodoStore(baseStorage, { merge });
+
+      store1.trigger.add({ item: 'a' });
+      store1.subscribe(() => void flushStorage(store1));
+      store2.trigger.add({ item: 'b' });
+      await flushStorage(store2);
+      await vi.advanceTimersByTimeAsync(0);
+
+      const reloaded = createTodoStore(baseStorage, { merge });
+      expect(reloaded.getSnapshot().context.items).toEqual(['b', 'a']);
+    });
+
+    it('writes a change that brings back the context from before a rehydration', async () => {
+      const baseStorage = createMemoryStorage();
+      const createItemsStore = () => {
+        const store = createStore({
+          context: { items: [] } as Todos,
+          on: { set: (_, event: { context: Todos }) => event.context }
+        }).with(
+          persist({
+            name: 'todos',
+            storage: createBroadcastStorage(baseStorage),
+            throttle: 1000
+          })
+        );
+        subscribeToBroadcastStorage(store);
+        return store;
+      };
+      const store1 = createItemsStore();
+      const store2 = createItemsStore();
+      const context = { items: ['old'] };
+
+      store1.trigger.set({ context });
+      store2.trigger.set({ context: { items: ['new'] } });
+      await flushStorage(store2);
+      await vi.advanceTimersByTimeAsync(0);
+      store1.trigger.set({ context });
+      await flushStorage(store1);
+
+      const reloaded = createItemsStore();
+      expect(reloaded.getSnapshot().context.items).toEqual(['old']);
+    });
+
     it('does not write received data back over an edit in another tab', async () => {
       const baseStorage = createMemoryStorage();
       const store1 = createTodoStore(baseStorage);
