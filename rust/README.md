@@ -200,6 +200,7 @@ A transition, entry or exit function queues effects on its `enq` argument:
 | `enq.emit(value)` | Give a value of any type to `actor.on::<T>(..)` listeners. |
 | `enq.send_to(child_id, event)` | Send an event to a child actor. |
 | `enq.spawn(child)` and `enq.stop(child_id)` | Start and stop a child actor. |
+| `enq.is_in("volume.muted")` | Not an effect: whether another state is active, for a transition that depends on another region. |
 
 `Machine::transition` returns these as `Effect` values and runs none of them, so you can test what a machine would do, or run it on a host of your own.
 
@@ -326,6 +327,20 @@ The semantics follow XState v6: transition functions with an effect queue, no `g
 When several parallel regions handle the same event, each transition function sees the context returned by the ones before it.
 
 Not in this version: importing machines from XState JSON, choice, fork, join and route states, state input, `timeout` and `onTimeout`, rejections, the ask pattern, inspection, persisting child actors, and SCXML.
+
+## Conformance and speed
+
+This crate follows the repository's [guide for language implementations](https://github.com/statelyai/xstate/blob/next/IMPLEMENTATIONS.md).
+
+| Level | Result |
+| --- | --- |
+| 1. Transition tables from `packages/core/test` | 110 of 110 (`xstate/tests/upstream.rs`) |
+| 2. Step-by-step comparison with the JavaScript package | Not yet |
+| 3. SCXML (W3C tests) | Not yet. There is no SCXML import |
+
+`cargo run --release --example bench` measures a pure transition. On a shared cloud Linux container it took about 1 µs for a two-state toggle and 5 µs for a parallel state with four nested regions, and about 1 µs per event through an actor. The engine allocates on every transition and has not been tuned.
+
+Type safety stops at two places. Event types and state names are strings, checked when the machine is built, not by the compiler. A transition function gets the whole event enum and matches the variant itself.
 
 ## Develop
 

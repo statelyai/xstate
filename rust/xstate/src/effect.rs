@@ -109,6 +109,7 @@ impl<E> fmt::Debug for Effect<E> {
 /// as [`Effect`]s, and an actor runs them after the transition.
 pub struct Enqueue<'a, C, E> {
     context: &'a C,
+    active: &'a dyn Fn(&str) -> bool,
     pub(crate) effects: Vec<Effect<E>>,
     pub(crate) raised: Vec<E>,
 }
@@ -116,9 +117,10 @@ pub struct Enqueue<'a, C, E> {
 static NEXT_RAISE_ID: AtomicU64 = AtomicU64::new(0);
 
 impl<'a, C, E> Enqueue<'a, C, E> {
-    pub(crate) fn new(context: &'a C) -> Self {
+    pub(crate) fn new(context: &'a C, active: &'a dyn Fn(&str) -> bool) -> Self {
         Self {
             context,
+            active,
             effects: Vec::new(),
             raised: Vec::new(),
         }
@@ -126,6 +128,17 @@ impl<'a, C, E> Enqueue<'a, C, E> {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.effects.is_empty() && self.raised.is_empty()
+    }
+
+    /// Whether a state is active right now, before this transition. `state`
+    /// is a path from the machine such as `"volume.muted"`, or an id such as
+    /// `"#muted"`. Use it to make a transition depend on another region.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the machine has no such state.
+    pub fn is_in(&self, state: &str) -> bool {
+        (self.active)(state)
     }
 
     /// Runs `effect` after the transition. Put I/O here, not in the

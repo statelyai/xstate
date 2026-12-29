@@ -7,10 +7,14 @@ on:
     branches: [next]
     paths:
       - 'rust/**'
+      # The transition tables shared with JavaScript and Python.
+      - 'python/tests/upstream/**'
       - '.github/workflows/rust.yml'
   pull_request:
     paths:
       - 'rust/**'
+      # The transition tables shared with JavaScript and Python.
+      - 'python/tests/upstream/**'
       - '.github/workflows/rust.yml'
 
 permissions:

@@ -134,6 +134,27 @@ where
             .then(|| (self.inner.output)(&snapshot.context))
     }
 
+    /// A snapshot in the given states with the given context, without
+    /// running anything. `value` may leave out states that are entered by
+    /// default: `"playing"` stands for `{ "playing": "normal" }`.
+    pub fn resolve_state(
+        &self,
+        value: StateValue,
+        context: C,
+    ) -> Result<Snapshot<C>, RestoreError> {
+        let inner = &*self.inner;
+        let partial = Snapshot {
+            value,
+            context,
+            status: Status::Active,
+            tags: Default::default(),
+            history: Default::default(),
+        };
+        let mut work = inner.work_from(&partial)?;
+        work.done = inner.is_complete(&work.config, 0);
+        Ok(inner.finish(work).0)
+    }
+
     /// Checks that a saved snapshot fits this machine, and returns the
     /// effects that bring its timers and invoked actors back.
     ///
@@ -204,6 +225,20 @@ where
                 .any(|c| config.contains(c) && self.nodes[*c].kind == NodeKind::Final),
             NodeKind::Parallel => self.regions(node).all(|c| self.is_complete(config, c)),
             _ => false,
+        }
+    }
+
+    /// The check behind [`Enqueue::is_in`].
+    fn active_check<'a>(&'a self, config: &'a BTreeSet<usize>) -> impl Fn(&str) -> bool + 'a {
+        move |state| {
+            // From the root, a plain path names a top-level state.
+            let node = resolve_target(&self.nodes, &self.ids, 0, state).unwrap_or_else(|reason| {
+                panic!(
+                    "machine `{}` was asked whether `{state}` is active: {reason}",
+                    self.id
+                )
+            });
+            config.contains(&node)
         }
     }
 
@@ -349,6 +384,7 @@ where
         &self,
         source: usize,
         handler: &Handler<C, E>,
+        config: &BTreeSet<usize>,
         context: &C,
         event: Option<&E>,
     ) -> Option<Taken<C, E>> {
@@ -367,7 +403,8 @@ where
                 raised: Vec::new(),
             }),
             Handler::Dynamic(f) => {
-                let mut enq = Enqueue::new(context);
+                let active = self.active_check(config);
+                let mut enq = Enqueue::new(context, &active);
                 let result = f(context, event, &mut enq);
                 // An event is handled once something was queued for it. An
                 // eventless transition has to say so, or it would never stop.
@@ -445,7 +482,7 @@ where
                 if work.config.contains(&node) {
                     let handler = &self.nodes[node].after[index].1;
                     chosen.extend(
-                        self.eval(node, handler, &work.context, None)
+                        self.eval(node, handler, &work.config, &work.context, None)
                             .map(|t| (handler, t)),
                     );
                 }
@@ -454,7 +491,7 @@ where
                 if work.config.contains(&node) {
                     if let Some(handler) = &self.nodes[node].on_done {
                         chosen.extend(
-                            self.eval(node, handler, &work.context, None)
+                            self.eval(node, handler, &work.config, &work.context, None)
                                 .map(|t| (handler, t)),
                         );
                     }
@@ -480,7 +517,9 @@ where
                             if matches!(handler, Handler::Forbidden) {
                                 break 'up;
                             }
-                            if let Some(taken) = self.eval(node, handler, &work.context, event) {
+                            if let Some(taken) =
+                                self.eval(node, handler, &work.config, &work.context, event)
+                            {
                                 asked.insert(node, true);
                                 chosen.push((handler, taken));
                                 break 'up;
@@ -524,7 +563,7 @@ where
         for (handler, taken, _) in kept {
             let taken = match (&context, handler) {
                 (Some(updated), Handler::Dynamic(_)) => {
-                    match self.eval(taken.source, handler, updated, event) {
+                    match self.eval(taken.source, handler, &work.config, updated, event) {
                         Some(taken) => taken,
                         None => continue,
                     }
@@ -691,7 +730,8 @@ where
 
     fn run_actions(&self, work: &mut Work<C, E>, actions: &[crate::machine::ActionFn<C, E>]) {
         for action in actions {
-            let mut enq = Enqueue::new(&work.context);
+            let active = self.active_check(&work.config);
+            let mut enq = Enqueue::new(&work.context, &active);
             action(&work.context, &mut enq);
             let Enqueue {
                 effects, raised, ..
