@@ -1215,18 +1215,15 @@ type StateAction<
     TActorMap,
     TChildren
   >
-) => ReturnType<
-  Action<
-    TContext,
-    TEvent,
-    TEmittedEvent,
-    TActionMap,
-    TActorMap,
-    TGuardMap,
-    TDelayMap,
-    never
-  >
->;
+) => {
+  context?: Partial<[TContext] extends [never] ? any : TContext>;
+  children?: Record<
+    string,
+    AnyActor | TChildren[keyof TChildren] | undefined
+  > & {
+    [K in keyof TChildren]?: TChildren[K] | AnyActor;
+  };
+} | void;
 
 type Next_ChoiceTarget<
   TContext extends MachineContext,
