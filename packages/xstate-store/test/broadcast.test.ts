@@ -586,6 +586,149 @@ describe('broadcast storage', () => {
         expect(store1.getSnapshot().context.note).toBe('newer');
         expect(store2.getSnapshot().context.note).toBe('newer');
       });
+
+      it('does not write received data back when a custom merge changes the order of nested keys', async () => {
+        type Settings = { user: { name: string; age: number } };
+        const baseStorage = createMemoryStorage();
+        const createSettingsStore = (
+          merge?: (persisted: Partial<Settings>, current: Settings) => Settings
+        ) => {
+          const store = createStore({
+            context: { user: { name: '', age: 0 } } as Settings,
+            on: { set: (_, event: { context: Settings }) => event.context }
+          }).with(
+            persist({
+              name: 'settings',
+              storage: createBroadcastStorage(baseStorage),
+              throttle: 1000,
+              merge
+            })
+          );
+          subscribeToBroadcastStorage(store);
+          return store;
+        };
+        const store1 = createSettingsStore((persisted, current) => ({
+          user: { ...current.user, ...persisted.user }
+        }));
+        const store2 = createSettingsStore();
+
+        store1.trigger.set({ context: { user: { name: 'old', age: 1 } } });
+        await vi.advanceTimersByTimeAsync(500);
+        store2.trigger.set({ context: { user: { age: 1, name: 'new' } } });
+        await flushStorage(store2);
+        await vi.advanceTimersByTimeAsync(100);
+        store2.trigger.set({ context: { user: { age: 1, name: 'newer' } } });
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(store1.getSnapshot().context.user.name).toBe('newer');
+        expect(store2.getSnapshot().context.user.name).toBe('newer');
+      });
+
+      it.each([
+        [
+          'adds changing metadata',
+          {
+            serialize: (value: any) =>
+              JSON.stringify({ ...value, id: Math.random() })
+          },
+          'x'
+        ],
+        [
+          'keeps dates and maps',
+          {
+            serialize: (value: any) =>
+              JSON.stringify({
+                ...value,
+                context: {
+                  ...value.context,
+                  extra: {
+                    date: value.context.extra.date.getTime(),
+                    map: [...value.context.extra.map]
+                  }
+                }
+              }),
+            deserialize: (str: string) => {
+              const value = JSON.parse(str);
+              const { date, map } = value.context.extra;
+              value.context.extra = { date: new Date(date), map: new Map(map) };
+              return value;
+            }
+          },
+          { date: new Date(5), map: new Map([['a', { b: 1 }]]) }
+        ],
+        ['leaves out functions', {}, () => {}]
+      ])(
+        'does not write received data back when the serializer %s',
+        async (_, options, extra) => {
+          const baseStorage = createMemoryStorage();
+          const createExtraStore = () => {
+            const store = createStore({
+              context: { name: '', extra: extra as unknown },
+              on: {
+                rename: (context, event: { name: string }) => ({
+                  ...context,
+                  name: event.name
+                })
+              }
+            }).with(
+              persist({
+                name: 'extra',
+                storage: createBroadcastStorage(baseStorage),
+                throttle: 1000,
+                ...options
+              })
+            );
+            subscribeToBroadcastStorage(store);
+            return store;
+          };
+          const store1 = createExtraStore();
+          const store2 = createExtraStore();
+
+          store1.trigger.rename({ name: 'old' });
+          await vi.advanceTimersByTimeAsync(500);
+          store2.trigger.rename({ name: 'new' });
+          await flushStorage(store2);
+          await vi.advanceTimersByTimeAsync(100);
+          store2.trigger.rename({ name: 'newer' });
+          await vi.advanceTimersByTimeAsync(1000);
+
+          expect(store1.getSnapshot().context.name).toBe('newer');
+          expect(store2.getSnapshot().context.name).toBe('newer');
+        }
+      );
+
+      it('restores migrated data that cannot be serialized without `pick`', async () => {
+        const baseStorage = createMemoryStorage();
+        const onError = vi.fn();
+        const store = createStore({
+          context: { count: 0, total: 0n },
+          on: { inc: (context) => ({ ...context, count: context.count + 1 }) }
+        }).with(
+          persist({
+            name: 'counts',
+            storage: baseStorage,
+            throttle: 1000,
+            version: 1,
+            pick: ({ count }) => ({ count }),
+            migrate: ({ count }) => ({ count, total: BigInt(count) }),
+            onError
+          })
+        );
+
+        store.trigger.inc();
+        baseStorage.setItem(
+          'counts',
+          JSON.stringify({ context: { count: 50 }, version: 0 })
+        );
+        await rehydrateStore(store);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(onError).not.toHaveBeenCalled();
+        expect(store.getSnapshot().context).toEqual({ count: 50, total: 50n });
+        expect(
+          JSON.parse(baseStorage.getItem('counts') as string).context
+        ).toEqual({ count: 50 });
+      });
     });
   });
 

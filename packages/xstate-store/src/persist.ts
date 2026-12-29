@@ -181,6 +181,21 @@ function mergeContext<TContext>(
     : { ...currentContext, ...persistedContext };
 }
 
+// Compares by value. Unknown class instances count as different, and functions
+// count as missing because they cannot be stored.
+function isEqual(a: any, b: any): boolean {
+  if (typeof a === 'function') a = undefined;
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const prototype = Object.getPrototypeOf(a);
+  if (prototype !== Object.getPrototypeOf(b)) return false;
+  if (a instanceof Date) return a.getTime() === b.getTime();
+  if (a instanceof Map || a instanceof Set) return isEqual([...a], [...b]);
+  if (Array.isArray(a) ? a.length !== b.length : prototype !== Object.prototype)
+    return false;
+  return Object.keys({ ...a, ...b }).every((key) => isEqual(a[key], b[key]));
+}
+
 function migrateIfNeeded<T>(
   options: {
     version?: string | number;
@@ -349,39 +364,29 @@ function persistSnapshotFromLogic<
   const internals = createInternals(options);
   const throttleMs = options.throttle ?? 0;
 
-  function serializeSorted(context: Partial<TContext>) {
-    const entries = Object.entries(context).sort(([a], [b]) =>
-      a < b ? -1 : 1
-    );
-    return serializeValue(options, {
-      context: Object.fromEntries(entries) as Partial<TContext>,
-      version: options.version ?? 0
-    });
+  function readContext(raw: string): Partial<TContext> {
+    const parsed = deserializeValue(options, raw);
+    return migrateIfNeeded(options, parsed.context, parsed.version);
   }
 
   function restoreContext(raw: string, snapshot: StoreSnapshot<TContext>) {
     try {
-      const parsed = deserializeValue(options, raw);
-      const persisted = migrateIfNeeded(
-        options,
-        parsed.context,
-        parsed.version
-      );
-      // Serialized before the merge, which may change the persisted context.
-      // Only a pending write needs the comparison.
-      const stored =
-        internals.pendingContext && serializeSorted(persisted ?? {});
-      const context = mergeContext(options, persisted, snapshot.context);
-      return {
-        context,
-        hasUnsavedData:
-          stored !== null &&
-          stored !==
-            serializeSorted(options.pick ? options.pick(context) : context)
-      };
+      return mergeContext(options, readContext(raw), snapshot.context);
     } catch (error) {
       options.onError?.(error);
       return undefined;
+    }
+  }
+
+  function isStored(context: TContext, raw: string) {
+    try {
+      // Read again, because `merge` may have changed the first copy
+      return isEqual(
+        options.pick ? options.pick(context) : context,
+        readContext(raw)
+      );
+    } catch {
+      return false;
     }
   }
 
@@ -394,7 +399,7 @@ function persistSnapshotFromLogic<
       const restored = raw == null ? undefined : restoreContext(raw, base);
       return {
         ...base,
-        context: restored ? restored.context : base.context,
+        context: restored ?? base.context,
         _persist: { hydrated: raw !== undefined },
         [PERSIST_INTERNALS]: internals
       };
@@ -415,15 +420,15 @@ function persistSnapshotFromLogic<
             internals.pendingContext &&
             internals.lastScheduledRevision === revision
           ) {
-            internals.pendingContext = restored.hasUnsavedData
-              ? restored.context
-              : null;
+            internals.pendingContext = isStored(restored, event.state)
+              ? null
+              : restored;
           }
         };
         return [
           {
             ...snapshot,
-            context: restored ? restored.context : snapshot.context,
+            context: restored ?? snapshot.context,
             _persist: { ...snapshot._persist, hydrated: true },
             [PERSIST_UPDATE_PENDING_WRITE]: updatePendingWrite
           },
