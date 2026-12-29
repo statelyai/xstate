@@ -1534,22 +1534,20 @@ function computeEntrySet(
     enteredTargetsByTransition.set(transition, enteredTargets);
 
     for (const targetNode of targets ?? []) {
-      if (
+      if (targetNode === domain && isActive(targetNode)) {
+        // The domain is not exited, so an active target that is the domain
+        // (the source itself, the machine root or a parallel region) stays
+        // active. Only its descendants are reset.
+        retainedTargets.add(targetNode);
+      } else if (
         !isHistoryNode(targetNode) &&
         (transition.source !== targetNode ||
           transition.source !== domain ||
           reenter)
       ) {
-        if (targetNode === domain && isActive(targetNode)) {
-          // The domain is not exited, so an active target that is the domain
-          // (the machine root or a parallel region) stays active. Only its
-          // descendants are reset.
-          retainedTargets.add(targetNode);
-        } else {
-          enteredTargets.add(targetNode);
-          statesToEnter.add(targetNode);
-          statesForDefaultEntry.add(targetNode);
-        }
+        enteredTargets.add(targetNode);
+        statesToEnter.add(targetNode);
+        statesForDefaultEntry.add(targetNode);
       }
       addDescendantStatesToEnter(targetNode);
     }

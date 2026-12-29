@@ -68,7 +68,7 @@ uploadSetup.createMachine({
 });
 ```
 
-Nested states work the same way: a parent's `initial` passes input to its child.
+Nested states work the same way: a parent's `initial` passes input to its child. It does so again when the parent targets itself and restarts the child, with or without `reenter: true`.
 
 ## Multiple targets
 

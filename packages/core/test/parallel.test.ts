@@ -1862,6 +1862,35 @@ describe('parallel states', () => {
     }
   });
 
+  it('reapplies region initial input when a region targets itself', () => {
+    const inputs: unknown[] = [];
+    const machine = createMachine({
+      type: 'parallel',
+      states: {
+        left: {
+          initial: { target: 'a', input: { userId: 'u1' } },
+          on: { RESET: () => ({ target: 'left' }) },
+          states: {
+            a: {
+              entry: ({ input }) => {
+                inputs.push(input);
+              }
+            }
+          }
+        },
+        right: {}
+      }
+    });
+
+    const actor = createActor(machine).start();
+    try {
+      actor.send({ type: 'RESET' });
+      expect(inputs).toEqual([{ userId: 'u1' }, { userId: 'u1' }]);
+    } finally {
+      actor.stop();
+    }
+  });
+
   it('does not complete a parallel state again when its active final region is targeted', () => {
     const onDone = vi.fn();
     const machine = createMachine({
