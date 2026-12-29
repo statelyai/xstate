@@ -321,8 +321,17 @@ impl Session {
             .get(name)
             .ok_or_else(|| format!("no state `{name}`"))?;
         Ok(if el.tag == "history" {
-            // History states have no id of their own in the builder.
-            format!("#{}.{}", self.id_of(&self.parents[&el.uid]), key(name))
+            // A history state has no id of its own in the builder, so it is
+            // named by its place: the machine and the keys down to it.
+            let mut keys = vec![key(name)];
+            let mut above = &self.parents[&el.uid];
+            while above.uid != self.root.uid {
+                keys.push(key(above.get("id").unwrap_or("")));
+                above = &self.parents[&above.uid];
+            }
+            keys.push(self.root_id.clone());
+            keys.reverse();
+            format!("#{}", keys.join("."))
         } else {
             format!("#{name}")
         })

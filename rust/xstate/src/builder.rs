@@ -318,7 +318,7 @@ impl<C, E: EventType> StateBuilder<C, E> {
 
         let mut nodes: Vec<Node<C, E>> = Vec::new();
         let mut raw: Vec<Raw<C, E>> = Vec::new();
-        flatten(self, None, &mut nodes, &mut raw)?;
+        flatten(self, None, None, &mut nodes, &mut raw)?;
 
         let mut ids = HashMap::new();
         for (index, node) in nodes.iter().enumerate() {
@@ -351,11 +351,21 @@ impl<C, E: EventType> StateBuilder<C, E> {
                                 .iter()
                                 .map(|target| resolve_one(target))
                                 .collect::<Result<Vec<_>, _>>()?;
+                            if let Some((a, b)) = exclusive_pair(&nodes, &targets) {
+                                return Err(BuildError::InvalidState {
+                                    state: state.clone(),
+                                    reason: format!(
+                                        "has a transition to both `{}` and `{}`, which cannot be active together",
+                                        nodes[a].id, nodes[b].id
+                                    ),
+                                });
+                            }
                             targets.sort_unstable_by(|a, b| b.cmp(a));
                             targets
                         },
                         context: t.context,
                         reenter: t.reenter,
+                        update: t.update,
                     },
                 })
             };
@@ -366,10 +376,7 @@ impl<C, E: EventType> StateBuilder<C, E> {
                         .children
                         .iter()
                         .copied()
-                        .find(|&c| {
-                            nodes[c].key == *key
-                                && !matches!(nodes[c].kind, NodeKind::History { .. })
-                        })
+                        .find(|&c| nodes[c].key == *key)
                         .ok_or_else(|| BuildError::UnknownInitial {
                             state: state.clone(),
                             initial: key.clone(),
@@ -411,11 +418,26 @@ impl<C, E: EventType> StateBuilder<C, E> {
                 .map(|(delay, handler)| Ok((delay, resolve(handler)?)))
                 .collect::<Result<_, BuildError>>()?;
             let on_done = raw.on_done.map(resolve).transpose()?;
-            let history_default = raw
+            let mut history_default = raw
                 .history_default
                 .iter()
                 .map(|target| resolve_one(target))
-                .collect::<Result<_, _>>()?;
+                .collect::<Result<Vec<_>, _>>()?;
+            if let Some((a, b)) = exclusive_pair(&nodes, &history_default) {
+                return Err(BuildError::InvalidState {
+                    state: state.clone(),
+                    reason: format!(
+                        "defaults to both `{}` and `{}`, which cannot be active together",
+                        nodes[a].id, nodes[b].id
+                    ),
+                });
+            }
+            if matches!(nodes[index].kind, NodeKind::History { .. }) && history_default.is_empty() {
+                // Without a default, a history state goes where its parent
+                // starts. Parents are resolved before their children.
+                let parent = nodes[index].parent.expect("a history state has a parent");
+                history_default.extend(nodes[parent].initial);
+            }
             for target in &raw.declared_targets {
                 resolve_one(target)?;
             }
@@ -427,6 +449,29 @@ impl<C, E: EventType> StateBuilder<C, E> {
             node.after = after;
             node.on_done = on_done;
             node.history_default = history_default;
+        }
+
+        // A history state's default may be another history state, but the
+        // chain has to end at a state that can be entered.
+        for start in 0..nodes.len() {
+            if !matches!(nodes[start].kind, NodeKind::History { .. }) {
+                continue;
+            }
+            let mut seen = vec![start];
+            let mut next = nodes[start].history_default.clone();
+            while let Some(node) = next.pop() {
+                if !matches!(nodes[node].kind, NodeKind::History { .. }) {
+                    continue;
+                }
+                if seen.contains(&node) {
+                    return Err(BuildError::InvalidState {
+                        state: nodes[start].id.clone(),
+                        reason: "is a history state whose default leads back to itself".into(),
+                    });
+                }
+                seen.push(node);
+                next.extend(&nodes[node].history_default);
+            }
         }
 
         Ok(Machine {
@@ -455,17 +500,50 @@ struct Raw<C, E> {
     declared_targets: Vec<String>,
 }
 
+/// Two of `targets` that cannot be active together: neither holds the
+/// other, and the closest state that holds both is not a parallel state.
+pub(crate) fn exclusive_pair<C, E>(
+    nodes: &[Node<C, E>],
+    targets: &[usize],
+) -> Option<(usize, usize)> {
+    let within = |node: usize, ancestor: usize| ancestor < node && node <= nodes[ancestor].last;
+    for (i, &a) in targets.iter().enumerate() {
+        for &b in &targets[i + 1..] {
+            if a == b || within(a, b) || within(b, a) {
+                continue;
+            }
+            let mut holder = nodes[a].parent;
+            while let Some(node) = holder {
+                if within(b, node) {
+                    break;
+                }
+                holder = nodes[node].parent;
+            }
+            if holder.map(|node| nodes[node].kind) != Some(NodeKind::Parallel) {
+                return Some((a, b));
+            }
+        }
+    }
+    None
+}
+
+/// `path` is the parent's place in the tree: the machine id and the keys
+/// down to it. A state without an id of its own is named by its place, as in
+/// JavaScript, whatever ids the states above it were given.
 fn flatten<C, E>(
     state: StateBuilder<C, E>,
     parent: Option<usize>,
+    path: Option<&str>,
     nodes: &mut Vec<Node<C, E>>,
     raw: &mut Vec<Raw<C, E>>,
 ) -> Result<usize, BuildError> {
-    let id = match (&state.id, parent) {
-        (Some(id), _) => id.clone(),
-        (None, Some(parent)) => format!("{}.{}", nodes[parent].id, state.key),
-        (None, None) => state.key.clone(),
+    let place = match path {
+        // A machine with an empty id names its states by their keys alone.
+        Some("") => state.key.clone(),
+        Some(path) => format!("{path}.{}", state.key),
+        None => state.id.clone().unwrap_or_else(|| state.key.clone()),
     };
+    let id = state.id.clone().unwrap_or_else(|| place.clone());
     if let Some(parent) = parent {
         if state.key.is_empty()
             || state.key.contains('#')
@@ -521,7 +599,7 @@ fn flatten<C, E>(
         declared_targets: state.declared_targets,
     });
     for child in state.states {
-        let child = flatten(child, Some(index), nodes, raw)?;
+        let child = flatten(child, Some(index), Some(&place), nodes, raw)?;
         nodes[index].children.push(child);
     }
     nodes[index].last = nodes.len() - 1;

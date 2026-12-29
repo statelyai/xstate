@@ -84,6 +84,7 @@ struct Taken<'a, C, E> {
     reenter: bool,
     context: Option<C>,
     update: Option<Update<C>>,
+    refused: bool,
     effects: Vec<Effect<E>>,
     raised: Vec<E>,
 }
@@ -239,11 +240,16 @@ where
             .filter(|&c| !self.is_history(c))
     }
 
-    fn is_active_leaf(&self, config: &NodeSet, node: usize) -> bool {
-        self.nodes[node]
-            .children
-            .iter()
-            .all(|c| !config.contains(c))
+    /// The active states that have no active child. The cost depends on
+    /// the number of active states, not on how many children they have.
+    fn active_leaves(&self, config: &NodeSet) -> NodeSet {
+        let mut leaves = config.clone();
+        for node in config.iter() {
+            if let Some(parent) = self.parent(node) {
+                leaves.remove(&parent);
+            }
+        }
+        leaves
     }
 
     /// Whether a state has completed: it is an active final state, its
@@ -301,10 +307,20 @@ where
                     .copied()
                     .ok_or_else(|| RestoreError(format!("no state has the id `{id}`")))
             };
-            history.insert(
-                lookup(id)?,
-                remembered.iter().map(lookup).collect::<Result<_, _>>()?,
-            );
+            let node = lookup(id)?;
+            let Some(parent) = self.parent(node).filter(|_| self.is_history(node)) else {
+                return Err(RestoreError(format!("`{id}` is not a history state")));
+            };
+            let remembered: Vec<usize> = remembered.iter().map(lookup).collect::<Result<_, _>>()?;
+            for &state in &remembered {
+                if self.is_history(state) || !self.is_descendant(state, parent) {
+                    return Err(RestoreError(format!(
+                        "history state `{id}` cannot remember `{}`",
+                        self.nodes[state].id
+                    )));
+                }
+            }
+            history.insert(node, remembered.into_iter().collect());
         }
         Ok(Work {
             config,
@@ -329,7 +345,16 @@ where
                 .ok_or_else(|| format!("state `{}` has no child `{key}`", self.nodes[node].id))
         };
         match value {
-            StateValue::Atomic(key) => self.add_default(child(key)?, config),
+            StateValue::Atomic(key) => {
+                self.add_default(child(key)?, config);
+                if self.nodes[node].kind == NodeKind::Parallel {
+                    for region in self.regions(node).collect::<Vec<_>>() {
+                        if !config.contains(&region) {
+                            self.add_default(region, config);
+                        }
+                    }
+                }
+            }
             StateValue::Compound(map) => {
                 if matches!(self.nodes[node].kind, NodeKind::Compound) && map.len() > 1 {
                     return Err(format!(
@@ -360,6 +385,20 @@ where
 
     /// Activates a state and the states it enters by default.
     fn add_default(&self, node: usize, config: &mut NodeSet) {
+        if self.is_history(node) {
+            // A history state that is the initial state stands for its
+            // default target.
+            let parent = self.parent(node).expect("a history state has a parent");
+            for &target in &self.nodes[node].history_default {
+                let mut above = self.parent(target);
+                while let Some(state) = above.filter(|&s| s != parent) {
+                    config.insert(state);
+                    above = self.parent(state);
+                }
+                self.add_default(target, config);
+            }
+            return;
+        }
         config.insert(node);
         match self.nodes[node].kind {
             NodeKind::Compound => {
@@ -437,6 +476,7 @@ where
         config: &NodeSet,
         context: &C,
         event: Option<&E>,
+        eventless: bool,
     ) -> Option<Taken<'a, C, E>> {
         match handler {
             Handler::Forbidden => None,
@@ -444,12 +484,14 @@ where
                 targets,
                 context,
                 reenter,
+                update,
             } => Some(Taken {
                 source,
                 targets: Targets::Fixed(targets),
                 reenter: *reenter,
                 context: context.clone(),
-                update: None,
+                update: update.clone(),
+                refused: false,
                 effects: Vec::new(),
                 raised: Vec::new(),
             }),
@@ -457,9 +499,10 @@ where
                 let active = self.active_check(config);
                 let mut enq = Enqueue::new(context, &active);
                 let result = f(context, event, &mut enq);
-                // An event is handled once something was queued for it. An
-                // eventless transition has to say so, or it would never stop.
-                let handled = result.is_some() || (event.is_some() && !enq.is_empty());
+                // An event, a delay or a completion is handled once something
+                // was queued for it. An eventless transition has to say so,
+                // or it would never stop.
+                let handled = result.is_some() || (!eventless && !enq.is_empty());
                 if !handled {
                     return None;
                 }
@@ -478,6 +521,12 @@ where
                         )
                     })
                     .collect();
+                if let Some((a, b)) = crate::builder::exclusive_pair(&self.nodes, &targets) {
+                    panic!(
+                        "a transition function on state `{}` returned the targets `{}` and `{}`, which cannot be active together",
+                        self.nodes[source].id, self.nodes[a].id, self.nodes[b].id
+                    );
+                }
                 targets.sort_unstable_by(|a, b| b.cmp(a));
                 Some(Taken {
                     source,
@@ -485,6 +534,7 @@ where
                     reenter: transition.reenter,
                     context: transition.context,
                     update: transition.update,
+                    refused: transition.refused,
                     effects: enq.effects,
                     raised: enq.raised,
                 })
@@ -512,8 +562,12 @@ where
             if matches!(handler, Handler::Forbidden) {
                 return Some(Offer::Forbidden);
             }
-            self.eval(node, handler, &work.config, &work.context, event)
-                .map(|taken| Offer::Taken(handler, taken))
+            let eventless = matches!(trigger, Trigger::Always);
+            self.eval(node, handler, &work.config, &work.context, event, eventless)
+                .map(|taken| match taken.refused {
+                    true => Offer::Forbidden,
+                    false => Offer::Taken(handler, taken),
+                })
         };
         let state = &self.nodes[node];
         match trigger {
@@ -561,7 +615,7 @@ where
                 if work.config.contains(&node) {
                     let handler = &self.nodes[node].after[index].1;
                     chosen.extend(
-                        self.eval(node, handler, &work.config, &work.context, None)
+                        self.eval(node, handler, &work.config, &work.context, None, false)
                             .map(|t| (handler, t)),
                     );
                 }
@@ -570,7 +624,7 @@ where
                 if work.config.contains(&node) {
                     if let Some(handler) = &self.nodes[node].on_done {
                         chosen.extend(
-                            self.eval(node, handler, &work.config, &work.context, None)
+                            self.eval(node, handler, &work.config, &work.context, None, false)
                                 .map(|t| (handler, t)),
                         );
                     }
@@ -581,10 +635,7 @@ where
                 // on the way up to the root. A state is asked once.
                 let mut took = NodeSet::new();
                 let mut declined = NodeSet::new();
-                for leaf in work.config.iter() {
-                    if !self.is_active_leaf(&work.config, leaf) {
-                        continue;
-                    }
+                for leaf in self.active_leaves(&work.config).iter() {
                     let mut current = Some(leaf);
                     while let Some(node) = current {
                         current = self.parent(node);
@@ -619,7 +670,7 @@ where
         // declared deeper in the tree wins, otherwise the earlier one.
         let mut kept: Vec<(&Handler<C, E>, Taken<'a, C, E>, NodeSet)> = Vec::new();
         for (handler, taken) in chosen {
-            let exits = self.exit_set(work, &taken);
+            let exits = self.conflict_set(work, &taken);
             let mut preempted = false;
             let mut replaced = Vec::new();
             for (i, (_, other, other_exits)) in kept.iter().enumerate() {
@@ -650,9 +701,17 @@ where
         for (handler, taken, exits) in kept {
             let (taken, exits) = match (&context, handler) {
                 (Some(updated), Handler::Dynamic(_)) => {
-                    match self.eval(taken.source, handler, &work.config, updated, event) {
+                    let eventless = matches!(trigger, Trigger::Always);
+                    match self.eval(
+                        taken.source,
+                        handler,
+                        &work.config,
+                        updated,
+                        event,
+                        eventless,
+                    ) {
                         Some(taken) => {
-                            let exits = self.exit_set(work, &taken);
+                            let exits = self.conflict_set(work, &taken);
                             if !exits.is_disjoint(&exited) {
                                 continue;
                             }
@@ -763,14 +822,31 @@ where
     fn exit_set(&self, work: &Work<C, E>, taken: &Taken<'_, C, E>) -> NodeSet {
         match self.domain(taken) {
             None => NodeSet::new(),
-            Some(domain) => work
-                .config
-                .iter()
-                .filter(|&n| {
-                    self.is_descendant(n, domain.node) || (domain.with_self && n == domain.node)
-                })
-                .collect(),
+            Some(domain) => self.exits_of(work, &domain),
         }
+    }
+
+    fn exits_of(&self, work: &Work<C, E>, domain: &Domain) -> NodeSet {
+        work.config
+            .iter()
+            .filter(|&n| {
+                self.is_descendant(n, domain.node) || (domain.with_self && n == domain.node)
+            })
+            .collect()
+    }
+
+    /// The states a transition needs to itself: the ones it exits, and the
+    /// state it stays inside. Two transitions that share one cannot both
+    /// run, or one would exit what the other keeps.
+    fn conflict_set(&self, work: &Work<C, E>, taken: &Taken<'_, C, E>) -> NodeSet {
+        let Some(domain) = self.domain(taken) else {
+            return NodeSet::new();
+        };
+        let mut set = self.exits_of(work, &domain);
+        if domain.node != taken.source {
+            set.insert(domain.node);
+        }
+        set
     }
 
     fn has_member_in(&self, set: &NodeSet, node: usize) -> bool {
@@ -784,10 +860,9 @@ where
             let parent = self.parent(node).expect("a history state has a parent");
             let targets = match work.history.get(&node) {
                 Some(remembered) => remembered.clone(),
-                None if !self.nodes[node].history_default.is_empty() => {
-                    self.nodes[node].history_default.clone()
-                }
-                None => self.nodes[parent].initial.into_iter().collect(),
+                // Without a default of its own, the builder gave it the
+                // parent's initial state.
+                None => self.nodes[node].history_default.clone(),
             };
             for &target in &targets {
                 self.add_descendants(work, target, set, false);
@@ -893,7 +968,7 @@ where
     fn start_activities(&self, node: usize, context: &C, effects: &mut Vec<Effect<E>>) {
         for (index, (delay, _)) in self.nodes[node].after.iter().enumerate() {
             effects.push(Effect::Schedule {
-                id: self.timer_id(node, index),
+                id: Some(self.timer_id(node, index)),
                 delay: *delay,
                 signal: Signal(Sig::After { node, index }),
             });
@@ -922,7 +997,11 @@ where
             if self.nodes[node].kind != NodeKind::Final {
                 continue;
             }
-            let parent = self.parent(node).expect("a final state has a parent");
+            let Some(parent) = self.parent(node) else {
+                // The machine itself is final: it is done as it starts.
+                work.done = true;
+                continue;
+            };
             let mut marker = if self.nodes[parent].kind == NodeKind::Parallel {
                 Some(parent)
             } else {
@@ -987,6 +1066,7 @@ where
         }
 
         // History states remember what was active before anything exits.
+        let leaves = self.active_leaves(&work.config);
         for state in exits.iter() {
             for &child in &self.nodes[state].children {
                 let NodeKind::History { deep } = self.nodes[child].kind else {
@@ -997,7 +1077,7 @@ where
                     .iter()
                     .filter(|&n| {
                         if deep {
-                            self.is_descendant(n, state) && self.is_active_leaf(&work.config, n)
+                            self.is_descendant(n, state) && leaves.contains(&n)
                         } else {
                             self.parent(n) == Some(state)
                         }

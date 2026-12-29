@@ -30,6 +30,9 @@ pub struct Transition<C> {
     pub(crate) reenter: bool,
     /// A change to the context as it is once the exit actions have run.
     pub(crate) update: Option<Update<C>>,
+    /// The event stops here and nothing happens, as with `forbid`. A JSON
+    /// transition with `reject` decides this after its guard.
+    pub(crate) refused: bool,
 }
 
 /// Makes the next context from the current one. Machines loaded from JSON
@@ -62,6 +65,7 @@ impl<C> Transition<C> {
             context: None,
             reenter: false,
             update: None,
+            refused: false,
         }
     }
 
@@ -72,6 +76,7 @@ impl<C> Transition<C> {
             context: None,
             reenter: false,
             update: None,
+            refused: false,
         }
     }
 
@@ -82,6 +87,7 @@ impl<C> Transition<C> {
             context: None,
             reenter: false,
             update: None,
+            refused: false,
         }
     }
 
@@ -179,6 +185,7 @@ pub(crate) enum Handler<C, E> {
         targets: Vec<usize>,
         context: Option<C>,
         reenter: bool,
+        update: Option<Update<C>>,
     },
     Dynamic(HandlerFn<C, E>),
 }
@@ -343,19 +350,12 @@ pub(crate) fn resolve_target<C, E>(
     };
 
     if let Some(rest) = target.strip_prefix('#') {
-        if let Some(&node) = ids.get(rest) {
-            return Ok(node);
-        }
-        // `#id.child.path`: ids may contain dots, so try the longest id first.
-        for (at, _) in rest.rmatch_indices('.') {
-            if at > 0 && rest.as_bytes()[at - 1] == b'\\' {
-                continue;
-            }
-            if let Some(&node) = ids.get(&rest[..at]) {
-                return descend(node, &rest[at + 1..]);
-            }
-        }
-        return Err(format!("no state has the id `{rest}`"));
+        // An exact lookup, as in JavaScript: the text after `#` is a state's
+        // id and is never split into a path.
+        return ids
+            .get(rest)
+            .copied()
+            .ok_or_else(|| format!("no state has the id `{rest}`"));
     }
     if let Some(path) = target.strip_prefix('.') {
         return descend(source, path);

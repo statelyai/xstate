@@ -74,6 +74,12 @@ fn matches_the_javascript_reference() {
     let mut checked = 0;
     let mut failures = Vec::new();
 
+    // `zip` would stop at the shorter list and skip a case without a word.
+    assert_eq!(
+        cases.as_array().unwrap().len(),
+        expected["cases"].as_array().unwrap().len(),
+        "expected.json is out of date"
+    );
     for (case, recorded) in cases
         .as_array()
         .unwrap()

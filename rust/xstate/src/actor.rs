@@ -2,6 +2,7 @@ use std::any::{Any, TypeId};
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::future::Future;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
@@ -348,6 +349,9 @@ where
             let mut snapshot = (*state.snapshot).clone();
             snapshot.status = Status::Stopped;
             state.snapshot = Arc::new(snapshot);
+            // In the same lock, so that an event being handled on another
+            // thread cannot put its snapshot over this one.
+            state.lifecycle = Lifecycle::Stopped;
             state.snapshot.clone()
         };
         self.inner.shut_down();
@@ -522,12 +526,24 @@ where
     }
 
     fn after_step(self: &Arc<Self>, snapshot: &Arc<Snapshot<C>>, effects: Vec<Effect<E>>) {
+        // The snapshot is already stored. If an effect or a subscriber
+        // panics, the others are still told and a finished actor still shuts
+        // down, and then the panic goes on.
+        let mut panic = None;
         for effect in effects {
-            self.execute(effect);
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| self.execute(effect))) {
+                panic = Some(payload);
+                break;
+            }
         }
-        self.notify(snapshot);
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| self.notify(snapshot))) {
+            panic.get_or_insert(payload);
+        }
         if snapshot.status != Status::Active {
             self.shut_down();
+        }
+        if let Some(payload) = panic {
+            resume_unwind(payload);
         }
     }
 
@@ -537,8 +553,21 @@ where
             .iter()
             .map(|(_, listener)| listener.clone())
             .collect();
+        let mut panic = None;
         for listener in listeners {
-            listener(snapshot);
+            // An effect or an earlier subscriber stopped the actor: the
+            // stopped snapshot has been delivered and this one is out of date.
+            if snapshot.status == Status::Active
+                && lock(&self.state).lifecycle == Lifecycle::Stopped
+            {
+                break;
+            }
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| listener(snapshot))) {
+                panic.get_or_insert(payload);
+            }
+        }
+        if let Some(payload) = panic {
+            resume_unwind(payload);
         }
     }
 
@@ -582,12 +611,17 @@ where
             Effect::Schedule { id, delay, signal } => {
                 // Register the timer before setting it, in case it fires
                 // before `set_timeout` returns.
-                let (token, replaced) = {
+                let (token, id, replaced) = {
                     let mut state = lock(&self.state);
+                    if state.lifecycle == Lifecycle::Stopped {
+                        return;
+                    }
                     state.next_id += 1;
                     let token = state.next_id;
+                    // A schedule without an id gets a key no other can have.
+                    let id = id.unwrap_or_else(|| format!("xstate.raise.{token}"));
                     let replaced = state.timers.insert(id.clone(), (token, None));
-                    (token, replaced)
+                    (token, id, replaced)
                 };
                 if let Some((_, Some(timer))) = replaced {
                     self.clock.clear_timeout(timer);
@@ -606,10 +640,16 @@ where
                         inner.enqueue(signal, Origin::Timer(key, token));
                     }),
                 );
-                let mut state = lock(&self.state);
-                match state.timers.get_mut(&id) {
-                    Some((t, slot)) if *t == token => *slot = Some(timer),
-                    _ => {}
+                let kept = match lock(&self.state).timers.get_mut(&id) {
+                    Some((t, slot)) if *t == token => {
+                        *slot = Some(timer);
+                        true
+                    }
+                    _ => false,
+                };
+                if !kept {
+                    // Cancelled, replaced or stopped while it was being set.
+                    self.clock.clear_timeout(timer);
                 }
             }
             Effect::Cancel { id } => {

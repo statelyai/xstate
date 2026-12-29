@@ -2,6 +2,7 @@
 
 use proc_macro::TokenStream;
 use quote::quote;
+use syn::ext::IdentExt;
 use syn::{parse_macro_input, Data, DeriveInput, Error, LitStr};
 
 /// Implements `EventType` for an enum. Each variant becomes one event type.
@@ -62,10 +63,12 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             })?;
         }
         let ident = &variant.ident;
+        // `r#type` is the name `type`.
+        let bare = ident.unraw().to_string();
         let name = match (rename, case) {
             (Some(lit), _) => lit.value(),
-            (None, Some(case)) => case.apply(&ident.to_string()),
-            (None, None) => ident.to_string(),
+            (None, Some(case)) => case.apply(&bare),
+            (None, None) => bare.clone(),
         };
         if names.contains(&name) {
             return Err(Error::new_spanned(
@@ -76,10 +79,7 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
         arms.push(quote! { Self::#ident { .. } => #name });
 
         // `Event::Deposit(u32)` gets `Event::DEPOSIT: EventKey<Event, u32>`.
-        let key = syn::Ident::new(
-            &Case::ScreamingSnake.apply(&ident.to_string()),
-            ident.span(),
-        );
+        let key = syn::Ident::new(&Case::ScreamingSnake.apply(&bare), ident.span());
         let doc = format!("Listens for [`{}::{ident}`].", input.ident);
         keys.push(match &variant.fields {
             syn::Fields::Unit => quote! {
@@ -195,23 +195,28 @@ fn expand_state_key(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream>
             })?;
         }
         let ident = &variant.ident;
+        // `r#type` is the name `type`.
+        let bare = ident.unraw().to_string();
         let name = match (rename, case) {
             (Some(lit), _) => lit.value(),
-            (None, Some(case)) => case.apply(&ident.to_string()),
-            (None, None) => ident.to_string(),
+            (None, Some(case)) => case.apply(&bare),
+            (None, None) => bare.clone(),
         };
-        if name.is_empty() || name.contains(['.', '#']) {
+        // A dot separates keys in a path unless a backslash escapes it.
+        let bare_dot = name.replace("\\.", "").contains('.');
+        if name.is_empty() || name.contains('#') || bare_dot {
             return Err(Error::new_spanned(
                 ident,
-                "a state key cannot be empty or contain `.` or `#`",
+                "a state key cannot be empty or contain `#` or an unescaped `.`",
             ));
         }
         arms.push(quote! { Self::#ident => #name });
     }
 
     let ident = &input.ident;
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     Ok(quote! {
-        impl ::xstate::StateKey for #ident {
+        impl #impl_generics ::xstate::StateKey for #ident #ty_generics #where_clause {
             fn key(&self) -> &'static str {
                 match self {
                     #(#arms,)*
@@ -219,13 +224,15 @@ fn expand_state_key(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream>
             }
         }
 
-        impl ::core::convert::From<#ident> for ::std::string::String {
-            fn from(state: #ident) -> Self {
+        impl #impl_generics ::core::convert::From<#ident #ty_generics> for ::std::string::String
+        #where_clause
+        {
+            fn from(state: #ident #ty_generics) -> Self {
                 ::xstate::StateKey::key(&state).to_owned()
             }
         }
 
-        impl ::core::convert::AsRef<str> for #ident {
+        impl #impl_generics ::core::convert::AsRef<str> for #ident #ty_generics #where_clause {
             fn as_ref(&self) -> &str {
                 ::xstate::StateKey::key(self)
             }

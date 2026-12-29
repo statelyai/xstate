@@ -1,7 +1,7 @@
 # Development
 
 This library lives in the `rust/` folder of the [XState monorepo](https://github.com/statelyai/xstate).
-Use Rust 1.75 or later. Run the commands below from `rust/`.
+The library builds on Rust 1.75 (`cargo build -p xstate --features serde,json`). The commands below need a current stable Rust, because the `tokio` feature and the tests do. Run them from `rust/`.
 CI (`.github/workflows/rust.yml` at the repository root) runs on every PR that touches `rust/`.
 
 ```sh

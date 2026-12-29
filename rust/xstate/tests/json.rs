@@ -148,9 +148,51 @@ async fn an_invoked_actor_reports_to_on_done_and_on_error() {
     let actor = Actor::new(machine).start();
     actor.wait_for(|s| s.matches("done")).await.unwrap();
 
-    let machine = JsonMachine::from_json(&definition(json!("x")), sources).unwrap();
+    let machine = JsonMachine::from_json(&definition(json!("x")), sources.clone()).unwrap();
     let actor = Actor::new(machine).start();
     actor.wait_for(|s| s.matches("failed")).await.unwrap();
+
+    // The event is `xstate.done.actor` with the invoke's id in `actorId`,
+    // as in JavaScript, so a state can also listen for it directly. Two
+    // invokes in one state each get their own `onDone`.
+    let machine = JsonMachine::from_json(
+        &json!({
+            "initial": "working",
+            "context": {},
+            "states": {
+                "working": {
+                    "invoke": [
+                        { "id": "slow", "src": "never", "onDone": { "target": "wrong" } },
+                        { "id": "job", "src": "double", "input": 4 }
+                    ],
+                    "on": {
+                        "xstate.done.actor": [
+                            { "matches": { "actorId": "other" }, "target": "wrong" },
+                            { "matches": { "actorId": "job" }, "target": "done" }
+                        ]
+                    }
+                },
+                "done": { "type": "final" },
+                "wrong": {}
+            }
+        }),
+        sources.actor("never", |_: Value| std::future::pending()),
+    )
+    .unwrap();
+    let actor = Actor::new(machine).start();
+    actor.wait_for(|s| s.matches("done")).await.unwrap();
+}
+
+#[test]
+fn a_huge_delay_loads() {
+    let machine = load(json!({
+        "initial": "a",
+        "states": { "a": { "after": { "1e300": { "target": "b" } } }, "b": {} }
+    }))
+    .unwrap();
+    let (snapshot, effects) = machine.initial();
+    assert!(snapshot.matches("a"));
+    assert_eq!(effects.len(), 1);
 }
 
 #[test]
@@ -190,8 +232,10 @@ fn a_definition_that_is_wrong_says_where() {
         "$.states.a.on.go: a transition is an object such as { \"target\": \"done\" }"
     );
     assert_eq!(
-        error(json!({ "initial": "a", "states": { "a": { "on": { "go": { "target": "nowhere" } } } } })),
-        "a transition on state `(machine).a` targets `nowhere`: state `(machine)` has no child `nowhere`"
+        error(
+            json!({ "initial": "a", "states": { "a": { "on": { "go": { "target": "nowhere" } } } } })
+        ),
+        "a transition on state `a` targets `nowhere`: state `(machine)` has no child `nowhere`"
     );
     assert_eq!(
         error(json!({

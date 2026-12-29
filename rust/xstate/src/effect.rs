@@ -1,6 +1,5 @@
 use std::any::Any;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -70,9 +69,10 @@ pub enum Effect<E> {
     /// Give a value to the actor's [`on`](crate::Actor::on) listeners.
     Emit(Emitted),
     /// After `delay`, pass `signal` to the machine. A later schedule with the
-    /// same `id` replaces this one.
+    /// same `id` replaces this one. Without an id it cannot be replaced or
+    /// cancelled.
     Schedule {
-        id: String,
+        id: Option<String>,
         delay: Duration,
         signal: Signal<E>,
     },
@@ -114,8 +114,6 @@ pub struct Enqueue<'a, C, E> {
     pub(crate) raised: Vec<E>,
 }
 
-static NEXT_RAISE_ID: AtomicU64 = AtomicU64::new(0);
-
 impl<'a, C, E> Enqueue<'a, C, E> {
     pub(crate) fn new(context: &'a C, active: &'a dyn Fn(&str) -> bool) -> Self {
         Self {
@@ -154,9 +152,11 @@ impl<'a, C, E> Enqueue<'a, C, E> {
 
     /// Sends `event` to this machine after `delay`.
     pub fn raise_after(&mut self, delay: Duration, event: E) {
-        let n = NEXT_RAISE_ID.fetch_add(1, Ordering::Relaxed);
-        let id = format!("xstate.raise.{n}");
-        self.schedule(id, delay, event);
+        self.effects.push(Effect::Schedule {
+            id: None,
+            delay,
+            signal: Signal::from(event),
+        });
     }
 
     /// Sends `event` to this machine after `delay`. Scheduling again with the
@@ -164,7 +164,7 @@ impl<'a, C, E> Enqueue<'a, C, E> {
     /// drops it.
     pub fn schedule(&mut self, id: impl Into<String>, delay: Duration, event: E) {
         self.effects.push(Effect::Schedule {
-            id: id.into(),
+            id: Some(id.into()),
             delay,
             signal: Signal::from(event),
         });

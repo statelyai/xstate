@@ -176,8 +176,10 @@ fn nested_states_and_targets() {
             "m.a.one",
             "m.a.two",
             "top",
-            "top.shallow",
-            "top.deep"
+            // A state without an id is named by its place in the tree,
+            // whatever id a state above it has.
+            "m.b.shallow",
+            "m.b.deep"
         ]
     );
     assert!(send(&machine, [Event::Next]).matches("a.two"));
@@ -462,7 +464,12 @@ fn delays_are_effects() {
         .unwrap();
 
     let (waiting, effects) = machine.initial();
-    let [Effect::Schedule { id, delay, signal }] = <[_; 1]>::try_from(effects).unwrap() else {
+    let [Effect::Schedule {
+        id: Some(id),
+        delay,
+        signal,
+    }] = <[_; 1]>::try_from(effects).unwrap()
+    else {
         panic!("expected one schedule");
     };
     assert_eq!(delay, Duration::from_secs(5));
@@ -683,4 +690,164 @@ fn a_region_that_changes_its_mind_cannot_leave_twice() {
     assert!(snapshot.matches("work.left.b"));
     assert!(snapshot.matches("work.right.x"));
     assert!(!snapshot.matches("off"));
+}
+
+#[test]
+fn a_fixed_transition_keeps_its_after_exit_update() {
+    let machine = M::builder("m", 0)
+        .initial("a")
+        .state("a", |s| {
+            s.on(
+                Event::NEXT,
+                Transition::to("b").after_exit(|count| count + 1),
+            )
+        })
+        .state("b", |s| s)
+        .build()
+        .unwrap();
+    assert_eq!(*send(&machine, [Event::Next]).context(), 1);
+}
+
+#[test]
+fn targets_that_cannot_be_active_together_are_refused() {
+    let both = || Transition::to_all(["b", "c"]);
+    let Err(error) = M::builder("m", 0)
+        .initial("a")
+        .state("a", |s| s.on(Event::NEXT, both()))
+        .state("b", |s| s)
+        .state("c", |s| s)
+        .build()
+    else {
+        panic!("b and c are exclusive");
+    };
+    assert!(matches!(error, BuildError::InvalidState { .. }), "{error}");
+
+    // Two regions of a parallel state are fine.
+    M::builder("m", 0)
+        .initial("a")
+        .state("a", |s| {
+            s.on(Event::NEXT, Transition::to_all(["p.l.two", "p.r.two"]))
+        })
+        .state("p", |s| {
+            s.parallel()
+                .state("l", |s| {
+                    s.initial("one").state("one", |s| s).state("two", |s| s)
+                })
+                .state("r", |s| {
+                    s.initial("one").state("one", |s| s).state("two", |s| s)
+                })
+        })
+        .build()
+        .unwrap();
+}
+
+#[test]
+fn a_history_default_cannot_lead_back_to_itself() {
+    let Err(error) = M::builder("m", 0)
+        .initial("off")
+        .state("off", |s| s.on(Event::NEXT, "on.h"))
+        .state("on", |s| s.initial("a").state("a", |s| s).history("h", "h"))
+        .build()
+    else {
+        panic!("the default is the history state itself");
+    };
+    assert!(matches!(error, BuildError::InvalidState { .. }), "{error}");
+}
+
+#[test]
+fn a_history_state_can_be_the_initial_state() {
+    let machine = M::builder("m", 0)
+        .initial("on")
+        .state("on", |s| {
+            s.initial("h")
+                .history("h", "b")
+                .state("a", |s| s.on(Event::NEXT, "b"))
+                .state("b", |s| s.on(Event::NEXT, "a"))
+                .on(Event::STOP, "off")
+        })
+        .state("off", |s| s.on(Event::NEXT, "on"))
+        .build()
+        .unwrap();
+    assert!(machine.initial().0.matches("on.b"));
+    // Entering `on` again goes through the history state.
+    let snapshot = send(&machine, [Event::Next, Event::Stop, Event::Next]);
+    assert!(snapshot.matches("on.a"));
+    let resolved = machine.resolve_state(StateValue::from("on"), 0).unwrap();
+    assert!(resolved.matches("on.b"));
+}
+
+#[test]
+fn a_parallel_value_named_by_one_region_fills_the_others() {
+    let machine = M::builder("m", 0)
+        .parallel()
+        .state("left", |s| s.initial("a").state("a", |s| s))
+        .state("right", |s| s.initial("x").state("x", |s| s))
+        .build()
+        .unwrap();
+    let snapshot = machine.resolve_state(StateValue::from("left"), 0).unwrap();
+    assert!(snapshot.matches("left.a") && snapshot.matches("right.x"));
+}
+
+#[test]
+fn a_delay_or_completion_function_that_queues_is_handled() {
+    let machine = M::builder("m", 0)
+        .initial("a")
+        .state("a", |s| {
+            s.after_with(Duration::from_secs(1), |_, enq| {
+                enq.emit("timeout");
+                None
+            })
+        })
+        .build()
+        .unwrap();
+    let (snapshot, effects) = machine.initial();
+    let [Effect::Schedule { signal, .. }] = <[_; 1]>::try_from(effects).unwrap() else {
+        panic!("expected one schedule");
+    };
+    let (_, effects) = machine.transition(&snapshot, signal);
+    assert!(matches!(&effects[..], [Effect::Emit(_)]), "{effects:?}");
+}
+
+#[test]
+fn a_delayed_raise_is_the_same_every_time() {
+    let machine = M::builder("m", 0)
+        .initial("a")
+        .state("a", |s| {
+            s.on_with(Event::NEXT, |_, _, enq| {
+                enq.raise_after(Duration::from_secs(1), Event::Other);
+                Some(Transition::stay())
+            })
+        })
+        .build()
+        .unwrap();
+    let (snapshot, _) = machine.initial();
+    let first = format!("{:?}", machine.transition(&snapshot, Event::Next).1);
+    assert!(machine.can(&snapshot, &Event::Next));
+    let second = format!("{:?}", machine.transition(&snapshot, Event::Next).1);
+    assert_eq!(first, second);
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn a_snapshot_whose_history_remembers_a_history_state_is_refused() {
+    let machine = M::builder("m", 0)
+        .initial("off")
+        .state("off", |s| s.on(Event::NEXT, "on.hist"))
+        .state("on", |s| {
+            s.initial("first")
+                .state("first", |s| s)
+                .history("hist", "first")
+        })
+        .build()
+        .unwrap();
+    let saved = |remembered: &str| -> Snapshot<u32> {
+        serde_json::from_value(serde_json::json!({
+            "value": "off", "context": 0, "status": "active", "tags": [],
+            "history": { "m.on.hist": [remembered] },
+        }))
+        .unwrap()
+    };
+    assert!(machine.restore(&saved("m.on.first")).is_ok());
+    assert!(machine.restore(&saved("m.on.hist")).is_err());
+    assert!(machine.restore(&saved("m.off")).is_err());
 }

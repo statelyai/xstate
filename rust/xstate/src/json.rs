@@ -281,6 +281,9 @@ impl Machine<Value, JsonEvent, Value> {
     }
 }
 
+/// A thousand years. Longer delays are cut to this.
+const MAX_DELAY_SECS: f64 = 1000.0 * 365.25 * 24.0 * 3600.0;
+
 const NODE_KEYS: &[&str] = &[
     "id",
     "key",
@@ -411,9 +414,10 @@ fn run_effect(act: &Act, enq: &mut Enqueue<'_, Value, JsonEvent>) {
     match act {
         Act::Assign(_) => {}
         Act::Raise { event, id, delay } => match (id, delay) {
-            (Some(id), delay) => enq.schedule(id.clone(), delay.unwrap_or_default(), event.clone()),
+            // Only a delay makes a raise wait. An id names it for `cancel`.
+            (Some(id), Some(delay)) => enq.schedule(id.clone(), *delay, event.clone()),
             (None, Some(delay)) => enq.raise_after(*delay, event.clone()),
-            (None, None) => enq.raise(event.clone()),
+            (_, None) => enq.raise(event.clone()),
         },
         Act::Emit(event) => enq.emit(event.clone()),
         Act::Cancel(id) => enq.cancel(id.clone()),
@@ -489,7 +493,11 @@ fn handler(branches: Vec<Branch>) -> HandlerFn<Value, JsonEvent> {
                 }
             }
             if branch.reject {
-                return Some(Transition::stay());
+                // Nothing happens and no parent state gets the event.
+                return Some(Transition {
+                    refused: true,
+                    ..Transition::stay()
+                });
             }
             for act in &branch.acts {
                 run_effect(act, enq);
@@ -500,6 +508,7 @@ fn handler(branches: Vec<Branch>) -> HandlerFn<Value, JsonEvent> {
                 targets: branch.targets.clone(),
                 context: None,
                 reenter: branch.reenter,
+                refused: false,
                 update: assigns.then(|| {
                     let branch = branch.clone();
                     Update(Arc::new(move |context| branch.assign(context)))
@@ -629,10 +638,10 @@ impl<'a> Loader<'a> {
             }
         }
 
-        let id = match root.get("id") {
-            Some(Value::String(id)) => id.clone(),
+        let (id, place) = match root.get("id") {
+            Some(Value::String(id)) => (id.clone(), id.clone()),
             Some(_) => return invalid("$.id", "expected a string"),
-            None => "(machine)".to_owned(),
+            None => ("(machine)".to_owned(), String::new()),
         };
         let context = match root.get("context") {
             Some(context) => {
@@ -642,7 +651,7 @@ impl<'a> Loader<'a> {
             }
             None => Value::Object(Map::new()),
         };
-        let mut builder = loader.node(root, id.clone(), id, "$", true)?;
+        let mut builder = loader.node(root, id.clone(), id, &place, "$", true)?;
         builder.context = Some(context);
 
         let machine_output = match root.get("output") {
@@ -699,7 +708,12 @@ impl<'a> Loader<'a> {
     fn duration(&self, value: &Value, path: &str) -> Result<Duration, JsonError> {
         let millis = |millis: f64| {
             if millis.is_finite() && millis >= 0.0 {
-                Ok(Duration::from_secs_f64(millis / 1000.0))
+                // JavaScript takes any number. Past a thousand years the
+                // exact value makes no difference, and a clock can still
+                // add it to the current time.
+                Ok(Duration::from_secs_f64(
+                    (millis / 1000.0).min(MAX_DELAY_SECS),
+                ))
             } else {
                 invalid(path, "a delay is a number of milliseconds, zero or more")
             }
@@ -945,6 +959,10 @@ impl<'a> Loader<'a> {
         json: &Map<String, Value>,
         key: String,
         id: String,
+        // The state's place in the tree: the machine's id, if it was given
+        // one, and the keys down to this state. A state without an id of
+        // its own is named by it, as in JavaScript.
+        place: &str,
         path: &str,
         is_root: bool,
     ) -> Result<StateBuilder<Value, JsonEvent>, JsonError> {
@@ -1078,14 +1096,23 @@ impl<'a> Loader<'a> {
             for (key, child) in object(states, &format!("{path}.states"))? {
                 let path = format!("{path}.states.{key}");
                 let child = object(child, &path)?;
+                let child_place = match place {
+                    "" => key.clone(),
+                    place => format!("{place}.{key}"),
+                };
                 let child_id = match child.get("id") {
                     Some(Value::String(id)) => id.clone(),
                     Some(_) => return invalid(&format!("{path}.id"), "expected a string"),
-                    None => format!("{id}.{key}"),
+                    None => child_place.clone(),
                 };
-                builder
-                    .states
-                    .push(self.node(child, key.clone(), child_id, &path, false)?);
+                builder.states.push(self.node(
+                    child,
+                    key.clone(),
+                    child_id,
+                    &child_place,
+                    &path,
+                    false,
+                )?);
             }
         }
 
@@ -1187,8 +1214,10 @@ impl<'a> Loader<'a> {
         let input = json.get("input").cloned().unwrap_or(Value::Null);
         data(&input, &format!("{path}.input"))?;
 
-        let done = format!("xstate.done.actor.{id}");
-        let error = format!("xstate.error.actor.{id}");
+        // As in JavaScript, every invoke reports with the same two event
+        // types and says which one it is in `actorId`.
+        let done = "xstate.done.actor".to_owned();
+        let error = "xstate.error.actor".to_owned();
         for (key, event_type) in [("onDone", &done), ("onError", &error)] {
             if let Some(transition) = json.get(key) {
                 let branches = self.branches(
@@ -1196,9 +1225,18 @@ impl<'a> Loader<'a> {
                     &format!("{path}.{key}"),
                     &mut builder.declared_targets,
                 )?;
+                let take = handler(branches);
+                let actor_id = Value::String(id.clone());
+                let only_this: HandlerFn<Value, JsonEvent> =
+                    Arc::new(move |context, event, enq| {
+                        if event.and_then(|event| event.get("actorId")) != Some(&actor_id) {
+                            return None;
+                        }
+                        take(context, event, enq)
+                    });
                 builder
                     .on
-                    .push((event_type.clone(), RawHandler::Dynamic(handler(branches))));
+                    .push((event_type.clone(), RawHandler::Dynamic(only_this)));
             }
         }
         let actor_id = id.clone();

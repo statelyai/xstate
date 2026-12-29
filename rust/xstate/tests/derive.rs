@@ -1,3 +1,26 @@
+#[derive(xstate::StateKey, Clone, Copy)]
+#[allow(non_camel_case_types, dead_code)]
+enum Odd<const N: usize> {
+    r#type,
+    #[state(rename = r"a\.b")]
+    Dotted,
+}
+
+#[derive(xstate::EventType)]
+#[allow(non_camel_case_types, dead_code)]
+enum RawEvent {
+    r#move(u8),
+}
+
+#[test]
+fn raw_names_generics_and_escaped_dots() {
+    use xstate::{EventType as _, StateKey as _};
+    assert_eq!(Odd::<3>::r#type.key(), "type");
+    assert_eq!(Odd::<3>::Dotted.key(), r"a\.b");
+    assert_eq!(RawEvent::r#move(1).event_type(), "move");
+    assert_eq!(RawEvent::MOVE.event_type(), "move");
+}
+
 use xstate::{EventKey, EventType, StateKey, Transition};
 
 #[derive(EventType)]

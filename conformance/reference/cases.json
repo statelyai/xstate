@@ -1346,5 +1346,320 @@
     "events": [
       "go"
     ]
+  },
+  {
+    "name": "region-conflict",
+    "definition": {
+      "id": "m",
+      "initial": "p",
+      "context": {},
+      "states": {
+        "p": {
+          "type": "parallel",
+          "on": {
+            "go": {
+              "target": ".a"
+            }
+          },
+          "states": {
+            "a": {
+              "tags": [
+                "a"
+              ],
+              "entry": {
+                "type": "@xstate.assign",
+                "context": {
+                  "entered": "a"
+                }
+              },
+              "on": {
+                "later": {
+                  "target": "#m.off"
+                }
+              }
+            },
+            "b": {
+              "on": {
+                "go": {
+                  "target": "#m.off"
+                }
+              }
+            }
+          }
+        },
+        "off": {
+          "on": {
+            "go": {
+              "target": "p"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "later"
+    ]
+  },
+  {
+    "name": "target-active-region",
+    "definition": {
+      "id": "m",
+      "context": {
+        "n": 0
+      },
+      "initial": "p",
+      "states": {
+        "p": {
+          "type": "parallel",
+          "on": {
+            "go": {
+              "target": ".a"
+            },
+            "deep": {
+              "target": ".c.y"
+            }
+          },
+          "states": {
+            "a": {
+              "exit": {
+                "type": "@xstate.assign",
+                "context": {
+                  "leftA": true
+                }
+              },
+              "entry": {
+                "type": "@xstate.assign",
+                "context": {
+                  "enteredA": true
+                }
+              }
+            },
+            "b": {
+              "exit": {
+                "type": "@xstate.assign",
+                "context": {
+                  "leftB": true
+                }
+              }
+            },
+            "c": {
+              "initial": "x",
+              "exit": {
+                "type": "@xstate.assign",
+                "context": {
+                  "leftC": true
+                }
+              },
+              "states": {
+                "x": {},
+                "y": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "deep"
+    ]
+  },
+  {
+    "name": "implicit-ids-under-an-id",
+    "definition": {
+      "id": "m",
+      "initial": "w",
+      "states": {
+        "w": {
+          "id": "flow",
+          "initial": "s",
+          "states": {
+            "s": {
+              "on": {
+                "a": {
+                  "target": "#m.w.t"
+                }
+              }
+            },
+            "t": {
+              "on": {
+                "a": {
+                  "target": "#flow"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "a"
+    ]
+  },
+  {
+    "name": "implicit-ids-without-machine-id",
+    "definition": {
+      "initial": "w",
+      "states": {
+        "w": {
+          "id": "flow",
+          "initial": "s",
+          "states": {
+            "s": {
+              "on": {
+                "a": {
+                  "target": "#w.t"
+                }
+              }
+            },
+            "t": {
+              "on": {
+                "a": {
+                  "target": "#flow"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "a"
+    ]
+  },
+  {
+    "name": "history-as-initial",
+    "definition": {
+      "initial": "a",
+      "states": {
+        "a": {
+          "initial": "h",
+          "states": {
+            "x": {
+              "on": {
+                "n": {
+                  "target": "y"
+                }
+              }
+            },
+            "y": {
+              "on": {
+                "n": {
+                  "target": "x"
+                },
+                "out": {
+                  "target": "#o"
+                }
+              }
+            },
+            "h": {
+              "type": "history",
+              "target": "y"
+            }
+          }
+        },
+        "o": {
+          "id": "o",
+          "on": {
+            "back": {
+              "target": "a"
+            },
+            "n": {
+              "target": "a.x"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "n",
+      "out",
+      "back"
+    ]
+  },
+  {
+    "name": "raise-with-id-is-immediate",
+    "definition": {
+      "initial": "a",
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "actions": [
+                {
+                  "type": "@xstate.raise",
+                  "event": {
+                    "type": "NEXT"
+                  },
+                  "id": "next"
+                }
+              ]
+            },
+            "NEXT": {
+              "target": "b"
+            }
+          }
+        },
+        "b": {
+          "on": {
+            "go": {
+              "target": "a"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "NEXT"
+    ]
+  },
+  {
+    "name": "reject-stops-the-event",
+    "definition": {
+      "initial": "a",
+      "context": {},
+      "on": {
+        "go": {
+          "context": {
+            "root": true
+          }
+        },
+        "other": {
+          "target": ".b"
+        }
+      },
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "reject": [
+                {
+                  "type": "denied"
+                }
+              ]
+            }
+          }
+        },
+        "b": {}
+      }
+    },
+    "events": [
+      "go",
+      "other"
+    ]
+  },
+  {
+    "name": "final-machine",
+    "definition": {
+      "type": "final",
+      "context": {
+        "n": 1
+      }
+    },
+    "events": [
+      "go"
+    ]
   }
 ]

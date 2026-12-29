@@ -66,7 +66,7 @@ Three levels. An implementation states which it passes, in its README.
 | Level | What | Source |
 | --- | --- | --- |
 | 1. Tables | The transition tables taken from `packages/core/test`: 110 rows of machine, start state, events, expected state. | `python/tests/upstream/*.json` |
-| 2. Reference | Shared JSON definitions, loaded through the implementation's JSON import. Every sequence of up to four events is compared with what the pinned JavaScript package recorded: value, context, status, output and tags after every step. | [`conformance/reference`](conformance/README.md): 26 machines, 2,030 steps |
+| 2. Reference | Shared JSON definitions, loaded through the implementation's JSON import. Every sequence of up to four events is compared with what the pinned JavaScript package recorded: value, context, status, output and tags after every step. | [`conformance/reference`](conformance/README.md): 34 machines, 2,290 steps |
 | 3. SCXML | The W3C SCXML 1.0 IRP tests, through the implementation's SCXML import. | `packages/xstate-scxml/test`, `csharp/tests/XState.Scxml.Tests/w3c` |
 
 Rules for all three:
@@ -95,13 +95,13 @@ As of 2026-12-29, from each folder's README and tests.
 | --- | --- | --- | --- |
 | Follows | `6.0.0-beta.12` | v6, version not pinned | `6.0.0-beta.16` |
 | Level 1: tables | 110 of 110 | Not run. Has its own ported tests | 110 of 110 |
-| Level 2: reference | Its own 11 machines against `6.0.0-beta.12` (`tests/test_reference.py`), not yet the shared cases | No | 2,030 of 2,030 steps |
+| Level 2: reference | Its own 11 machines against `6.0.0-beta.12` (`tests/test_reference.py`), not yet the shared cases | No | 2,290 of 2,290 steps |
 | Level 3: SCXML | 316 SCION fixtures (127 supplemental, 189 W3C), through a test adapter. No import API | 180 of 196 W3C tests, through `XState.Scxml` | The same 316 SCION fixtures as Python, all passing, through a test runner (`rust/scxml`). No import API |
 | Machine JSON import | Yes, without expressions | Yes | Yes, without expressions, join or route states (`json` feature) |
 | Persistence | Snapshots, children and timers | Snapshots, `persisted-snapshot/v1` JSON | Snapshots only |
 | Typed events and context | Dataclasses, checked by type checkers | Records, `On<Toggle>` | Enums. Event keys give handlers the typed payload; state names can be an enum. Paths, ids and reachability are checked when the machine is built |
 | Guide and example in the package | Yes | No | Yes (`AGENTS.md`, `examples/checkout.rs`) |
-| Benchmark | No | No | `cargo run --release --example bench`: about 0.35 µs for the toggle and 2 µs for the four regions |
+| Benchmark | No | No | `cargo run --release --example bench`: about 0.4 µs for the toggle and 2.3 µs for the four regions |
 
 ## Open questions
 

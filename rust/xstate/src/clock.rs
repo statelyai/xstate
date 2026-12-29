@@ -70,11 +70,12 @@ impl SimulatedClock {
                 let mut inner = lock(&self.inner);
                 match inner.timers.keys().next().copied() {
                     Some(key) if key.0 <= until => {
-                        inner.now = key.0;
+                        // A callback may have moved time further already.
+                        inner.now = inner.now.max(key.0);
                         inner.timers.remove(&key)
                     }
                     _ => {
-                        inner.now = until;
+                        inner.now = inner.now.max(until);
                         None
                     }
                 }

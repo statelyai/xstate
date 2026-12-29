@@ -706,3 +706,120 @@ async fn wait_for_sees_a_change_made_while_it_registers() {
         thread.join().unwrap();
     }
 }
+
+fn two_states() -> Machine<(), &'static str> {
+    Machine::<(), &'static str>::builder("m", ())
+        .initial("a")
+        .state("a", |s| s.on("go", "b").on("end", "done"))
+        .state("b", |s| s)
+        .state("done", |s| s.final_state())
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn a_panicking_subscriber_does_not_starve_the_others() {
+    let actor = Actor::new(two_states()).start();
+    let _first = actor.subscribe(|_| panic!("subscriber failed"));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let _second = actor.subscribe(move |s: &Snapshot<()>| log.lock().unwrap().push(s.status()));
+    let sender = actor.clone();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sender.send("end")));
+    assert!(result.is_err(), "the panic still reaches the sender");
+    assert_eq!(*seen.lock().unwrap(), [Status::Done]);
+}
+
+#[test]
+fn a_panicking_effect_still_finishes_the_actor() {
+    let machine = Machine::<(), &'static str>::builder("m", ())
+        .initial("a")
+        .state("a", |s| {
+            s.on_with("end", |_, _, enq| {
+                enq.action(|| panic!("effect failed"));
+                Some(Transition::to("done"))
+            })
+        })
+        .state("done", |s| s.final_state())
+        .build()
+        .unwrap();
+    let actor = Actor::new(machine).start();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let _sub = actor.subscribe(move |s: &Snapshot<()>| log.lock().unwrap().push(s.status()));
+    let sender = actor.clone();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sender.send("end")));
+    assert!(result.is_err());
+    assert_eq!(*seen.lock().unwrap(), [Status::Done]);
+}
+
+#[test]
+fn a_subscriber_that_stops_the_actor_ends_the_older_notification() {
+    let actor = Actor::new(two_states()).start();
+    let stopper = actor.clone();
+    let _first = actor.subscribe(move |s: &Snapshot<()>| {
+        if s.matches("b") && s.status() == Status::Active {
+            stopper.stop();
+        }
+    });
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let _second = actor.subscribe(move |s: &Snapshot<()>| log.lock().unwrap().push(s.status()));
+    actor.send("go");
+    assert_eq!(*seen.lock().unwrap(), [Status::Stopped]);
+    assert_eq!(actor.snapshot().status(), Status::Stopped);
+}
+
+#[test]
+fn a_timer_set_after_stopping_is_not_kept() {
+    #[derive(Clone, Default)]
+    struct Counting {
+        set: Arc<Mutex<u32>>,
+        cleared: Arc<Mutex<u32>>,
+    }
+    impl xstate::Clock for Counting {
+        fn set_timeout(&self, _: Duration, _: Box<dyn FnOnce() + Send>) -> xstate::TimerId {
+            *self.set.lock().unwrap() += 1;
+            xstate::TimerId(1)
+        }
+        fn clear_timeout(&self, _: xstate::TimerId) {
+            *self.cleared.lock().unwrap() += 1;
+        }
+    }
+    let clock = Counting::default();
+    let stopper: Arc<Mutex<Option<Actor<(), &'static str>>>> = Arc::default();
+    let handle = stopper.clone();
+    let machine = Machine::<(), &'static str>::builder("m", ())
+        .initial("a")
+        .state("a", |s| {
+            s.on_with("go", move |_, _, enq| {
+                let handle = handle.clone();
+                enq.action(move || {
+                    if let Some(actor) = handle.lock().unwrap().take() {
+                        actor.stop();
+                    }
+                });
+                enq.raise_after(Duration::from_secs(1), "late");
+                Some(Transition::stay())
+            })
+        })
+        .build()
+        .unwrap();
+    let actor = Actor::with_options(machine, ActorOptions::new().clock(clock.clone())).start();
+    *stopper.lock().unwrap() = Some(actor.clone());
+    actor.send("go");
+    assert_eq!(*clock.set.lock().unwrap(), 0);
+}
+
+#[test]
+fn simulated_time_never_goes_back() {
+    use xstate::Clock;
+    let clock = SimulatedClock::new();
+    let inner = clock.clone();
+    clock.set_timeout(
+        Duration::from_secs(5),
+        Box::new(move || inner.advance(Duration::from_secs(10))),
+    );
+    clock.advance(Duration::from_secs(10));
+    assert_eq!(clock.now(), Duration::from_secs(15));
+}

@@ -89,7 +89,9 @@ fn upstream_transition_tables() {
     for file in files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
         let table: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-        let machine = state(Machine::builder("(machine)", ()), &table["machine"])
+        // The tables' machines have no id, so their states are named by
+        // their keys alone: `#B.dot` is the state `dot` in `B`.
+        let machine = state(Machine::builder("", ()), &table["machine"])
             .build()
             .unwrap_or_else(|e| panic!("{name}: {e}"));
 
