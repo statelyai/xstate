@@ -44,6 +44,17 @@ This file ships in the crate. `README.md` has the full reference and
 - On Tokio, create the actor with
   `ActorOptions::new().spawner(TokioSpawner::current())` (feature `tokio`).
 
+## Load a machine from JSON
+
+- With the `json` feature: `JsonMachine::from_json(&definition, Sources::new())?`
+  loads XState's JSON format. Context is a `serde_json::Value`, events are
+  `JsonEvent::new("type").with("field", value)`.
+- Named guards, actions, actors and delays come from `Sources`:
+  `.guard("name", |context, event, params| ..)`, `.action("name", |params| ..)`,
+  `.actor("name", |input| async move { Ok(output) })`, `.delay("name", duration)`.
+- Use this for definitions that arrive as data. Write machines that live in
+  Rust code with the builder, which is typed.
+
 ## Run and test
 
 - Pure: `let (snapshot, effects) = machine.initial();` then

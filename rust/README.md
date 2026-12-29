@@ -342,12 +342,70 @@ Futures run on one thread each by default, which needs no async runtime. With th
 
 With the `serde` feature, a `Snapshot` serializes to the same shape as an XState snapshot: `{"value":{"paying":"charging"},"context":{..},"status":"active"}`. Pass a saved snapshot to `ActorOptions::snapshot` to continue from it. Entry actions do not run again. Timers and invoked children start over.
 
+## Machines from JSON
+
+With the `json` feature, `Machine::from_json` loads the [JSON format](https://github.com/statelyai/xstate/blob/next/docs/serialization.md) that `machineToJSON` writes in JavaScript. The same definition takes the same steps in every language: the tests compare this crate with the JavaScript package on [shared cases](https://github.com/statelyai/xstate/tree/next/conformance).
+
+A machine loaded from JSON has a `serde_json::Value` context and takes `JsonEvent`s. Guards, actions, actors and delays that the definition names come from `Sources`.
+
+```rust
+# #[cfg(feature = "json")]
+# fn main() -> Result<(), xstate::json::JsonError> {
+use serde_json::json;
+use xstate::json::{JsonEvent, JsonMachine, Sources};
+
+let definition = json!({
+    "id": "door",
+    "initial": "closed",
+    "context": { "opened": 0 },
+    "states": {
+        "closed": {
+            "on": {
+                "open": [
+                    { "guard": { "type": "hasKey" }, "target": "open", "context": { "opened": 1 } },
+                    { "reject": [{ "type": "locked" }] }
+                ]
+            }
+        },
+        "open": { "on": { "close": { "target": "closed" } } }
+    }
+});
+
+let sources = Sources::new().guard("hasKey", |_context, event, _params| {
+    event.and_then(|event| event.get("key")).is_some()
+});
+let machine = JsonMachine::from_json(&definition, sources)?;
+
+let (snapshot, _) = machine.initial();
+let (snapshot, _) = machine.transition(&snapshot, JsonEvent::new("open"));
+assert!(snapshot.matches("closed"));
+let (snapshot, _) = machine.transition(&snapshot, JsonEvent::new("open").with("key", "brass"));
+assert!(snapshot.matches("open"));
+assert_eq!(snapshot.context()["opened"], 1);
+# Ok(())
+# }
+# #[cfg(not(feature = "json"))]
+# fn main() {}
+```
+
+Loading checks the whole definition and fails with the path of the first problem, such as ``$.states.closed.on.open[0].guard: no guard is named `hasKey` ``.
+
+| In the definition | Supported |
+| --- | --- |
+| States: atomic, compound, parallel, final with `output`, history, choice, fork | Yes |
+| `on` with wildcards and `matches`, `always`, `after`, `timeout` and `onTimeout`, `reenter`, `reject` | Yes. Rejection reasons are not recorded |
+| Guards by name, `@xstate.not`, `@xstate.stateIn`, and guards declared in the definition | Yes |
+| `@xstate.assign`, `@xstate.raise` with `delay` and `id`, `@xstate.emit`, `@xstate.cancel`, `@xstate.log`, actions by name | Yes |
+| `invoke` with `src`, `id`, `input`, `onDone`, `onError` | Yes |
+| `@expr` and `@code` expressions, join and route states, state `input`, `onSnapshot` and `timeout` on an invoke | No. Loading fails and names the path |
+
 ## Features
 
 | Feature | Default | Adds |
 | --- | --- | --- |
 | `derive` | yes | `#[derive(EventType)]` |
 | `serde` | no | `Serialize` and `Deserialize` for `Snapshot`, `StateValue` and `Status` |
+| `json` | no | `Machine::from_json`, `JsonEvent`, `Sources` |
 | `tokio` | no | `TokioSpawner` |
 
 ## Differences from XState for JavaScript
@@ -368,7 +426,7 @@ The semantics follow XState v6: transition functions with an effect queue, no `g
 
 When several parallel regions handle the same event, each transition function sees the context returned by the ones before it.
 
-Not in this version: importing machines from XState JSON, choice, fork, join and route states, state input, `timeout` and `onTimeout`, rejections, the ask pattern, inspection, persisting child actors, and SCXML.
+Not in this version: exporting a machine to JSON, expressions in JSON definitions, join and route states, state input, rejection reasons, the ask pattern, inspection, persisting child actors, and SCXML. Choice and fork states, `timeout` and `onTimeout` exist for machines loaded from JSON; in Rust code, write an `always` or `after` transition.
 
 ## Conformance and speed
 
@@ -377,7 +435,7 @@ This crate follows the repository's [guide for language implementations](https:/
 | Level | Result |
 | --- | --- |
 | 1. Transition tables from `packages/core/test` | 110 of 110 (`xstate/tests/upstream.rs`) |
-| 2. Step-by-step comparison with the JavaScript package | Not yet |
+| 2. Step-by-step comparison with the JavaScript package | 1,932 of 1,932 steps over 22 machines match `xstate@6.0.0-beta.16` (`xstate/tests/reference.rs`) |
 | 3. SCXML (W3C tests) | Not yet. There is no SCXML import |
 
 `cargo run --release --example bench` measures a pure transition. On a shared cloud Linux container it took about 1 µs for a two-state toggle and 5 µs for a parallel state with four nested regions, and about 1 µs per event through an actor. The engine allocates on every transition and has not been tuned.

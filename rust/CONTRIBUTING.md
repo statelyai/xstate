@@ -21,6 +21,7 @@ The code blocks in `README.md` are the crate's front page on docs.rs and run as 
 | `xstate/src/builder.rs` | `StateBuilder`, and the checks `build()` makes |
 | `xstate/src/engine.rs` | The statechart algorithm: selecting transitions, exit and entry sets, settling |
 | `xstate/src/actor.rs` | `Actor`: the mailbox, running effects, timers, subscriptions |
+| `xstate/src/json.rs` | `Machine::from_json`: XState's JSON format, loaded onto the builder |
 | `xstate/src/child.rs` | Invoked and spawned children: futures, machines, callbacks |
 | `xstate/src/clock.rs`, `spawner.rs` | `SystemClock`, `SimulatedClock`, `ThreadSpawner`, `TokioSpawner` |
 | `xstate-derive/` | `#[derive(EventType)]` |
@@ -28,6 +29,10 @@ The code blocks in `README.md` are the crate's front page on docs.rs and run as 
 ## Behavior changes
 
 `xstate/tests/machine.rs` covers the pure machine and `xstate/tests/actor.rs` the running actor. Add a test for each behavior you change. Where XState for JavaScript defines the behavior, follow `packages/core` in this repository, and list any difference that remains in the README.
+
+## Shared tests
+
+`xstate/tests/upstream.rs` runs the transition tables in `python/tests/upstream`. `xstate/tests/reference.rs` runs the machines in [`conformance/reference`](../conformance/README.md) and compares every step with what JavaScript recorded in `expected.json`. When JavaScript and Rust disagree, fix Rust. To cover a new behavior, add a case to `cases.json` and regenerate `expected.json` as that folder's README describes.
 
 ## Releases
 

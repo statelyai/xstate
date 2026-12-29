@@ -6,11 +6,11 @@ use crate::child::Child;
 use crate::effect::Enqueue;
 use crate::event::{is_wildcard, Descriptor, EventType};
 use crate::machine::{
-    resolve_target, ActionFn, BuildError, Handler, HandlerFn, Inner, Machine, Node, NodeKind,
-    Transition,
+    resolve_target, ActionFn, BuildError, DoneEventFn, Handler, HandlerFn, Inner, Machine, Node,
+    NodeKind, Transition,
 };
 
-enum RawHandler<C, E> {
+pub(crate) enum RawHandler<C, E> {
     Forbidden,
     Static(Transition<C>),
     Dynamic(HandlerFn<C, E>),
@@ -22,22 +22,24 @@ enum RawHandler<C, E> {
 /// [`state`](Self::state) hands a builder for each child state to a closure.
 /// Call [`build`](Self::build) on the machine's builder when it is complete.
 pub struct StateBuilder<C, E> {
-    key: String,
-    id: Option<String>,
-    kind: Option<NodeKind>,
-    initial: Option<String>,
-    states: Vec<StateBuilder<C, E>>,
-    on: Vec<(String, RawHandler<C, E>)>,
-    always: Vec<RawHandler<C, E>>,
-    after: Vec<(Duration, RawHandler<C, E>)>,
-    on_done: Option<RawHandler<C, E>>,
-    entry: Vec<ActionFn<C, E>>,
-    exit: Vec<ActionFn<C, E>>,
-    invoke: Vec<Child<C, E>>,
-    tags: Vec<String>,
-    history_default: Option<String>,
+    pub(crate) key: String,
+    pub(crate) id: Option<String>,
+    pub(crate) kind: Option<NodeKind>,
+    pub(crate) initial: Option<String>,
+    pub(crate) states: Vec<StateBuilder<C, E>>,
+    pub(crate) on: Vec<(String, RawHandler<C, E>)>,
+    pub(crate) always: Vec<RawHandler<C, E>>,
+    pub(crate) after: Vec<(Duration, RawHandler<C, E>)>,
+    pub(crate) on_done: Option<RawHandler<C, E>>,
+    pub(crate) entry: Vec<ActionFn<C, E>>,
+    pub(crate) exit: Vec<ActionFn<C, E>>,
+    pub(crate) invoke: Vec<Child<C, E>>,
+    pub(crate) tags: Vec<String>,
+    pub(crate) history_default: Vec<String>,
+    /// Targets that functions may return, checked when the machine is built.
+    pub(crate) declared_targets: Vec<String>,
     /// Only the machine's own builder has a context.
-    context: Option<C>,
+    pub(crate) context: Option<C>,
 }
 
 impl<C, E> Machine<C, E> {
@@ -53,7 +55,7 @@ impl<C, E> Machine<C, E> {
 }
 
 impl<C, E> StateBuilder<C, E> {
-    fn new(key: String) -> Self {
+    pub(crate) fn new(key: String) -> Self {
         Self {
             key,
             id: None,
@@ -68,7 +70,8 @@ impl<C, E> StateBuilder<C, E> {
             exit: Vec::new(),
             invoke: Vec::new(),
             tags: Vec::new(),
-            history_default: None,
+            history_default: Vec::new(),
+            declared_targets: Vec::new(),
             context: None,
         }
     }
@@ -121,7 +124,7 @@ impl<C, E> StateBuilder<C, E> {
     fn add_history(mut self, key: String, default: String, deep: bool) -> Self {
         let mut history = Self::new(key);
         history.kind = Some(NodeKind::History { deep });
-        history.history_default = Some(default);
+        history.history_default = vec![default];
         self.states.push(history);
         self
     }
@@ -233,7 +236,10 @@ impl<C, E> StateBuilder<C, E> {
     where
         F: Fn(&C, &mut Enqueue<'_, C, E>) + Send + Sync + 'static,
     {
-        self.entry.push(Arc::new(action));
+        self.entry.push(Arc::new(move |context, enq| {
+            action(context, enq);
+            None
+        }));
         self
     }
 
@@ -242,7 +248,10 @@ impl<C, E> StateBuilder<C, E> {
     where
         F: Fn(&C, &mut Enqueue<'_, C, E>) + Send + Sync + 'static,
     {
-        self.exit.push(Arc::new(action));
+        self.exit.push(Arc::new(move |context, enq| {
+            action(context, enq);
+            None
+        }));
         self
     }
 
@@ -274,8 +283,16 @@ impl<C, E: EventType> StateBuilder<C, E> {
     /// Builds a machine that produces `output(context)` when it reaches a
     /// top-level final state.
     pub fn build_with_output<O>(
-        mut self,
+        self,
         output: impl Fn(&C) -> O + Send + Sync + 'static,
+    ) -> Result<Machine<C, E, O>, BuildError> {
+        self.build_inner(Arc::new(move |snapshot| output(&snapshot.context)), None)
+    }
+
+    pub(crate) fn build_inner<O>(
+        mut self,
+        output: Arc<dyn Fn(&crate::Snapshot<C>) -> O + Send + Sync>,
+        done_event: Option<DoneEventFn<E>>,
     ) -> Result<Machine<C, E, O>, BuildError> {
         let context = self
             .context
@@ -374,10 +391,14 @@ impl<C, E: EventType> StateBuilder<C, E> {
                 .map(|(delay, handler)| Ok((delay, resolve(handler)?)))
                 .collect::<Result<_, BuildError>>()?;
             let on_done = raw.on_done.map(resolve).transpose()?;
-            let history_default = match raw.history_default {
-                Some(target) => vec![resolve_one(&target)?],
-                None => Vec::new(),
-            };
+            let history_default = raw
+                .history_default
+                .iter()
+                .map(|target| resolve_one(target))
+                .collect::<Result<_, _>>()?;
+            for target in &raw.declared_targets {
+                resolve_one(target)?;
+            }
 
             let node = &mut nodes[index];
             node.initial = initial;
@@ -394,7 +415,8 @@ impl<C, E: EventType> StateBuilder<C, E> {
                 context,
                 nodes,
                 ids,
-                output: Arc::new(output),
+                output,
+                done_event,
             }),
         })
     }
@@ -407,7 +429,8 @@ struct Raw<C, E> {
     always: Vec<RawHandler<C, E>>,
     after: Vec<(Duration, RawHandler<C, E>)>,
     on_done: Option<RawHandler<C, E>>,
-    history_default: Option<String>,
+    history_default: Vec<String>,
+    declared_targets: Vec<String>,
 }
 
 fn flatten<C, E>(
@@ -422,7 +445,10 @@ fn flatten<C, E>(
         (None, None) => state.key.clone(),
     };
     if let Some(parent) = parent {
-        if state.key.is_empty() || state.key.contains(['.', '#']) {
+        if state.key.is_empty()
+            || state.key.contains('#')
+            || crate::machine::segments(&state.key).count() != 1
+        {
             return Err(BuildError::InvalidKey {
                 state: nodes[parent].id.clone(),
                 key: state.key,
@@ -469,6 +495,7 @@ fn flatten<C, E>(
         after: state.after,
         on_done: state.on_done,
         history_default: state.history_default,
+        declared_targets: state.declared_targets,
     });
     for child in state.states {
         let child = flatten(child, Some(index), nodes, raw)?;

@@ -130,7 +130,11 @@ impl<C, K: StateKey> From<K> for Transition<C> {
 
 pub(crate) type HandlerFn<C, E> =
     Arc<dyn Fn(&C, Option<&E>, &mut Enqueue<'_, C, E>) -> Option<Transition<C>> + Send + Sync>;
-pub(crate) type ActionFn<C, E> = Arc<dyn Fn(&C, &mut Enqueue<'_, C, E>) + Send + Sync>;
+/// An entry or exit action. It may return a new context.
+pub(crate) type ActionFn<C, E> = Arc<dyn Fn(&C, &mut Enqueue<'_, C, E>) -> Option<C> + Send + Sync>;
+/// Makes the event that tells the machine a state completed, from that
+/// state's id and the id of the final state that completed it.
+pub(crate) type DoneEventFn<E> = Arc<dyn Fn(&str, Option<&str>) -> E + Send + Sync>;
 
 pub(crate) enum Handler<C, E> {
     /// The event stops here and no ancestor handles it.
@@ -177,7 +181,10 @@ pub(crate) struct Inner<C, E, O> {
     /// In document order, so a parent comes before its children.
     pub nodes: Vec<Node<C, E>>,
     pub ids: HashMap<String, usize>,
-    pub output: Arc<dyn Fn(&C) -> O + Send + Sync>,
+    pub output: Arc<dyn Fn(&crate::Snapshot<C>) -> O + Send + Sync>,
+    /// When set, a completed state is announced with this event, which
+    /// states handle like any other, instead of through `on_done`.
+    pub done_event: Option<DoneEventFn<E>>,
 }
 
 /// A statechart: states, the transitions between them, and the starting
@@ -247,6 +254,31 @@ impl<C, E, O> Machine<C, E, O> {
     }
 }
 
+/// Splits a path at each `.` that is not written as `\.`. The backslash
+/// stays in the segment: a state whose key contains a dot is named with it.
+pub(crate) fn segments(path: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(path);
+    std::iter::from_fn(move || {
+        let path = rest?;
+        let bytes = path.as_bytes();
+        let mut at = 0;
+        while at < bytes.len() {
+            match bytes[at] {
+                b'\\' if bytes.get(at + 1) == Some(&b'.') => at += 2,
+                b'.' => break,
+                _ => at += 1,
+            }
+        }
+        if at < bytes.len() {
+            rest = Some(&path[at + 1..]);
+            Some(&path[..at])
+        } else {
+            rest = None;
+            Some(path)
+        }
+    })
+}
+
 /// Finds the state a target string refers to, seen from `source`.
 pub(crate) fn resolve_target<C, E>(
     nodes: &[Node<C, E>],
@@ -256,7 +288,7 @@ pub(crate) fn resolve_target<C, E>(
 ) -> Result<usize, String> {
     let descend = |start: usize, path: &str| -> Result<usize, String> {
         let mut current = start;
-        for key in path.split('.') {
+        for key in segments(path) {
             current = nodes[current]
                 .children
                 .iter()
@@ -273,6 +305,9 @@ pub(crate) fn resolve_target<C, E>(
         }
         // `#id.child.path`: ids may contain dots, so try the longest id first.
         for (at, _) in rest.rmatch_indices('.') {
+            if at > 0 && rest.as_bytes()[at - 1] == b'\\' {
+                continue;
+            }
             if let Some(&node) = ids.get(&rest[..at]) {
                 return descend(node, &rest[at + 1..]);
             }
@@ -304,7 +339,7 @@ pub enum BuildError {
     UnknownEvent { state: String, event: String },
     /// Two states share an id.
     DuplicateId { id: String },
-    /// A state key is empty or contains `.` or `#`.
+    /// A state key is empty, or contains `#` or a `.` that is not written `\.`.
     InvalidKey { state: String, key: String },
     /// A final or history state has child states, or a parallel state names
     /// an initial child.
@@ -335,7 +370,7 @@ impl fmt::Display for BuildError {
             Self::DuplicateId { id } => write!(f, "two states have the id `{id}`"),
             Self::InvalidKey { state, key } => write!(
                 f,
-                "state `{state}` has a child with the key `{key}`; keys cannot be empty or contain `.` or `#`"
+                "state `{state}` has a child with the key `{key}`; keys cannot be empty or contain `#`, and a `.` in a key is written `\\.`"
             ),
             Self::InvalidState { state, reason } => write!(f, "state `{state}` {reason}"),
         }

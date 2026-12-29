@@ -26,6 +26,7 @@
     "/python/",
     "/csharp/",
     "/rust/",
+    "/conformance/",
     // Templates are standalone scaffolds with their own lockfiles and are not
     // installed into this workspace, so type-aware rules have no program to
     // work with. `pnpm lint` covers them in a second, non-type-aware pass

@@ -17,7 +17,7 @@ This is a monorepo containing XState, @xstate/store, and related packages.
 ## Python, C# and Rust (`python/`, `csharp/`, `rust/`)
 
 - `python/` (PyPI `xstate`), `csharp/` (NuGet `XState`) and `rust/` (crate `xstate`, not published yet) are not pnpm packages. Do not add changesets for them; follow their own CONTRIBUTING.md for commands and releases.
-- Every implementation follows [IMPLEMENTATIONS.md](IMPLEMENTATIONS.md): same behavior as `packages/core`, an API that belongs to the language, and the shared tests. Update its status table when an implementation gains or loses something.
+- Every implementation follows [IMPLEMENTATIONS.md](IMPLEMENTATIONS.md): same behavior as `packages/core`, the same machine JSON, an API that belongs to the language, and the shared tests in `conformance/`. Update its status table when an implementation gains or loses something.
 - Commits that touch `csharp/` should use Conventional Commit titles: Release Please reads them for C# versions.
 
 ## XState v6 (alpha)

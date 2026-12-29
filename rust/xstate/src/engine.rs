@@ -135,9 +135,7 @@ where
 
     /// The machine's output, once the snapshot is done.
     pub fn output(&self, snapshot: &Snapshot<C>) -> Option<O> {
-        snapshot
-            .is_done()
-            .then(|| (self.inner.output)(&snapshot.context))
+        snapshot.is_done().then(|| (self.inner.output)(snapshot))
     }
 
     /// A snapshot in the given states with the given context, without
@@ -461,17 +459,17 @@ where
         match trigger {
             Trigger::Event(event) => {
                 let event_type = event.event_type();
-                node.on
+                // The most specific descriptor first; equals in the order
+                // they were declared.
+                let mut matched: Vec<(usize, &Handler<C, E>)> = node
+                    .on
                     .iter()
                     .filter_map(|(descriptor, handler)| {
                         descriptor_score(descriptor, event_type).map(|score| (score, handler))
                     })
-                    // The most specific descriptor wins; the first of equals.
-                    .rev()
-                    .max_by_key(|(score, _)| *score)
-                    .map(|(_, handler)| handler)
-                    .into_iter()
-                    .collect()
+                    .collect();
+                matched.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                matched.into_iter().map(|(_, handler)| handler).collect()
             }
             Trigger::Always => node.always.iter().collect(),
             Trigger::After(..) | Trigger::Done(..) => Vec::new(),
@@ -812,10 +810,13 @@ where
         for action in actions {
             let active = self.active_check(&work.config);
             let mut enq = Enqueue::new(&work.context, &active);
-            action(&work.context, &mut enq);
+            let context = action(&work.context, &mut enq);
             let Enqueue {
                 effects, raised, ..
             } = enq;
+            if let Some(context) = context {
+                work.context = context;
+            }
             work.effects.extend(effects);
             work.internal.extend(raised.into_iter().map(Sig::Event));
         }
@@ -864,9 +865,8 @@ where
             } else {
                 if parent == 0 {
                     work.done = true;
-                } else {
-                    work.internal.push_back(Sig::Done(parent));
                 }
+                self.announce_done(work, parent, Some(node));
                 self.parent(parent)
             };
             while let Some(state) = marker {
@@ -879,11 +879,21 @@ where
                 completed.push(state);
                 if state == 0 {
                     work.done = true;
-                } else {
-                    work.internal.push_back(Sig::Done(state));
                 }
+                self.announce_done(work, state, None);
                 marker = self.parent(state);
             }
+        }
+    }
+
+    fn announce_done(&self, work: &mut Work<C, E>, state: usize, by: Option<usize>) {
+        match &self.done_event {
+            Some(event) => {
+                let event = event(&self.nodes[state].id, by.map(|n| &*self.nodes[n].id));
+                work.internal.push_back(Sig::Event(event));
+            }
+            None if state != 0 => work.internal.push_back(Sig::Done(state)),
+            None => {}
         }
     }
 

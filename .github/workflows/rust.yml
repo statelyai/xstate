@@ -9,12 +9,16 @@ on:
       - 'rust/**'
       # The transition tables shared with JavaScript and Python.
       - 'python/tests/upstream/**'
+      # The machines compared step by step with JavaScript.
+      - 'conformance/**'
       - '.github/workflows/rust.yml'
   pull_request:
     paths:
       - 'rust/**'
       # The transition tables shared with JavaScript and Python.
       - 'python/tests/upstream/**'
+      # The machines compared step by step with JavaScript.
+      - 'conformance/**'
       - '.github/workflows/rust.yml'
 
 permissions:
@@ -43,7 +47,7 @@ jobs:
       # The oldest supported Rust builds the library. The `tokio` feature and
       # the tests need whatever Tokio needs, which is newer.
       - if: matrix.rust != 'stable'
-        run: cargo build -p xstate --features serde
+        run: cargo build -p xstate --features serde,json
       - if: matrix.rust == 'stable'
         run: cargo test --all-features
       - if: matrix.rust == 'stable'
@@ -56,3 +60,19 @@ jobs:
         run: cargo doc --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings
+
+  # The recorded JavaScript results must be what the pinned package produces.
+  reference:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: conformance/reference
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --prefix "$RUNNER_TEMP/reference" xstate@6.0.0-beta.16
+      - run: node generate.cjs --check
+        env:
+          XSTATE_JS: ${{ runner.temp }}/reference/node_modules/xstate

@@ -20,7 +20,7 @@ impl StateValue {
     /// Whether the state at `path` is active. `path` is a dot-separated list
     /// of state keys from the root, such as `"playing.paused"`.
     pub fn matches(&self, path: impl AsRef<str>) -> bool {
-        let keys: Vec<&str> = path.as_ref().split('.').collect();
+        let keys: Vec<&str> = crate::machine::segments(path.as_ref()).collect();
         self.matches_keys(&keys)
     }
 

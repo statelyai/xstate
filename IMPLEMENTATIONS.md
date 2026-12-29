@@ -9,7 +9,7 @@ Status: draft. The [status table](#where-each-implementation-stands) records wha
 - One top-level folder named after the language: `python/`, `csharp/`, `rust/`. Call it "XState for Python", not a port.
 - The package is named `xstate` in the language's registry, in that registry's casing.
 - The folder has `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `LICENSE`, and nothing from pnpm. No changesets.
-- One workflow per language in `.github/workflows/`, filtered to the folder, the workflow file, and `python/tests/upstream/**` (the shared tables, until they move; see [open questions](#open-questions)).
+- One workflow per language in `.github/workflows/`, filtered to the folder, the workflow file, `conformance/**` and `python/tests/upstream/**` (the shared tables, until they move; see [open questions](#open-questions)).
 - The README names the JavaScript version it follows, such as `xstate@6.0.0-beta.12`, and the tests pin the same version.
 
 ## 2. Same behavior
@@ -29,7 +29,17 @@ Given the same machine and the same events, every implementation reaches the sam
 
 Where the language makes one of these impossible, the README says so in a table of differences.
 
-## 3. An API that belongs to the language
+## 3. The same JSON
+
+Every implementation imports [XState's JSON format](docs/serialization.md), the one `machineToJSON` writes, and the same definition behaves the same in every language.
+
+- One call loads a definition, with the guards, actions, actors and delays it names supplied by name.
+- A definition that is not valid fails to load, with the JSON path of the problem. Unknown keys are errors, as they are in JavaScript.
+- A part of the format the implementation does not run yet also fails to load, by name. It is never skipped.
+- The README lists which parts of the format are supported.
+- Level 2 of [the tests](#6-the-same-tests) proves it: the shared definitions in `conformance/reference` go through this import.
+
+## 4. An API that belongs to the language
 
 Follow the semantics, not the JavaScript spelling. A user of the language should not be able to tell that the library started somewhere else.
 
@@ -39,7 +49,7 @@ Follow the semantics, not the JavaScript spelling. A user of the language should
 - **Use the language's own tools** for async work, cancellation, time, errors and serialization. Do not ship a runtime the ecosystem already has.
 - **Name things the way the language does**, and keep XState's words where they carry meaning: machine, state, transition, context, event, actor, snapshot, invoke, spawn, emit, raise.
 
-## 4. Easy for an agent
+## 5. Easy for an agent
 
 An agent with no prior knowledge of the library should be able to write a correct machine from what ships in the package.
 
@@ -49,29 +59,29 @@ An agent with no prior knowledge of the library should be able to write a correc
 - Error messages name the state, the event or the target, and say what was expected.
 - One obvious way to do each thing. If there are two, the guide says which to use.
 
-## 5. The same tests
+## 6. The same tests
 
 Three levels. An implementation states which it passes, in its README.
 
 | Level | What | Source |
 | --- | --- | --- |
 | 1. Tables | The transition tables taken from `packages/core/test`: 110 rows of machine, start state, events, expected state. | `python/tests/upstream/*.json` |
-| 2. Reference | The same event sequences sent to the implementation and to the pinned JavaScript package, comparing value, context, status, output and tags after every step. | `python/tests/test_reference.py` is the model |
+| 2. Reference | Shared JSON definitions, loaded through the implementation's JSON import. Every sequence of up to four events is compared with what the pinned JavaScript package recorded: value, context, status, output and tags after every step. | [`conformance/reference`](conformance/README.md): 22 machines, 1,932 steps |
 | 3. SCXML | The W3C SCXML 1.0 IRP tests, through the implementation's SCXML import. | `packages/xstate-scxml/test`, `csharp/tests/XState.Scxml.Tests/w3c` |
 
 Rules for all three:
 
 - Failures are an exact list with a reason each. A listed test that starts passing fails the suite, so the list cannot go stale.
 - No test is skipped to get green.
-- A behavior bug found in one implementation becomes a row in the shared tables, so every implementation gets the test.
+- A behavior bug found in one implementation becomes a shared case, so every implementation gets the test.
 
-## 6. Fast enough to say so
+## 7. Fast enough to say so
 
 - A benchmark in the folder that anyone can run, on two shared machines: a two-state toggle and a parallel state with four nested regions.
 - The README gives the numbers and the machine they were measured on. No claim of speed without them.
 - The pure transition does no I/O, takes no lock, and its cost does not grow with the number of states that are not active.
 
-## 7. Feature checklist
+## 8. Feature checklist
 
 An implementation lists each of these as supported, different, or missing:
 
@@ -83,11 +93,11 @@ As of 2026-12-29, from each folder's README and tests.
 
 | | Python | C# | Rust |
 | --- | --- | --- | --- |
-| Follows | `6.0.0-beta.12` | v6, version not pinned | v6, version not pinned |
+| Follows | `6.0.0-beta.12` | v6, version not pinned | `6.0.0-beta.16` |
 | Level 1: tables | 110 of 110 | Not run. Has its own ported tests | 110 of 110 |
-| Level 2: reference | Yes | No | No |
+| Level 2: reference | Its own 11 machines against `6.0.0-beta.12` (`tests/test_reference.py`), not yet the shared cases | No | 1,932 of 1,932 steps |
 | Level 3: SCXML | 316 SCION fixtures (127 supplemental, 189 W3C), through a test adapter. No import API | 180 of 196 W3C tests, through `XState.Scxml` | No |
-| Machine JSON import | Yes | Yes | No |
+| Machine JSON import | Yes, without expressions | Yes | Yes, without expressions, join or route states (`json` feature) |
 | Persistence | Snapshots, children and timers | Snapshots, `persisted-snapshot/v1` JSON | Snapshots only |
 | Typed events and context | Dataclasses, checked by type checkers | Records, `On<Toggle>` | Enums. Event keys give handlers the typed payload; state names can be an enum. Paths, ids and reachability are checked when the machine is built |
 | Guide and example in the package | Yes | No | Yes (`AGENTS.md`, `examples/checkout.rs`) |
@@ -95,6 +105,7 @@ As of 2026-12-29, from each folder's README and tests.
 
 ## Open questions
 
-- **Where the shared tests live.** They sit in `python/tests/upstream` because Python extracted them first. A top-level `conformance/` folder would make them belong to no one language.
+- **Where the shared tests live.** The level 2 cases are in a top-level `conformance/` folder that belongs to no one language. The level 1 tables still sit in `python/tests/upstream` because Python extracted them first, and could move there too.
+- **Python and C# on the shared cases.** Python compares its own machines with an older JavaScript version, and C# has no comparison. Both should run `conformance/reference`.
 - **One SCXML suite.** Python runs the SCION fixtures and C# the W3C IRP files. They overlap but are not the same set.
-- **How strict level 2 is** for a typed language, where a data-only machine has to be built from JSON before it can be compared.
+- **Expressions.** `@expr` and `@code` need an evaluator per language. Until one expression language is chosen for all, a definition that uses them is not portable.

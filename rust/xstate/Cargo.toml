@@ -17,12 +17,15 @@ default = ["derive"]
 derive = ["dep:xstate-derive"]
 # `Serialize` and `Deserialize` for snapshots and state values.
 serde = ["dep:serde"]
+# `Machine::from_json`: machines loaded from XState's JSON format.
+json = ["dep:serde_json"]
 # `TokioSpawner`, which runs invoked futures on a Tokio runtime.
 tokio = ["dep:tokio"]
 
 [dependencies]
 xstate-derive = { version = "=1.0.0-alpha.0", path = "../xstate-derive", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
 tokio = { version = "1", features = ["rt"], optional = true }
 
 [dev-dependencies]

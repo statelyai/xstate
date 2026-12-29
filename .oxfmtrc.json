@@ -16,6 +16,7 @@
     "/python",
     "/csharp",
     "/rust",
+    "/conformance",
     "*.md",
     "*.mdx"
   ]
