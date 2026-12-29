@@ -87,15 +87,23 @@ Before entering beta, run the built and packed consumer checks with both TypeScr
 
 ### Examples and development dependencies
 
-<!-- Maintained check commands from package.json and scripts/check-*.js; fixture overrides from pnpm-workspace.yaml. -->
+Run `pnpm build` from the repository root to generate the package declarations, as CI does. Then choose which examples to typecheck.
 
-`pnpm check:examples` typechecks and builds all 49 TypeScript examples, runs every discovered example regression test, and verifies donut persistence through a CLI restart. Run `pnpm build` first so standalone example compilers consume generated package declarations. Node-based writer and occupancy tests run separately through `pnpm test:tooling`; the remaining example tests use Vitest. New example test files are discovered automatically.
+- To check one example, run `pnpm typecheck:examples effect-workflows`. You can pass other project names or paths.
+- To check all configured examples, run `pnpm typecheck:examples`. The [checker](scripts/typecheck-examples.js) looks for `examples/*/tsconfig.json` and `examples/_shared/*/tsconfig.json` and follows project references.
+
+The checker doesn't build examples or run tests. After typechecking, run `pnpm postinstall` to restore the source redirects for development.
+
+CI runs tests separately. The root Vitest configuration includes `examples/effect-workflows` in `pnpm test`. CI runs `pnpm --filter @xstate/example-cloudflare-worker-actor test` for the Cloudflare Worker example.
 
 `pnpm test:tooling` generates the bundled core documentation and API stability manifest before running the tooling tests, including the agent CLI checks. It can run after `pnpm install` without a separate package build.
 
-`node scripts/typecheck-examples.js` checks every example with a `tsconfig.json`, including referenced projects behind solution configs; pass project names or paths to select examples. Any compiler failure exits nonzero. `examples/readme.md` has no project configuration and is skipped. Every current TypeScript example has a build script and participates in the CI gate.
+To build a standalone starter, copy a directory from [templates](templates/), such as `templates/vanilla-ts`, outside the workspace. Include its `pnpm-lock.yaml`. Run these commands in the copy.
 
-`pnpm check:templates` installs and builds all four standalone starter templates with their own frozen lockfiles.
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm build
+```
 
 `pnpm check:exports` requires every public export of `xstate`, `@xstate/scxml`,
 `@xstate/effect`, `@xstate/react`, `@xstate/vue`,
