@@ -26,6 +26,7 @@ import {
   STATE_DELIMITER,
   STATE_IDENTIFIER,
   XSTATE_REJECTION,
+  XSTATE_SPAWN,
   XSTATE_STOP,
   XSTATE_TIMER
 } from './constants.ts';
@@ -98,6 +99,9 @@ import {
   withActorSelfAndParent,
   withActorScope
 } from './actorScope.ts';
+
+// A null owner marks a spawn. Restored refs can lack ownership information.
+const invokeOwners = new WeakMap<AnyActor, string | null>();
 
 type AnyStateNodeIterable = Iterable<AnyStateNode>;
 
@@ -1729,6 +1733,17 @@ function microstep(
         actorScope,
         actions
       );
+      if (resolvedState.children !== nextState.children) {
+        for (const effect of resolvedActions) {
+          if (
+            effect.kind === 'builtin' &&
+            effect.type === XSTATE_SPAWN &&
+            !invokeOwners.has(effect.actor)
+          ) {
+            invokeOwners.set(effect.actor, null);
+          }
+        }
+      }
       nextState = resolvedState;
       executableActions.push(...resolvedActions);
     };
@@ -1794,7 +1809,11 @@ function microstep(
           const enqueue = createTransitionEnqueue(actorScope, stopActions, []);
           for (const invokeDef of exitStateNode.invoke) {
             const child = nextState.children[invokeDef.id];
-            if (child) enqueue.stop(child);
+            if (!child) continue;
+            const owner = invokeOwners.get(child);
+            if (owner === undefined || owner === exitStateNode.id) {
+              enqueue.stop(child);
+            }
           }
           resolveEffects(stopActions);
         }
@@ -2014,6 +2033,7 @@ function microstep(
               onRejection: undefined,
               _relayRejections: !!invokeDef.onRejection
             });
+            invokeOwners.set(actor, stateNodeToEnter.id);
             (actor as { _invoked?: boolean })._invoked = true;
 
             const spawnEffect = createSpawnEffect(actor);
