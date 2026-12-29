@@ -836,18 +836,25 @@ fn a_snapshot_whose_history_remembers_a_history_state_is_refused() {
         .state("on", |s| {
             s.initial("first")
                 .state("first", |s| s)
+                .state("second", |s| s.initial("deep").state("deep", |s| s))
                 .history("hist", "first")
         })
         .build()
         .unwrap();
-    let saved = |remembered: &str| -> Snapshot<u32> {
+    let saved = |remembered: &[&str]| -> Snapshot<u32> {
         serde_json::from_value(serde_json::json!({
             "value": "off", "context": 0, "status": "active", "tags": [],
-            "history": { "m.on.hist": [remembered] },
+            "history": { "m.on.hist": remembered },
         }))
         .unwrap()
     };
-    assert!(machine.restore(&saved("m.on.first")).is_ok());
-    assert!(machine.restore(&saved("m.on.hist")).is_err());
-    assert!(machine.restore(&saved("m.off")).is_err());
+    assert!(machine.restore(&saved(&["m.on.first"])).is_ok());
+    assert!(machine.restore(&saved(&["m.on.hist"])).is_err());
+    assert!(machine.restore(&saved(&["m.off"])).is_err());
+    // Two children of one state cannot both have been active, and a
+    // shallow history state only remembers children of its parent.
+    assert!(machine
+        .restore(&saved(&["m.on.first", "m.on.second"]))
+        .is_err());
+    assert!(machine.restore(&saved(&["m.on.second.deep"])).is_err());
 }

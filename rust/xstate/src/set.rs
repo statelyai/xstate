@@ -67,6 +67,24 @@ impl NodeSet {
             .is_some_and(|word| word & (1 << (index % 64)) != 0)
     }
 
+    /// The lowest member from `from` to `to`, both included.
+    pub fn first_in(&self, from: usize, to: usize) -> Option<usize> {
+        let words = self.words();
+        let mut at = from / 64;
+        let mut word = *words.get(at)? & (u64::MAX << (from % 64));
+        loop {
+            if word != 0 {
+                let found = at * 64 + word.trailing_zeros() as usize;
+                return (found <= to).then_some(found);
+            }
+            at += 1;
+            if at * 64 > to {
+                return None;
+            }
+            word = *words.get(at)?;
+        }
+    }
+
     pub fn is_disjoint(&self, other: &Self) -> bool {
         self.words()
             .iter()
@@ -147,6 +165,13 @@ mod tests {
         set.remove(&64);
         set.remove(&9000);
         assert_eq!(set.iter().collect::<Vec<_>>(), [0, 5, 127, 300]);
+
+        assert_eq!(set.first_in(0, 300), Some(0));
+        assert_eq!(set.first_in(1, 4), None);
+        assert_eq!(set.first_in(6, 127), Some(127));
+        assert_eq!(set.first_in(128, 299), None);
+        assert_eq!(set.first_in(128, 9000), Some(300));
+        assert_eq!(set.first_in(301, 9000), None);
 
         let small: NodeSet = [1, 2].into_iter().collect();
         assert!(small.is_disjoint(&set));

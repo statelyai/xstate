@@ -240,6 +240,12 @@ where
             .filter(|&c| !self.is_history(c))
     }
 
+    /// The active child of an active compound state. States are numbered
+    /// parents first, so it is the first active state after `node`.
+    fn active_child(&self, config: &NodeSet, node: usize) -> Option<usize> {
+        config.first_in(node + 1, self.nodes[node].last)
+    }
+
     /// The active states that have no active child. The cost depends on
     /// the number of active states, not on how many children they have.
     fn active_leaves(&self, config: &NodeSet) -> NodeSet {
@@ -257,10 +263,9 @@ where
     /// completed.
     fn is_complete(&self, config: &NodeSet, node: usize) -> bool {
         match self.nodes[node].kind {
-            NodeKind::Compound => self.nodes[node]
-                .children
-                .iter()
-                .any(|c| config.contains(c) && self.nodes[*c].kind == NodeKind::Final),
+            NodeKind::Compound => self
+                .active_child(config, node)
+                .is_some_and(|c| self.nodes[c].kind == NodeKind::Final),
             NodeKind::Parallel => self.regions(node).all(|c| self.is_complete(config, c)),
             NodeKind::Final => config.contains(&node),
             _ => false,
@@ -312,13 +317,27 @@ where
                 return Err(RestoreError(format!("`{id}` is not a history state")));
             };
             let remembered: Vec<usize> = remembered.iter().map(lookup).collect::<Result<_, _>>()?;
+            let shallow = self.nodes[node].kind == (NodeKind::History { deep: false });
             for &state in &remembered {
-                if self.is_history(state) || !self.is_descendant(state, parent) {
+                // A shallow history state remembers children of its parent,
+                // a deep one any states below it.
+                let placed = if shallow {
+                    self.parent(state) == Some(parent)
+                } else {
+                    self.is_descendant(state, parent)
+                };
+                if self.is_history(state) || !placed {
                     return Err(RestoreError(format!(
                         "history state `{id}` cannot remember `{}`",
                         self.nodes[state].id
                     )));
                 }
+            }
+            if let Some((a, b)) = crate::builder::exclusive_pair(&self.nodes, &remembered) {
+                return Err(RestoreError(format!(
+                    "history state `{id}` cannot remember both `{}` and `{}`",
+                    self.nodes[a].id, self.nodes[b].id
+                )));
             }
             history.insert(node, remembered.into_iter().collect());
         }
@@ -417,8 +436,7 @@ where
         match self.nodes[node].kind {
             NodeKind::Compound => {
                 let child = self
-                    .regions(node)
-                    .find(|c| config.contains(c))
+                    .active_child(config, node)
                     .expect("an active compound state has an active child");
                 let key = self.nodes[child].key.clone();
                 match self.nodes[child].kind {
@@ -879,7 +897,7 @@ where
             NodeKind::Compound => {
                 // A descendant that is already going to be entered, such as
                 // a deeper target, decides which child is entered.
-                if !self.regions(node).any(|c| self.has_member_in(set, c)) {
+                if self.active_child(set, node).is_none() {
                     let initial = self.nodes[node].initial.expect("checked at build");
                     self.add_descendants(work, initial, set, false);
                 }
