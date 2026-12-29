@@ -101,7 +101,29 @@ import {
 } from './actorScope.ts';
 
 // A null owner marks a spawn. Restored refs can lack ownership information.
-const invokeOwners = new WeakMap<AnyActor, string | null>();
+const invokeOwners = new WeakMap<AnyActor, readonly string[] | null>();
+
+function getExitingInvocation(
+  snapshot: AnyMachineSnapshot,
+  exiting: AnyStateNode,
+  id: string
+) {
+  const child = snapshot.children[id];
+  if (!child) return;
+  const owner = invokeOwners.get(child);
+  if (owner === null) return;
+  if (owner === undefined || owner === exiting.path) return child;
+
+  // Hot reload can retain the child while moving the invocation.
+  const stillOwned = snapshot.nodes.some(
+    (node) =>
+      node !== exiting &&
+      node.path.length === owner.length &&
+      node.path.every((key, index) => key === owner[index]) &&
+      node.invoke.some((definition) => definition.id === id)
+  );
+  return stillOwned ? undefined : child;
+}
 
 type AnyStateNodeIterable = Iterable<AnyStateNode>;
 
@@ -1372,8 +1394,11 @@ export type Microstep = readonly [
 /** @internal */
 export function getContextSpawnEffects(snapshot: AnyMachineSnapshot) {
   return Object.values(snapshot.children)
-    .filter(Boolean)
-    .map((actor) => createSpawnEffect(actor as AnyActor));
+    .filter((actor): actor is AnyActor => !!actor)
+    .map((actor) => {
+      invokeOwners.set(actor, null);
+      return createSpawnEffect(actor);
+    });
 }
 
 /** @internal */
@@ -1808,12 +1833,12 @@ function microstep(
           const stopActions: AnyAction[] = [];
           const enqueue = createTransitionEnqueue(actorScope, stopActions, []);
           for (const invokeDef of exitStateNode.invoke) {
-            const child = nextState.children[invokeDef.id];
-            if (!child) continue;
-            const owner = invokeOwners.get(child);
-            if (owner === undefined || owner === exitStateNode.id) {
-              enqueue.stop(child);
-            }
+            const child = getExitingInvocation(
+              nextState,
+              exitStateNode,
+              invokeDef.id
+            );
+            if (child) enqueue.stop(child);
           }
           resolveEffects(stopActions);
         }
@@ -2033,7 +2058,7 @@ function microstep(
               onRejection: undefined,
               _relayRejections: !!invokeDef.onRejection
             });
-            invokeOwners.set(actor, stateNodeToEnter.id);
+            invokeOwners.set(actor, stateNodeToEnter.path);
             (actor as { _invoked?: boolean })._invoked = true;
 
             const spawnEffect = createSpawnEffect(actor);
