@@ -823,3 +823,29 @@ fn simulated_time_never_goes_back() {
     clock.advance(Duration::from_secs(10));
     assert_eq!(clock.now(), Duration::from_secs(15));
 }
+
+#[test]
+fn no_id_cancels_a_delayed_raise() {
+    let clock = SimulatedClock::new();
+    let machine = Machine::<(), &'static str>::builder("m", ())
+        .initial("a")
+        .state("a", |s| {
+            s.on_with("go", |_, _, enq| {
+                enq.raise_after(Duration::from_secs(1), "late");
+                // Keys an actor could plausibly give a timer of its own.
+                for token in 0..8 {
+                    enq.cancel(format!("xstate.raise.{token}"));
+                    enq.cancel(token.to_string());
+                }
+                Some(Transition::stay())
+            })
+            .on("late", "b")
+        })
+        .state("b", |s| s)
+        .build()
+        .unwrap();
+    let actor = Actor::with_options(machine, ActorOptions::new().clock(clock.clone())).start();
+    actor.send("go");
+    clock.advance(Duration::from_secs(1));
+    assert!(actor.snapshot().matches("b"));
+}

@@ -222,6 +222,18 @@ fn emitted_events_reach_listeners() {
 }
 
 #[test]
+fn a_machine_without_an_id_can_have_any_state_key() {
+    let machine = load(json!({
+        "initial": "(machine)",
+        "states": { "(machine)": { "on": { "go": { "target": "#done" } } }, "done": {} }
+    }))
+    .unwrap();
+    let (snapshot, _) = machine.initial();
+    let (snapshot, _) = machine.transition(&snapshot, JsonEvent::new("go"));
+    assert!(snapshot.matches("done"));
+}
+
+#[test]
 fn a_definition_that_is_wrong_says_where() {
     assert_eq!(
         error(json!({ "initial": "a", "states": { "a": { "onDone": {} } } })),

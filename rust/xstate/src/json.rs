@@ -646,7 +646,9 @@ impl<'a> Loader<'a> {
         let (id, place) = match root.get("id") {
             Some(Value::String(id)) => (id.clone(), id.clone()),
             Some(_) => return invalid("$.id", "expected a string"),
-            None => ("(machine)".to_owned(), String::new()),
+            // Like JavaScript, a machine without an id has an empty root
+            // id, so that no state key can collide with it.
+            None => (String::new(), String::new()),
         };
         let context = match root.get("context") {
             Some(context) => {

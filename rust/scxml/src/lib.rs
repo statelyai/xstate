@@ -794,21 +794,17 @@ impl Session {
 
     /// What taking `el` from `source` does, apart from its guard.
     fn plan(self: &Arc<Self>, source: &Arc<El>, el: &Arc<El>) -> Result<Plan, String> {
-        let only_assigns = el.find("assign").is_some()
-            && el
-                .children
-                .iter()
-                .all(|a| a.tag == "assign" || a.tag == "log");
+        // The content runs once every transition for the event has been
+        // chosen and the exits are done, never while choosing, and in
+        // transition order across parallel regions.
+        let content = (!el.children.is_empty()).then(|| el.clone());
         if el.get("target").is_none() {
-            // The content runs once every transition for the event has
-            // been chosen and the exits are done, never while choosing.
             return Ok(Plan {
                 targets: Vec::new(),
                 reenter: false,
-                content: (!el.children.is_empty()).then(|| el.clone()),
+                content,
             });
         }
-        let update = only_assigns.then(|| el.clone());
         let destinations: Vec<Arc<El>> = el
             .get("target")
             .unwrap_or("")
@@ -842,7 +838,10 @@ impl Session {
                 .get(&source.uid)
                 .is_some_and(|p| p.tag == "parallel")
             && destinations.iter().all(|t| self.contains(source, t));
-        if cross_parallel || (!el.children.is_empty() && update.is_none()) {
+        if cross_parallel {
+            // This transition leaves the whole parallel state, so no
+            // transition of another region is taken with it, and its
+            // content can run in the state it passes through.
             return Ok(Plan {
                 targets: vec![format!("#{}", self.bridge(&parent, el))],
                 reenter: false,
@@ -852,7 +851,7 @@ impl Session {
         Ok(Plan {
             targets: self.targets(el)?,
             reenter: parent.uid != source.uid,
-            content: update,
+            content,
         })
     }
 

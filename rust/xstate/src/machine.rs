@@ -375,7 +375,9 @@ pub(crate) fn resolve_target<C, E>(
                 .iter()
                 .copied()
                 .find(|&c| nodes[c].key == key)
-                .ok_or_else(|| format!("state `{}` has no child `{key}`", nodes[current].id))?;
+                .ok_or_else(|| {
+                    format!("state `{}` has no child `{key}`", label(&nodes[current].id))
+                })?;
         }
         Ok(current)
     };
@@ -420,16 +422,35 @@ pub enum BuildError {
     InvalidState { state: String, reason: String },
 }
 
+/// The name to print for a state: a machine without an id has a root state
+/// whose id is empty.
+pub(crate) fn label(id: &str) -> &str {
+    if id.is_empty() {
+        "(machine)"
+    } else {
+        id
+    }
+}
+
 impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MissingInitial { state } => {
+        let text = Described(self).to_string();
+        f.write_str(&text.replace("state ``", "state `(machine)`"))
+    }
+}
+
+struct Described<'a>(&'a BuildError);
+
+impl fmt::Display for Described<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            BuildError::MissingInitial { state } => {
                 write!(f, "state `{state}` has child states but no initial state")
             }
-            Self::UnknownInitial { state, initial } => {
+            BuildError::UnknownInitial { state, initial } => {
                 write!(f, "state `{state}` has no child `{initial}` to start in")
             }
-            Self::UnknownTarget {
+            BuildError::UnknownTarget {
                 state,
                 target,
                 reason,
@@ -437,16 +458,16 @@ impl fmt::Display for BuildError {
                 f,
                 "a transition on state `{state}` targets `{target}`: {reason}"
             ),
-            Self::UnknownEvent { state, event } => write!(
+            BuildError::UnknownEvent { state, event } => write!(
                 f,
                 "state `{state}` listens for `{event}`, which is not an event type"
             ),
-            Self::DuplicateId { id } => write!(f, "two states have the id `{id}`"),
-            Self::InvalidKey { state, key } => write!(
+            BuildError::DuplicateId { id } => write!(f, "two states have the id `{id}`"),
+            BuildError::InvalidKey { state, key } => write!(
                 f,
                 "state `{state}` has a child with the key `{key}`; keys cannot be empty or contain `#`, and a `.` in a key is written `\\.`"
             ),
-            Self::InvalidState { state, reason } => write!(f, "state `{state}` {reason}"),
+            BuildError::InvalidState { state, reason } => write!(f, "state `{state}` {reason}"),
         }
     }
 }

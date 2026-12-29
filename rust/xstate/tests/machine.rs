@@ -777,6 +777,27 @@ fn a_history_state_can_be_the_initial_state() {
 }
 
 #[test]
+fn an_initial_history_state_fills_the_other_regions() {
+    let machine = M::builder("m", 0)
+        .initial("on")
+        .state("on", |s| {
+            s.initial("h").history("h", "p.left.b").state("p", |s| {
+                s.parallel()
+                    .state("left", |s| {
+                        s.initial("a").state("a", |s| s).state("b", |s| s)
+                    })
+                    .state("right", |s| s.initial("x").state("x", |s| s))
+            })
+        })
+        .build()
+        .unwrap();
+    let started = machine.initial().0;
+    assert!(started.matches("on.p.left.b") && started.matches("on.p.right.x"));
+    let resolved = machine.resolve_state(StateValue::from("on"), 0).unwrap();
+    assert_eq!(resolved.value(), started.value());
+}
+
+#[test]
 fn a_parallel_value_named_by_one_region_fills_the_others() {
     let machine = M::builder("m", 0)
         .parallel()

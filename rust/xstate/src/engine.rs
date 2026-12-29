@@ -361,7 +361,12 @@ where
         let child = |key: &str| {
             self.regions(node)
                 .find(|&c| self.nodes[c].key == key)
-                .ok_or_else(|| format!("state `{}` has no child `{key}`", self.nodes[node].id))
+                .ok_or_else(|| {
+                    format!(
+                        "state `{}` has no child `{key}`",
+                        crate::machine::label(&self.nodes[node].id)
+                    )
+                })
         };
         match value {
             StateValue::Atomic(key) => {
@@ -408,13 +413,26 @@ where
             // A history state that is the initial state stands for its
             // default target.
             let parent = self.parent(node).expect("a history state has a parent");
+            let mut between = Vec::new();
             for &target in &self.nodes[node].history_default {
                 let mut above = self.parent(target);
                 while let Some(state) = above.filter(|&s| s != parent) {
                     config.insert(state);
+                    between.push(state);
                     above = self.parent(state);
                 }
                 self.add_default(target, config);
+            }
+            // A parallel state on the way to a target also enters the
+            // regions that no target names.
+            for state in between {
+                if self.nodes[state].kind == NodeKind::Parallel {
+                    for region in self.regions(state).collect::<Vec<_>>() {
+                        if !config.contains(&region) {
+                            self.add_default(region, config);
+                        }
+                    }
+                }
             }
             return;
         }

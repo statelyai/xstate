@@ -87,9 +87,17 @@ enum Lifecycle {
 /// Where a mailbox entry came from. An entry from a timer or a child is
 /// dropped if that timer was cancelled, or that child stopped or replaced,
 /// while the entry waited.
+/// What a pending timer is stored under. A schedule without an id gets a
+/// key that no id can equal, so a cancel never reaches it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum TimerKey {
+    Named(String),
+    Anonymous(u64),
+}
+
 enum Origin {
     Outside,
-    Timer(String, u64),
+    Timer(TimerKey, u64),
     Child(String, u64),
 }
 
@@ -109,7 +117,7 @@ struct State<C, E> {
     children: HashMap<String, (u64, Arc<dyn RunningChild>)>,
     /// Scheduled signals by id. The number tells a live timer from one that
     /// was replaced or cancelled while it was firing.
-    timers: HashMap<String, (u64, Option<TimerId>)>,
+    timers: HashMap<TimerKey, (u64, Option<TimerId>)>,
 }
 
 struct Inner<C, E, O> {
@@ -618,8 +626,10 @@ where
                     }
                     state.next_id += 1;
                     let token = state.next_id;
-                    // A schedule without an id gets a key no other can have.
-                    let id = id.unwrap_or_else(|| format!("xstate.raise.{token}"));
+                    let id = match id {
+                        Some(id) => TimerKey::Named(id),
+                        None => TimerKey::Anonymous(token),
+                    };
                     let replaced = state.timers.insert(id.clone(), (token, None));
                     (token, id, replaced)
                 };
@@ -653,7 +663,7 @@ where
                 }
             }
             Effect::Cancel { id } => {
-                let removed = lock(&self.state).timers.remove(&id);
+                let removed = lock(&self.state).timers.remove(&TimerKey::Named(id));
                 if let Some((_, Some(timer))) = removed {
                     self.clock.clear_timeout(timer);
                 }
