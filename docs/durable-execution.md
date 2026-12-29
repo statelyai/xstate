@@ -128,21 +128,24 @@ and persist the whole result atomically. A checkpoint contains:
 - `nextTransitionIndex`: the index the next transition gets.
 - `nextSessionId`: the next session number, included only when the adapter
   pins `executionId`.
+- `childSessions`: the session number at each active embedded child's
+  logical address, including descendants. Only pinned executions with
+  active embedded children include this map.
 - `inbox`: root-addressed events that settled batches captured and
   `waitForEvent()` has not handed out yet, such as a child's
   `xstate.done.actor` or an event a child sent to its parent. Each entry's
   `source` is the sender's address, `{ '@actor': address }`.
 
-Use the same `executionId` when you restore. If one job finishes before the
-checkpoint and another starts in the same slot afterward, the new job gets
-the same session ID as in a full replay. A late result from the first job
-cannot complete the second. Restoring existing children still creates new
-incarnations and rebinds their queued completions. The counter alone does
-not recover the original ID of each active child.
+Restore with the same `executionId` and machine version. If a second job
+replaces the first in the same slot, its saved session ID lets it accept
+its own journaled result and ignore a late result from the first job.
+The counter keeps future session numbers in sync with full replay.
+Completions saved in the inbox follow the restored child.
 
-Older checkpoints and bare snapshots still load. If they lack the counter
-and you need exact session IDs for journaled completions, replay the full
-journal with the original `executionId`.
+Older checkpoints and bare snapshots still load. To recover exact session
+IDs, replay the full journal if the counter is missing or if active embedded
+children lack their saved session numbers. A counter alone cannot tell
+which job occupied each slot.
 
 Without the inbox, an event captured in the last batch exists only in memory.
 A child that completed during that batch is not restarted on restore, so its
@@ -216,9 +219,8 @@ child ids are per-parent counters keyed by their actor source, such as
 percent-encoded (`%2F`) in the address and the path stays unambiguous.
 Addresses are stable across persistence and restore.
 
-`sessionId` identifies one incarnation of an address. A restored actor is a
-new incarnation: completion events carry the producing incarnation's
-`sessionId`, and `transition()` drops completions from a previous incarnation
+`sessionId` identifies one incarnation of an address. Completion events carry
+the producing incarnation's `sessionId`, and `transition()` drops completions from a previous incarnation
 of a local child. Session ids embed a random per-process system id, so a
 host that journals the execution's own events (rather than only external
 ones) must pin `executionId` on the adapter: session ids become
@@ -359,8 +361,8 @@ pending is ignored, and a child completion that carries a different
 incarnation (`sessionId`) than the child currently at that id is dropped. Do
 not construct completion events yourself: they lack the incarnation and
 bypass that check. `transition()` delivers completions for co-located
-children. Incarnations of local children do not survive persist and restore
-unless `executionId` is pinned.
+children. A pinned checkpoint preserves the incarnations of active
+embedded children through `childSessions`. A bare snapshot does not.
 
 Because every handoff queues, a runtime operation must never await another
 runtime operation of the same execution through the actor system, because it would

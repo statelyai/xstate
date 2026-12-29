@@ -26,7 +26,7 @@ import {
 import { cloneMachineSnapshot, createMachineSnapshot } from '../State.ts';
 import { StateMachine } from '../StateMachine.ts';
 import { StateNode } from '../StateNode.ts';
-import { parseGeneratedActorId } from '../system.ts';
+import { encodeAddressSegment, parseGeneratedActorId } from '../system.ts';
 import type {
   ActorOptions,
   ActorRestoreHook,
@@ -106,13 +106,15 @@ export function restoreActor<TLogic extends AnyActorLogic>(
 export function restoreLogicSnapshot<TLogic extends AnyActorLogic>(
   logic: TLogic,
   persisted: unknown,
-  actorScope?: AnyActorScope
+  actorScope?: AnyActorScope,
+  childSessions?: ReadonlyMap<string, string>
 ): SnapshotFrom<TLogic> {
   if (logic instanceof StateMachine) {
     return restoreMachineSnapshot(
       logic,
       persisted as Snapshot<unknown>,
-      actorScope
+      actorScope,
+      childSessions
     ) as SnapshotFrom<TLogic>;
   }
   // Only `undefined` means "no snapshot": an explicit `null` (or another
@@ -130,10 +132,12 @@ export function restoreLogicSnapshot<TLogic extends AnyActorLogic>(
 function createRestoreHook(
   logic: AnyActorLogic,
   persisted: unknown,
-  onContractViolation?: (error: ContractViolationError) => void
+  onContractViolation?: (error: ContractViolationError) => void,
+  childSessions?: ReadonlyMap<string, string>
 ): ActorRestoreHook {
   return {
-    restore: (actorScope) => restoreLogicSnapshot(logic, persisted, actorScope),
+    restore: (actorScope) =>
+      restoreLogicSnapshot(logic, persisted, actorScope, childSessions),
     error: (error) => {
       if (error instanceof ContractViolationError) {
         onContractViolation?.(error);
@@ -179,7 +183,8 @@ function createRestoreErrorSnapshot(
 export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
   machine: TMachine,
   snapshot: Snapshot<unknown>,
-  actorScope?: AnyActorScope
+  actorScope?: AnyActorScope,
+  childSessions?: ReadonlyMap<string, string>
 ): SnapshotFrom<TMachine> {
   // A reactive Proxy wraps state nodes but bound transitions use raw nodes.
   // Normalize here for both restoreActor and direct callers.
@@ -322,12 +327,20 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     const actor = resolvedActorScope.system.createActorRef(logic, {
       id: actorId,
       parent: resolvedActorScope.self,
+      _sessionId: childSessions?.get(
+        resolvedActorScope.self.address + '/' + encodeAddressSegment(actorId)
+      ),
       syncSnapshot: actorData.syncSnapshot,
       ...(childState !== undefined
         ? {
-            _restore: createRestoreHook(logic, childState, (error) => {
-              contractViolation = error;
-            })
+            _restore: createRestoreHook(
+              logic,
+              childState,
+              (error) => {
+                contractViolation = error;
+              },
+              childSessions
+            )
           }
         : {}),
       src,

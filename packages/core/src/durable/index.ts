@@ -1,4 +1,5 @@
 import { restoreLogicSnapshot } from '../persist/index.ts';
+import { isSnapshotRecord } from '../persistedSnapshotValidation.ts';
 import { isMachineSnapshot } from '../State.ts';
 import { getTimerStart, recordTimerStart } from '../timerClock.ts';
 import {
@@ -90,7 +91,7 @@ export interface DurableInboxEntry {
 
 /**
  * Everything needed to resume an execution: the persisted snapshot, the next
- * transition index, optional session counter and unprocessed events. Persist
+ * transition index, optional session data and unprocessed events. Persist
  * the whole object atomically and pass it to `restore()`.
  *
  * @experimental
@@ -99,7 +100,104 @@ export interface DurableCheckpoint {
   snapshot: Snapshot<unknown>;
   nextTransitionIndex: number;
   nextSessionId?: number;
+  childSessions?: Record<string, number>;
   inbox: DurableInboxEntry[];
+}
+
+function captureChildSessions(snapshot: unknown, executionId: string) {
+  const sessions: Record<string, number> = {};
+  const prefix = executionId + ':';
+  function visit(state: unknown) {
+    if (!isMachineSnapshot(state)) return;
+    for (const child of Object.values<AnyActor | undefined>(state.children)) {
+      if (!child || isRemoteActorRef(child)) continue;
+      const childState = child.getSnapshot();
+      if (
+        childState.status === 'active' &&
+        child.sessionId?.startsWith(prefix)
+      ) {
+        sessions[child.address] = Number(child.sessionId.slice(prefix.length));
+      }
+      visit(childState);
+    }
+  }
+  visit(snapshot);
+  return Object.keys(sessions).length ? { childSessions: sessions } : {};
+}
+
+function restoreChildSessions(
+  checkpoint: DurableCheckpoint,
+  executionId: string,
+  root: string
+) {
+  const { childSessions, nextSessionId } = checkpoint;
+  if (childSessions === undefined) return;
+  if (!isSnapshotRecord(childSessions) || nextSessionId === undefined) {
+    throw new TypeError(
+      'The checkpoint childSessions require a session counter and an address map.'
+    );
+  }
+
+  const sessions = new Map<string, string>();
+  const reserved = new Set<number>();
+  const inactive: string[] = [];
+  const visit = (state: unknown, parent: string) => {
+    if (
+      !isSnapshotRecord(state) ||
+      !('value' in state) ||
+      !isSnapshotRecord(state.children)
+    ) {
+      return;
+    }
+    const children = state.children;
+    for (const [id, child] of Object.entries(children)) {
+      if (
+        !isSnapshotRecord(child) ||
+        child.remote ||
+        !isSnapshotRecord(child.snapshot)
+      ) {
+        continue;
+      }
+      const address = parent + '/' + encodeAddressSegment(id);
+      if (child.address !== address) {
+        throw new TypeError('Mismatched address in checkpoint childSessions.');
+      }
+      if (child.snapshot.status === 'active') {
+        const number = childSessions[address];
+        if (
+          !Object.hasOwn(childSessions, address) ||
+          !Number.isSafeInteger(number) ||
+          number < 1 ||
+          number >= nextSessionId ||
+          reserved.has(number)
+        ) {
+          throw new RangeError(
+            'Invalid or conflicting checkpoint childSessions.'
+          );
+        }
+        reserved.add(number);
+        sessions.set(address, executionId + ':' + number);
+      } else {
+        inactive.push(address);
+      }
+      visit(child.snapshot, address);
+    }
+  };
+  visit(checkpoint.snapshot, root);
+  if (sessions.size !== Object.keys(childSessions).length) {
+    throw new TypeError('Unknown address in checkpoint childSessions.');
+  }
+  let number = 1;
+  for (const address of inactive) {
+    while (reserved.has(number)) number++;
+    if (number >= nextSessionId) {
+      throw new RangeError(
+        'Insufficient session numbers for checkpoint childSessions.'
+      );
+    }
+    sessions.set(address, executionId + ':' + number++);
+  }
+  return sessions;
 }
 
 // Lifecycle events that address a child by `actorId`. Snapshot updates are
@@ -289,7 +387,8 @@ export interface DurableExecution<TLogic extends AnyActorLogic> {
   readonly nextTransitionIndex: number;
   /**
    * Returns a checkpoint of `snapshot`: its persisted form, the next
-   * transition index and the inbox of root events captured by settled
+   * transition index, optional nextSessionId and childSessions for pinned
+   * executions, and the inbox of root events captured by settled
    * `executeEffects` batches but not yet taken by `waitForEvent()`. Call it
    * after `executeEffects` resolves. Inbox event payloads are stored as they
    * are, so they must be serializable data, like timer events in persisted
@@ -903,7 +1002,10 @@ export function createDurable<TLogic extends AnyActorLogic>(
         ) ?? snapshot) as Snapshot<unknown>,
         nextTransitionIndex,
         ...(executionIdentity && {
-          nextSessionId: executionIdentity.nextSessionId
+          nextSessionId: executionIdentity.nextSessionId,
+          ...((persistOptions as { embedChildren?: boolean } | undefined)
+            ?.embedChildren !== false &&
+            captureChildSessions(snapshot, executionIdentity.executionId))
         }),
         inbox
       };
@@ -919,6 +1021,7 @@ export function createDurable<TLogic extends AnyActorLogic>(
       ) {
         throw new Error('restore() requires a fresh durable execution');
       }
+      let childSessions: Map<string, string> | undefined;
       if (checkpoint) {
         if (
           !Array.isArray(checkpoint.inbox) ||
@@ -952,6 +1055,13 @@ export function createDurable<TLogic extends AnyActorLogic>(
             'nextSessionId must be a non-negative safe integer'
           );
         }
+        if (executionIdentity) {
+          childSessions = restoreChildSessions(
+            checkpoint,
+            executionIdentity.executionId,
+            rootAddress
+          );
+        }
         nextTransitionIndex = checkpoint.nextTransitionIndex;
         lastTransitionIndex =
           nextTransitionIndex === 0 ? undefined : nextTransitionIndex - 1;
@@ -965,7 +1075,8 @@ export function createDurable<TLogic extends AnyActorLogic>(
           const snapshot = restoreLogicSnapshot(
             logic,
             persistedSnapshot,
-            scope
+            scope,
+            childSessions
           );
           return {
             snapshot: installSystemRuntime(
@@ -983,8 +1094,6 @@ export function createDurable<TLogic extends AnyActorLogic>(
           continue;
         }
         pendingRootEvents.push({
-          // A restored child has a new session; its pending lifecycle events
-          // follow it.
           event:
             child && child.sessionId !== undefined && 'sessionId' in event
               ? { ...event, sessionId: child.sessionId }

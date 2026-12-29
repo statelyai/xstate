@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import {
+  createAsyncLogic,
   createMachine,
   createStepLogic,
   stopActor,
@@ -125,6 +126,259 @@ it('matches only the next worker completion after repeated restores', async () =
   expect(replay.transition(third, second)[0].value).toBe('working');
 });
 
+it('replays equal-length journals without rerunning the provider', async () => {
+  let calls = 0;
+  const job = createAsyncLogic({
+    id: 'job',
+    run: async () => ++calls
+  });
+  const queue = createMachine({
+    id: 'queue',
+    version: '1',
+    actors: { job },
+    initial: 'busy',
+    states: {
+      busy: { invoke: { id: 'slot', src: 'job', onDone: { target: 'ready' } } },
+      ready: { on: { NEXT: { target: 'busy' }, SKIP: { target: 'ready' } } }
+    }
+  });
+  async function history(extra: boolean) {
+    const live = createDurable(queue, adapter('queue'));
+    let [state, effects] = live.initialTransition();
+    await live.executeEffects(effects);
+    const first = await live.waitForEvent();
+    for (const event of [first, { type: extra ? 'NEXT' : 'SKIP' }]) {
+      [state, effects] = live.transition(state, event);
+      await live.executeEffects(effects);
+    }
+    [state, effects] = live.transition(
+      state,
+      extra ? await live.waitForEvent() : { type: 'SKIP' }
+    );
+    await live.executeEffects(effects);
+    const checkpoint = roundTrip(live.checkpoint(state));
+    const [active, start] = live.transition(state, { type: 'NEXT' });
+    await live.executeEffects(start);
+    const current = await live.waitForEvent();
+    const before = calls;
+    const replay = createDurable(queue, adapter('queue'));
+    const [ready] = replay.restore(checkpoint);
+    const [next] = replay.transition(ready, { type: 'NEXT' });
+    expect(next.children.slot!.sessionId).toBe(active.children.slot!.sessionId);
+    expect(replay.transition(next, first)[0].value).toBe('busy');
+    expect(replay.transition(next, current)[0].value).toBe('ready');
+    expect(calls).toBe(before);
+    return checkpoint;
+  }
+  const short = await history(false);
+  const long = await history(true);
+  expect(short.nextTransitionIndex).toBe(long.nextTransitionIndex);
+  expect(short.snapshot).toEqual(long.snapshot);
+  expect(short.nextSessionId).not.toBe(long.nextSessionId);
+  expect(calls).toBe(5);
+});
+
+it('rejects the previous result while a replacement is active', async () => {
+  const { execution, snapshot } = await completedChild('queue');
+  const stale = await execution.waitForEvent();
+  const [active, start] = execution.transition(snapshot, { type: 'RESTART' });
+  await execution.executeEffects(start);
+  const checkpoint = roundTrip(execution.checkpoint(active));
+  const [, work] = execution.transition(active, { type: 'GO' });
+  await execution.executeEffects(work);
+  const current = await execution.waitForEvent();
+  const replay = createDurable(parent, adapter('queue'));
+  const [restored] = replay.restore(checkpoint);
+  expect(replay.transition(restored, stale)[0].value).toBe('working');
+  const [done] = replay.transition(restored, current);
+  expect(done.value).toBe('success');
+  const [next] = replay.transition(done, { type: 'NEXT' });
+  expect(replay.transition(next, current)[0].value).toBe('working');
+});
+
+it('distinguishes identical snapshots with different active sessions', async () => {
+  const pair = createMachine({
+    id: 'pair',
+    version: '1',
+    type: 'parallel',
+    actors: { worker },
+    states: {
+      left: {
+        initial: 'on',
+        states: {
+          on: {
+            invoke: { id: 'x', src: 'worker', onDone: { target: 'done' } },
+            on: {
+              REPLACE: { target: 'on', reenter: true },
+              GO: ({ children }, enq) =>
+                enq.sendTo(children.x, { type: 'WORK' })
+            }
+          },
+          done: {}
+        }
+      },
+      right: {
+        initial: 'off',
+        states: {
+          off: { on: { START: { target: 'on' } } },
+          on: {
+            invoke: { id: 'y', src: 'worker' },
+            on: { STOP: { target: 'off' } }
+          }
+        }
+      }
+    }
+  });
+  async function history(events: string[]) {
+    const live = createDurable(pair, adapter('queue'));
+    let [state, effects] = live.initialTransition();
+    await live.executeEffects(effects);
+    for (const type of events) {
+      [state, effects] = live.transition(state, { type });
+      await live.executeEffects(effects);
+    }
+    const checkpoint = roundTrip(live.checkpoint(state));
+    [, effects] = live.transition(state, { type: 'GO' });
+    await live.executeEffects(effects);
+    return { checkpoint, completion: await live.waitForEvent() };
+  }
+  const first = await history(['REPLACE', 'REPLACE', 'START', 'STOP']);
+  const second = await history(['START', 'REPLACE', 'REPLACE', 'STOP']);
+  expect(first.checkpoint.snapshot).toEqual(second.checkpoint.snapshot);
+  expect(first.checkpoint.nextTransitionIndex).toBe(
+    second.checkpoint.nextTransitionIndex
+  );
+  expect(first.checkpoint.nextSessionId).toBe(second.checkpoint.nextSessionId);
+  for (const entry of [first, second]) {
+    const replay = createDurable(pair, adapter('queue'));
+    const [active] = replay.restore(entry.checkpoint);
+    expect(replay.transition(active, first.completion)[0].value).toMatchObject({
+      left: entry === first ? 'done' : 'on'
+    });
+    expect(replay.transition(active, entry.completion)[0].value).toMatchObject({
+      left: 'done'
+    });
+    expect(
+      replay.transition(active, { type: 'REPLACE' })[0].children.x!.sessionId
+    ).toBe('queue:5');
+  }
+});
+
+it('keeps nested sessions distinct across escaped addresses and repeated restores', async () => {
+  const tree = createMachine({
+    id: 'root',
+    actors: { parent, worker },
+    invoke: [
+      { id: 'a/b', src: 'parent' },
+      { id: 'a%2Fb', src: 'worker' }
+    ],
+    on: {
+      CHANGE: ({ children }, enq) =>
+        enq.sendTo(children['a/b'], { type: 'RESTART' })
+    }
+  });
+  const live = createDurable(tree, adapter('queue:1'));
+  const [initial, effects] = live.initialTransition();
+  await live.executeEffects(effects);
+  const [state, change] = live.transition(initial, { type: 'CHANGE' });
+  await live.executeEffects(change);
+  const expected =
+    state.children['a/b']!.getSnapshot().children.worker!.sessionId;
+  let checkpoint = roundTrip(live.checkpoint(state));
+  const conflicting = {
+    ...checkpoint.childSessions,
+    'root/a%2Fb/worker': checkpoint.childSessions!['root/a%252Fb']
+  };
+  expect(() =>
+    createDurable(tree, adapter('queue:1')).restore({
+      ...checkpoint,
+      childSessions: conflicting
+    })
+  ).toThrow(/childSessions/);
+  for (let i = 0; i < 2; i++) {
+    const replay = createDurable(tree, adapter('queue:1'));
+    const [restored, start] = replay.restore(checkpoint);
+    await replay.executeEffects(start);
+    expect(
+      restored.children['a/b']!.getSnapshot().children.worker!.sessionId
+    ).toBe(expected);
+    expect(restored.children['a%2Fb']!.sessionId).toBe(
+      state.children['a%2Fb']!.sessionId
+    );
+    checkpoint = roundTrip(replay.checkpoint(restored));
+  }
+  expect(live.checkpoint(state, { embedChildren: false })).not.toHaveProperty(
+    'childSessions'
+  );
+});
+
+it('rebinds an inbox completion without reusing an active sibling session', async () => {
+  const siblings = createMachine({
+    id: 'siblings',
+    actors: { worker },
+    invoke: [
+      { id: 'waiting', src: 'worker' },
+      { id: 'finishing', src: 'worker' }
+    ],
+    on: {
+      GO: ({ children }, enq) =>
+        enq.sendTo(children.finishing, { type: 'WORK' })
+    }
+  });
+  const live = createDurable(siblings, adapter('queue'));
+  const [initial, start] = live.initialTransition();
+  await live.executeEffects(start);
+  const [state, work] = live.transition(initial, { type: 'GO' });
+  await live.executeEffects(work);
+  const replay = createDurable(siblings, adapter('queue'));
+  const [restored, effects] = replay.restore(roundTrip(live.checkpoint(state)));
+  await replay.executeEffects(effects);
+  const event = await replay.waitForEvent();
+  expect(event.sessionId).toBe(restored.children.finishing!.sessionId);
+  expect(event.sessionId).not.toBe(restored.children.waiting!.sessionId);
+  expect(restored.children.waiting!.sessionId).toBe(
+    state.children.waiting!.sessionId
+  );
+});
+
+it('rejects invalid child session assignments before consuming the checkpoint', () => {
+  const live = createDurable(parent, adapter('queue'));
+  const [state] = live.initialTransition();
+  const checkpoint = roundTrip(live.checkpoint(state));
+  const replay = createDurable(parent, adapter('queue'));
+  for (const childSessions of [
+    null,
+    [],
+    {},
+    { wrong: 1 },
+    ...[0, -1, 1.5, '1', 2].map((value) => ({ 'parent/worker': value }))
+  ]) {
+    expect(() =>
+      replay.restore(
+        roundTrip({ ...checkpoint, childSessions }) as typeof checkpoint
+      )
+    ).toThrow(/childSessions/);
+  }
+  expect(replay.restore(checkpoint)[0].value).toBe('working');
+});
+
+it('keeps the allocation floor for legacy checkpoints and pinned bare snapshots', () => {
+  const live = createDurable(parent, adapter());
+  const [state] = live.initialTransition();
+  const checkpoint = roundTrip(live.checkpoint(state));
+  for (const input of [
+    checkpoint.snapshot,
+    { ...checkpoint, nextSessionId: 0 }
+  ]) {
+    const replay = createDurable(parent, adapter('queue'));
+    const [active] = replay.restore(input);
+    expect(
+      replay.transition(active, { type: 'RESTART' })[0].children.worker!
+        .sessionId
+    ).toBe('queue:2');
+  }
+});
+
 it('counts restored children only once when allocating the next session', () => {
   const original = createDurable(parent, adapter('queue'));
   const [initial] = original.initialTransition();
@@ -144,6 +398,13 @@ it('omits the counter without an execution ID and reads old checkpoints', () => 
   const [initial] = original.initialTransition();
   const checkpoint = roundTrip(original.checkpoint(initial));
   expect(checkpoint).not.toHaveProperty('nextSessionId');
+  expect(checkpoint).not.toHaveProperty('childSessions');
+  expect(() =>
+    createDurable(parent, adapter()).restore({
+      ...checkpoint,
+      childSessions: { bad: -1 }
+    })
+  ).not.toThrow();
   const resumed = createDurable(parent, adapter('queue'));
   const [restored] = resumed.restore(checkpoint);
   const [next] = resumed.transition(restored, { type: 'RESTART' });
