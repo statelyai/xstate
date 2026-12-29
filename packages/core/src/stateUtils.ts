@@ -103,6 +103,12 @@ import {
 // A null owner marks a spawn. Restored refs can lack ownership information.
 const invokeOwners = new WeakMap<AnyActor, readonly string[] | null>();
 
+/** @internal */
+export function copyInvokeOwner(from: AnyActor, to: AnyActor) {
+  const owner = invokeOwners.get(from);
+  if (owner !== undefined) invokeOwners.set(to, owner);
+}
+
 function getExitingInvocation(
   snapshot: AnyMachineSnapshot,
   exiting: AnyStateNode,

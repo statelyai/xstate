@@ -1,6 +1,10 @@
 import { ProcessingStatus } from './createActor.ts';
 import { createMachineSnapshot } from './State.ts';
-import { getAllStateNodes, getStateNodes } from './stateUtils.ts';
+import {
+  copyInvokeOwner,
+  getAllStateNodes,
+  getStateNodes
+} from './stateUtils.ts';
 import type {
   AnyActor,
   AnyActorLogic,
@@ -160,7 +164,7 @@ export function hotSwapActorLogic(
   // children, and the old refs would reject it as stale.
   for (const [childId, child, logic] of restarts) {
     actor._stopChild(child);
-    children[childId] = actor.system.createActorRef(logic, {
+    const replacement = actor.system.createActorRef(logic, {
       id: childId,
       parent: actor,
       syncSnapshot: (child as { _syncSnapshot?: boolean })._syncSnapshot,
@@ -169,7 +173,9 @@ export function hotSwapActorLogic(
       input: (child as { options?: { input?: unknown } }).options?.input,
       _relayRejections: relayRejections.get(childId)
     });
-    (children[childId] as { _invoked?: boolean })._invoked = (
+    children[childId] = replacement;
+    copyInvokeOwner(child, replacement);
+    (replacement as { _invoked?: boolean })._invoked = (
       child as { _invoked?: boolean }
     )._invoked;
   }

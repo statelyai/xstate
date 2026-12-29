@@ -13,26 +13,30 @@ const worker = createMachine({
   }
 });
 
+function createParent(replacementId: string) {
+  return createMachine({
+    actors: { worker },
+    initial: 'inside',
+    states: {
+      inside: {
+        invoke: { id: 'slot', src: 'worker' },
+        on: {
+          replace: ({ children }, enq) => {
+            enq.stop(children.slot);
+            enq.spawn('worker', { id: replacementId });
+          },
+          leave: { target: 'outside' }
+        }
+      },
+      outside: {}
+    }
+  });
+}
+
 it.each(['slot', 'other'])(
   'keeps a replacement spawned at %s on exit',
   (id) => {
-    const parent = createMachine({
-      actors: { worker },
-      initial: 'inside',
-      states: {
-        inside: {
-          invoke: { id: 'slot', src: 'worker' },
-          on: {
-            replace: ({ children }, enq) => {
-              enq.stop(children.slot);
-              enq.spawn('worker', { id });
-            },
-            leave: { target: 'outside' }
-          }
-        },
-        outside: {}
-      }
-    });
+    const parent = createParent(id);
     const actor = createActor(parent).start();
     const original = actor.getSnapshot().children.slot!;
     actor.send({ type: 'replace' });
@@ -175,12 +179,51 @@ it('keeps a child spawned with the same ID on completion', () => {
   actor.stop();
 });
 
-it.each([false, true])(
+describe.each([false, true])(
+  'hot swap with changed worker logic: %s',
+  (changed) => {
+    it.each(['invoke', 'slot', 'other'])(
+      'preserves ownership on exit for %s',
+      (kind) => {
+        const parent = createParent(kind);
+        const actor = createActor(parent).start();
+        if (kind !== 'invoke') actor.send({ type: 'replace' });
+        const id = kind === 'other' ? 'other' : 'slot';
+        const before = actor.getSnapshot().children[id]!;
+        const updated = parent.provide({
+          actors: { worker: changed ? worker.provide({}) : worker }
+        });
+        expect(_hotSwapActorLogic(actor, updated)).toBe(true);
+        const child = actor.getSnapshot().children[id]!;
+        if (changed) {
+          expect(child).not.toBe(before);
+          expect(before.getSnapshot().status).toBe('stopped');
+        } else {
+          expect(child).toBe(before);
+        }
+        expect(child.getSnapshot().status).toBe('active');
+        actor.send({ type: 'leave' });
+        expect(actor.getSnapshot().value).toBe('outside');
+        if (kind === 'invoke') {
+          expect(actor.getSnapshot().children.slot).toBeUndefined();
+          expect(child.getSnapshot().status).toBe('stopped');
+        } else {
+          expect(actor.getSnapshot().children[id]).toBe(child);
+          expect(child.getSnapshot().status).toBe('active');
+        }
+        actor.stop();
+        expect(child.getSnapshot().status).toBe('stopped');
+      }
+    );
+  }
+);
+
+it.each(['none', 'retain', 'restart'])(
   'stops only the invocation owned by the exiting parallel region (hot swap: %s)',
   (swap) => {
-    const makeParent = () =>
+    const makeParent = (restart = false) =>
       createMachine({
-        actors: { worker },
+        actors: { worker: restart ? worker.provide({}) : worker },
         type: 'parallel',
         states: {
           first: {
@@ -208,11 +251,13 @@ it.each([false, true])(
     const actor = createActor(makeParent()).start();
     actor.getSnapshot().children.slot!.send({ type: 'finish' });
     actor.send({ type: 'start' });
-    const second = actor.getSnapshot().children.slot!;
-    if (swap) {
-      expect(_hotSwapActorLogic(actor, makeParent())).toBe(true);
-      expect(actor.getSnapshot().children.slot).toBe(second);
+    const before = actor.getSnapshot().children.slot!;
+    if (swap !== 'none') {
+      const updated = makeParent(swap === 'restart');
+      expect(_hotSwapActorLogic(actor, updated)).toBe(true);
     }
+    const second = actor.getSnapshot().children.slot!;
+    expect(second === before).toBe(swap !== 'restart');
     actor.send({ type: 'leave' });
     expect(actor.getSnapshot().children.slot).toBe(second);
     expect(second.getSnapshot().status).toBe('active');
