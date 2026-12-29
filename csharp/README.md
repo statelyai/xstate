@@ -224,6 +224,16 @@ reasons. `KnownFailing` is an exact list: an unexpected pass fails the suite. Ev
 twice, as written and after a `Parse → ToScxml → Parse` round trip, and both must agree. See
 [CONFORMANCE.md](CONFORMANCE.md).
 
+## Shared tests
+
+The tests of statechart behavior that every implementation of XState runs live in
+[`conformance/`](../conformance/README.md) at the repository root.
+`tests/XState.Tests/SharedConformanceTests.cs` reads them from there: 110 of 110 transition-table
+rows pass, and 35 of 40 machines match `xstate@6.0.0-beta.16` step by step through
+`MachineConfig.FromJson`. The other five use parts of the JSON format this library does not
+import yet (`matches`, fork states, JSON `choice`) and are listed in `KnownDifferences` with the
+reason. That list is exact: a listed machine that starts matching fails the suite.
+
 ## Layout
 
 ```text
@@ -231,7 +241,7 @@ src/XState/                core: model, builder, transition algorithm, durable +
 src/XState.Scxml/          SCXML parser/serializer, Jint datamodel
 samples/DurableHost/       durable host: journal, timers, checkpoint, crash, resume
 docs/                      durable-hosts.md, persistence.md
-tests/XState.Tests/        core semantics tests (ported from xstate)
+tests/XState.Tests/        core semantics tests (ported from xstate), shared conformance tests
 tests/XState.Scxml.Tests/  W3C conformance harness
 tests/XState.TestKit/      deterministic interpreter (virtual clock) used by the tests
 ```
@@ -257,6 +267,10 @@ dotnet test tests/XState.Tests
 
 ```bash
 dotnet test XState.slnx --filter "FullyQualifiedName~W3cConformanceTests"
+```
+
+```bash
+dotnet test tests/XState.Tests --filter "FullyQualifiedName~SharedConformanceTests"
 ```
 
 Tests run against `XState.TestKit`'s `DeterministicInterpreter` (virtual clock), so the suite is

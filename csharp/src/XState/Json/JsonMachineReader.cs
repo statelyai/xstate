@@ -57,7 +57,9 @@ internal sealed class JsonMachineReader<TContext>
             ? contextElement.Clone()
             : JsonConfig.EmptyObject;
 
-        var builder = new MachineBuilder<TContext>(_machineId).Context(contextFactorySelector(context));
+        // A machine without an `id` has the empty id, as in JavaScript: its states' implicit ids
+        // are their key paths ("a.b"), not "machine.a.b". `_machineId` only names it in messages.
+        var builder = new MachineBuilder<TContext>(JsonConfig.GetString(root, "id") ?? "").Context(contextFactorySelector(context));
 
         if (JsonConfig.GetString(root, "version") is { } version)
         {
@@ -142,7 +144,12 @@ internal sealed class JsonMachineReader<TContext>
                     $"State type '{other}' at {path} in machine '{_machineId}' is not supported.");
         }
 
-        if (JsonConfig.GetString(node, "history") is { } historyType && state.Type is not StateNodeType.History)
+        // `history: true` is a shallow history state, as in JavaScript.
+        var historyType = JsonConfig.TryProp(node, "history", out var historyProp) &&
+            historyProp.ValueKind is JsonValueKind.True
+                ? "shallow"
+                : JsonConfig.GetString(node, "history");
+        if (historyType is not null && state.Type is not StateNodeType.History)
         {
             // `history` without `type: "history"` is still a history state in the schema.
             state.Type = StateNodeType.History;

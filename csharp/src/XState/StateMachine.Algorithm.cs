@@ -1827,6 +1827,17 @@ public sealed partial class StateMachine<TContext>
             if (!exitSets.TryGetValue(t, out var exitSet))
             {
                 exitSet = ComputeExitSet([t], run);
+                if (exitSet.Count == 0 && t.Targets.Count > 0 &&
+                    GetTransitionDomain(t, run.History) is { } domain &&
+                    !ReferenceEquals(domain, t.Source))
+                {
+                    // A transition whose domain narrows from an ancestor to an active leaf (a
+                    // parallel state targeting one of its atomic regions) exits nothing, but
+                    // would enter that leaf if another transition exited it. It conflicts on
+                    // the leaf (xstate v6 `removeConflictingTransitions`).
+                    exitSet.Add(domain);
+                }
+
                 exitSets[t] = exitSet;
             }
             return exitSet;

@@ -11,9 +11,13 @@ dotnet test XState.slnx
 ```
 
 CI (`.github/workflows/csharp.yml` at the repository root) runs the same on every PR and
-push to `next` that touches `csharp/`. The W3C SCXML suite must match
+push to `next` that touches `csharp/` or the shared tests in `conformance/`. The W3C SCXML suite must match
 [CONFORMANCE.md](CONFORMANCE.md) exactly: an unexpected pass fails the run, same as an
 unexpected failure. Update the `KnownFailing` list and CONFORMANCE.md together.
+
+A test of how a statechart behaves belongs in [`conformance/`](../conformance/README.md), where
+every implementation runs it, not in this folder. `SharedConformanceTests` reads those files.
+A shared case C# cannot match yet goes in its `KnownDifferences` with the reason.
 
 ## Commit messages
 
