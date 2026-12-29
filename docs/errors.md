@@ -854,11 +854,49 @@ Send an application event, or use [simulated child completion](testing.md#simula
 ## E81
 
 ```text
+Fork "{stateId}" must declare a `target` array with at least two targets, one for each parallel region it enters.
+Join "{stateId}" must declare one `target` string. To enter several regions, target a fork.
+A machine cannot have `type: 'fork'`.
+```
+
+Value: the fork or join state ID.
+
+Check the `target` of the state, and declare forks and joins as child states of a machine. See [forks and joins](forks-and-joins.md).
+
+## E82
+
+```text
+Invalid join "{joinId}": {reason}
+```
+
+Value: the join state ID.
+
+The development build names the reason. The common ones are:
+
+- Fewer than two regions lead to the join. Regions that reach it only from a transition function do not count.
+- A transition function or choice state returned the join as its target. Use a transition object, or return a state that has one.
+- The join is not beside the parallel state. Both must have the same parent state.
+- A source is a `final` state, or is outside the parallel state's regions.
+- A region has no child states, or has a child state with the same key as the join.
+
+See [join rules](forks-and-joins.md#join-rules).
+
+## E83
+
+```text
+State "{stateId}" cannot use a join as its initial target.
+```
+
+Value: the ID of the compound or history state.
+
+A join is entered only from the regions of a parallel state. Use another state as the `initial` state or the default history `target`.
+
+## E84
+
+```text
 Cannot persist an actor with an active enq.listen() helper because its mapper functions cannot be serialized. Stop it with enq.stop(ref) before persisting, or use pure system transitions with systemLogic.mappers.
 Cannot persist an actor with an active enq.subscribeTo() helper because its mapper functions cannot be serialized. Stop it with enq.stop(ref) before persisting, use invoke with onDone/onError/onSnapshot, or use pure system transitions with systemLogic.mappers.
 Cannot persist an actor with an active enq.ask() helper because its mapper functions cannot be serialized. Stop it with enq.stop(ref) before persisting, wait for it to settle, or use invoke with onDone/onError/onSnapshot.
 ```
 
-Value: the helper API name (`enq.listen()`, `enq.subscribeTo()`, or `enq.ask()`).
-
-Helpers created by `enq.listen()`, `enq.subscribeTo()`, and `enq.ask()` are attached child actors whose mapper functions cannot be serialized into a persisted snapshot. Stop the returned ref with `enq.stop(ref)` before calling `getPersistedSnapshot()`, wait for an `enq.ask()` request to settle, use `invoke` with `onDone`/`onError`/`onSnapshot` for lifecycle or snapshot subscriptions (note that those handlers do not receive emitted events from `enq.listen()`), or use pure [system transitions](system-transitions.md) with `systemLogic.mappers` for `enq.listen()` and `enq.subscribeTo()` (not supported for `enq.ask()`).
+The error identifies the active helper. Its mapper functions cannot be saved in a snapshot. Stop the helper with `enq.stop(ref)` before persisting, or wait for a pending `enq.ask()` to settle. See [listen and subscribe persistence](listen-and-subscribe.md#persistence) for alternatives.

@@ -800,7 +800,7 @@ export function getPersistedSnapshot<
         fail(
           isDevelopment
             ? `Cannot persist an actor with an active ${api} helper because its mapper functions cannot be serialized. ${guidance}`
-            : xstateError(81, api)
+            : xstateError(84, api)
         );
       }
     };

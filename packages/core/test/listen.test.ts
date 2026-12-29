@@ -830,6 +830,66 @@ describe('enq.subscribeTo()', () => {
     actor.stop();
   });
 
+  it('scans the registry once per system version when persisting a tree', () => {
+    const child = createMachine({});
+    const root = createMachine({
+      actors: { child },
+      entry: (_, enq) => {
+        for (let i = 0; i < 64; i++) {
+          enq.spawn(child, { id: 'child' + i });
+        }
+      },
+      on: {
+        ATTACH: ({ children }, enq) => {
+          enq.subscribeTo(children.child0!, { done: () => ({ type: 'DONE' }) });
+        },
+        DONE: {}
+      }
+    });
+    const actor = createActor(root).start();
+    const registry = actor.system._peekChildren!()!;
+    const scans = vi.spyOn(registry, 'values');
+    try {
+      expect(Object.keys(actor.getSnapshot().children)).toHaveLength(64);
+      actor.getPersistedSnapshot();
+      actor.getPersistedSnapshot();
+      expect(scans).toHaveBeenCalledTimes(1);
+      actor.send({ type: 'ATTACH' });
+      scans.mockClear();
+      expect(() => actor.getPersistedSnapshot()).toThrow(/enq\.subscribeTo/);
+      expect(scans).toHaveBeenCalledTimes(1);
+    } finally {
+      scans.mockRestore();
+      actor.stop();
+    }
+  });
+
+  it('reports E84 for active helpers in production', async () => {
+    vi.resetModules();
+    vi.doMock('#is-development', () => ({ default: false }));
+    try {
+      const { createMachine, createActor } = await import('../src/index.ts');
+      const machine = createMachine({
+        entry: (_, enq) => {
+          const child = enq.spawn(createMachine({}));
+          enq.subscribeTo(child, { done: () => ({ type: 'DONE' }) });
+        },
+        on: { DONE: {} }
+      });
+      const actor = createActor(machine).start();
+      try {
+        expect(() => actor.getPersistedSnapshot()).toThrow(
+          'XState error E84 ("enq.subscribeTo()")'
+        );
+      } finally {
+        actor.stop();
+      }
+    } finally {
+      vi.doUnmock('#is-development');
+      vi.resetModules();
+    }
+  });
+
   it('only rejects the actor that owns the active attached helper, not siblings, and rejects ancestors persisting that child', () => {
     const ticker = createCallbackLogic(() => {});
     const listeningChild = createMachine({

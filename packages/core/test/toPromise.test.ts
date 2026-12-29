@@ -144,4 +144,39 @@ describe('toPromise', () => {
 
     await expect(toPromise(actor)).rejects.toEqual(new Error('oh noes'));
   });
+
+  it('should settle for an actor that was already stopped', async () => {
+    const machine = createMachine({});
+    const live = createActor(machine).start();
+    const settledOnStop = toPromise(live);
+    live.stop();
+
+    const stopped = createActor(machine).start();
+    stopped.stop();
+    const pending = Symbol('pending');
+
+    // Same result as a call made before the actor stopped.
+    await expect(settledOnStop).resolves.toBeUndefined();
+    await expect(
+      Promise.race([
+        toPromise(stopped),
+        new Promise((resolve) => setTimeout(() => resolve(pending), 100))
+      ])
+    ).resolves.toBeUndefined();
+  });
+
+  it('should reject with the stored error when an actor that failed to initialize is stopped before starting', async () => {
+    const machine = createMachine({
+      context: () => {
+        throw new Error('init failed');
+      }
+    });
+    const actor = createActor(machine);
+    const before = toPromise(actor);
+    actor.stop();
+
+    expect(actor.getSnapshot().status).toBe('error');
+    await expect(before).rejects.toEqual(new Error('init failed'));
+    await expect(toPromise(actor)).rejects.toEqual(new Error('init failed'));
+  });
 });
