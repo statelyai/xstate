@@ -393,6 +393,159 @@ describe('broadcast storage', () => {
       expect(reloaded.getSnapshot().context.items).toEqual(['b', 'a']);
       expect(store2.getSnapshot().context.items).toEqual(['b', 'a']);
     });
+
+    it.each(['snapshot', 'event'] as const)(
+      'does not change the pending write when a rehydration is only evaluated (%s strategy)',
+      async (strategy) => {
+        const baseStorage = createMemoryStorage();
+        const store1 = createTodoStore(baseStorage, { strategy });
+        store1.trigger.add({ item: 'edit' });
+
+        const [evaluated] = store1.transition(store1.getSnapshot(), {
+          type: '__persist.rehydrate',
+          state: JSON.stringify(
+            strategy === 'event'
+              ? { events: [{ type: 'add', item: 'stored' }], version: 0 }
+              : { context: { items: ['stored'] }, version: 0 }
+          )
+        } as any);
+        expect(evaluated.context.items).toEqual(['stored']);
+        expect(baseStorage.getItem('todos')).toBeNull();
+
+        await vi.advanceTimersByTimeAsync(1000);
+        const reloaded = createTodoStore(baseStorage, { strategy });
+        expect(reloaded.getSnapshot().context.items).toEqual(['edit']);
+      }
+    );
+
+    describe('compares the restored context with the stored data', () => {
+      type Profile = { count: number; user: { name: string }; note?: string };
+
+      function createProfileStore(
+        baseStorage: StateStorage,
+        options?: Partial<Parameters<typeof persist<Profile, any, any>>[0]>
+      ) {
+        const store = createStore({
+          context: { count: 0, user: { name: '' } } as Profile,
+          on: {
+            set: (_, event: { context: Profile }) => event.context
+          }
+        }).with(
+          persist({
+            name: 'profile',
+            storage: createBroadcastStorage(baseStorage),
+            throttle: 1000,
+            ...options
+          } as any)
+        );
+        subscribeToBroadcastStorage(store);
+        return store;
+      }
+
+      it('writes the removal of a key that a custom merge keeps', async () => {
+        const baseStorage = createMemoryStorage();
+        const merge = (persisted: Partial<Profile>, current: Profile) => {
+          const { note: _, ...context } = { ...current, ...persisted };
+          return 'note' in current
+            ? { ...context, note: current.note }
+            : context;
+        };
+        const user = { name: 'a' };
+        const store1 = createProfileStore(baseStorage, { merge });
+        store1.trigger.set({ context: { count: 0, user, note: 'draft' } });
+        await flushStorage(store1);
+        const store2 = createProfileStore(baseStorage);
+
+        store1.trigger.set({ context: { count: 0, user } });
+        store2.trigger.set({ context: { count: 1, user, note: 'draft' } });
+        await flushStorage(store2);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        const reloaded = createProfileStore(baseStorage);
+        expect(reloaded.getSnapshot().context).toEqual({ count: 1, user });
+      });
+
+      it('writes the result of a custom merge that changes its input', async () => {
+        const baseStorage = createMemoryStorage();
+        const merge = (persisted: Partial<Profile>, current: Profile) =>
+          Object.assign(persisted, { note: current.note }) as Profile;
+        const store1 = createProfileStore(baseStorage, { merge });
+        const store2 = createProfileStore(baseStorage);
+        const user = { name: 'a' };
+
+        store1.trigger.set({ context: { count: 0, user, note: 'draft' } });
+        store2.trigger.set({ context: { count: 1, user } });
+        await flushStorage(store2);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        const reloaded = createProfileStore(baseStorage);
+        expect(reloaded.getSnapshot().context).toEqual({
+          count: 1,
+          user,
+          note: 'draft'
+        });
+      });
+
+      it.each([
+        [
+          'pick',
+          { pick: ({ user }: Profile) => ({ user: { name: user.name } }) }
+        ],
+        [
+          'merge',
+          {
+            merge: (persisted: Partial<Profile>, current: Profile) => ({
+              ...current,
+              ...persisted,
+              user: { ...current.user, ...persisted.user }
+            })
+          }
+        ]
+      ])(
+        'does not write received data back when `%s` copies nested objects',
+        async (_, options) => {
+          const baseStorage = createMemoryStorage();
+          const store1 = createProfileStore(baseStorage, options);
+          const store2 = createProfileStore(baseStorage, options);
+          const setName = (store: typeof store1, name: string) =>
+            store.trigger.set({ context: { count: 0, user: { name } } });
+
+          setName(store1, 'old');
+          await vi.advanceTimersByTimeAsync(500);
+          setName(store2, 'new');
+          await flushStorage(store2);
+          await vi.advanceTimersByTimeAsync(100);
+          setName(store2, 'newer');
+          await vi.advanceTimersByTimeAsync(1000);
+
+          expect(store1.getSnapshot().context.user.name).toBe('newer');
+          expect(store2.getSnapshot().context.user.name).toBe('newer');
+        }
+      );
+
+      it('does not write received data back when only the order of keys differs', async () => {
+        const baseStorage = createMemoryStorage();
+        const store1 = createProfileStore(baseStorage);
+        const store2 = createProfileStore(baseStorage);
+
+        store1.trigger.set({
+          context: { note: 'old', user: { name: '' }, count: 0 }
+        });
+        await vi.advanceTimersByTimeAsync(500);
+        store2.trigger.set({
+          context: { count: 0, user: { name: '' }, note: 'new' }
+        });
+        await flushStorage(store2);
+        await vi.advanceTimersByTimeAsync(100);
+        store2.trigger.set({
+          context: { count: 0, user: { name: '' }, note: 'newer' }
+        });
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(store1.getSnapshot().context.note).toBe('newer');
+        expect(store2.getSnapshot().context.note).toBe('newer');
+      });
+    });
   });
 
   it('does not rehydrate from unrelated storage names', async () => {

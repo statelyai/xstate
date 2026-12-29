@@ -349,6 +349,16 @@ function persistSnapshotFromLogic<
   const internals = createInternals(options);
   const throttleMs = options.throttle ?? 0;
 
+  function serializeSorted(context: Partial<TContext>) {
+    const entries = Object.entries(context).sort(([a], [b]) =>
+      a < b ? -1 : 1
+    );
+    return serializeValue(options, {
+      context: Object.fromEntries(entries) as Partial<TContext>,
+      version: options.version ?? 0
+    });
+  }
+
   function restoreContext(raw: string, snapshot: StoreSnapshot<TContext>) {
     try {
       const parsed = deserializeValue(options, raw);
@@ -357,13 +367,17 @@ function persistSnapshotFromLogic<
         parsed.context,
         parsed.version
       );
+      // Serialized before the merge, which may change the persisted context.
+      // Only a pending write needs the comparison.
+      const stored =
+        internals.pendingContext && serializeSorted(persisted ?? {});
       const context = mergeContext(options, persisted, snapshot.context);
-      const contextToPersist = options.pick ? options.pick(context) : context;
       return {
         context,
-        hasUnsavedData: Object.entries(contextToPersist).some(
-          ([key, value]) => persisted?.[key as keyof TContext] !== value
-        )
+        hasUnsavedData:
+          stored !== null &&
+          stored !==
+            serializeSorted(options.pick ? options.pick(context) : context)
       };
     } catch (error) {
       options.onError?.(error);
