@@ -314,4 +314,47 @@ describe('invoke src functions choosing between actors', () => {
       }
     });
   });
+
+  it('checks annotated onDone arguments against the possible outputs', () => {
+    const x = createMachine({
+      schemas: { output: z.object({ n: z.number() }) }
+    });
+    const y = createMachine({
+      schemas: { output: z.object({ n: z.number(), t: z.string() }) }
+    });
+    const s = setup({ schemas, actors: { x, y } });
+    s.createMachine({
+      context,
+      initial: 'on',
+      states: {
+        on: {
+          invoke: {
+            src: ({ context }) => (context.index ? 'x' : 'y'),
+            onDone: ({ output }: { output: { n: number } }) => {
+              void output.n;
+              return { target: 'done' };
+            }
+          }
+        },
+        done: {}
+      }
+    });
+    s.createMachine({
+      context,
+      initial: 'on',
+      states: {
+        on: {
+          // @ts-expect-error `n` is a number in both outputs
+          invoke: {
+            src: ({ context }) => (context.index ? 'x' : 'y'),
+            onDone: ({ output }: { output: { n: string } }) => {
+              void output.n;
+              return { target: 'done' };
+            }
+          }
+        },
+        done: {}
+      }
+    });
+  });
 });

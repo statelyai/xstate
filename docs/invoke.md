@@ -117,6 +117,12 @@ const machine = s.createMachine({
 
 `input` must be accepted by every actor the function can return. Unregistered logic that takes `input` needs to be registered when the setup already registers other actors.
 
+TypeScript cannot infer the `onDone` arguments from a `src` function, so annotate them when `onDone` is a function. The annotation is checked against the registered actors' outputs:
+
+```ts
+onDone: ({ output }: { output: { total: number } }) => ({ target: 'done' });
+```
+
 Return a key or registered logic rather than unregistered logic if you [persist](persist-and-restore-actors.md) the machine: a child whose `src` function returned unregistered logic cannot be restored.
 
 `id` and `registryKey` are fixed. To choose those at runtime, [spawn](spawn.md) the child in `entry` and stop it in `exit`.
