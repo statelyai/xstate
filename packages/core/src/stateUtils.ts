@@ -51,6 +51,7 @@ import {
 import {
   AnyEventObject,
   AnyMachineSnapshot,
+  AnyStateMachine,
   AnyStateNode,
   AnyTransitionDefinition,
   DelayedTransitionDefinition,
@@ -100,8 +101,21 @@ import {
   withActorScope
 } from './actorScope.ts';
 
+// A retained child can belong to different states in different machine versions.
+const ownersByMachine = new WeakMap<
+  AnyStateMachine,
+  WeakMap<AnyActor, readonly string[] | null>
+>();
+
 /** @internal A null owner marks a spawn. Restored refs can lack ownership information. */
-export const invokeOwners = new WeakMap<AnyActor, readonly string[] | null>();
+export function getInvokeOwners(machine: AnyStateMachine) {
+  let owners = ownersByMachine.get(machine);
+  if (!owners) {
+    owners = new WeakMap();
+    ownersByMachine.set(machine, owners);
+  }
+  return owners;
+}
 
 function getExitingInvocation(
   snapshot: AnyMachineSnapshot,
@@ -110,7 +124,7 @@ function getExitingInvocation(
 ) {
   const child = snapshot.children[id];
   if (!child) return;
-  const owner = invokeOwners.get(child);
+  const owner = getInvokeOwners(snapshot.machine).get(child);
   return owner === undefined || owner === exiting.path ? child : undefined;
 }
 
@@ -439,17 +453,33 @@ function scheduleDelayedEvent(
     });
     return result;
   };
+  if (timerEvent.type === 'xstate.timeout.actor') return;
   const oldExit = stateNode.exit;
   stateNode.exit = (args: any, enq: any) => {
-    const owner =
-      timerEvent.type === 'xstate.timeout.actor'
-        ? invokeOwners.get(args.children[timerEvent.actorId])
-        : undefined;
-    if (!owner || owner === stateNode.path) {
-      enq.cancel({ event: getBuiltInTimerIdentity(timerEvent)! });
-    }
+    enq.cancel({ event: getBuiltInTimerIdentity(timerEvent)! });
     return isFn(oldExit) ? oldExit(args, enq) : undefined;
   };
+}
+
+function cancelInvokeTimeouts(
+  snapshot: AnyMachineSnapshot,
+  node: AnyStateNode,
+  enqueue: EnqueueObject<any, any>
+) {
+  for (let i = node.invoke.length - 1; i >= 0; i--) {
+    const { id, timeout } = node.invoke[i];
+    if (timeout === undefined) continue;
+    const key = {
+      event: getBuiltInTimerIdentity(createInvokeTimeoutEvent(id))!
+    };
+    const child = snapshot.children[id];
+    const owner = child && getInvokeOwners(snapshot.machine).get(child);
+    if (owner && owner !== node.path) {
+      const timer = snapshot.timers.find((t) => matchesTimerKey(t, key));
+      if (timer && matchesActorSession(timer.event, snapshot, id)) continue;
+    }
+    enqueue.cancel(key);
+  }
 }
 
 /** All delayed transitions from the config. */
@@ -1391,7 +1421,7 @@ export function getContextSpawnEffects(snapshot: AnyMachineSnapshot) {
   return Object.values(snapshot.children)
     .filter((actor): actor is AnyActor => !!actor)
     .map((actor) => {
-      invokeOwners.set(actor, null);
+      getInvokeOwners(snapshot.machine).set(actor, null);
       return createSpawnEffect(actor);
     });
 }
@@ -1754,18 +1784,37 @@ function microstep(
         actions
       );
       if (resolvedState.children !== nextState.children) {
+        const owners = getInvokeOwners(nextState.machine);
         for (const effect of resolvedActions) {
           if (
             effect.kind === 'builtin' &&
             effect.type === XSTATE_SPAWN &&
-            !invokeOwners.has(effect.actor)
+            !owners.has(effect.actor)
           ) {
-            invokeOwners.set(effect.actor, null);
+            owners.set(effect.actor, null);
           }
         }
       }
       nextState = resolvedState;
       executableActions.push(...resolvedActions);
+    };
+    const runExit = (node: AnyStateNode, snapshot: AnyMachineSnapshot) => {
+      const actions: AnyAction[] = [];
+      if (node.invoke.some((invoke) => invoke.timeout !== undefined)) {
+        const enqueue = createTransitionEnqueue(actorScope, actions, []);
+        cancelInvokeTimeouts(nextState, node, enqueue);
+      }
+      if (node.exit) {
+        actions.push(
+          ...runStateFn(
+            node.exit,
+            node,
+            getStateInput(snapshot, node.id),
+            'exit'
+          )
+        );
+      }
+      return actions;
     };
     const exitStates = () => {
       const statesToExit = computeExitSet(
@@ -1813,16 +1862,7 @@ function microstep(
       }
 
       for (const exitStateNode of statesToExit) {
-        if (exitStateNode.exit) {
-          resolveEffects(
-            runStateFn(
-              exitStateNode.exit,
-              exitStateNode,
-              getStateInput(currentSnapshot, exitStateNode.id),
-              'exit'
-            )
-          );
-        }
+        resolveEffects(runExit(exitStateNode, currentSnapshot));
 
         if (exitStateNode.invoke.length) {
           const stopActions: AnyAction[] = [];
@@ -2053,7 +2093,10 @@ function microstep(
               onRejection: undefined,
               _relayRejections: !!invokeDef.onRejection
             });
-            invokeOwners.set(actor, stateNodeToEnter.path);
+            getInvokeOwners(nextState.machine).set(
+              actor,
+              stateNodeToEnter.path
+            );
             (actor as { _invoked?: boolean })._invoked = true;
 
             const spawnEffect = createSpawnEffect(actor);
@@ -2239,16 +2282,7 @@ function microstep(
       for (const stateNode of nextStateNodes.sort(
         (a, b) => b.order - a.order
       )) {
-        if (stateNode.exit) {
-          allExitActions.push(
-            ...runStateFn(
-              stateNode.exit,
-              stateNode,
-              getStateInput(nextState, stateNode.id),
-              'exit'
-            )
-          );
-        }
+        allExitActions.push(...runExit(stateNode, nextState));
       }
       resolveEffects(allExitActions);
 

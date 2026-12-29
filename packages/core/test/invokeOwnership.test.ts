@@ -3,6 +3,7 @@ import {
   createActor,
   createMachine,
   SimulatedClock,
+  transition,
   type AnyActorRef
 } from '../src';
 
@@ -222,18 +223,20 @@ describe.each([false, true])(
 function parallelParent(
   layout: 'same' | 'nested' | 'ambiguous' = 'same',
   restart = false,
-  onTimeout?: (region: string) => void
+  onTimeout?: (region: string) => void,
+  timeSecond = true
 ) {
   const invocation = (region: string) =>
     ({
       id: 'slot',
       src: 'worker',
-      ...(onTimeout && {
-        timeout: 100,
-        onTimeout: () => {
-          onTimeout(region);
-        }
-      })
+      ...(onTimeout &&
+        (timeSecond || region === 'first') && {
+          timeout: 100,
+          onTimeout: () => {
+            onTimeout(region);
+          }
+        })
     }) as const;
   const sub = { invoke: invocation('second') };
   const layouts = {
@@ -250,7 +253,12 @@ function parallelParent(
         states: {
           running: {
             invoke: invocation('first'),
-            on: { leave: { target: 'idle' } }
+            on: {
+              halt: ({ children }, enq) => {
+                enq.stop(children.slot);
+              },
+              leave: { target: 'idle' }
+            }
           },
           idle: {}
         }
@@ -324,6 +332,71 @@ it('leaves the running machine intact when a moved invocation has two possible o
   expect(child.getSnapshot().status).toBe('stopped');
   actor.stop();
 });
+
+it.each([false, true])(
+  'cancels only the previous session’s deadline on exit (second timed: %s)',
+  (timed) => {
+    const clock = new SimulatedClock();
+    const fired = vi.fn();
+    const machine = parallelParent('same', false, fired, timed);
+    const actor = createActor(machine, { clock }).start();
+    clock.increment(20);
+    actor.send({ type: 'halt' });
+    actor.send({ type: 'start' });
+    const before = actor.getSnapshot();
+    const child = before.children.slot!;
+    expect(before.timers).toHaveLength(1);
+    const [next, effects] = transition(machine, before, { type: 'leave' });
+    expect(next.children.slot).toBe(child);
+    expect(next.timers).toHaveLength(timed ? 1 : 0);
+    expect(effects.map((effect) => effect.type)).toEqual(
+      timed ? [] : ['@xstate.cancel']
+    );
+    actor.send({ type: 'leave' });
+    expect(actor.getSnapshot().children.slot).toBe(child);
+    expect(actor.getSnapshot().timers).toHaveLength(timed ? 1 : 0);
+    clock.increment(99);
+    expect(fired).not.toHaveBeenCalled();
+    clock.increment(1);
+    if (timed) expect(fired).toHaveBeenCalledExactlyOnceWith('second');
+    else expect(fired).not.toHaveBeenCalled();
+    actor.send({ type: 'stop' });
+    expect(child.getSnapshot().status).toBe('stopped');
+    actor.stop();
+  }
+);
+
+it.each(['same', 'nested'] as const)(
+  'preserves exit effects on the original snapshot after a %s hot swap',
+  (layout) => {
+    const fired = vi.fn();
+    const machine = parallelParent('same', false, fired);
+    const actor = createActor(machine, { clock: new SimulatedClock() }).start();
+    actor.getSnapshot().children.slot!.send({ type: 'finish' });
+    actor.send({ type: 'start' });
+    const original = actor.getSnapshot();
+    const child = original.children.slot!;
+    const checkExit = () => {
+      const [next, effects] = transition(machine, original, { type: 'stop' });
+      expect(next.children.slot).toBeUndefined();
+      expect(next.timers).toHaveLength(0);
+      expect(effects.map((effect) => effect.type)).toEqual([
+        '@xstate.cancel',
+        '@xstate.stop'
+      ]);
+    };
+    checkExit();
+    expect(
+      _hotSwapActorLogic(actor, parallelParent(layout, false, fired))
+    ).toBe(true);
+    expect(actor.getSnapshot().children.slot).toBe(child);
+    checkExit();
+    actor.send({ type: 'stop' });
+    expect(actor.getSnapshot().timers).toHaveLength(0);
+    expect(child.getSnapshot().status).toBe('stopped');
+    actor.stop();
+  }
+);
 
 it('preserves the original invocation deadline when a different region exits', () => {
   const clock = new SimulatedClock();

@@ -1,6 +1,10 @@
 import { ProcessingStatus } from './createActor.ts';
 import { createMachineSnapshot } from './State.ts';
-import { getAllStateNodes, getStateNodes, invokeOwners } from './stateUtils.ts';
+import {
+  getAllStateNodes,
+  getStateNodes,
+  getInvokeOwners
+} from './stateUtils.ts';
 import type {
   AnyActor,
   AnyActorLogic,
@@ -90,7 +94,7 @@ export function hotSwapActorLogic(
     if (!child) {
       continue;
     }
-    const owner = invokeOwners.get(child);
+    const owner = getInvokeOwners(snapshot.machine).get(child);
     if (owner === null) {
       owners.set(childId, null);
     } else if (owner !== undefined) {
@@ -219,7 +223,7 @@ export function hotSwapActorLogic(
   }
   const next = buildSnapshot();
   for (const [childId, owner] of owners) {
-    invokeOwners.set(children[childId]!, owner);
+    getInvokeOwners(machine).set(children[childId]!, owner);
   }
   actor._setSnapshot(next);
   actor._next(next);
