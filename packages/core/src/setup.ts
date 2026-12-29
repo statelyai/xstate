@@ -5983,7 +5983,8 @@ export interface SetupReturn<
           MergeSourceMaps<TSetupDelayMap, TDelayMap>
         >,
         SetupInternalEvents<TSchemas, TInternalEventSchemaMap>,
-        SetupTransitionMeta<TSchemas, TMetaSchema, TTransitionMetaSchema>
+        SetupTransitionMeta<TSchemas, TMetaSchema, TTransitionMetaSchema>,
+        string extends keyof TSystemRegistry ? {} : TSystemRegistry
       > &
         MachineIdentity<TConfig>;
 
@@ -6380,9 +6381,68 @@ type SystemActorOptions<
   registryKey?: RegistryKeyForLogic<TLogic, TSystemRegistry>;
 };
 
+/** Keys a machine's own registry declares that a system does not satisfy. */
+type UnsatisfiedKeys<TNeeded, TSystemRegistry> = [TSystemRegistry] extends [
+  TNeeded
+]
+  ? never
+  : {
+      [K in keyof TNeeded & string]: K extends keyof TSystemRegistry
+        ? [TSystemRegistry[K]] extends [TNeeded[K]]
+          ? never
+          : TSystemRegistry[K] extends AnyActorLogic
+            ? TNeeded[K] extends AnyActorLogic
+              ? ActorRefFrom<TSystemRegistry[K]> extends ActorRefFrom<
+                  TNeeded[K]
+                >
+                ? never
+                : K
+              : never
+            : K
+        : K;
+    }[keyof TNeeded & string];
+
+/** Unsatisfied keys of a machine and of the machines in its `actors`. */
+type UnsatisfiedRegistryKeys<TLogic, TSystemRegistry> = [0] extends [1 & TLogic]
+  ? never
+  : TLogic extends {
+        _systemRegistry: infer TNeeded;
+        _actorMap: infer TActorMap;
+      }
+    ?
+        | ([0] extends [1 & TNeeded]
+            ? never
+            : UnsatisfiedKeys<TNeeded, TSystemRegistry>)
+        | (string extends keyof TActorMap
+            ? never
+            : {
+                [K in keyof TActorMap & string]: UnsatisfiedRegistryKeys<
+                  TActorMap[K],
+                  TSystemRegistry
+                >;
+              }[keyof TActorMap & string])
+    : never;
+
+/**
+ * Rejects a machine whose declared registry the system does not satisfy. A
+ * system without a declared registry is not checked.
+ */
+type ValidateSystemRegistry<TLogic, TSystemRegistry> = [
+  keyof TSystemRegistry
+] extends [never]
+  ? unknown
+  : [UnsatisfiedRegistryKeys<TLogic, TSystemRegistry>] extends [never]
+    ? unknown
+    : {
+        _systemRegistry: `This machine needs a compatible '${UnsatisfiedRegistryKeys<
+          TLogic,
+          TSystemRegistry
+        >}' in the system's registry.`;
+      };
+
 type SystemBuilder<TSystemRegistry extends SystemRegistry> = {
   createActor<TLogic extends AnyActorLogic>(
-    logic: TLogic,
+    logic: TLogic & ValidateSystemRegistry<TLogic, TSystemRegistry>,
     ...[options]: [RequiredActorOptionsKeys<TLogic>] extends [never]
       ? [options?: SystemActorOptions<TLogic, TSystemRegistry>]
       : [
@@ -6485,7 +6545,7 @@ export function createSystem<const TSystemRegistry extends SystemRegistry = {}>(
     onRejectedEvent(listener) {
       return subscribeToSystem((system) => system.onRejectedEvent(listener));
     },
-    setup: setup as SetupFunction<TSystemRegistry>
+    setup: setup as unknown as SetupFunction<TSystemRegistry>
   };
 }
 

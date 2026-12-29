@@ -103,6 +103,39 @@ const actor = system.createActor(machine, { registryKey: 'root' });
 system.get('root'); // the root actor
 ```
 
+### Declare what a machine needs
+
+A machine can declare the registered actors it depends on without importing the system it will run in. Pass the registry as a type argument; no runtime registry is needed:
+
+```ts
+import type { modelMachine } from './model';
+
+const { setup } = createSystem<{ model: typeof modelMachine }>();
+
+export const stepMachine = setup().createMachine({
+  on: {
+    NEXT: ({ system }) => {
+      if (system.get('model')?.getSnapshot().context.valid) {
+        return { target: '.done' };
+      }
+    }
+  },
+  initial: 'editing',
+  states: { editing: {}, done: {} }
+});
+```
+
+The machine can then run in any system whose registry has a compatible actor under each declared key. Another system that lacks one is a type error:
+
+```ts
+createSystem({ registry: { model: modelMachine } }).createActor(stepMachine);
+
+createSystem({ registry: { cart: cartMachine } }).createActor(stepMachine);
+// Error: This machine needs a compatible 'model' in the system's registry.
+```
+
+Machines registered in a machine's `actors` are checked too. This is a type check only: `system.get('model')` is still `undefined` until that actor is created. It does not apply to `createActor(machine)`, to a system without a declared registry, to `restoreActor(...)`, or to machines passed directly as `src` without being registered.
+
 ## Observe emitted events across a system
 
 Pass `onEmitted` to `createSystem(...)` to observe emissions from every actor created by that system, including invoked and spawned descendants:
