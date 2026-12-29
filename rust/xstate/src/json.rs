@@ -1108,7 +1108,9 @@ impl<'a> Loader<'a> {
                     place => format!("{place}.{key}"),
                 };
                 let child_id = match child.get("id") {
-                    Some(Value::String(id)) => id.clone(),
+                    // Like JavaScript, an empty id counts as none.
+                    Some(Value::String(id)) if !id.is_empty() => id.clone(),
+                    Some(Value::String(_)) => child_place.clone(),
                     Some(_) => return invalid(&format!("{path}.id"), "expected a string"),
                     None => child_place.clone(),
                 };

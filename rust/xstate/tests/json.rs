@@ -231,6 +231,18 @@ fn a_machine_without_an_id_can_have_any_state_key() {
     let (snapshot, _) = machine.initial();
     let (snapshot, _) = machine.transition(&snapshot, JsonEvent::new("go"));
     assert!(snapshot.matches("done"));
+
+    // An empty id is the same as no id.
+    let machine = load(json!({
+        "initial": "a",
+        "states": { "a": { "id": "", "on": { "go": { "target": "#b" } } }, "b": {} }
+    }))
+    .unwrap();
+    let (snapshot, _) = machine.initial();
+    assert!(machine
+        .transition(&snapshot, JsonEvent::new("go"))
+        .0
+        .matches("b"));
 }
 
 #[test]
