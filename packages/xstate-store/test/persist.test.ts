@@ -11,6 +11,7 @@ import {
   isHydrated,
   type StateStorage
 } from '../src/persist.ts';
+import { undoRedo } from '../src/undo.ts';
 
 // Mock localStorage
 describe('persistence lifecycle regressions', () => {
@@ -1422,51 +1423,166 @@ describe('persist - strategy: event', () => {
     expect(isHydrated(store)).toBe(true);
   });
 
-  it('should keep changes made before hydrating from empty storage', async () => {
-    const storage = createAsyncMockStorage();
-    const makeStore = () =>
+  describe('events sent before hydration', () => {
+    const createCounter = (
+      storage: StateStorage,
+      options?: { maxEvents?: number; onError?: (error: unknown) => void }
+    ) =>
       createStore({
         context: { count: 0 },
         on: { inc: (ctx) => ({ count: ctx.count + 1 }) }
-      }).with(persist({ name: 'test', storage, strategy: 'event' }));
+      }).with(
+        persist({
+          name: 'test',
+          storage,
+          strategy: 'event',
+          skipHydration: true,
+          ...options
+        })
+      );
 
-    const store = makeStore();
-    store.trigger.inc();
-    await rehydrateStore(store);
-    store.trigger.inc();
-    await flushStorage(store);
-    expect(store.getSnapshot().context.count).toBe(2);
+    it.each([undefined, 1, 2])(
+      'should be saved after hydrating from empty storage (maxEvents: %s)',
+      async (maxEvents) => {
+        const storage = createAsyncMockStorage();
+        const store = createCounter(storage, { maxEvents });
+        store.trigger.inc();
+        store.trigger.inc();
+        await rehydrateStore(store);
+        store.trigger.inc();
+        await flushStorage(store);
+        expect(store.getSnapshot().context.count).toBe(3);
 
-    const reloadedStore = makeStore();
-    await rehydrateStore(reloadedStore);
-    expect(reloadedStore.getSnapshot().context.count).toBe(2);
-  });
-
-  it('should keep changes made before a failed hydration', async () => {
-    const storage = createMockStorage();
-    storage.setItem('test', 'invalid json');
-    const onError = vi.fn();
-    const store = createStore({
-      context: { count: 0 },
-      on: { inc: (ctx) => ({ count: ctx.count + 1 }) }
-    }).with(
-      persist({
-        name: 'test',
-        storage,
-        strategy: 'event',
-        skipHydration: true,
-        onError
-      })
+        const reloadedStore = createCounter(storage, { maxEvents });
+        await rehydrateStore(reloadedStore);
+        expect(reloadedStore.getSnapshot().context.count).toBe(3);
+      }
     );
 
-    store.trigger.inc();
-    await rehydrateStore(store);
-    expect(onError).toHaveBeenCalledTimes(1);
-    store.trigger.inc();
+    it('should be saved when stored data cannot be read', async () => {
+      const storage = createMockStorage();
+      storage.setItem('test', 'invalid json');
+      const onError = vi.fn();
+      const store = createCounter(storage, { onError });
+      store.trigger.inc();
+      await rehydrateStore(store);
+      expect(onError).toHaveBeenCalledTimes(1);
+      store.trigger.inc();
 
-    const stored = JSON.parse(storage.getItem('test') as string);
-    expect(stored.events).toEqual([{ type: 'inc' }]);
-    expect(stored.checkpoint).toEqual({ count: 1 });
+      const reloadedStore = createCounter(storage);
+      await rehydrateStore(reloadedStore);
+      expect(reloadedStore.getSnapshot().context.count).toBe(2);
+    });
+
+    it('should be replaced by stored history', async () => {
+      const storage = createMockStorage();
+      const events = [{ type: 'inc' }, { type: 'inc' }, { type: 'inc' }];
+      storage.setItem('test', JSON.stringify({ events, version: 0 }));
+      const store = createCounter(storage);
+      store.trigger.inc();
+      await rehydrateStore(store);
+      expect(store.getSnapshot().context.count).toBe(3);
+      store.trigger.inc();
+
+      const stored = JSON.parse(storage.getItem('test') as string);
+      expect(stored.events).toHaveLength(4);
+    });
+
+    it('should not be saved again after clearStorage', async () => {
+      const storage = createMockStorage();
+      const store = createCounter(storage);
+      store.trigger.inc();
+      clearStorage(store);
+      store.trigger.inc();
+      await rehydrateStore(store);
+      store.trigger.inc();
+
+      const stored = JSON.parse(storage.getItem('test') as string);
+      expect(stored.events).toEqual([{ type: 'inc' }]);
+      expect(stored.checkpoint).toEqual({ count: 2 });
+    });
+
+    it.each(['event', 'snapshot'] as const)(
+      'should stay undone after a reload (undoRedo strategy: %s)',
+      async (strategy) => {
+        const storage = createMockStorage();
+        const makeStore = () =>
+          createStore({
+            context: { count: 0 },
+            on: { inc: (ctx) => ({ count: ctx.count + 1 }) }
+          })
+            .with(undoRedo({ strategy }))
+            .with(
+              persist({
+                name: 'test',
+                storage,
+                strategy: 'event',
+                skipHydration: true
+              })
+            );
+        const store = makeStore();
+        store.trigger.inc();
+        await rehydrateStore(store);
+        store.trigger.undo();
+        expect(store.getSnapshot().context.count).toBe(0);
+
+        const reloadedStore = makeStore();
+        await rehydrateStore(reloadedStore);
+        expect(reloadedStore.getSnapshot().context.count).toBe(0);
+      }
+    );
+
+    it('should be saved when context cannot be serialized', async () => {
+      const storage = createMockStorage();
+      const onError = vi.fn();
+      const makeStore = () =>
+        createStore({
+          context: { count: 0, seed: 1n },
+          on: { inc: (ctx) => ({ ...ctx, count: ctx.count + 1 }) }
+        }).with(
+          persist({
+            name: 'test',
+            storage,
+            strategy: 'event',
+            skipHydration: true,
+            onError
+          })
+        );
+      const store = makeStore();
+      store.trigger.inc();
+      await rehydrateStore(store);
+      store.trigger.inc();
+      expect(onError).not.toHaveBeenCalled();
+
+      const reloadedStore = makeStore();
+      await rehydrateStore(reloadedStore);
+      expect(reloadedStore.getSnapshot().context).toEqual({
+        count: 2,
+        seed: 1n
+      });
+    });
+
+    it('should be migrated', async () => {
+      const storage = createMockStorage();
+      const store = createCounter(storage);
+      store.trigger.inc();
+      await rehydrateStore(store);
+      store.trigger.inc();
+
+      const upgradedStore = createStore({
+        context: { total: 0 },
+        on: { add: (ctx) => ({ total: ctx.total + 1 }) }
+      }).with(
+        persist({
+          name: 'test',
+          storage,
+          strategy: 'event',
+          version: 1,
+          migrate: (events) => events.map(() => ({ type: 'add' }))
+        })
+      );
+      expect(upgradedStore.getSnapshot().context).toEqual({ total: 2 });
+    });
   });
 
   it('should continue accumulating events after rehydration', () => {

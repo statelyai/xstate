@@ -499,17 +499,11 @@ function persistEventFromLogic<
         const restored = event.state ? restoreEvents(event.state) : undefined;
         const _persist = { ...snapshot._persist, hydrated: true };
         if (!restored) {
-          // Events sent before hydration are not recorded, so replay has to
-          // start from the context they produced.
-          const hasUnrecordedEvents =
-            !snapshot._persist?.hydrated && snapshot[PERSIST_REVISION];
           return [
             {
               ...snapshot,
               _persistEvents: snapshot._persistEvents ?? [],
-              _persistCheckpoint: hasUnrecordedEvents
-                ? snapshot.context
-                : (snapshot._persistCheckpoint ?? null),
+              _persistCheckpoint: snapshot._persistCheckpoint ?? null,
               _persist
             },
             []
@@ -545,22 +539,6 @@ function persistEventFromLogic<
       const revision = (snapshot[PERSIST_REVISION] ?? 0) + 1;
       const persistMeta = snapshot._persist ?? { hydrated: false };
 
-      // Don't write to storage until hydrated
-      if (!persistMeta.hydrated) {
-        return [
-          {
-            ...nextSnapshot,
-            [PERSIST_REVISION]: revision,
-            [PERSIST_HISTORY_VERSION]: snapshotHistoryVersion,
-            _persistEvents: prevEvents,
-            _persistCheckpoint: prevCheckpoint,
-            _persist: persistMeta,
-            [PERSIST_INTERNALS]: internals
-          },
-          effects
-        ];
-      }
-
       // Append event to persisted list
       let nextEvents = [...prevEvents, event as TEvent];
       let nextCheckpoint = prevCheckpoint;
@@ -574,6 +552,23 @@ function persistEventFromLogic<
           droppedEvents
         ).context;
         nextEvents = nextEvents.slice(-maxEvents);
+      }
+
+      // Don't write to storage until hydrated. These events are saved with the
+      // next one, unless hydration restores a stored history.
+      if (!persistMeta.hydrated) {
+        return [
+          {
+            ...nextSnapshot,
+            [PERSIST_REVISION]: revision,
+            [PERSIST_HISTORY_VERSION]: snapshotHistoryVersion,
+            _persistEvents: nextEvents,
+            _persistCheckpoint: nextCheckpoint,
+            _persist: persistMeta,
+            [PERSIST_INTERNALS]: internals
+          },
+          effects
+        ];
       }
 
       const snapshotWithEvents = {
