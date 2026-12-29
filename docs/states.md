@@ -90,6 +90,8 @@ Because v6 conditions live inside transition functions, `can(...)` calls those f
 
 `enq.spawn(...)` resolves registered actor names during `can(...)` and returns an inert reference. Sending the event creates the child.
 
+Inside a transition function called by `can(...)` or `check(...)`, `self.getSnapshot()` returns the snapshot you checked, and `parent` refers to the actor's parent. For a running actor's current snapshot, `system.get(...)` uses the current registry, even if a sibling or child stopped without changing the snapshot. Earlier snapshots use the registry captured with them.
+
 `can(...)` returns `false` on a `done`, `error`, or `stopped` snapshot without evaluating transitions. On an active snapshot it propagates errors thrown by guards, transition functions, or context mappers. This dry run does not execute state `onError` recovery or change the actor; sending the event runs the normal error-handling path. Handle a thrown error at the call site when using incomplete or fallible guards during rendering.
 
 A checkout button can be disabled with `can({ type: 'submit' })` instead of duplicating the machine's rules.
