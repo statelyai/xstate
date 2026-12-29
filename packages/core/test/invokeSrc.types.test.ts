@@ -4,7 +4,8 @@ import {
   createMachine,
   createSystem,
   setup,
-  types
+  types,
+  type ActorRefFrom
 } from '../src/index.ts';
 
 const steps = {
@@ -31,6 +32,11 @@ const schemas = {
   })
 };
 const context = { steps: ['a' as const], index: 0 };
+
+const cart = createMachine({
+  schemas: { context: z.object({ total: z.number() }) },
+  context: { total: 0 }
+});
 
 describe('invoke src functions choosing between actors', () => {
   it('accepts registered keys and logic', () => {
@@ -152,10 +158,6 @@ describe('invoke src functions choosing between actors', () => {
   });
 
   it('checks the registry key against every actor that can be returned', () => {
-    const cart = createMachine({
-      schemas: { context: z.object({ total: z.number() }) },
-      context: { total: 0 }
-    });
     const s = createSystem({ registry: { cart } }).setup({
       schemas,
       actors: { cart, b: steps.b }
@@ -180,6 +182,44 @@ describe('invoke src functions choosing between actors', () => {
         input: { index: 0 },
         // @ts-expect-error `b` is not the actor declared for `cart`
         registryKey: 'cart'
+      }
+    });
+  });
+
+  it('checks the id against every actor that can be returned', () => {
+    const actors = { cart, b: steps.b };
+    const input = { index: 0 };
+    setup({
+      schemas: {
+        ...schemas,
+        children: {
+          step: types<
+            ActorRefFrom<typeof cart> | ActorRefFrom<typeof steps.b>
+          >()
+        }
+      },
+      actors
+    }).createMachine({
+      context,
+      invoke: {
+        id: 'step',
+        src: ({ context }) => (context.index ? 'cart' : 'b'),
+        input
+      }
+    });
+    setup({
+      schemas: {
+        ...schemas,
+        children: { step: types<ActorRefFrom<typeof steps.b>>() }
+      },
+      actors: { b: steps.b, cart }
+    }).createMachine({
+      context,
+      // @ts-expect-error the other actor does not match the `step` child
+      invoke: {
+        id: 'step',
+        src: ({ context }) => (context.index ? 'b' : 'cart'),
+        input
       }
     });
   });

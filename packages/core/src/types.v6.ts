@@ -632,14 +632,20 @@ export type ChildCompletionEvents<
       }>
     : never;
 
+// Distributes: when `src` can return several actors, each must match the child.
 type ChildIdForLogic<
   TLogic extends AnyActorLogic,
   TChildren extends Record<string, AnyActorRef | undefined>
 > =
   HasExplicitChildren<TChildren> extends true
     ? Values<{
-        [K in keyof TChildren &
-          string]: ActorRefFrom<TLogic> extends NonNullable<TChildren[K]>
+        [K in keyof TChildren & string]: [
+          TLogic extends AnyActorLogic
+            ? ActorRefFrom<TLogic> extends NonNullable<TChildren[K]>
+              ? true
+              : false
+            : never
+        ] extends [true]
           ? K
           : never;
       }>

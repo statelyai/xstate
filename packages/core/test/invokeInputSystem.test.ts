@@ -144,7 +144,10 @@ describe('invoke src chosen from context', () => {
         schemas: { context: z.object({ index: z.number() }) },
         actors: {
           first: createMachine({ initial: 'one', states: { one: {} } }),
-          second: createMachine({ initial: 'two', states: { two: {} } })
+          second: createMachine({
+            initial: 'two',
+            states: { two: { on: { ADVANCE: { target: 'three' } } }, three: {} }
+          })
         }
       }).createMachine({
         context: { index: 1 },
@@ -157,6 +160,9 @@ describe('invoke src chosen from context', () => {
         }
       });
       const actor = createActor(machine).start();
+      (actor.getSnapshot().children.step as AnyActorRef).send({
+        type: 'ADVANCE'
+      });
       const persisted = JSON.parse(
         JSON.stringify(actor.getPersistedSnapshot())
       );
@@ -165,7 +171,7 @@ describe('invoke src chosen from context', () => {
       const restored = restoreActor(machine, persisted).start();
       const step = restored.getSnapshot().children.step as AnyActorRef;
 
-      expect(step.getSnapshot().value).toBe('two');
+      expect(step.getSnapshot().value).toBe('three');
       restored.stop();
     }
   );
