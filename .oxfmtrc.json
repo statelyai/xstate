@@ -15,6 +15,7 @@
     "/docs",
     "/python",
     "/csharp",
+    "/rust",
     "*.md",
     "*.mdx"
   ]

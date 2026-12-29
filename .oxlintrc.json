@@ -25,6 +25,7 @@
     // Python and C# implementations, built and checked by their own workflows.
     "/python/",
     "/csharp/",
+    "/rust/",
     // Templates are standalone scaffolds with their own lockfiles and are not
     // installed into this workspace, so type-aware rules have no program to
     // work with. `pnpm lint` covers them in a second, non-type-aware pass

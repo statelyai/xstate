@@ -1,0 +1,34 @@
+# Development
+
+This library lives in the `rust/` folder of the [XState monorepo](https://github.com/statelyai/xstate).
+Use Rust 1.75 or later. Run the commands below from `rust/`.
+CI (`.github/workflows/rust.yml` at the repository root) runs on every PR that touches `rust/`.
+
+```sh
+cargo test --all-features
+cargo check --no-default-features
+cargo clippy --all-targets --all-features -- -D warnings
+cargo fmt --check
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
+```
+
+The code blocks in `README.md` are the crate's front page on docs.rs and run as doc tests, so keep them complete programs.
+
+## Layout
+
+| Path | Holds |
+| --- | --- |
+| `xstate/src/builder.rs` | `StateBuilder`, and the checks `build()` makes |
+| `xstate/src/engine.rs` | The statechart algorithm: selecting transitions, exit and entry sets, settling |
+| `xstate/src/actor.rs` | `Actor`: the mailbox, running effects, timers, subscriptions |
+| `xstate/src/child.rs` | Invoked and spawned children: futures, machines, callbacks |
+| `xstate/src/clock.rs`, `spawner.rs` | `SystemClock`, `SimulatedClock`, `ThreadSpawner`, `TokioSpawner` |
+| `xstate-derive/` | `#[derive(EventType)]` |
+
+## Behavior changes
+
+`xstate/tests/machine.rs` covers the pure machine and `xstate/tests/actor.rs` the running actor. Add a test for each behavior you change. Where XState for JavaScript defines the behavior, follow `packages/core` in this repository, and list any difference that remains in the README.
+
+## Releases
+
+The crates are not published yet. Both crates share the version in the workspace `Cargo.toml`, and `xstate` pins `xstate-derive` to exactly that version, so publish `xstate-derive` first.

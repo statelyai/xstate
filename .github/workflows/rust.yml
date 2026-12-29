@@ -1,0 +1,54 @@
+name: Rust
+
+# XState for Rust (rust/). Runs only when rust/ or this workflow changes,
+# so JavaScript-only PRs never wait on Rust, and Rust-only PRs never build the JS packages.
+on:
+  push:
+    branches: [next]
+    paths:
+      - 'rust/**'
+      - '.github/workflows/rust.yml'
+  pull_request:
+    paths:
+      - 'rust/**'
+      - '.github/workflows/rust.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: rust
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        rust: [stable, '1.75']
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install ${{ matrix.rust }} --profile minimal --component clippy,rustfmt && rustup default ${{ matrix.rust }}
+      # The oldest supported Rust builds the library. The `tokio` feature and
+      # the tests need whatever Tokio needs, which is newer.
+      - if: matrix.rust != 'stable'
+        run: cargo build -p xstate --features serde
+      - if: matrix.rust == 'stable'
+        run: cargo test --all-features
+      - if: matrix.rust == 'stable'
+        run: cargo check --no-default-features
+      - if: matrix.rust == 'stable'
+        run: cargo clippy --all-targets --all-features -- -D warnings
+      - if: matrix.rust == 'stable'
+        run: cargo fmt --check
+      - if: matrix.rust == 'stable'
+        run: cargo doc --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: -D warnings

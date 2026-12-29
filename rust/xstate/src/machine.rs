@@ -1,0 +1,301 @@
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::child::Child;
+use crate::effect::Enqueue;
+
+/// What a transition does: which states to enter and what the context
+/// becomes.
+///
+/// ```
+/// use xstate::Transition;
+///
+/// let stay: Transition<u32> = Transition::stay().context(1);
+/// let go: Transition<u32> = Transition::to("loading");
+/// let both: Transition<u32> = Transition::to_all(["playback.stopped", "volume.muted"]);
+/// ```
+///
+/// A target is resolved from the state that declares the transition:
+///
+/// - `"loading"` is a sibling of that state, and `"loading.retrying"` a
+///   state below that sibling. On the machine itself, it is a top-level state.
+/// - `".details"` is a child of that state.
+/// - `"#checkout"` is the state whose id is `checkout`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Transition<C> {
+    pub(crate) targets: Vec<String>,
+    pub(crate) context: Option<C>,
+    pub(crate) reenter: bool,
+}
+
+impl<C> Transition<C> {
+    /// Go to `target`.
+    pub fn to(target: impl Into<String>) -> Self {
+        Self {
+            targets: vec![target.into()],
+            context: None,
+            reenter: false,
+        }
+    }
+
+    /// Go to several states at once, one per region of a parallel state.
+    pub fn to_all<S: Into<String>>(targets: impl IntoIterator<Item = S>) -> Self {
+        Self {
+            targets: targets.into_iter().map(Into::into).collect(),
+            context: None,
+            reenter: false,
+        }
+    }
+
+    /// Handle the event without leaving any state.
+    pub fn stay() -> Self {
+        Self {
+            targets: Vec::new(),
+            context: None,
+            reenter: false,
+        }
+    }
+
+    /// Replace the context.
+    pub fn context(mut self, context: C) -> Self {
+        self.context = Some(context);
+        self
+    }
+
+    /// Exit and enter the source state again, even if the target is that
+    /// state or one below it.
+    pub fn reenter(mut self) -> Self {
+        self.reenter = true;
+        self
+    }
+}
+
+impl<C> From<&str> for Transition<C> {
+    fn from(target: &str) -> Self {
+        Self::to(target)
+    }
+}
+
+impl<C> From<String> for Transition<C> {
+    fn from(target: String) -> Self {
+        Self::to(target)
+    }
+}
+
+pub(crate) type HandlerFn<C, E> =
+    Arc<dyn Fn(&C, Option<&E>, &mut Enqueue<'_, C, E>) -> Option<Transition<C>> + Send + Sync>;
+pub(crate) type ActionFn<C, E> = Arc<dyn Fn(&C, &mut Enqueue<'_, C, E>) + Send + Sync>;
+
+pub(crate) enum Handler<C, E> {
+    /// The event stops here and no ancestor handles it.
+    Forbidden,
+    Static {
+        targets: Vec<usize>,
+        context: Option<C>,
+        reenter: bool,
+    },
+    Dynamic(HandlerFn<C, E>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NodeKind {
+    Atomic,
+    Compound,
+    Parallel,
+    Final,
+    History { deep: bool },
+}
+
+pub(crate) struct Node<C, E> {
+    pub key: String,
+    pub id: String,
+    pub parent: Option<usize>,
+    pub children: Vec<usize>,
+    pub kind: NodeKind,
+    pub initial: Option<usize>,
+    pub on: Vec<(String, Handler<C, E>)>,
+    pub always: Vec<Handler<C, E>>,
+    pub after: Vec<(Duration, Handler<C, E>)>,
+    pub on_done: Option<Handler<C, E>>,
+    pub entry: Vec<ActionFn<C, E>>,
+    pub exit: Vec<ActionFn<C, E>>,
+    pub invoke: Vec<Child<C, E>>,
+    pub tags: Vec<String>,
+    /// Where a history state goes when it remembers nothing.
+    pub history_default: Vec<usize>,
+}
+
+pub(crate) struct Inner<C, E, O> {
+    pub id: String,
+    pub context: C,
+    /// In document order, so a parent comes before its children.
+    pub nodes: Vec<Node<C, E>>,
+    pub ids: HashMap<String, usize>,
+    pub output: Arc<dyn Fn(&C) -> O + Send + Sync>,
+}
+
+/// A statechart: states, the transitions between them, and the starting
+/// context.
+///
+/// `C` is the context, `E` the event type and `O` the output the machine
+/// produces when it reaches a top-level final state.
+///
+/// A machine never changes and is cheap to clone. Compute with it directly
+/// through [`initial`](Self::initial) and [`transition`](Self::transition),
+/// or run it with an [`Actor`](crate::Actor).
+///
+/// ```
+/// use xstate::{EventType, Machine, Transition};
+///
+/// #[derive(EventType)]
+/// enum Event {
+///     Toggle,
+/// }
+///
+/// let machine = Machine::<u32, Event>::builder("toggle", 0)
+///     .initial("off")
+///     .state("off", |s| s.on("Toggle", "on"))
+///     .state("on", |s| {
+///         s.on_with("Toggle", |count, _event, _enq| {
+///             Some(Transition::to("off").context(count + 1))
+///         })
+///     })
+///     .build()?;
+///
+/// let (snapshot, _effects) = machine.initial();
+/// let (snapshot, _effects) = machine.transition(&snapshot, Event::Toggle);
+/// assert!(snapshot.matches("on"));
+/// # Ok::<(), xstate::BuildError>(())
+/// ```
+pub struct Machine<C, E, O = ()> {
+    pub(crate) inner: Arc<Inner<C, E, O>>,
+}
+
+impl<C, E, O> Clone for Machine<C, E, O> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+        }
+    }
+}
+
+impl<C, E, O> fmt::Debug for Machine<C, E, O> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Machine")
+            .field("id", &self.inner.id)
+            .field("states", &self.state_ids().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+impl<C, E, O> Machine<C, E, O> {
+    /// The machine's id.
+    pub fn id(&self) -> &str {
+        &self.inner.id
+    }
+
+    /// The id of every state, parents before their children. The first is
+    /// the machine itself.
+    pub fn state_ids(&self) -> impl Iterator<Item = &str> {
+        self.inner.nodes.iter().map(|n| n.id.as_str())
+    }
+}
+
+/// Finds the state a target string refers to, seen from `source`.
+pub(crate) fn resolve_target<C, E>(
+    nodes: &[Node<C, E>],
+    ids: &HashMap<String, usize>,
+    source: usize,
+    target: &str,
+) -> Result<usize, String> {
+    let descend = |start: usize, path: &str| -> Result<usize, String> {
+        let mut current = start;
+        for key in path.split('.') {
+            current = nodes[current]
+                .children
+                .iter()
+                .copied()
+                .find(|&c| nodes[c].key == key)
+                .ok_or_else(|| format!("state `{}` has no child `{key}`", nodes[current].id))?;
+        }
+        Ok(current)
+    };
+
+    if let Some(rest) = target.strip_prefix('#') {
+        if let Some(&node) = ids.get(rest) {
+            return Ok(node);
+        }
+        // `#id.child.path`: ids may contain dots, so try the longest id first.
+        for (at, _) in rest.rmatch_indices('.') {
+            if let Some(&node) = ids.get(&rest[..at]) {
+                return descend(node, &rest[at + 1..]);
+            }
+        }
+        return Err(format!("no state has the id `{rest}`"));
+    }
+    if let Some(path) = target.strip_prefix('.') {
+        return descend(source, path);
+    }
+    descend(nodes[source].parent.unwrap_or(source), target)
+}
+
+/// Why [`StateBuilder::build`](crate::StateBuilder::build) refused a machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[allow(missing_docs)]
+pub enum BuildError {
+    /// A state with child states names no initial child.
+    MissingInitial { state: String },
+    /// The initial child is not one of the state's children.
+    UnknownInitial { state: String, initial: String },
+    /// A transition targets a state that does not exist.
+    UnknownTarget {
+        state: String,
+        target: String,
+        reason: String,
+    },
+    /// A state listens for an event type the event enum cannot produce.
+    UnknownEvent { state: String, event: String },
+    /// Two states share an id.
+    DuplicateId { id: String },
+    /// A state key is empty or contains `.` or `#`.
+    InvalidKey { state: String, key: String },
+    /// A final or history state has child states, or a parallel state names
+    /// an initial child.
+    InvalidState { state: String, reason: String },
+}
+
+impl fmt::Display for BuildError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingInitial { state } => {
+                write!(f, "state `{state}` has child states but no initial state")
+            }
+            Self::UnknownInitial { state, initial } => {
+                write!(f, "state `{state}` has no child `{initial}` to start in")
+            }
+            Self::UnknownTarget {
+                state,
+                target,
+                reason,
+            } => write!(
+                f,
+                "a transition on state `{state}` targets `{target}`: {reason}"
+            ),
+            Self::UnknownEvent { state, event } => write!(
+                f,
+                "state `{state}` listens for `{event}`, which is not an event type"
+            ),
+            Self::DuplicateId { id } => write!(f, "two states have the id `{id}`"),
+            Self::InvalidKey { state, key } => write!(
+                f,
+                "state `{state}` has a child with the key `{key}`; keys cannot be empty or contain `.` or `#`"
+            ),
+            Self::InvalidState { state, reason } => write!(f, "state `{state}` {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for BuildError {}

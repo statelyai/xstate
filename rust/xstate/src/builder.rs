@@ -1,0 +1,465 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::child::Child;
+use crate::effect::Enqueue;
+use crate::event::{is_wildcard, EventType};
+use crate::machine::{
+    resolve_target, ActionFn, BuildError, Handler, HandlerFn, Inner, Machine, Node, NodeKind,
+    Transition,
+};
+
+enum RawHandler<C, E> {
+    Forbidden,
+    Static(Transition<C>),
+    Dynamic(HandlerFn<C, E>),
+}
+
+/// Describes one state, or the machine itself.
+///
+/// [`Machine::builder`] returns the builder for the machine, and
+/// [`state`](Self::state) hands a builder for each child state to a closure.
+/// Call [`build`](Self::build) on the machine's builder when it is complete.
+pub struct StateBuilder<C, E> {
+    key: String,
+    id: Option<String>,
+    kind: Option<NodeKind>,
+    initial: Option<String>,
+    states: Vec<StateBuilder<C, E>>,
+    on: Vec<(String, RawHandler<C, E>)>,
+    always: Vec<RawHandler<C, E>>,
+    after: Vec<(Duration, RawHandler<C, E>)>,
+    on_done: Option<RawHandler<C, E>>,
+    entry: Vec<ActionFn<C, E>>,
+    exit: Vec<ActionFn<C, E>>,
+    invoke: Vec<Child<C, E>>,
+    tags: Vec<String>,
+    history_default: Option<String>,
+    /// Only the machine's own builder has a context.
+    context: Option<C>,
+}
+
+impl<C, E> Machine<C, E> {
+    /// Starts describing a machine with this id and starting context.
+    ///
+    /// Name the context and event types here, so that the closures you pass
+    /// to the builder know them: `Machine::<Context, Event>::builder(..)`.
+    pub fn builder(id: impl Into<String>, context: C) -> StateBuilder<C, E> {
+        let mut root = StateBuilder::new(id.into());
+        root.context = Some(context);
+        root
+    }
+}
+
+impl<C, E> StateBuilder<C, E> {
+    fn new(key: String) -> Self {
+        Self {
+            key,
+            id: None,
+            kind: None,
+            initial: None,
+            states: Vec::new(),
+            on: Vec::new(),
+            always: Vec::new(),
+            after: Vec::new(),
+            on_done: None,
+            entry: Vec::new(),
+            exit: Vec::new(),
+            invoke: Vec::new(),
+            tags: Vec::new(),
+            history_default: None,
+            context: None,
+        }
+    }
+
+    /// Gives the state an id that transitions can target as `"#id"`. Without
+    /// one, the id is the path from the machine, such as `player.playing`.
+    pub fn id(mut self, id: impl Into<String>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// Names the child state that is entered together with this state.
+    pub fn initial(mut self, key: impl Into<String>) -> Self {
+        self.initial = Some(key.into());
+        self
+    }
+
+    /// Adds a child state.
+    pub fn state(mut self, key: impl Into<String>, build: impl FnOnce(Self) -> Self) -> Self {
+        self.states.push(build(Self::new(key.into())));
+        self
+    }
+
+    /// Makes this a parallel state: all its child states are active at once.
+    pub fn parallel(mut self) -> Self {
+        self.kind = Some(NodeKind::Parallel);
+        self
+    }
+
+    /// Makes this a final state. Entering it completes its parent, and
+    /// completes the machine if it is a top-level state.
+    pub fn final_state(mut self) -> Self {
+        self.kind = Some(NodeKind::Final);
+        self
+    }
+
+    /// Adds a history state. A transition to it re-enters the child state
+    /// that was active when this state was last exited, or `default` the
+    /// first time.
+    pub fn history(self, key: impl Into<String>, default: impl Into<String>) -> Self {
+        self.add_history(key.into(), default.into(), false)
+    }
+
+    /// Adds a history state that also remembers the active states nested
+    /// below the child state.
+    pub fn deep_history(self, key: impl Into<String>, default: impl Into<String>) -> Self {
+        self.add_history(key.into(), default.into(), true)
+    }
+
+    fn add_history(mut self, key: String, default: String, deep: bool) -> Self {
+        let mut history = Self::new(key);
+        history.kind = Some(NodeKind::History { deep });
+        history.history_default = Some(default);
+        self.states.push(history);
+        self
+    }
+
+    /// On this event, take `transition`. A string is a target:
+    /// `.on("submit", "loading")`.
+    ///
+    /// `event` is an event type, a prefix wildcard such as `"pointer.*"`, or
+    /// `"*"` for any event. The most specific one wins.
+    pub fn on(mut self, event: impl Into<String>, transition: impl Into<Transition<C>>) -> Self {
+        self.on
+            .push((event.into(), RawHandler::Static(transition.into())));
+        self
+    }
+
+    /// On this event, call `transition` to decide what happens.
+    ///
+    /// Return `None` to leave the event to a parent state. Queueing something
+    /// on `enq` handles the event even when the function returns `None`.
+    ///
+    /// The function must be deterministic and must not do I/O; queue that
+    /// with [`Enqueue::action`]. [`Machine::can`] calls it too.
+    pub fn on_with<F>(mut self, event: impl Into<String>, transition: F) -> Self
+    where
+        F: Fn(&C, &E, &mut Enqueue<'_, C, E>) -> Option<Transition<C>> + Send + Sync + 'static,
+    {
+        let handler: HandlerFn<C, E> = Arc::new(move |context, event, enq| {
+            transition(context, event.expect("`on` handlers run for an event"), enq)
+        });
+        self.on.push((event.into(), RawHandler::Dynamic(handler)));
+        self
+    }
+
+    /// Ignores this event in this state, and keeps parent states from
+    /// handling it.
+    pub fn forbid(mut self, event: impl Into<String>) -> Self {
+        self.on.push((event.into(), RawHandler::Forbidden));
+        self
+    }
+
+    /// Takes `transition` as soon as this state is active, without an event.
+    pub fn always(mut self, transition: impl Into<Transition<C>>) -> Self {
+        self.always.push(RawHandler::Static(transition.into()));
+        self
+    }
+
+    /// Calls `transition` whenever this state is active and the machine has
+    /// just changed. Return `None` to stay. Use it for a branch that depends
+    /// on the context.
+    pub fn always_with<F>(mut self, transition: F) -> Self
+    where
+        F: Fn(&C, &mut Enqueue<'_, C, E>) -> Option<Transition<C>> + Send + Sync + 'static,
+    {
+        let handler: HandlerFn<C, E> = Arc::new(move |context, _, enq| transition(context, enq));
+        self.always.push(RawHandler::Dynamic(handler));
+        self
+    }
+
+    /// Takes `transition` once this state has been active for `delay`. The
+    /// timer is dropped when the state is exited.
+    pub fn after(mut self, delay: Duration, transition: impl Into<Transition<C>>) -> Self {
+        self.after
+            .push((delay, RawHandler::Static(transition.into())));
+        self
+    }
+
+    /// Calls `transition` once this state has been active for `delay`.
+    pub fn after_with<F>(mut self, delay: Duration, transition: F) -> Self
+    where
+        F: Fn(&C, &mut Enqueue<'_, C, E>) -> Option<Transition<C>> + Send + Sync + 'static,
+    {
+        let handler: HandlerFn<C, E> = Arc::new(move |context, _, enq| transition(context, enq));
+        self.after.push((delay, RawHandler::Dynamic(handler)));
+        self
+    }
+
+    /// Takes `transition` when this state completes: when its active child
+    /// is a final state, or for a parallel state when every region is.
+    pub fn on_done(mut self, transition: impl Into<Transition<C>>) -> Self {
+        self.on_done = Some(RawHandler::Static(transition.into()));
+        self
+    }
+
+    /// Calls `transition` when this state completes.
+    pub fn on_done_with<F>(mut self, transition: F) -> Self
+    where
+        F: Fn(&C, &mut Enqueue<'_, C, E>) -> Option<Transition<C>> + Send + Sync + 'static,
+    {
+        let handler: HandlerFn<C, E> = Arc::new(move |context, _, enq| transition(context, enq));
+        self.on_done = Some(RawHandler::Dynamic(handler));
+        self
+    }
+
+    /// Calls `action` when this state is entered.
+    pub fn entry<F>(mut self, action: F) -> Self
+    where
+        F: Fn(&C, &mut Enqueue<'_, C, E>) + Send + Sync + 'static,
+    {
+        self.entry.push(Arc::new(action));
+        self
+    }
+
+    /// Calls `action` when this state is exited.
+    pub fn exit<F>(mut self, action: F) -> Self
+    where
+        F: Fn(&C, &mut Enqueue<'_, C, E>) + Send + Sync + 'static,
+    {
+        self.exit.push(Arc::new(action));
+        self
+    }
+
+    /// Runs a child actor while this state is active. It starts when the
+    /// state is entered and is stopped when the state is exited.
+    pub fn invoke(mut self, child: impl Into<Child<C, E>>) -> Self {
+        self.invoke.push(child.into());
+        self
+    }
+
+    /// Adds a tag. [`Snapshot::has_tag`](crate::Snapshot::has_tag) is true
+    /// while this state is active.
+    pub fn tag(mut self, tag: impl Into<String>) -> Self {
+        self.tags.push(tag.into());
+        self
+    }
+}
+
+impl<C, E: EventType> StateBuilder<C, E> {
+    /// Checks the machine and builds it.
+    ///
+    /// Every initial state and every target written as a string or a
+    /// [`Transition`] value must exist. A target returned from a function is
+    /// only checked when that function runs.
+    pub fn build(self) -> Result<Machine<C, E>, BuildError> {
+        self.build_with_output(|_| ())
+    }
+
+    /// Builds a machine that produces `output(context)` when it reaches a
+    /// top-level final state.
+    pub fn build_with_output<O>(
+        mut self,
+        output: impl Fn(&C) -> O + Send + Sync + 'static,
+    ) -> Result<Machine<C, E, O>, BuildError> {
+        let context = self
+            .context
+            .take()
+            .expect("`build` is called on the builder from `Machine::builder`");
+        let id = self.key.clone();
+
+        let mut nodes: Vec<Node<C, E>> = Vec::new();
+        let mut raw: Vec<Raw<C, E>> = Vec::new();
+        flatten(self, None, &mut nodes, &mut raw)?;
+
+        let mut ids = HashMap::new();
+        for (index, node) in nodes.iter().enumerate() {
+            if ids.insert(node.id.clone(), index).is_some() {
+                return Err(BuildError::DuplicateId {
+                    id: node.id.clone(),
+                });
+            }
+        }
+
+        for (index, raw) in raw.into_iter().enumerate() {
+            let state = nodes[index].id.clone();
+            let resolve_one = |target: &str| {
+                resolve_target(&nodes, &ids, index, target).map_err(|reason| {
+                    BuildError::UnknownTarget {
+                        state: state.clone(),
+                        target: target.to_owned(),
+                        reason,
+                    }
+                })
+            };
+            let resolve = |handler: RawHandler<C, E>| -> Result<Handler<C, E>, BuildError> {
+                Ok(match handler {
+                    RawHandler::Forbidden => Handler::Forbidden,
+                    RawHandler::Dynamic(f) => Handler::Dynamic(f),
+                    RawHandler::Static(t) => Handler::Static {
+                        targets: t
+                            .targets
+                            .iter()
+                            .map(|target| resolve_one(target))
+                            .collect::<Result<_, _>>()?,
+                        context: t.context,
+                        reenter: t.reenter,
+                    },
+                })
+            };
+
+            let initial = match (&raw.initial, nodes[index].kind) {
+                (Some(key), NodeKind::Compound) => Some(
+                    nodes[index]
+                        .children
+                        .iter()
+                        .copied()
+                        .find(|&c| {
+                            nodes[c].key == *key
+                                && !matches!(nodes[c].kind, NodeKind::History { .. })
+                        })
+                        .ok_or_else(|| BuildError::UnknownInitial {
+                            state: state.clone(),
+                            initial: key.clone(),
+                        })?,
+                ),
+                (None, NodeKind::Compound) => {
+                    return Err(BuildError::MissingInitial { state });
+                }
+                (Some(_), kind) => {
+                    return Err(BuildError::InvalidState {
+                        state,
+                        reason: format!(
+                            "names an initial state but is {}",
+                            match kind {
+                                NodeKind::Parallel => "a parallel state, which enters every child",
+                                _ => "not a state with children",
+                            }
+                        ),
+                    });
+                }
+                (None, _) => None,
+            };
+
+            let mut on = Vec::new();
+            for (event, handler) in raw.on {
+                if !E::TYPES.is_empty() && !is_wildcard(&event) && !E::TYPES.contains(&&*event) {
+                    return Err(BuildError::UnknownEvent { state, event });
+                }
+                on.push((event, resolve(handler)?));
+            }
+            let always = raw
+                .always
+                .into_iter()
+                .map(&resolve)
+                .collect::<Result<_, _>>()?;
+            let after = raw
+                .after
+                .into_iter()
+                .map(|(delay, handler)| Ok((delay, resolve(handler)?)))
+                .collect::<Result<_, BuildError>>()?;
+            let on_done = raw.on_done.map(&resolve).transpose()?;
+            let history_default = match raw.history_default {
+                Some(target) => vec![resolve_one(&target)?],
+                None => Vec::new(),
+            };
+
+            let node = &mut nodes[index];
+            node.initial = initial;
+            node.on = on;
+            node.always = always;
+            node.after = after;
+            node.on_done = on_done;
+            node.history_default = history_default;
+        }
+
+        Ok(Machine {
+            inner: Arc::new(Inner {
+                id,
+                context,
+                nodes,
+                ids,
+                output: Arc::new(output),
+            }),
+        })
+    }
+}
+
+/// The parts of a state that can only be resolved once every state is known.
+struct Raw<C, E> {
+    initial: Option<String>,
+    on: Vec<(String, RawHandler<C, E>)>,
+    always: Vec<RawHandler<C, E>>,
+    after: Vec<(Duration, RawHandler<C, E>)>,
+    on_done: Option<RawHandler<C, E>>,
+    history_default: Option<String>,
+}
+
+fn flatten<C, E>(
+    state: StateBuilder<C, E>,
+    parent: Option<usize>,
+    nodes: &mut Vec<Node<C, E>>,
+    raw: &mut Vec<Raw<C, E>>,
+) -> Result<usize, BuildError> {
+    let id = match (&state.id, parent) {
+        (Some(id), _) => id.clone(),
+        (None, Some(parent)) => format!("{}.{}", nodes[parent].id, state.key),
+        (None, None) => state.key.clone(),
+    };
+    if let Some(parent) = parent {
+        if state.key.is_empty() || state.key.contains(['.', '#']) {
+            return Err(BuildError::InvalidKey {
+                state: nodes[parent].id.clone(),
+                key: state.key,
+            });
+        }
+    }
+    let kind = match state.kind {
+        Some(kind @ (NodeKind::Final | NodeKind::History { .. })) => {
+            if !state.states.is_empty() {
+                return Err(BuildError::InvalidState {
+                    state: id,
+                    reason: "is a final or history state, which cannot have child states".into(),
+                });
+            }
+            kind
+        }
+        Some(kind) => kind,
+        None if state.states.is_empty() => NodeKind::Atomic,
+        None => NodeKind::Compound,
+    };
+
+    let index = nodes.len();
+    nodes.push(Node {
+        key: state.key,
+        id,
+        parent,
+        children: Vec::new(),
+        kind,
+        initial: None,
+        on: Vec::new(),
+        always: Vec::new(),
+        after: Vec::new(),
+        on_done: None,
+        entry: state.entry,
+        exit: state.exit,
+        invoke: state.invoke,
+        tags: state.tags,
+        history_default: Vec::new(),
+    });
+    raw.push(Raw {
+        initial: state.initial,
+        on: state.on,
+        always: state.always,
+        after: state.after,
+        on_done: state.on_done,
+        history_default: state.history_default,
+    });
+    for child in state.states {
+        let child = flatten(child, Some(index), nodes, raw)?;
+        nodes[index].children.push(child);
+    }
+    Ok(index)
+}

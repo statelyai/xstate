@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["xstate", "xstate-derive"]
+
+[workspace.package]
+version = "1.0.0-alpha.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT"
+repository = "https://github.com/statelyai/xstate"
+homepage = "https://stately.ai/docs"

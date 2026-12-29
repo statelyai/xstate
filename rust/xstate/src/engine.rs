@@ -1,0 +1,838 @@
+//! The statechart algorithm: selecting transitions, exiting and entering
+//! states, and settling eventless transitions and raised events.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::fmt;
+
+use crate::effect::{Effect, Enqueue, Sig, Signal};
+use crate::event::{descriptor_score, EventType};
+use crate::machine::{resolve_target, Handler, Inner, Machine, NodeKind};
+use crate::snapshot::{Snapshot, StateValue, Status};
+
+/// More steps than this without waiting for an event means the machine is
+/// looping.
+const MAX_MICROSTEPS: usize = 10_000;
+
+/// A snapshot that does not fit the machine it was given to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestoreError(String);
+
+impl fmt::Display for RestoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "snapshot does not fit this machine: {}", self.0)
+    }
+}
+
+impl std::error::Error for RestoreError {}
+
+/// The mutable state of one macrostep.
+struct Work<C, E> {
+    config: BTreeSet<usize>,
+    context: C,
+    history: BTreeMap<usize, Vec<usize>>,
+    effects: Vec<Effect<E>>,
+    internal: VecDeque<Sig<E>>,
+    done: bool,
+}
+
+enum Trigger<'a, E> {
+    Event(&'a E),
+    Always,
+    After(usize, usize),
+    Done(usize),
+}
+
+/// A transition that was selected, with what its function returned.
+struct Taken<C, E> {
+    source: usize,
+    targets: Vec<usize>,
+    reenter: bool,
+    context: Option<C>,
+    effects: Vec<Effect<E>>,
+    raised: Vec<E>,
+}
+
+impl<C, E, O> Machine<C, E, O>
+where
+    C: Clone + Send + 'static,
+    E: EventType + 'static,
+{
+    /// The snapshot the machine starts in, and the effects of entering it.
+    pub fn initial(&self) -> (Snapshot<C>, Vec<Effect<E>>) {
+        let inner = &*self.inner;
+        let mut work = Work {
+            config: BTreeSet::new(),
+            context: inner.context.clone(),
+            history: BTreeMap::new(),
+            effects: Vec::new(),
+            internal: VecDeque::new(),
+            done: false,
+        };
+        let mut enter = BTreeSet::new();
+        inner.add_descendants(&work, 0, &mut enter, false);
+        inner.enter_states(&mut work, enter);
+        inner.settle(&mut work);
+        inner.finish(work)
+    }
+
+    /// The snapshot after `signal`, and the effects of getting there.
+    ///
+    /// Nothing runs: effects come back as data. If no state handles the
+    /// event, the snapshot comes back unchanged with no effects.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the snapshot is from a different machine, if a transition
+    /// function returns a target that does not exist, or if eventless
+    /// transitions and raised events never settle.
+    pub fn transition(
+        &self,
+        snapshot: &Snapshot<C>,
+        signal: impl Into<Signal<E>>,
+    ) -> (Snapshot<C>, Vec<Effect<E>>) {
+        self.step(snapshot, signal.into())
+            .unwrap_or_else(|| (snapshot.clone(), Vec::new()))
+    }
+
+    /// Like `transition`, but `None` when nothing handled the signal.
+    pub(crate) fn step(
+        &self,
+        snapshot: &Snapshot<C>,
+        signal: Signal<E>,
+    ) -> Option<(Snapshot<C>, Vec<Effect<E>>)> {
+        if snapshot.status != Status::Active {
+            return None;
+        }
+        let inner = &*self.inner;
+        let mut work = inner.work_from(snapshot).unwrap_or_else(|e| panic!("{e}"));
+        let taken = inner.select_signal(&work, &signal.0);
+        if taken.is_empty() {
+            return None;
+        }
+        inner.microstep(&mut work, taken);
+        inner.settle(&mut work);
+        Some(inner.finish(work))
+    }
+
+    /// Whether `event` would be handled in this snapshot.
+    ///
+    /// This calls the transition functions for the event, so they must be
+    /// safe to call more than once.
+    pub fn can(&self, snapshot: &Snapshot<C>, event: &E) -> bool {
+        if snapshot.status != Status::Active {
+            return false;
+        }
+        let inner = &*self.inner;
+        let work = inner.work_from(snapshot).unwrap_or_else(|e| panic!("{e}"));
+        !inner.select(&work, &Trigger::Event(event)).is_empty()
+    }
+
+    /// The machine's output, once the snapshot is done.
+    pub fn output(&self, snapshot: &Snapshot<C>) -> Option<O> {
+        snapshot
+            .is_done()
+            .then(|| (self.inner.output)(&snapshot.context))
+    }
+
+    /// Checks that a saved snapshot fits this machine, and returns the
+    /// effects that bring its timers and invoked actors back.
+    ///
+    /// Entry actions do not run again. Delays start over.
+    pub fn restore(&self, snapshot: &Snapshot<C>) -> Result<Vec<Effect<E>>, RestoreError> {
+        let inner = &*self.inner;
+        let work = inner.work_from(snapshot)?;
+        let mut effects = Vec::new();
+        if snapshot.status == Status::Active {
+            for &node in &work.config {
+                inner.start_activities(node, &work.context, &mut effects);
+            }
+        }
+        Ok(effects)
+    }
+}
+
+impl<C, E, O> Inner<C, E, O>
+where
+    C: Clone + Send + 'static,
+    E: EventType + 'static,
+{
+    // ----- tree helpers -----
+
+    fn parent(&self, node: usize) -> Option<usize> {
+        self.nodes[node].parent
+    }
+
+    /// Whether `node` is strictly below `ancestor`.
+    fn is_descendant(&self, node: usize, ancestor: usize) -> bool {
+        let mut current = self.parent(node);
+        while let Some(n) = current {
+            if n == ancestor {
+                return true;
+            }
+            current = self.parent(n);
+        }
+        false
+    }
+
+    fn is_history(&self, node: usize) -> bool {
+        matches!(self.nodes[node].kind, NodeKind::History { .. })
+    }
+
+    /// Child states that can be active, which leaves out history states.
+    fn regions(&self, node: usize) -> impl Iterator<Item = usize> + '_ {
+        self.nodes[node]
+            .children
+            .iter()
+            .copied()
+            .filter(|&c| !self.is_history(c))
+    }
+
+    fn is_active_leaf(&self, config: &BTreeSet<usize>, node: usize) -> bool {
+        self.nodes[node]
+            .children
+            .iter()
+            .all(|c| !config.contains(c))
+    }
+
+    /// Whether a state has completed: its active child is final, or all the
+    /// regions of a parallel state have completed.
+    fn is_complete(&self, config: &BTreeSet<usize>, node: usize) -> bool {
+        match self.nodes[node].kind {
+            NodeKind::Compound => self.nodes[node]
+                .children
+                .iter()
+                .any(|c| config.contains(c) && self.nodes[*c].kind == NodeKind::Final),
+            NodeKind::Parallel => self.regions(node).all(|c| self.is_complete(config, c)),
+            _ => false,
+        }
+    }
+
+    // ----- snapshots -----
+
+    fn work_from(&self, snapshot: &Snapshot<C>) -> Result<Work<C, E>, RestoreError> {
+        let mut config = BTreeSet::new();
+        self.add_value(0, &snapshot.value, &mut config)
+            .map_err(RestoreError)?;
+        let mut history = BTreeMap::new();
+        for (id, remembered) in &snapshot.history {
+            let lookup = |id: &String| {
+                self.ids
+                    .get(id)
+                    .copied()
+                    .ok_or_else(|| RestoreError(format!("no state has the id `{id}`")))
+            };
+            history.insert(
+                lookup(id)?,
+                remembered.iter().map(lookup).collect::<Result<_, _>>()?,
+            );
+        }
+        Ok(Work {
+            config,
+            context: snapshot.context.clone(),
+            history,
+            effects: Vec::new(),
+            internal: VecDeque::new(),
+            done: false,
+        })
+    }
+
+    fn add_value(
+        &self,
+        node: usize,
+        value: &StateValue,
+        config: &mut BTreeSet<usize>,
+    ) -> Result<(), String> {
+        config.insert(node);
+        let child = |key: &str| {
+            self.regions(node)
+                .find(|&c| self.nodes[c].key == key)
+                .ok_or_else(|| format!("state `{}` has no child `{key}`", self.nodes[node].id))
+        };
+        match value {
+            StateValue::Atomic(key) => self.add_default(child(key)?, config),
+            StateValue::Compound(map) => {
+                if matches!(self.nodes[node].kind, NodeKind::Compound) && map.len() > 1 {
+                    return Err(format!(
+                        "state `{}` can only have one active child",
+                        self.nodes[node].id
+                    ));
+                }
+                for (key, value) in map {
+                    self.add_value(child(key)?, value, config)?;
+                }
+                // Fill in whatever the value left out.
+                match self.nodes[node].kind {
+                    NodeKind::Compound if map.is_empty() => self
+                        .add_default(self.nodes[node].initial.expect("checked at build"), config),
+                    NodeKind::Parallel => {
+                        for region in self.regions(node).collect::<Vec<_>>() {
+                            if !config.contains(&region) {
+                                self.add_default(region, config);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Activates a state and the states it enters by default.
+    fn add_default(&self, node: usize, config: &mut BTreeSet<usize>) {
+        config.insert(node);
+        match self.nodes[node].kind {
+            NodeKind::Compound => {
+                self.add_default(self.nodes[node].initial.expect("checked at build"), config)
+            }
+            NodeKind::Parallel => {
+                for region in self.regions(node).collect::<Vec<_>>() {
+                    self.add_default(region, config);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn value_of(&self, node: usize, config: &BTreeSet<usize>) -> StateValue {
+        match self.nodes[node].kind {
+            NodeKind::Compound => {
+                let child = self
+                    .regions(node)
+                    .find(|c| config.contains(c))
+                    .expect("an active compound state has an active child");
+                let key = self.nodes[child].key.clone();
+                match self.nodes[child].kind {
+                    NodeKind::Compound | NodeKind::Parallel => {
+                        StateValue::Compound(BTreeMap::from([(key, self.value_of(child, config))]))
+                    }
+                    _ => StateValue::Atomic(key),
+                }
+            }
+            NodeKind::Parallel => StateValue::Compound(
+                self.regions(node)
+                    .map(|c| (self.nodes[c].key.clone(), self.value_of(c, config)))
+                    .collect(),
+            ),
+            _ => StateValue::Compound(BTreeMap::new()),
+        }
+    }
+
+    fn finish(&self, work: Work<C, E>) -> (Snapshot<C>, Vec<Effect<E>>) {
+        let id = |n: &usize| self.nodes[*n].id.clone();
+        let snapshot = Snapshot {
+            value: self.value_of(0, &work.config),
+            status: if work.done {
+                Status::Done
+            } else {
+                Status::Active
+            },
+            tags: work
+                .config
+                .iter()
+                .flat_map(|&n| self.nodes[n].tags.iter().cloned())
+                .collect(),
+            history: work
+                .history
+                .iter()
+                .map(|(h, remembered)| (id(h), remembered.iter().map(id).collect()))
+                .collect(),
+            context: work.context,
+        };
+        (snapshot, work.effects)
+    }
+
+    // ----- selection -----
+
+    /// Calls a handler. `None` means the transition is not taken.
+    fn eval(
+        &self,
+        source: usize,
+        handler: &Handler<C, E>,
+        context: &C,
+        event: Option<&E>,
+    ) -> Option<Taken<C, E>> {
+        match handler {
+            Handler::Forbidden => None,
+            Handler::Static {
+                targets,
+                context,
+                reenter,
+            } => Some(Taken {
+                source,
+                targets: targets.clone(),
+                reenter: *reenter,
+                context: context.clone(),
+                effects: Vec::new(),
+                raised: Vec::new(),
+            }),
+            Handler::Dynamic(f) => {
+                let mut enq = Enqueue::new(context);
+                let result = f(context, event, &mut enq);
+                // An event is handled once something was queued for it. An
+                // eventless transition has to say so, or it would never stop.
+                let handled = result.is_some() || (event.is_some() && !enq.is_empty());
+                if !handled {
+                    return None;
+                }
+                let transition = result.unwrap_or_else(crate::Transition::stay);
+                let targets = transition
+                    .targets
+                    .iter()
+                    .map(|target| {
+                        resolve_target(&self.nodes, &self.ids, source, target).unwrap_or_else(
+                            |reason| {
+                                panic!(
+                                    "a transition function on state `{}` returned the target `{target}`: {reason}",
+                                    self.nodes[source].id
+                                )
+                            },
+                        )
+                    })
+                    .collect();
+                Some(Taken {
+                    source,
+                    targets,
+                    reenter: transition.reenter,
+                    context: transition.context,
+                    effects: enq.effects,
+                    raised: enq.raised,
+                })
+            }
+        }
+    }
+
+    fn select_signal(&self, work: &Work<C, E>, signal: &Sig<E>) -> Vec<Taken<C, E>> {
+        match signal {
+            Sig::Event(event) => self.select(work, &Trigger::Event(event)),
+            Sig::After { node, index } => self.select(work, &Trigger::After(*node, *index)),
+            Sig::Done(node) => self.select(work, &Trigger::Done(*node)),
+        }
+    }
+
+    /// The handlers a state offers for a trigger, in the order to try them.
+    fn handlers_for<'a>(&'a self, node: usize, trigger: &Trigger<'_, E>) -> Vec<&'a Handler<C, E>> {
+        let node = &self.nodes[node];
+        match trigger {
+            Trigger::Event(event) => {
+                let event_type = event.event_type();
+                node.on
+                    .iter()
+                    .filter_map(|(descriptor, handler)| {
+                        descriptor_score(descriptor, event_type).map(|score| (score, handler))
+                    })
+                    // The most specific descriptor wins; the first of equals.
+                    .rev()
+                    .max_by_key(|(score, _)| *score)
+                    .map(|(_, handler)| handler)
+                    .into_iter()
+                    .collect()
+            }
+            Trigger::Always => node.always.iter().collect(),
+            Trigger::After(..) | Trigger::Done(..) => Vec::new(),
+        }
+    }
+
+    fn select(&self, work: &Work<C, E>, trigger: &Trigger<'_, E>) -> Vec<Taken<C, E>> {
+        let event = match trigger {
+            Trigger::Event(event) => Some(*event),
+            _ => None,
+        };
+        let mut chosen: Vec<(&Handler<C, E>, Taken<C, E>)> = Vec::new();
+
+        match *trigger {
+            Trigger::After(node, index) => {
+                if work.config.contains(&node) {
+                    let handler = &self.nodes[node].after[index].1;
+                    chosen.extend(
+                        self.eval(node, handler, &work.context, None)
+                            .map(|t| (handler, t)),
+                    );
+                }
+            }
+            Trigger::Done(node) => {
+                if work.config.contains(&node) {
+                    if let Some(handler) = &self.nodes[node].on_done {
+                        chosen.extend(
+                            self.eval(node, handler, &work.context, None)
+                                .map(|t| (handler, t)),
+                        );
+                    }
+                }
+            }
+            Trigger::Event(_) | Trigger::Always => {
+                // Each active leaf state gets the first enabled transition
+                // on the way up to the root. A state is asked once.
+                let mut asked: HashMap<usize, bool> = HashMap::new();
+                for &leaf in &work.config {
+                    if !self.is_active_leaf(&work.config, leaf) {
+                        continue;
+                    }
+                    let mut current = Some(leaf);
+                    'up: while let Some(node) = current {
+                        current = self.parent(node);
+                        match asked.get(&node) {
+                            Some(true) => break,
+                            Some(false) => continue,
+                            None => {}
+                        }
+                        for handler in self.handlers_for(node, trigger) {
+                            if matches!(handler, Handler::Forbidden) {
+                                break 'up;
+                            }
+                            if let Some(taken) = self.eval(node, handler, &work.context, event) {
+                                asked.insert(node, true);
+                                chosen.push((handler, taken));
+                                break 'up;
+                            }
+                        }
+                        asked.insert(node, false);
+                    }
+                }
+            }
+        }
+
+        // Two transitions that exit the same state cannot both run. The one
+        // declared deeper in the tree wins, otherwise the earlier one.
+        let mut kept: Vec<(&Handler<C, E>, Taken<C, E>, BTreeSet<usize>)> = Vec::new();
+        for (handler, taken) in chosen {
+            let exits = self.exit_set(work, &taken);
+            let mut preempted = false;
+            let mut replaced = Vec::new();
+            for (i, (_, other, other_exits)) in kept.iter().enumerate() {
+                if !other_exits.is_disjoint(&exits) {
+                    if self.is_descendant(taken.source, other.source) {
+                        replaced.push(i);
+                    } else {
+                        preempted = true;
+                        break;
+                    }
+                }
+            }
+            if !preempted {
+                for i in replaced.into_iter().rev() {
+                    kept.remove(i);
+                }
+                kept.push((handler, taken, exits));
+            }
+        }
+
+        // When several regions handle one event, each function sees the
+        // context the earlier ones produced, so no update is lost.
+        let mut result = Vec::with_capacity(kept.len());
+        let mut context: Option<C> = None;
+        for (handler, taken, _) in kept {
+            let taken = match (&context, handler) {
+                (Some(updated), Handler::Dynamic(_)) => {
+                    match self.eval(taken.source, handler, updated, event) {
+                        Some(taken) => taken,
+                        None => continue,
+                    }
+                }
+                _ => taken,
+            };
+            if let Some(next) = &taken.context {
+                context = Some(next.clone());
+            }
+            result.push(taken);
+        }
+        result
+    }
+
+    // ----- exiting and entering -----
+
+    /// The state whose descendants a transition exits. `None` when the
+    /// transition has no target and so exits nothing.
+    fn domain(&self, taken: &Taken<C, E>) -> Option<usize> {
+        if taken.targets.is_empty() {
+            return None;
+        }
+        let source = taken.source;
+        if !taken.reenter
+            && taken
+                .targets
+                .iter()
+                .all(|&t| t == source || self.is_descendant(t, source))
+        {
+            return Some(source);
+        }
+        let mut current = self.parent(source);
+        while let Some(ancestor) = current {
+            let can_hold =
+                self.nodes[ancestor].kind == NodeKind::Compound || self.parent(ancestor).is_none();
+            if can_hold
+                && taken
+                    .targets
+                    .iter()
+                    .all(|&t| self.is_descendant(t, ancestor))
+            {
+                return Some(ancestor);
+            }
+            current = self.parent(ancestor);
+        }
+        Some(0)
+    }
+
+    fn exit_set(&self, work: &Work<C, E>, taken: &Taken<C, E>) -> BTreeSet<usize> {
+        match self.domain(taken) {
+            None => BTreeSet::new(),
+            Some(domain) => work
+                .config
+                .iter()
+                .copied()
+                .filter(|&n| self.is_descendant(n, domain))
+                .collect(),
+        }
+    }
+
+    fn has_member_in(&self, set: &BTreeSet<usize>, node: usize) -> bool {
+        set.iter()
+            .any(|&s| s == node || self.is_descendant(s, node))
+    }
+
+    /// Adds a state and the states entered with it. For a history state,
+    /// adds what it remembers instead.
+    fn add_descendants(
+        &self,
+        work: &Work<C, E>,
+        node: usize,
+        set: &mut BTreeSet<usize>,
+        skip_self: bool,
+    ) {
+        if self.is_history(node) {
+            let parent = self.parent(node).expect("a history state has a parent");
+            let targets = match work.history.get(&node) {
+                Some(remembered) => remembered.clone(),
+                None if !self.nodes[node].history_default.is_empty() => {
+                    self.nodes[node].history_default.clone()
+                }
+                None => self.nodes[parent].initial.into_iter().collect(),
+            };
+            for &target in &targets {
+                self.add_descendants(work, target, set, false);
+            }
+            for &target in &targets {
+                self.add_ancestors(work, target, parent, set);
+            }
+            return;
+        }
+        if !skip_self {
+            set.insert(node);
+        }
+        match self.nodes[node].kind {
+            NodeKind::Compound => {
+                // A descendant that is already going to be entered, such as
+                // a deeper target, decides which child is entered.
+                if !self.regions(node).any(|c| self.has_member_in(set, c)) {
+                    let initial = self.nodes[node].initial.expect("checked at build");
+                    self.add_descendants(work, initial, set, false);
+                }
+            }
+            NodeKind::Parallel => {
+                for region in self.regions(node).collect::<Vec<_>>() {
+                    if !self.has_member_in(set, region) {
+                        self.add_descendants(work, region, set, false);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Adds the states between `node` and `stop`, and the other regions of
+    /// any parallel state on the way.
+    fn add_ancestors(
+        &self,
+        work: &Work<C, E>,
+        node: usize,
+        stop: usize,
+        set: &mut BTreeSet<usize>,
+    ) {
+        let mut current = self.parent(node);
+        while let Some(ancestor) = current {
+            let at_stop = ancestor == stop;
+            if !at_stop {
+                set.insert(ancestor);
+            }
+            if self.nodes[ancestor].kind == NodeKind::Parallel {
+                for region in self.regions(ancestor).collect::<Vec<_>>() {
+                    if !self.has_member_in(set, region) {
+                        self.add_descendants(work, region, set, false);
+                    }
+                }
+            }
+            if at_stop {
+                break;
+            }
+            current = self.parent(ancestor);
+        }
+    }
+
+    fn entry_set(&self, work: &Work<C, E>, taken: &[Taken<C, E>]) -> BTreeSet<usize> {
+        let mut set = BTreeSet::new();
+        for t in taken {
+            let Some(domain) = self.domain(t) else {
+                continue;
+            };
+            // Deepest targets first, so that entering a parent does not pick
+            // its initial child over an explicit target below it.
+            let mut targets = t.targets.clone();
+            targets.sort_unstable_by(|a, b| b.cmp(a));
+            for &target in &targets {
+                let internal_self = target == t.source && domain == t.source;
+                self.add_descendants(work, target, &mut set, internal_self);
+            }
+            for &target in &targets {
+                self.add_ancestors(work, target, domain, &mut set);
+            }
+        }
+        set
+    }
+
+    fn run_actions(&self, work: &mut Work<C, E>, actions: &[crate::machine::ActionFn<C, E>]) {
+        for action in actions {
+            let mut enq = Enqueue::new(&work.context);
+            action(&work.context, &mut enq);
+            let Enqueue {
+                effects, raised, ..
+            } = enq;
+            work.effects.extend(effects);
+            work.internal.extend(raised.into_iter().map(Sig::Event));
+        }
+    }
+
+    fn timer_id(&self, node: usize, index: usize) -> String {
+        format!("xstate.after.{}.{index}", self.nodes[node].id)
+    }
+
+    /// Queues the timers and invoked actors of a state that became active.
+    fn start_activities(&self, node: usize, context: &C, effects: &mut Vec<Effect<E>>) {
+        for (index, (delay, _)) in self.nodes[node].after.iter().enumerate() {
+            effects.push(Effect::Schedule {
+                id: self.timer_id(node, index),
+                delay: *delay,
+                signal: Signal(Sig::After { node, index }),
+            });
+        }
+        for child in &self.nodes[node].invoke {
+            effects.push(Effect::Spawn(child.instantiate(context)));
+        }
+    }
+
+    fn enter_states(&self, work: &mut Work<C, E>, enter: BTreeSet<usize>) {
+        let mut entered = Vec::new();
+        for node in enter {
+            if !work.config.insert(node) {
+                continue;
+            }
+            self.run_actions(work, &self.nodes[node].entry);
+            let mut effects = Vec::new();
+            self.start_activities(node, &work.context, &mut effects);
+            work.effects.extend(effects);
+            entered.push(node);
+        }
+        for node in entered {
+            if self.nodes[node].kind != NodeKind::Final {
+                continue;
+            }
+            let parent = self.parent(node).expect("a final state has a parent");
+            let mut completed = vec![parent];
+            if let Some(grandparent) = self.parent(parent) {
+                if self.nodes[grandparent].kind == NodeKind::Parallel
+                    && self.is_complete(&work.config, grandparent)
+                {
+                    completed.push(grandparent);
+                }
+            }
+            for state in completed {
+                if state == 0 {
+                    work.done = true;
+                } else {
+                    work.internal.push_back(Sig::Done(state));
+                }
+            }
+        }
+    }
+
+    fn microstep(&self, work: &mut Work<C, E>, taken: Vec<Taken<C, E>>) {
+        let mut exits = BTreeSet::new();
+        for t in &taken {
+            exits.extend(self.exit_set(work, t));
+        }
+
+        // History states remember what was active before anything exits.
+        for &state in &exits {
+            for &child in &self.nodes[state].children {
+                let NodeKind::History { deep } = self.nodes[child].kind else {
+                    continue;
+                };
+                let remembered = work
+                    .config
+                    .iter()
+                    .copied()
+                    .filter(|&n| {
+                        if deep {
+                            self.is_descendant(n, state) && self.is_active_leaf(&work.config, n)
+                        } else {
+                            self.parent(n) == Some(state)
+                        }
+                    })
+                    .collect();
+                work.history.insert(child, remembered);
+            }
+        }
+
+        for &state in exits.iter().rev() {
+            self.run_actions(work, &self.nodes[state].exit);
+            for index in 0..self.nodes[state].after.len() {
+                work.effects.push(Effect::Cancel {
+                    id: self.timer_id(state, index),
+                });
+            }
+            for child in &self.nodes[state].invoke {
+                work.effects.push(Effect::Stop {
+                    id: child.id.clone(),
+                });
+            }
+            work.config.remove(&state);
+        }
+
+        let mut moves = Vec::with_capacity(taken.len());
+        for mut t in taken {
+            work.effects.append(&mut t.effects);
+            work.internal.extend(t.raised.drain(..).map(Sig::Event));
+            if let Some(context) = t.context.take() {
+                work.context = context;
+            }
+            moves.push(t);
+        }
+
+        let enter = self.entry_set(work, &moves);
+        self.enter_states(work, enter);
+    }
+
+    /// Runs eventless transitions and raised events until none are left.
+    fn settle(&self, work: &mut Work<C, E>) {
+        let mut steps = 0;
+        while !work.done {
+            steps += 1;
+            assert!(
+                steps <= MAX_MICROSTEPS,
+                "machine `{}` did not settle after {MAX_MICROSTEPS} steps; an `always` transition or a raised event is looping",
+                self.id
+            );
+            let taken = self.select(work, &Trigger::Always);
+            if !taken.is_empty() {
+                self.microstep(work, taken);
+                continue;
+            }
+            let Some(signal) = work.internal.pop_front() else {
+                break;
+            };
+            let taken = self.select_signal(work, &signal);
+            if !taken.is_empty() {
+                self.microstep(work, taken);
+            }
+        }
+    }
+}
