@@ -48,6 +48,79 @@ it.each(['slot', 'other'])(
   }
 );
 
+describe.each(['restart', 'back'])(
+  'reusing the invocation ID on %s',
+  (event) => {
+    function prepareReentry(stopReplacement: boolean) {
+      const parent = createMachine({
+        actors: { worker },
+        initial: 'inside',
+        states: {
+          inside: {
+            invoke: { id: 'slot', src: 'worker' },
+            on: {
+              replace: ({ children }, enq) => {
+                enq.stop(children.slot);
+                enq.spawn('worker', { id: 'slot' });
+              },
+              restart: ({ children }, enq) => {
+                if (stopReplacement) enq.stop(children.slot);
+                return { target: 'inside', reenter: true };
+              },
+              leave: { target: 'outside' }
+            }
+          },
+          outside: {
+            on: {
+              back: ({ children }, enq) => {
+                if (stopReplacement) enq.stop(children.slot);
+                return { target: 'inside' };
+              }
+            }
+          }
+        }
+      });
+      const actor = createActor(parent).start();
+      const original = actor.getSnapshot().children.slot!;
+      actor.send({ type: 'replace' });
+      const replacement = actor.getSnapshot().children.slot!;
+      expect(replacement).not.toBe(original);
+      if (event === 'back') {
+        actor.send({ type: 'leave' });
+        expect(actor.getSnapshot().value).toBe('outside');
+        expect(actor.getSnapshot().children.slot).toBe(replacement);
+      }
+      expect(replacement.getSnapshot().status).toBe('active');
+      return { actor, replacement };
+    }
+
+    it('reports the duplicate ID while the replacement is running', () => {
+      const { actor } = prepareReentry(false);
+      const error = vi.fn();
+      actor.subscribe({ error });
+      actor.send({ type: event });
+      expect(actor.getSnapshot().status).toBe('error');
+      expect(error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringMatching(/id 'slot'.*already in use/)
+        })
+      );
+    });
+
+    it('starts a fresh invocation when the transition stops the replacement', () => {
+      const { actor, replacement } = prepareReentry(true);
+      actor.send({ type: event });
+      expect(actor.getSnapshot().status).toBe('active');
+      expect(actor.getSnapshot().value).toBe('inside');
+      expect(replacement.getSnapshot().status).toBe('stopped');
+      const fresh = actor.getSnapshot().children.slot!;
+      expect(fresh).not.toBe(replacement);
+      expect(fresh.getSnapshot().status).toBe('active');
+      actor.stop();
+    });
+  }
+);
+
 it('keeps a replacement spawned by the exit action', () => {
   let replacement: AnyActorRef | undefined;
   const parent = createMachine({

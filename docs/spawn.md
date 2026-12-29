@@ -48,6 +48,8 @@ Passing the logic value remains convenient: `enq.spawn(actors.upload, options)`.
 
 Spawning with an `id` that a live child of the same parent already uses throws: an address names at most one live actor. Stop the existing child first. An id stopped earlier in the same transition is free to reuse, and a child that completed on its own frees its id for the transition handling its completion. Generate ids from something stable, such as a file or participant id.
 
+If a spawned actor reuses an invocation's ID, it survives state exit. Reentering immediately or returning later fails while that ID is in use. For example, to free `slot`, call `enq.stop(children.slot)` in the transition that returns to the state. XState reserves invocation IDs before `entry` runs. Use a different ID if both actors need to run together.
+
 ## Where you can spawn
 
 `enq.spawn(...)` is available in every transition function: `entry`, `exit`, `on`, `always` and `after`. A child spawned in `exit` still starts, because the spawn is part of the transition, not part of the state being left.
