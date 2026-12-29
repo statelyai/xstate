@@ -15,3 +15,5 @@ setup({
   }
 });
 ```
+
+A child whose `src` function returns registered logic, such as `({ actors }) => actors.payment`, can now be restored from a persisted snapshot. Previously only a function returning a registered key could.

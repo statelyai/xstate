@@ -9,6 +9,7 @@ import {
   type AnyActor,
   type AnyActorRef
 } from '../src/index.ts';
+import { restoreActor } from '../src/persist/index.ts';
 
 const model = createMachine({
   schemas: { context: z.object({ total: z.number() }) },
@@ -135,4 +136,37 @@ describe('invoke src chosen from context', () => {
     expect(src()).toBe('second');
     actor.stop();
   });
+
+  it.each(['key', 'logic'] as const)(
+    'restores a registered actor returned by %s',
+    (kind) => {
+      const machine = setup({
+        schemas: { context: z.object({ index: z.number() }) },
+        actors: {
+          first: createMachine({ initial: 'one', states: { one: {} } }),
+          second: createMachine({ initial: 'two', states: { two: {} } })
+        }
+      }).createMachine({
+        context: { index: 1 },
+        invoke: {
+          id: 'step',
+          src: ({ actors, context }) => {
+            const key = context.index === 0 ? 'first' : 'second';
+            return kind === 'key' ? key : actors[key];
+          }
+        }
+      });
+      const actor = createActor(machine).start();
+      const persisted = JSON.parse(
+        JSON.stringify(actor.getPersistedSnapshot())
+      );
+      actor.stop();
+
+      const restored = restoreActor(machine, persisted).start();
+      const step = restored.getSnapshot().children.step as AnyActorRef;
+
+      expect(step.getSnapshot().value).toBe('two');
+      restored.stop();
+    }
+  );
 });

@@ -538,7 +538,12 @@ type RegistryKeyMatchesSrc<
     ? LogicMatchesRegistryKey<TActorMap[TSrc], TSystemRegistry[TKey]>
     : TSrc extends AnyActorLogic
       ? LogicMatchesRegistryKey<TSrc, TSystemRegistry[TKey]>
-      : true
+      : // A resolver function: every actor it can return must match the key.
+        TSrc extends (...args: any[]) => infer TResult
+        ? [0] extends [1 & TResult]
+          ? true
+          : RegistryKeyMatchesSrc<TKey, TResult, TSystemRegistry, TActorMap>
+        : true
   : false;
 
 type ValidateSystemInvoke<

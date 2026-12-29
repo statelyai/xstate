@@ -1,3 +1,4 @@
+import { resolveRegisteredActorSource } from './actorSource.ts';
 import {
   assertMachineInvariants,
   assertTransitionEnsures,
@@ -63,6 +64,7 @@ import {
   AnyAction,
   AnyTransitionConfig,
   AnyActor,
+  AnyActorLogic,
   AnyActorScope,
   DoneStateEvent,
   EnqueueObject
@@ -1990,9 +1992,19 @@ function microstep(
                 event,
                 self: actorScope.self
               });
+              // Registered logic persists by its source key, as with `enq.spawn`.
+              if (!isStr(src)) {
+                src =
+                  resolveRegisteredActorSource(
+                    sources.actors,
+                    src as AnyActorLogic
+                  ) ?? src;
+              }
             }
 
-            const logic = isStr(src) ? sources.actors[src] : src;
+            const logic = isStr(src)
+              ? sources.actors[src]
+              : (src as AnyActorLogic);
             if (!logic) {
               fail(
                 isDevelopment

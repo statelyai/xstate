@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { createAsyncLogic, createMachine, setup } from '../src/index.ts';
+import {
+  createAsyncLogic,
+  createMachine,
+  createSystem,
+  setup,
+  types
+} from '../src/index.ts';
 
 const steps = {
   a: createMachine({
@@ -114,6 +120,67 @@ describe('invoke src functions choosing between actors', () => {
     setup({ schemas, actors: { save } }).createMachine({
       context,
       invoke: { src: ({ context }) => open[context.index ? 'x' : 'y'] }
+    });
+  });
+
+  it('is not loosened by an unrelated actor that accepts any input', () => {
+    const logger = createMachine({ schemas: { input: types<any>() } });
+    const s = setup({ schemas, actors: { ...steps, logger } });
+    s.createMachine({
+      context,
+      // @ts-expect-error `index` must be a number
+      invoke: {
+        src: ({ context }) => (context.index ? 'a' : 'summary'),
+        input: { index: 'first' }
+      }
+    });
+    s.createMachine({
+      context,
+      // @ts-expect-error `index` must be a number
+      invoke: {
+        src: ({ context }) => (context.index ? 'a' : 'summary'),
+        input: () => ({ index: 'first' })
+      }
+    });
+    s.createMachine({
+      context,
+      invoke: {
+        src: ({ context }) => (context.index ? 'a' : 'logger'),
+        input: { index: 0 }
+      }
+    });
+  });
+
+  it('checks the registry key against every actor that can be returned', () => {
+    const cart = createMachine({
+      schemas: { context: z.object({ total: z.number() }) },
+      context: { total: 0 }
+    });
+    const s = createSystem({ registry: { cart } }).setup({
+      schemas,
+      actors: { cart, b: steps.b }
+    });
+    s.createMachine({
+      context,
+      invoke: { src: () => 'cart', registryKey: 'cart' }
+    });
+    s.createMachine({
+      context,
+      invoke: {
+        src: ({ context }) => (context.index ? 'b' : 'cart'),
+        input: { index: 0 },
+        // @ts-expect-error `b` is not the actor declared for `cart`
+        registryKey: 'cart'
+      }
+    });
+    s.createMachine({
+      context,
+      invoke: {
+        src: ({ actors, context }) => (context.index ? actors.b : actors.cart),
+        input: { index: 0 },
+        // @ts-expect-error `b` is not the actor declared for `cart`
+        registryKey: 'cart'
+      }
     });
   });
 });

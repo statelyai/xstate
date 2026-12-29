@@ -815,7 +815,12 @@ type SourcesAcceptingInputOf<
   [J in keyof TActorMap & string]: [InputFrom<TActorMap[K]>] extends [
     InputFrom<TActorMap[J]>
   ]
-    ? J
+    ? // `any` is assignable to every input type but proves nothing about them.
+      0 extends 1 & InputFrom<TActorMap[K]>
+      ? unknown extends InputFrom<TActorMap[J]>
+        ? J
+        : never
+      : J
     : never;
 }>;
 

@@ -82,7 +82,7 @@ invoke: {
 }
 ```
 
-Invokes on one state initialize in the order they are listed, so a mapper can read the snapshot of an actor listed before it.
+Invokes on one state initialize in the order they are listed, so a mapper can read the snapshot of an actor listed before it. An actor listed later is already registered but has no snapshot yet, and calling `getSnapshot()` on it throws.
 
 ## Choosing the actor at runtime
 
