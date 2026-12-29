@@ -1,4 +1,4 @@
-import { createMachine, createActor } from '../src/index';
+import { createMachine, createActor, initialTransition } from '../src/index';
 import { createCallbackLogic } from '../src/actors/callback';
 import { z } from 'zod';
 import { restoreActor } from '../src/persist/index.ts';
@@ -572,6 +572,63 @@ describe('State', () => {
       ref.send(withoutSibling);
       expect(ref.getSnapshot().value).toBe('done');
       parent.stop();
+    });
+
+    it('agrees with send() after system.stopActor() removes a child from the registry', () => {
+      const machine = createMachine({
+        invoke: {
+          id: 'child',
+          src: createMachine({}),
+          registryKey: 'worker'
+        },
+        initial: 'idle',
+        states: {
+          idle: { on: { ADVANCE: { target: 'waiting' } } },
+          waiting: {},
+          done: {}
+        },
+        on: {
+          WITH: ({ system }) => {
+            if (system.get('worker')) return { target: '.done' };
+          },
+          WITHOUT: ({ system }) => {
+            if (!system.get('worker')) return { target: '.done' };
+          }
+        }
+      });
+      const withWorker = { type: 'WITH' } as const;
+      const withoutWorker = { type: 'WITHOUT' } as const;
+      const [pure] = initialTransition(machine);
+      const actor = createActor(machine).start();
+      const earlier = actor.getSnapshot();
+      actor.send({ type: 'ADVANCE' });
+      const current = actor.getSnapshot();
+      expect(current.can(withWorker)).toBe(true);
+      expect(current.can(withoutWorker)).toBe(false);
+
+      actor.system.stopActor(current.children.child!);
+      expect(actor.getSnapshot()).toBe(current);
+      expect(actor.system.get('worker')).toBeUndefined();
+
+      // Pure and earlier snapshots keep the child they captured.
+      for (const snapshot of [pure, earlier]) {
+        expect(snapshot.can(withWorker)).toBe(true);
+        expect(snapshot.check(withWorker).status).toBe('accepted');
+        expect(snapshot.can(withoutWorker)).toBe(false);
+        expect(snapshot.check(withoutWorker).status).toBe('unhandled');
+      }
+
+      // The current snapshot sees what the next event will see.
+      expect(current.can(withWorker)).toBe(false);
+      expect(current.check(withWorker).status).toBe('unhandled');
+      actor.send(withWorker);
+      expect(actor.getSnapshot().value).toBe('waiting');
+
+      expect(current.can(withoutWorker)).toBe(true);
+      expect(current.check(withoutWorker).status).toBe('accepted');
+      actor.send(withoutWorker);
+      expect(actor.getSnapshot().value).toBe('done');
+      actor.stop();
     });
 
     it('should evaluate transition functions with the system and parent of the actor', () => {
