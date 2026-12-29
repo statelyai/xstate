@@ -1,6 +1,8 @@
+import ts from 'typescript';
 import {
   createCallbackLogic,
   createMachine,
+  createStateConfig,
   setup,
   types,
   type ActorRefFrom
@@ -22,9 +24,11 @@ it('checks declared child ids and events in entry and exit', () => {
       children.slot?.send({ type: 'wrong' });
       return { children };
     },
+    exit: ({ children }) => ({ children: { ...children, slot: undefined } }),
     initial: 'active',
     states: {
       active: {
+        entry: ({ children }) => ({ children: { slot: children.slot } }),
         exit: ({ children }) => {
           children.slot?.send({ type: 'ping' });
           // @ts-expect-error undeclared child
@@ -49,14 +53,13 @@ it('allows dynamic child ids without a children schema', () => {
 it('returns distinct child references alongside context patches', () => {
   const logger = createCallbackLogic<{ type: 'log' }>(() => {});
 
+  const children = {
+    ...schemas.children,
+    logger: types<ActorRefFrom<typeof logger>>()
+  };
+
   createMachine({
-    schemas: {
-      context: types<{ count: number }>(),
-      children: {
-        ...schemas.children,
-        logger: types<ActorRefFrom<typeof logger>>()
-      }
-    },
+    schemas: { context: types<{ count: number }>(), children },
     context: { count: 0 },
     entry: ({ children, context }) => {
       children.logger?.send({ type: 'log' });
@@ -68,6 +71,11 @@ it('returns distinct child references alongside context patches', () => {
       };
     },
     exit: ({ children }) => ({ children })
+  });
+
+  setup({ schemas: { children } }).createMachine({
+    // @ts-expect-error the logger cannot receive the worker's events
+    exit: ({ children }) => ({ children: { slot: children.logger } })
   });
 });
 
@@ -82,3 +90,30 @@ it('rejects invalid child and context patches', () => {
     exit: ({ children }) => ({ children, context: { count: 'wrong' } })
   });
 });
+
+declare const workerRef: ActorRefFrom<typeof worker>;
+
+it('requires actor instances in standalone state config returns', () => {
+  createStateConfig({
+    // @ts-expect-error a bare reference is not an actor instance
+    entry: () => ({ children: { slot: workerRef } })
+  });
+});
+
+it('checks child patches with exact optional properties', () => {
+  const options: ts.CompilerOptions = {
+    strict: true,
+    exactOptionalPropertyTypes: true,
+    noEmit: true,
+    allowImportingTsExtensions: true,
+    module: ts.ModuleKind.NodeNext,
+    target: ts.ScriptTarget.ESNext,
+    types: ['vitest/globals']
+  };
+  const host = ts.createCompilerHost(options);
+  const program = ts.createProgram([__filename], options, host);
+  const source = program.getSourceFile(__filename)!;
+  expect(
+    ts.formatDiagnostics(program.getSemanticDiagnostics(source), host)
+  ).toBe('');
+}, 60_000);

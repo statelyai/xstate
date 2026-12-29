@@ -1217,12 +1217,11 @@ type StateAction<
   >
 ) => {
   context?: Partial<[TContext] extends [never] ? any : TContext>;
-  children?: Record<
-    string,
-    AnyActor | TChildren[keyof TChildren] | undefined
-  > & {
-    [K in keyof TChildren]?: TChildren[K] | AnyActor;
-  };
+  children?: HasExplicitChildren<TChildren> extends true
+    ? Record<string, AnyActor | TChildren[keyof TChildren] | undefined> & {
+        [K in keyof TChildren]?: TChildren[K] | AnyActor | undefined;
+      }
+    : Record<string, AnyActor | undefined>;
 } | void;
 
 type Next_ChoiceTarget<
