@@ -360,7 +360,7 @@ impl<C, E: EventType> StateBuilder<C, E> {
                 .into_iter()
                 .map(|(delay, handler)| Ok((delay, resolve(handler)?)))
                 .collect::<Result<_, BuildError>>()?;
-            let on_done = raw.on_done.map(&resolve).transpose()?;
+            let on_done = raw.on_done.map(resolve).transpose()?;
             let history_default = match raw.history_default {
                 Some(target) => vec![resolve_one(&target)?],
                 None => Vec::new(),
