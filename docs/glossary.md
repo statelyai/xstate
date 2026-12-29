@@ -27,6 +27,8 @@ description: Terms used throughout the XState documentation.
 
 **Final state**: A state with `type: 'final'` that completes its parent. A top-level final state completes the machine actor.
 
+**Fork**: A state with `type: 'fork'` that enters chosen states in several parallel regions. See [forks and joins](forks-and-joins.md).
+
 **Guard**: A condition that chooses whether a transition can run.
 
 **History state**: A state with `type: 'history'` that records and restores the previously active child state of its parent.
@@ -36,6 +38,8 @@ description: Terms used throughout the XState documentation.
 **Internal event**: An event declared in `schemas.internalEvents` that is fully typed inside the machine but rejected by the public actor event protocol.
 
 **Invoked actor**: A child actor whose lifecycle belongs to a state.
+
+**Join**: A state with `type: 'join'` that leaves a parallel state once every participating region is ready. See [forks and joins](forks-and-joins.md).
 
 **Output**: Final data produced when an actor completes.
 
