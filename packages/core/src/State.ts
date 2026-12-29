@@ -2,7 +2,6 @@ import type { TransitionCheck, RejectionsFromConfig } from './rejections.ts';
 import { getTimerStart } from './timerClock.ts';
 import { getScheduledTimerKey, getTimerKey } from './timerKey.ts';
 import isDevelopment from '#is-development';
-import { XSTATE_SPAWN, XSTATE_STOP_EFFECT } from './constants.ts';
 import { systemLogicMetadata } from './systemLogicMetadata.ts';
 import { xstateError } from './xstateError.ts';
 import { getStateValue, isStateId } from './stateUtils.ts';
@@ -40,7 +39,9 @@ import {
   matchesState
 } from './utils.ts';
 import {
+  collectPendingSpawnedActors,
   copySnapshotActorRef,
+  getPendingInitialActors,
   getSnapshotActorRef,
   setSnapshotActorRef
 } from './snapshotActorRef.ts';
@@ -810,25 +811,14 @@ export function getPersistedSnapshot<
         checkAttachedHelper(child);
       }
     }
-    const initialEffects = (snapshotActor as any)?._initialEffects as
-      | readonly any[]
-      | undefined;
-    if (initialEffects) {
-      let pending: Set<any> | undefined;
-      for (const effect of initialEffects) {
-        if (effect.kind === 'builtin' && effect.type === XSTATE_SPAWN) {
-          (pending ??= new Set()).add(effect.actor);
-        } else if (
-          effect.kind === 'builtin' &&
-          effect.type === XSTATE_STOP_EFFECT
-        ) {
-          pending?.delete(effect.actor);
-        }
-      }
-      if (pending) {
-        for (const child of pending) {
-          checkAttachedHelper(child);
-        }
+    const pendingInitialActors =
+      getPendingInitialActors(snapshot) ??
+      ((snapshotActor as any)?._initialEffects
+        ? collectPendingSpawnedActors((snapshotActor as any)._initialEffects)
+        : undefined);
+    if (pendingInitialActors) {
+      for (const child of pendingInitialActors) {
+        checkAttachedHelper(child);
       }
     }
   }

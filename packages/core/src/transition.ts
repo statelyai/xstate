@@ -26,6 +26,7 @@ import {
   ExecutableEffect
 } from './types';
 import { beginSpawnAllocation } from './spawn.ts';
+import { setPendingInitialActors } from './snapshotActorRef.ts';
 import { finalizeTransitionResult } from './transitionActions.ts';
 
 import type { EventObject } from './types';
@@ -145,6 +146,7 @@ export function initialTransition<T extends AnyActorLogic>(
   );
 
   const returnedSnapshot = attachSnapshotActorRef(actorScope, nextSnapshot);
+  setPendingInitialActors(returnedSnapshot, executableActions);
   inspectPureTransition(actorScope, returnedSnapshot, createInitEvent(input));
   return [returnedSnapshot, executableActions as ExecutableEffectFrom<T>[]];
 }

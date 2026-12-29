@@ -1,4 +1,5 @@
 import isDevelopment from '#is-development';
+import { XSTATE_SPAWN, XSTATE_STOP_EFFECT } from './constants.ts';
 import {
   getAmbientInspection,
   type AmbientInspection
@@ -67,7 +68,44 @@ const snapshotActorRefs = new WeakMap<
   object,
   SnapshotActorRef | (() => SnapshotActorRef)
 >();
+const pendingInitialActors = new WeakMap<object, readonly any[]>();
 const emptyKeyedActors = new Map<PropertyKey, AnyActor | undefined>();
+
+/** Collects actors spawned and not subsequently stopped in an effect list. @internal */
+export function collectPendingSpawnedActors(
+  effects: readonly any[]
+): any[] | undefined {
+  let pending: Set<any> | undefined;
+  for (const effect of effects) {
+    if (effect.kind === 'builtin' && effect.type === XSTATE_SPAWN) {
+      (pending ??= new Set()).add(effect.actor);
+    } else if (
+      effect.kind === 'builtin' &&
+      effect.type === XSTATE_STOP_EFFECT
+    ) {
+      pending?.delete(effect.actor);
+    }
+  }
+  return pending?.size ? Array.from(pending) : undefined;
+}
+
+/** Records unexecuted initial spawns for a pure initialTransition snapshot. @internal */
+export function setPendingInitialActors(
+  snapshot: Snapshot<unknown>,
+  effects: readonly any[]
+): void {
+  const pending = collectPendingSpawnedActors(effects);
+  if (pending) {
+    pendingInitialActors.set(snapshot, pending);
+  }
+}
+
+/** Reads unexecuted initial spawns for a pure initialTransition snapshot. @internal */
+export function getPendingInitialActors(
+  snapshot: Snapshot<unknown>
+): readonly any[] | undefined {
+  return pendingInitialActors.get(snapshot);
+}
 
 function copyRegisteredActors(
   system: AnyActor['system'],

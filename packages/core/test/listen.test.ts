@@ -4,6 +4,8 @@ import {
   createMachine,
   createCallbackLogic,
   createAsyncLogic,
+  initialTransition,
+  transition,
   types
 } from '../src';
 import { restoreActor } from '../src/persist/index.ts';
@@ -951,5 +953,60 @@ describe('enq.subscribeTo()', () => {
     const stoppedBeforeStart = createActor(finishing);
     stoppedBeforeStart.stop();
     expect(() => stoppedBeforeStart.getPersistedSnapshot()).not.toThrow();
+  });
+
+  it('throws E84 when persisting a pure initialTransition() snapshot with pending attached helpers without executing effects', () => {
+    const startSpy = vi.fn();
+    const ticker = createCallbackLogic(() => {
+      startSpy();
+    });
+
+    const withListener = createMachine({
+      actors: { ticker },
+      entry: (_, enq) => {
+        const ref = enq.spawn(ticker, { id: 'ticker' });
+        enq.listen(ref, 'tick', () => ({ type: 'TICK' }));
+      },
+      on: { TICK: {} }
+    });
+    const [listenSnap, listenEffects] = initialTransition(withListener);
+    expect(() => withListener.getPersistedSnapshot(listenSnap)).toThrow(
+      /enq\.listen\(\)/
+    );
+    expect(startSpy).not.toHaveBeenCalled();
+    expect(listenEffects.length).toBeGreaterThan(0);
+
+    const withSubscription = createMachine({
+      actors: { ticker },
+      entry: (_, enq) => {
+        const ref = enq.spawn(ticker, { id: 'ticker' });
+        enq.subscribeTo(ref, () => ({ type: 'TICK' }));
+      },
+      on: { TICK: {} }
+    });
+    const [subSnap] = initialTransition(withSubscription);
+    expect(() => withSubscription.getPersistedSnapshot(subSnap)).toThrow(
+      /enq\.subscribeTo\(\)/
+    );
+    expect(startSpy).not.toHaveBeenCalled();
+
+    const [nextSnap] = transition(withSubscription, subSnap, { type: 'TICK' });
+    expect(nextSnap).not.toBe(subSnap);
+    expect(() => withSubscription.getPersistedSnapshot(nextSnap)).not.toThrow();
+
+    const withStoppedListener = createMachine({
+      actors: { ticker },
+      entry: (_, enq) => {
+        const ref = enq.spawn(ticker, { id: 'ticker' });
+        const helper = enq.listen(ref, 'tick', () => ({ type: 'TICK' }));
+        enq.stop(helper);
+      },
+      on: { TICK: {} }
+    });
+    const [stoppedSnap] = initialTransition(withStoppedListener);
+    expect(() =>
+      withStoppedListener.getPersistedSnapshot(stoppedSnap)
+    ).not.toThrow();
+    expect(startSpy).not.toHaveBeenCalled();
   });
 });
