@@ -119,7 +119,9 @@ function validateEvent(
     return;
   }
 
-  const schema = eventSchemas[event.type];
+  const schema = Object.prototype.hasOwnProperty.call(eventSchemas, event.type)
+    ? eventSchemas[event.type]
+    : undefined;
 
   if (!schema) {
     if (eventTypesSet?.has(event.type) || unknownEvents !== 'throw') {
@@ -163,7 +165,12 @@ function validateEmitted(
     return;
   }
 
-  const schema = emittedSchemas[effect.type];
+  const schema = Object.prototype.hasOwnProperty.call(
+    emittedSchemas,
+    effect.type
+  )
+    ? emittedSchemas[effect.type]
+    : undefined;
 
   if (!schema) {
     if (unknownEmitted === 'throw') {
