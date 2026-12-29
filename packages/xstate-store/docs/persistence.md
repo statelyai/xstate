@@ -107,7 +107,7 @@ The channel is named `'xstate-store'`; pass `{ channel }` as the second argument
 
 `await clearStorage(store)` cancels buffered writes and removes saved data after already queued writes finish. It keeps the store's live context. With `strategy: 'event'`, the next hydrated event starts a new history with the current context as its checkpoint; events from before the clear are not saved again. Calling `store.can` or `store.transition` does not consume the reset or write to storage.
 
-When using asynchronous storage or `skipHydration: true`, call `await rehydrateStore(store)` before expecting writes. If storage is empty after a clear, changes made before hydration remain in the live context and become part of the checkpoint on the next event.
+When using asynchronous storage or `skipHydration: true`, call `await rehydrateStore(store)` before expecting writes. If storage is empty or cannot be restored, changes made before hydration remain in the live context. With `strategy: 'event'`, they become part of the checkpoint on the next event.
 
 ```ts
 import { clearStorage, flushStorage } from '@xstate/store/persist';
