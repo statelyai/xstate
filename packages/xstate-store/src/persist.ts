@@ -916,7 +916,7 @@ export async function rehydrateStore(store: {
   const data = await storage.getItem(options.name);
   if (
     internals.lastScheduledRevision !== revision &&
-    (isEventStrategy(options) || !options.merge)
+    !(options as PersistSnapshotOptions).merge
   ) {
     // A change saved during the read is newer than the data that was read
     return;
