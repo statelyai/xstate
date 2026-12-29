@@ -22,6 +22,7 @@ import {
   ActorRefFrom,
   ActorFromLogic,
   ActorSelf,
+  AnyActor,
   AnyActorLogic,
   AnyActorRef,
   DoneActorEvent,
@@ -1198,8 +1199,11 @@ type StateAction<
         never
       >
     >[0],
-    'params'
+    'params' | 'children'
   > & {
+    children: HasExplicitChildren<TChildren> extends true
+      ? TChildren
+      : Record<string, AnyActor | undefined>;
     input: TInput;
     /** The state node being entered (`entry`) or exited (`exit`). */
     stateNode: AnyStateNode;
