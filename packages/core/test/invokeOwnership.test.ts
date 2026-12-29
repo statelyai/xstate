@@ -2,6 +2,7 @@ import {
   _hotSwapActorLogic,
   createActor,
   createMachine,
+  SimulatedClock,
   type AnyActorRef
 } from '../src';
 
@@ -218,54 +219,142 @@ describe.each([false, true])(
   }
 );
 
-it.each(['none', 'retain', 'restart'])(
-  'stops only the invocation owned by the exiting parallel region (hot swap: %s)',
-  (swap) => {
-    const makeParent = (restart = false) =>
-      createMachine({
-        actors: { worker: restart ? worker.provide({}) : worker },
-        type: 'parallel',
+function parallelParent(
+  layout: 'same' | 'nested' | 'ambiguous' = 'same',
+  restart = false,
+  onTimeout?: (region: string) => void
+) {
+  const invocation = (region: string) =>
+    ({
+      id: 'slot',
+      src: 'worker',
+      ...(onTimeout && {
+        timeout: 100,
+        onTimeout: () => {
+          onTimeout(region);
+        }
+      })
+    }) as const;
+  const sub = { invoke: invocation('second') };
+  const layouts = {
+    same: sub,
+    nested: { initial: 'sub', states: { sub } },
+    ambiguous: { type: 'parallel' as const, states: { left: sub, right: sub } }
+  };
+  return createMachine({
+    actors: { worker: restart ? worker.provide({}) : worker },
+    type: 'parallel',
+    states: {
+      first: {
+        initial: 'running',
         states: {
-          first: {
-            initial: 'running',
-            states: {
-              running: {
-                invoke: { id: 'slot', src: 'worker' },
-                on: { leave: { target: 'idle' } }
-              },
-              idle: {}
-            }
+          running: {
+            invoke: invocation('first'),
+            on: { leave: { target: 'idle' } }
           },
-          second: {
-            initial: 'idle',
-            states: {
-              idle: { on: { start: { target: 'running' } } },
-              running: {
-                invoke: { id: 'slot', src: 'worker' },
-                on: { stop: { target: 'idle' } }
-              }
-            }
+          idle: {}
+        }
+      },
+      second: {
+        initial: 'idle',
+        states: {
+          idle: { on: { start: { target: 'running' } } },
+          running: {
+            ...layouts[layout],
+            on: { stop: { target: 'idle' } }
           }
         }
-      });
-    const actor = createActor(makeParent()).start();
-    actor.getSnapshot().children.slot!.send({ type: 'finish' });
-    actor.send({ type: 'start' });
+      }
+    }
+  });
+}
+
+function startSecond(
+  clock?: SimulatedClock,
+  onTimeout?: (region: string) => void
+) {
+  const actor = createActor(parallelParent('same', false, onTimeout), {
+    clock
+  }).start();
+  actor.getSnapshot().children.slot!.send({ type: 'finish' });
+  actor.send({ type: 'start' });
+  return actor;
+}
+
+it.each([
+  ['none', false],
+  ['same', false],
+  ['same', true],
+  ['nested', false],
+  ['nested', true]
+] as const)(
+  'stops only the owning region’s invocation (layout: %s, restart: %s)',
+  (layout, restart) => {
+    const actor = startSecond();
     const before = actor.getSnapshot().children.slot!;
-    if (swap !== 'none') {
-      const updated = makeParent(swap === 'restart');
-      expect(_hotSwapActorLogic(actor, updated)).toBe(true);
+    if (layout !== 'none') {
+      expect(_hotSwapActorLogic(actor, parallelParent(layout, restart))).toBe(
+        true
+      );
     }
     const second = actor.getSnapshot().children.slot!;
-    expect(second === before).toBe(swap !== 'restart');
+    expect(second === before).toBe(!restart);
     actor.send({ type: 'leave' });
     expect(actor.getSnapshot().children.slot).toBe(second);
     expect(second.getSnapshot().status).toBe('active');
     actor.send({ type: 'stop' });
     expect(second.getSnapshot().status).toBe('stopped');
+    expect(actor.getSnapshot().children.slot).toBeUndefined();
     actor.stop();
   }
 );
+
+it('leaves the running machine intact when a moved invocation has two possible owners', () => {
+  const actor = startSecond();
+  const before = actor.getSnapshot();
+  const child = before.children.slot!;
+  expect(_hotSwapActorLogic(actor, parallelParent('ambiguous', true))).toBe(
+    false
+  );
+  expect(actor.getSnapshot()).toBe(before);
+  actor.send({ type: 'leave' });
+  expect(actor.getSnapshot().children.slot).toBe(child);
+  expect(child.getSnapshot().status).toBe('active');
+  actor.send({ type: 'stop' });
+  expect(child.getSnapshot().status).toBe('stopped');
+  actor.stop();
+});
+
+it('preserves the original invocation deadline when a different region exits', () => {
+  const clock = new SimulatedClock();
+  const fired = vi.fn();
+  const actor = startSecond(clock, fired);
+  const child = actor.getSnapshot().children.slot!;
+  clock.increment(40);
+  actor.send({ type: 'leave' });
+  expect(actor.getSnapshot().children.slot).toBe(child);
+  clock.increment(59);
+  expect(fired).not.toHaveBeenCalled();
+  clock.increment(1);
+  expect(fired).toHaveBeenCalledExactlyOnceWith('second');
+  clock.increment(100);
+  expect(fired).toHaveBeenCalledTimes(1);
+  actor.stop();
+});
+
+it('cancels the invocation deadline when its owner exits', () => {
+  const clock = new SimulatedClock();
+  const fired = vi.fn();
+  const actor = startSecond(clock, fired);
+  const child = actor.getSnapshot().children.slot!;
+  clock.increment(40);
+  actor.send({ type: 'stop' });
+  expect(child.getSnapshot().status).toBe('stopped');
+  expect(actor.getSnapshot().timers).toHaveLength(0);
+  clock.increment(100);
+  expect(fired).not.toHaveBeenCalled();
+  actor.stop();
+});
 
 it.each(['change state ID', 'move invoke into a substate'])(
   'stops a retained invocation after hot swap: %s',

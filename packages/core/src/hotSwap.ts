@@ -1,10 +1,6 @@
 import { ProcessingStatus } from './createActor.ts';
 import { createMachineSnapshot } from './State.ts';
-import {
-  copyInvokeOwner,
-  getAllStateNodes,
-  getStateNodes
-} from './stateUtils.ts';
+import { getAllStateNodes, getStateNodes, invokeOwners } from './stateUtils.ts';
 import type {
   AnyActor,
   AnyActorLogic,
@@ -16,6 +12,21 @@ import type {
 } from './types.ts';
 import { isActorRefLike, resolveInvokedActorLogic } from './utils.ts';
 
+function resolveInvokeOwner(
+  nodes: AnyStateNode[],
+  owner: readonly string[],
+  childId: string
+) {
+  const candidates = nodes.filter(
+    (node) =>
+      owner.every((key, index) => node.path[index] === key) &&
+      node.invoke.some((definition) => definition.id === childId)
+  );
+  return candidates.length === 1
+    ? candidates[0]
+    : candidates.find((node) => node.path.length === owner.length);
+}
+
 /**
  * Switches a running machine actor to another version of its machine, for
  * development hot reloading. The live snapshot is carried over in memory and
@@ -26,7 +37,8 @@ import { isActorRefLike, resolveInvokedActorLogic } from './utils.ts';
  * are stopped and restarted from the new machine's logic. Returns `false`,
  * leaving the actor unchanged, when the actor is not a running machine actor
  * with the same machine id, a state or history id does not exist on the new
- * machine, a child's logic cannot be resolved statically, context or a pending
+ * machine, a live invocation has no unambiguous owner at or below its old
+ * path, a child's logic cannot be resolved statically, context or a pending
  * timer references a child that would restart, or the new machine's validator
  * rejects the snapshot.
  *
@@ -70,12 +82,21 @@ export function hotSwapActorLogic(
   }
   const children: Record<string, AnyActor | undefined> = {};
   const restarts: Array<[string, AnyActor, AnyActorLogic]> = [];
+  const owners = new Map<string, readonly string[] | null>();
   const relayRejections = new Map<string, boolean>();
   for (const [childId, child] of Object.entries(
     snapshot.children as Record<string, AnyActor | undefined>
   )) {
     if (!child) {
       continue;
+    }
+    const owner = invokeOwners.get(child);
+    if (owner === null) {
+      owners.set(childId, null);
+    } else if (owner !== undefined) {
+      const updated = resolveInvokeOwner(nodes, owner, childId);
+      if (!updated) return false;
+      owners.set(childId, updated.path);
     }
     const invoked =
       typeof child.src !== 'string' &&
@@ -174,7 +195,6 @@ export function hotSwapActorLogic(
       _relayRejections: relayRejections.get(childId)
     });
     children[childId] = replacement;
-    copyInvokeOwner(child, replacement);
     (replacement as { _invoked?: boolean })._invoked = (
       child as { _invoked?: boolean }
     )._invoked;
@@ -198,6 +218,9 @@ export function hotSwapActorLogic(
     }
   }
   const next = buildSnapshot();
+  for (const [childId, owner] of owners) {
+    invokeOwners.set(children[childId]!, owner);
+  }
   actor._setSnapshot(next);
   actor._next(next);
   for (const [childId] of restarts) {

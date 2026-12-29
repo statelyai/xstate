@@ -100,14 +100,8 @@ import {
   withActorScope
 } from './actorScope.ts';
 
-// A null owner marks a spawn. Restored refs can lack ownership information.
-const invokeOwners = new WeakMap<AnyActor, readonly string[] | null>();
-
-/** @internal */
-export function copyInvokeOwner(from: AnyActor, to: AnyActor) {
-  const owner = invokeOwners.get(from);
-  if (owner !== undefined) invokeOwners.set(to, owner);
-}
+/** @internal A null owner marks a spawn. Restored refs can lack ownership information. */
+export const invokeOwners = new WeakMap<AnyActor, readonly string[] | null>();
 
 function getExitingInvocation(
   snapshot: AnyMachineSnapshot,
@@ -117,18 +111,7 @@ function getExitingInvocation(
   const child = snapshot.children[id];
   if (!child) return;
   const owner = invokeOwners.get(child);
-  if (owner === null) return;
-  if (owner === undefined || owner === exiting.path) return child;
-
-  // Hot reload can retain the child while moving the invocation.
-  const stillOwned = snapshot.nodes.some(
-    (node) =>
-      node !== exiting &&
-      node.path.length === owner.length &&
-      node.path.every((key, index) => key === owner[index]) &&
-      node.invoke.some((definition) => definition.id === id)
-  );
-  return stillOwned ? undefined : child;
+  return owner === undefined || owner === exiting.path ? child : undefined;
 }
 
 type AnyStateNodeIterable = Iterable<AnyStateNode>;
@@ -457,9 +440,15 @@ function scheduleDelayedEvent(
     return result;
   };
   const oldExit = stateNode.exit;
-  stateNode.exit = (_: any, enq: any) => {
-    enq.cancel({ event: getBuiltInTimerIdentity(timerEvent)! });
-    return isFn(oldExit) ? oldExit(_, enq) : undefined;
+  stateNode.exit = (args: any, enq: any) => {
+    const owner =
+      timerEvent.type === 'xstate.timeout.actor'
+        ? invokeOwners.get(args.children[timerEvent.actorId])
+        : undefined;
+    if (!owner || owner === stateNode.path) {
+      enq.cancel({ event: getBuiltInTimerIdentity(timerEvent)! });
+    }
+    return isFn(oldExit) ? oldExit(args, enq) : undefined;
   };
 }
 
