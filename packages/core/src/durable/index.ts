@@ -90,7 +90,7 @@ export interface DurableInboxEntry {
 
 /**
  * Everything needed to resume an execution: the persisted snapshot, the next
- * transition index and the events received but not yet processed. Persist
+ * transition index, optional session counter and unprocessed events. Persist
  * the whole object atomically and pass it to `restore()`.
  *
  * @experimental
@@ -98,6 +98,7 @@ export interface DurableInboxEntry {
 export interface DurableCheckpoint {
   snapshot: Snapshot<unknown>;
   nextTransitionIndex: number;
+  nextSessionId?: number;
   inbox: DurableInboxEntry[];
 }
 
@@ -901,6 +902,9 @@ export function createDurable<TLogic extends AnyActorLogic>(
           persistOptions as any
         ) ?? snapshot) as Snapshot<unknown>,
         nextTransitionIndex,
+        ...(executionIdentity && {
+          nextSessionId: executionIdentity.nextSessionId
+        }),
         inbox
       };
     },
@@ -936,6 +940,16 @@ export function createDurable<TLogic extends AnyActorLogic>(
         ) {
           throw new RangeError(
             'nextTransitionIndex must be a non-negative safe integer'
+          );
+        }
+        if (
+          executionIdentity &&
+          checkpoint.nextSessionId !== undefined &&
+          (!Number.isSafeInteger(checkpoint.nextSessionId) ||
+            checkpoint.nextSessionId < 0)
+        ) {
+          throw new RangeError(
+            'nextSessionId must be a non-negative safe integer'
           );
         }
         nextTransitionIndex = checkpoint.nextTransitionIndex;
@@ -1008,6 +1022,12 @@ export function createDurable<TLogic extends AnyActorLogic>(
           }
           effects.push(effect);
         }
+      }
+      if (executionIdentity && checkpoint?.nextSessionId !== undefined) {
+        executionIdentity.nextSessionId = Math.max(
+          executionIdentity.nextSessionId,
+          checkpoint.nextSessionId
+        );
       }
       restored = true;
       return [

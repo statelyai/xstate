@@ -121,15 +121,28 @@ reporting up), and only when none are queued defers to the adapter's durable
 wait.
 
 Checkpoint with `durable.checkpoint(state)` after `executeEffects` resolves,
-and persist the whole result atomically. A checkpoint holds three things:
+and persist the whole result atomically. A checkpoint contains:
 
 - `snapshot`: the persisted snapshot. `checkpoint(state, options)` passes
   `options` to the logic's `getPersistedSnapshot`.
 - `nextTransitionIndex`: the index the next transition gets.
+- `nextSessionId`: the next session number, included only when the adapter
+  pins `executionId`.
 - `inbox`: root-addressed events that settled batches captured and
   `waitForEvent()` has not handed out yet, such as a child's
   `xstate.done.actor` or an event a child sent to its parent. Each entry's
   `source` is the sender's address, `{ '@actor': address }`.
+
+Use the same `executionId` when you restore. If one job finishes before the
+checkpoint and another starts in the same slot afterward, the new job gets
+the same session ID as in a full replay. A late result from the first job
+cannot complete the second. Restoring existing children still creates new
+incarnations and rebinds their queued completions. The counter alone does
+not recover the original ID of each active child.
+
+Older checkpoints and bare snapshots still load. If they lack the counter
+and you need exact session IDs for journaled completions, replay the full
+journal with the original `executionId`.
 
 Without the inbox, an event captured in the last batch exists only in memory.
 A child that completed during that batch is not restarted on restore, so its
