@@ -5,6 +5,7 @@ import {
   createStepLogic,
   stopActor,
   types,
+  type AnyEventObject,
   type AnyActorLogic
 } from '../src/index.ts';
 import {
@@ -285,6 +286,11 @@ it('keeps nested sessions distinct across escaped addresses and repeated restore
   const expected =
     state.children['a/b']!.getSnapshot().children.worker!.sessionId;
   let checkpoint = roundTrip(live.checkpoint(state));
+  const invalid = JSON.parse(JSON.stringify(checkpoint));
+  invalid.snapshot.children['a/b'].snapshot.children.worker.address = 'wrong';
+  expect(() =>
+    createDurable(tree, adapter('queue:1')).restore(invalid)
+  ).toThrow(/address/);
   const conflicting = {
     ...checkpoint.childSessions,
     'root/a%2Fb/worker': checkpoint.childSessions!['root/a%252Fb']
@@ -312,6 +318,141 @@ it('keeps nested sessions distinct across escaped addresses and repeated restore
   );
 });
 
+it.each([false, true])(
+  'preserves replies in the host FIFO (stale first: %s)',
+  async (stale) => {
+    const a = stale ? 'a' : '1';
+    const b = stale ? 'b' : '2';
+    const pair = createMachine({
+      id: 'pair',
+      version: '1',
+      type: 'parallel',
+      actors: { worker },
+      states: {
+        left: {
+          initial: stale ? 'off' : 'on',
+          states: {
+            off: { on: { START: { target: 'on' } } },
+            on: {
+              invoke: { id: a, src: 'worker' },
+              on: { RX: { target: 'on', reenter: true } }
+            }
+          }
+        },
+        right: {
+          initial: 'on',
+          states: {
+            on: {
+              invoke: { id: b, src: 'worker', onDone: { target: 'done' } },
+              on: {
+                REPLACE: { target: 'on', reenter: true },
+                GO: ({ children }, enq) =>
+                  enq.sendTo(children[b], { type: 'WORK' })
+              }
+            },
+            done: {}
+          }
+        }
+      }
+    });
+    const commands = stale ? ['GO', 'START', 'REPLACE', 'GO'] : ['RX', 'GO'];
+    const mailbox: AnyEventObject[] = commands.map((type) => ({ type }));
+    const host = () =>
+      createDurable(
+        pair,
+        {
+          ...adapter('queue'),
+          sendEvent(source, target, event) {
+            if (target.address === 'pair') {
+              mailbox.push(event);
+              return;
+            }
+            return deliverEvent(source, target, event);
+          },
+          waitForEvent: () => mailbox.shift()!
+        },
+        { captureRootEvents: false }
+      );
+    const live = host();
+    let [state, effects] = live.initialTransition();
+    await live.executeEffects(effects);
+    for (const type of commands) {
+      const command = await live.waitForEvent();
+      expect(command.type).toBe(type);
+      [state, effects] = live.transition(state, command);
+      await live.executeEffects(effects);
+    }
+    const checkpoint = roundTrip(live.checkpoint(state));
+    expect(checkpoint.inbox).toEqual([]);
+    expect(mailbox.map((event) => event.sessionId)).toEqual(
+      stale ? ['queue:1', 'queue:3'] : ['queue:2']
+    );
+    const replay = host();
+    let [restored, start] = replay.restore(checkpoint);
+    await replay.executeEffects(start);
+    expect(mailbox).toHaveLength(stale ? 2 : 1);
+    if (stale) {
+      [restored] = replay.transition(restored, await replay.waitForEvent());
+      expect(restored.value).toMatchObject({ right: 'on' });
+    }
+    const reply = await replay.waitForEvent();
+    const [done] = replay.transition(restored, reply);
+    expect(done.value).toMatchObject({ right: 'done' });
+    expect(replay.transition(done, reply)[0]).toBe(done);
+    expect(
+      replay.transition(done, { type: 'RX' })[0].children[a]!.sessionId
+    ).toBe('queue:4');
+  }
+);
+
+it('preserves a nested completed child across repeated restores', async () => {
+  const tree = createMachine({
+    id: 'tree',
+    actors: { parent },
+    invoke: { id: 'p', src: 'parent' },
+    on: {
+      CHANGE: ({ children }, enq) =>
+        enq.sendTo(children.p, { type: 'RESTART' }),
+      GO: ({ children }, enq) => enq.sendTo(children.p, { type: 'GO' })
+    }
+  });
+  const queued: AnyEventObject[] = [];
+  const host = () =>
+    createDurable(
+      tree,
+      {
+        ...adapter('queue'),
+        sendEvent(source, target, event) {
+          if (event.type === 'xstate.done.actor') {
+            queued.push(event);
+            return;
+          }
+          return deliverEvent(source, target, event);
+        }
+      },
+      { captureRootEvents: false }
+    );
+  const live = host();
+  let [state, fx] = live.initialTransition();
+  await live.executeEffects(fx);
+  for (const type of ['CHANGE', 'GO']) {
+    [state, fx] = live.transition(state, { type });
+    await live.executeEffects(fx);
+  }
+  expect(queued).toHaveLength(1);
+  let checkpoint = roundTrip(live.checkpoint(state));
+  for (let i = 0; i < 2; i++) {
+    const replay = host();
+    const [restored, start] = replay.restore(checkpoint);
+    await replay.executeEffects(start);
+    expect(queued).toHaveLength(1);
+    expect(restored.children.p!.getSnapshot().children.worker!.sessionId).toBe(
+      queued[0].sessionId
+    );
+    checkpoint = roundTrip(replay.checkpoint(restored));
+  }
+});
+
 it('rebinds an inbox completion without reusing an active sibling session', async () => {
   const siblings = createMachine({
     id: 'siblings',
@@ -330,8 +471,21 @@ it('rebinds an inbox completion without reusing an active sibling session', asyn
   await live.executeEffects(start);
   const [state, work] = live.transition(initial, { type: 'GO' });
   await live.executeEffects(work);
+  const checkpoint = roundTrip(live.checkpoint(state));
+  const legacy = { ...checkpoint, childSessions: { 'siblings/waiting': 1 } };
+  const older = createDurable(siblings, adapter('queue'));
+  const [old] = older.restore(legacy);
+  expect((await older.waitForEvent()).sessionId).toBe(
+    old.children.finishing!.sessionId
+  );
+  expect(() =>
+    createDurable(siblings, adapter('queue')).restore({
+      ...checkpoint,
+      childSessions: { ...legacy.childSessions, 'siblings/finishing': 1 }
+    })
+  ).toThrow(/childSessions/);
   const replay = createDurable(siblings, adapter('queue'));
-  const [restored, effects] = replay.restore(roundTrip(live.checkpoint(state)));
+  const [restored, effects] = replay.restore(checkpoint);
   await replay.executeEffects(effects);
   const event = await replay.waitForEvent();
   expect(event.sessionId).toBe(restored.children.finishing!.sessionId);
@@ -339,6 +493,55 @@ it('rebinds an inbox completion without reusing an active sibling session', asyn
   expect(restored.children.waiting!.sessionId).toBe(
     state.children.waiting!.sessionId
   );
+});
+
+it('preserves the custom child session without interpreting its serialized data', () => {
+  let calls = 0;
+  const custom: AnyActorLogic = {
+    getInitialSnapshot: () => ({ status: 'active', context: 'data' }),
+    initialTransition: () => [{ status: 'active', context: 'data' }, []],
+    transition: (state) => [state, []],
+    getPersistedSnapshot: (state) => ({
+      status: 'active',
+      output: undefined,
+      error: undefined,
+      value: state.context,
+      children: {
+        userData: { address: 'arbitrary', snapshot: { status: 'active' } }
+      }
+    }),
+    restoreSnapshot: (data) => {
+      calls++;
+      return {
+        status: 'active',
+        context: 'value' in data ? data.value : undefined
+      };
+    }
+  };
+  const machine = createMachine({
+    id: 'm',
+    version: '1',
+    actors: { custom },
+    invoke: { id: 'custom', src: 'custom' }
+  });
+  const host = () => createDurable(machine, adapter('run'));
+  const live = host();
+  const [initial] = live.initialTransition();
+  const checkpoint = roundTrip(live.checkpoint(initial));
+  const invalid = JSON.parse(JSON.stringify(checkpoint));
+  invalid.snapshot.children.custom.address = 'wrong';
+  expect(() => host().restore(invalid)).toThrow(/address/);
+  expect(calls).toBe(0);
+  const resumed = host();
+  const [restored] = resumed.restore(checkpoint);
+  expect(calls).toBe(1);
+  expect(restored.children.custom!.getSnapshot()).toMatchObject({
+    context: 'data'
+  });
+  expect(restored.children.custom!.sessionId).toBe(
+    initial.children.custom!.sessionId
+  );
+  expect(roundTrip(resumed.checkpoint(restored))).toEqual(checkpoint);
 });
 
 it('rejects invalid child session assignments before consuming the checkpoint', () => {

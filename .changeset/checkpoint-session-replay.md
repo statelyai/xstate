@@ -2,4 +2,4 @@
 'xstate': patch
 ---
 
-Durable checkpoints now preserve active embedded child sessions and future session numbering when you pin `executionId`. After a restart, a replacement job can accept its recorded result and ignore a late result from the previous job.
+Durable checkpoints now preserve embedded child sessions and future session numbering when you pin `executionId`. After a restart, the parent can accept a finished child's reply from the host mailbox and ignore a late reply from an earlier job in the same slot.

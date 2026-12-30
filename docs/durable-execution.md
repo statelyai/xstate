@@ -128,9 +128,10 @@ and persist the whole result atomically. A checkpoint contains:
 - `nextTransitionIndex`: the index the next transition gets.
 - `nextSessionId`: the next session number, included only when the adapter
   pins `executionId`.
-- `childSessions`: the session number at each active embedded child's
-  logical address, including descendants. Only pinned executions with
-  active embedded children include this map.
+- `childSessions`: the session number at each embedded child's logical
+  address, including descendants. Pinned executions keep entries for
+  finished children while the snapshot still holds them. Their replies
+  may still be waiting in the host's mailbox.
 - `inbox`: root-addressed events that settled batches captured and
   `waitForEvent()` has not handed out yet, such as a child's
   `xstate.done.actor` or an event a child sent to its parent. Each entry's
@@ -143,9 +144,9 @@ The counter keeps future session numbers in sync with full replay.
 Completions saved in the inbox follow the restored child.
 
 Older checkpoints and bare snapshots still load. To recover exact session
-IDs, replay the full journal if the counter is missing or if active embedded
-children lack their saved session numbers. A counter alone cannot tell
-which job occupied each slot.
+IDs, replay the full journal if the counter is missing or a child whose
+reply you need lacks a saved session number. Older checkpoints that saved
+only active children cannot identify a finished child's external reply.
 
 Without the inbox, an event captured in the last batch exists only in memory.
 A child that completed during that batch is not restarted on restore, so its
@@ -361,7 +362,7 @@ pending is ignored, and a child completion that carries a different
 incarnation (`sessionId`) than the child currently at that id is dropped. Do
 not construct completion events yourself: they lack the incarnation and
 bypass that check. `transition()` delivers completions for co-located
-children. A pinned checkpoint preserves the incarnations of active
+children. A pinned checkpoint preserves the incarnations of retained
 embedded children through `childSessions`. A bare snapshot does not.
 
 Because every handoff queues, a runtime operation must never await another
