@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../src/index.ts';
 import {
+  clearStorage,
   createBroadcastStorage,
   persist,
   flushStorage,
@@ -458,6 +459,230 @@ describe('broadcast storage', () => {
         expect(reloaded.getSnapshot().context.items).toEqual(['edit']);
       }
     );
+
+    describe('when another event changes nothing that is saved', () => {
+      const createPingStore = (
+        baseStorage: StateStorage,
+        options: { throttle: number; [option: string]: unknown }
+      ) => {
+        const store = createStore({
+          context: { count: 0, hovered: 0 },
+          on: {
+            set: (context, event: { count: number }) => ({
+              ...context,
+              count: event.count
+            }),
+            hover: (context) => ({ ...context, hovered: context.hovered + 1 })
+          }
+        }).with(
+          persist({
+            name: 'ping',
+            storage: createBroadcastStorage(baseStorage),
+            pick: ({ count }: { count: number }) => ({ count }),
+            ...options
+          } as any)
+        );
+        subscribeToBroadcastStorage(store);
+        return store;
+      };
+
+      it.each([undefined, 0])(
+        'keeps a pending change when another tab saves the same data again (saved before: %s)',
+        async (saved) => {
+          const baseStorage = createMemoryStorage();
+          if (saved !== undefined) {
+            baseStorage.setItem(
+              'ping',
+              JSON.stringify({ context: { count: saved }, version: 0 })
+            );
+          }
+          const store1 = createPingStore(baseStorage, { throttle: 1000 });
+          const store2 = createPingStore(baseStorage, { throttle: 1000 });
+          store2.trigger.hover();
+          await vi.advanceTimersByTimeAsync(500);
+          store1.trigger.set({ count: 7 });
+          await vi.advanceTimersByTimeAsync(3000);
+
+          expect(store1.getSnapshot().context.count).toBe(7);
+          expect(store2.getSnapshot().context.count).toBe(7);
+          expect(baseStorage.getItem('ping')).toContain('"count":7');
+        }
+      );
+
+      it('takes a change back to the data from before a pending change', async () => {
+        const baseStorage = createMemoryStorage();
+        const store1 = createPingStore(baseStorage, { throttle: 1000 });
+        const store2 = createPingStore(baseStorage, { throttle: 1000 });
+        store1.subscribe(({ context }) => {
+          if (context.count === 1 && context.hovered < 2)
+            store1.trigger.hover();
+        });
+
+        store1.trigger.hover();
+        store2.trigger.set({ count: 1 });
+        await flushStorage(store2);
+        await vi.advanceTimersByTimeAsync(100);
+        store2.trigger.set({ count: 0 });
+        await flushStorage(store2);
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(store1.getSnapshot().context.count).toBe(0);
+        expect(store2.getSnapshot().context.count).toBe(0);
+      });
+
+      it('keeps a pending change after a filtered event', async () => {
+        const baseStorage = createMemoryStorage();
+        const options = {
+          throttle: 1000,
+          pick: undefined,
+          filter: (event: { type: string }) => event.type !== 'hover'
+        };
+        const store1 = createPingStore(baseStorage, options);
+        const store2 = createPingStore(baseStorage, options);
+
+        store1.trigger.hover();
+        store1.trigger.set({ count: 7 });
+        store2.trigger.set({ count: 0 });
+        await flushStorage(store2);
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(store1.getSnapshot().context.count).toBe(7);
+        expect(store2.getSnapshot().context.count).toBe(7);
+      });
+
+      it.each([
+        ['has another version', { version: 1, migrate: (data: any) => data }],
+        [
+          'has class instances',
+          {
+            deserialize: (str: string) => {
+              const value = JSON.parse(str);
+              value.context.url = new URL('https://example.com');
+              return value;
+            }
+          }
+        ]
+      ])(
+        'keeps a pending change when the same data that is saved again %s',
+        async (_, options) => {
+          const baseStorage = createMemoryStorage();
+          baseStorage.setItem(
+            'ping',
+            JSON.stringify({ context: { count: 0 }, version: 0 })
+          );
+          const store1 = createPingStore(baseStorage, {
+            throttle: 1000,
+            ...options
+          });
+          const store2 = createPingStore(baseStorage, { throttle: 1000 });
+
+          store1.trigger.hover();
+          await flushStorage(store1);
+          await vi.advanceTimersByTimeAsync(0);
+          store1.trigger.set({ count: 7 });
+          store2.trigger.hover();
+          await flushStorage(store2);
+          await vi.advanceTimersByTimeAsync(3000);
+
+          expect(baseStorage.getItem('ping')).toContain('"count":7');
+        }
+      );
+
+      it('takes data that was replaced by its own write during a slow read', async () => {
+        const memoryStorage = createMemoryStorage();
+        const baseStorage: StateStorage = {
+          ...memoryStorage,
+          getItem: async (name) => {
+            const value = await memoryStorage.getItem(name);
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            return value;
+          }
+        };
+        const store1 = createPingStore(baseStorage, { throttle: 1000 });
+        const store2 = createPingStore(baseStorage, { throttle: 1000 });
+        const hydrated = [rehydrateStore(store1), rehydrateStore(store2)];
+        await vi.advanceTimersByTimeAsync(20);
+        await Promise.all(hydrated);
+        const save = async (count: number) => {
+          store2.trigger.set({ count });
+          await flushStorage(store2);
+        };
+
+        store1.trigger.set({ count: 6 });
+        await vi.advanceTimersByTimeAsync(990);
+        await save(5);
+        await vi.advanceTimersByTimeAsync(5);
+        store1.trigger.set({ count: 7 });
+        await vi.advanceTimersByTimeAsync(100);
+        store1.trigger.set({ count: 8 });
+        await vi.advanceTimersByTimeAsync(100);
+        await save(5);
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(store1.getSnapshot().context.count).toBe(5);
+        expect(await memoryStorage.getItem('ping')).toContain('"count":5');
+      });
+
+      it('takes data that is equal to the context before a pending change but was not stored', async () => {
+        const baseStorage = createMemoryStorage();
+        const store1 = createPingStore(baseStorage, { throttle: 1000 });
+        const store2 = createPingStore(baseStorage, { throttle: 1000 });
+
+        store1.trigger.set({ count: 5 });
+        await clearStorage(store1);
+        store1.trigger.set({ count: 7 });
+        store2.trigger.set({ count: 5 });
+        await flushStorage(store2);
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(store1.getSnapshot().context.count).toBe(5);
+        expect(store2.getSnapshot().context.count).toBe(5);
+      });
+
+      it('takes unchanged data when no change is pending', async () => {
+        const baseStorage = createMemoryStorage();
+        const store1 = createPingStore(baseStorage, { throttle: 1000 });
+        const store2 = createPingStore(baseStorage, { throttle: 1000 });
+
+        store1.trigger.set({ count: 7 });
+        await clearStorage(store1);
+        store2.trigger.hover();
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(store1.getSnapshot().context.count).toBe(0);
+      });
+
+      it.each([0, 1000])(
+        'takes the data that was read when nothing to save changed during the read (throttle %i)',
+        async (throttle) => {
+          const memoryStorage = createMemoryStorage();
+          const baseStorage: StateStorage = {
+            ...memoryStorage,
+            getItem: async (name) => {
+              const value = await memoryStorage.getItem(name);
+              await new Promise((resolve) => setTimeout(resolve, 50));
+              return value;
+            }
+          };
+          const store1 = createPingStore(baseStorage, { throttle });
+          const store2 = createPingStore(baseStorage, { throttle });
+          const hydrated = [rehydrateStore(store1), rehydrateStore(store2)];
+          await vi.advanceTimersByTimeAsync(50);
+          await Promise.all(hydrated);
+
+          store2.trigger.set({ count: 5 });
+          await flushStorage(store2);
+          await vi.advanceTimersByTimeAsync(20);
+          store1.trigger.hover();
+          await vi.advanceTimersByTimeAsync(100);
+          store1.trigger.hover();
+          await vi.advanceTimersByTimeAsync(3000);
+
+          expect(store1.getSnapshot().context.count).toBe(5);
+          expect(await memoryStorage.getItem('ping')).toContain('"count":5');
+        }
+      );
+    });
 
     describe('compares the restored context with the stored data', () => {
       type Profile = { count: number; user: { name: string }; note?: string };
