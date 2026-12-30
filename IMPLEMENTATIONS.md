@@ -19,7 +19,7 @@ Given the same machine and the same events, every implementation reaches the sam
 1. **A pure core.** `(machine, snapshot, event) -> (snapshot, effects)` with no side effects. Effects are data. An actor is a separate layer that runs them.
 2. **Selection.** Each active atomic state gets the first enabled transition on the way up to the root. The most specific event descriptor wins: exact, then `prefix.*`, then `*`. A transition function that returns nothing declines the event, unless it queued an effect.
 3. **Conflicts.** Transitions that exit the same state do not both run. The one declared deeper wins, otherwise the earlier one in document order.
-4. **Order.** Exit actions from the deepest state up, then transition effects, then entry actions from the outermost state down. Document order between siblings. A state that is exited cancels its timers, then runs its exit actions, then stops its children. A state that is entered runs its entry actions, then sets its timers, and its children start after every entry action of the step.
+4. **Order.** Exit actions from the deepest state up, then transition effects, then entry actions from the outermost state down. Document order between siblings. A state that is exited cancels its timers, then runs its exit actions, then stops its children. A state that is entered runs its entry actions, then sets its timers, and its children start at the end of the step. A state's `after` delays that are whole numbers are set shortest first, then its named delays as written, which is the order of a JavaScript object.
 5. **Settling.** After each step, eventless transitions run before raised events, until neither is left. An external event is only taken once the machine has settled.
 6. **Re-entry.** A transition to the source state or a state below it does not exit the source, unless it asks to re-enter.
 7. **Completion.** Entering a final state completes its parent. A parallel state completes when every region has. A top-level final state finishes the machine and fixes its output.
@@ -68,7 +68,7 @@ Three levels. An implementation states which it passes, in its README.
 | Level | What | Source |
 | --- | --- | --- |
 | 1. Tables | The transition tables taken from `packages/core/test`: 110 rows of machine, start state, events, expected state. | [`conformance/tables`](conformance/README.md) |
-| 2. Reference | Shared JSON definitions, loaded through the implementation's JSON import. Every sequence of up to four events is compared with what the pinned JavaScript package recorded: value, context, status, output and tags after every step, and the effects the step asked for, in order (actions, emitted events, timers set and cancelled, children started and stopped). | [`conformance/reference`](conformance/README.md): 49 machines, 4,358 steps |
+| 2. Reference | Shared JSON definitions, loaded through the implementation's JSON import. Every sequence of up to four events is compared with what the pinned JavaScript package recorded: value, context, status, output and tags after every step, and the effects the step asked for, in order (actions, emitted events, timers set and cancelled, children started and stopped). | [`conformance/reference`](conformance/README.md): 54 machines, 4,920 steps, including steps where a timer fires or a child finishes |
 | 3. SCXML | The W3C SCXML 1.0 IRP tests, through the implementation's SCXML import. | `conformance/scxml/fetch.sh` (Python, Rust), `csharp/tests/XState.Scxml.Tests/w3c` |
 
 Rules for all three:
@@ -99,7 +99,7 @@ As of 2026-12-29, from each folder's README and tests.
 | --- | --- | --- | --- |
 | Follows | `6.0.0-beta.16` | `6.0.0-beta.16` for the shared tests | `6.0.0-beta.16` |
 | Level 1: tables | 110 of 110 | 110 of 110 | 110 of 110 |
-| Level 2: reference, effects included | 48 of 49 machines. Not `fork` | 48 of 49 machines. Not `fork` | 49 of 49 machines, 4,358 steps |
+| Level 2: reference, effects included | 54 of 54 machines | 54 of 54 machines | 54 of 54 machines, 4,920 steps |
 | Level 3: SCXML | 316 SCION fixtures (127 supplemental, 189 W3C), through a test adapter. No import API | 180 of 196 W3C tests, through `XState.Scxml` | The same 316 SCION fixtures as Python, all passing, through a test runner (`rust/scxml`). No import API |
 | Machine JSON import | Yes, without expressions | Yes | Yes, without expressions, join or route states (`json` feature) |
 | Persistence | Snapshots, children and timers | Snapshots, `persisted-snapshot/v1` JSON | Snapshots only |
@@ -109,8 +109,7 @@ As of 2026-12-29, from each folder's README and tests.
 
 ## Open questions
 
-- **Fork and join in Python and C#.** The one shared machine neither matches. Rust has fork states and no join.
-- **Time and children in the shared cases.** The cases compare the timers and children a step asks for, but no case lets a timer fire or a child finish. A case that advances a clock and completes a child would share those tests too.
+- **Join states.** Python, C# and Rust have fork states and refuse a join. No shared case has one.
 - **JavaScript on the shared files.** `packages/core` produces the expected results but does not run the tables or cases as part of `pnpm test`. The Conformance workflow checks them against the published package instead.
 - **One SCXML suite.** Python and Rust run the SCION fixtures and C# the W3C IRP files. They overlap but are not the same set.
 - **Expressions.** `@expr` and `@code` need an evaluator per language. Until one expression language is chosen for all, a definition that uses them is not portable.

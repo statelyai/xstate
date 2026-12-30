@@ -7,7 +7,7 @@ A test of how a statechart behaves goes here, so every implementation gets it. A
 | Folder | Level | Holds | Run by |
 | --- | --- | --- | --- |
 | `tables/` | 1 | 110 rows of machine, start state, events and expected state | `python/tests/test_upstream.py`, `csharp/tests/XState.Tests/SharedConformanceTests.cs`, `rust/xstate/tests/upstream.rs` |
-| `reference/` | 2 | 49 machines in XState's JSON format and 4,358 recorded steps, with the effects of each step | `python/tests/test_reference.py`, `csharp/tests/XState.Tests/SharedConformanceTests.cs`, `rust/xstate/tests/reference.rs` |
+| `reference/` | 2 | 54 machines in XState's JSON format and 4,920 recorded steps, with the effects of each step | `python/tests/test_reference.py`, `csharp/tests/XState.Tests/SharedConformanceTests.cs`, `rust/xstate/tests/reference.rs` |
 | `scxml/` | 3 | The script that fetches the pinned SCXML charts | `python/tests/test_scxml.py`, `rust/scxml/tests/scion.rs` |
 
 The [Conformance workflow](../.github/workflows/conformance.yml) checks the files against the JavaScript package. A change in this folder also starts every language's workflow.
@@ -33,6 +33,20 @@ XSTATE_JS=/tmp/reference/node_modules/xstate node conformance/tables/check.cjs
 An implementation loads each definition through its JSON import, sends every sequence of events, and compares what it gets with `expected.json` after each step. The key of a step is its events joined by commas, and `""` is the initial state. Tags are sorted.
 
 A case may list names under `sources`: `"sources": { "actions": ["log"], "actors": ["worker"] }`. The runner supplies an action that does nothing for each action name and a child that never finishes for each actor name. Effects are never run: what is compared is the request.
+
+### Timers and children
+
+An entry of a case's `events` is one of these. The walk keeps track of the timers that are set and not cancelled and of the children that are running, from the effects of the steps so far.
+
+| Entry | Step | Name in `expected.json` |
+| --- | --- | --- |
+| `"go"` | The event `{ "type": "go" }` | `go` |
+| `{ "type": "go", "n": 1 }` | That event | `go` |
+| `"@timer"` | The timer with the shortest delay fires: its event is sent. Between equal delays, the one set first | `@timer` |
+| `{ "done": "job", "output": 1 }` | The child `job` finishes with that output | `@done:job` |
+| `{ "error": "job", "data": "boom" }` | The child `job` fails with that error | `@error:job` |
+
+A step that cannot happen, because no timer is set or the child is not running, ends the sequence: it is not recorded and no implementation takes it. A timer set with an id replaces the timer with that id, and a cancel removes it. A timer without an id, other than a state's `after` timers, cannot be cancelled.
 
 ### Effects
 
@@ -76,6 +90,6 @@ Then run each implementation. When one disagrees with `expected.json`, the imple
 
 | | Tables | Reference | Known differences |
 | --- | --- | --- | --- |
-| Python | 110 of 110 | 48 of 49 machines | `fork`: fork and join states are not implemented |
-| C# | 110 of 110 | 48 of 49 machines | `fork`: fork and join states are not implemented |
-| Rust | 110 of 110 | 49 of 49 machines | None |
+| Python | 110 of 110 | 54 of 54 machines | None |
+| C# | 110 of 110 | 54 of 54 machines | None |
+| Rust | 110 of 110 | 54 of 54 machines | None |

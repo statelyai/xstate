@@ -71,12 +71,13 @@ class Chart:
             if len(split_path(key)) != 1:
                 raise ValueError(f"Escape literal dots in state key {key!r}")
             self._index(subpath, child, f"{implicit}.{key}" if implicit else key)
-            if self.kind[subpath] != "history":
+            # History and fork states are never rested in, so they are not children.
+            if self.kind[subpath] not in ("history", "fork"):
                 self.children[path].append(subpath)
 
     def _validate(self, path: Path, state: dict):
         name, kind = self.names[path], self.kind[path]
-        if kind not in {"atomic", "compound", "parallel", "final", "choice", "history"}:
+        if kind not in {"atomic", "compound", "parallel", "final", "choice", "history", "fork"}:
             raise ValueError(f"Unknown state type {kind!r} at {name!r}")
         if kind == "compound":
             initial = state.get("initial")
@@ -97,6 +98,16 @@ class Chart:
             targets = self.targets(path, state["target"])
             if any(target == path[:-1] or not under(target, path[:-1]) for target in targets):
                 raise ValueError(f"History target must stay inside {self.names[path[:-1]]!r}")
+        if kind == "fork":
+            targets = state.get("target")
+            if not path or not isinstance(targets, list) or len(targets) < 2:
+                raise ValueError(f"A fork needs a list of at least two targets at {name!r}")
+            if self.kind[path[:-1]] == "parallel":
+                raise ValueError(f"The fork {name!r} cannot be a region of a parallel state")
+            if state.keys() - {"type", "target", "id", "description", "meta", "order"}:
+                raise ValueError(f"A fork cannot declare behavior at {name!r}")
+            # `targets` refuses two targets that are not in different regions.
+            self.targets(path, targets)
         if kind == "choice":
             choice = state.get("choice")
             if isinstance(choice, list):

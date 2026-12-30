@@ -410,12 +410,13 @@ class _Turn:
         chart = self.chart
         paths = []
         for t in targets:
-            if chart.kind[t] != "history":
+            if chart.kind[t] not in ("history", "fork"):
                 paths.append(t)
                 continue
             if t in seen:
                 raise ValueError("History target cycle")
-            remembered = self.history.get(chart.names[t])
+            # A fork always leads to its targets, a history state only by default.
+            remembered = chart.kind[t] == "history" and self.history.get(chart.names[t])
             paths += (
                 [chart.ids[name] for name in remembered]
                 if remembered
@@ -489,7 +490,7 @@ class _Turn:
         pending = list(planned)
 
         def add(p, seen):
-            if chart.kind[p] != "history":
+            if chart.kind[p] not in ("history", "fork"):
                 for parent in ancestors(p):
                     if parent in planned:
                         break
@@ -498,7 +499,7 @@ class _Turn:
                 return
             if p in seen:
                 raise ValueError("History target cycle")
-            remembered = self.history.get(chart.names[p])
+            remembered = chart.kind[p] == "history" and self.history.get(chart.names[p])
             paths = (
                 [chart.ids[name] for name in remembered]
                 if remembered

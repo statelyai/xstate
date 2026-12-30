@@ -613,3 +613,40 @@ def test_parallel_region_input_and_timer_lifetime(target):
     # timer keeps running, and input goes only to a state that is entered.
     assert result.inputs == ({} if target == ".work" else {"p.work.idle": {"n": 2}})
     assert not effects
+
+
+FORK = {
+    "initial": "a",
+    "states": {
+        "a": {"on": {"go": {"target": "fk"}}},
+        "fk": {"type": "fork", "target": ["p.l.b", "p.r.y"]},
+        "p": {
+            "type": "parallel",
+            "states": {
+                "l": {"initial": "a", "states": {"a": {}, "b": {}}},
+                "r": {"initial": "x", "states": {"x": {}, "y": {}}},
+                "s": {"initial": "m", "states": {"m": {}}},
+            },
+        },
+    },
+}
+
+
+def test_a_fork_enters_one_state_in_each_region():
+    machine = Machine.from_json(FORK)
+    state, _ = machine.transition(machine.initial()[0], "go")
+    assert state.value == {"p": {"l": "b", "r": "y", "s": "m"}}
+
+
+@pytest.mark.parametrize(
+    "fork",
+    [
+        {"type": "fork", "target": ["p.l.b"]},
+        {"type": "fork", "target": "p.l.b"},
+        {"type": "fork", "target": ["p.l.a", "p.l.b"]},
+        {"type": "fork", "target": ["p.l.b", "p.r.y"], "entry": []},
+    ],
+)
+def test_a_fork_needs_targets_in_different_regions_and_no_behavior(fork):
+    with pytest.raises(ValueError):
+        Machine.from_json({**FORK, "states": {**FORK["states"], "fk": fork}})

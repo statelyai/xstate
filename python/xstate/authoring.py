@@ -15,7 +15,7 @@ from .model import C, E, Effect, Scope
 T = TypeVar("T", default=Any)
 Target = TypeVar("Target", bound=str, default=str)
 Guard = Callable[[], bool] | str | dict[str, Any]
-Kind = Literal["atomic", "compound", "final", "history", "parallel", "choice"]
+Kind = Literal["atomic", "compound", "final", "history", "parallel", "choice", "fork"]
 
 
 @dataclass(frozen=True)

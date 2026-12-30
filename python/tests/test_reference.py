@@ -18,9 +18,7 @@ EXPECTED = json.loads((REFERENCE / "expected.json").read_text())
 
 # Shared cases where Python does not match JavaScript yet, each with the reason.
 # A case listed here that starts matching fails, so the list cannot go stale.
-KNOWN_DIFFERENCES = {
-    "fork": "fork and join states are not implemented",
-}
+KNOWN_DIFFERENCES: dict[str, str] = {}
 
 
 def named(id):
