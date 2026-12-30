@@ -31,6 +31,34 @@ describe('setup state contracts', () => {
     actor.stop();
   });
 
+  it('keeps the discriminator and value together in union context updates', () => {
+    type Context =
+      | { kind: 'number'; value: number }
+      | { kind: 'text'; value: string };
+
+    setup({
+      schemas: {
+        context: types<Context>(),
+        events: { edit: types<{}>(), save: types<{}>(), replace: types<{}>() }
+      }
+    }).createMachine({
+      context: { kind: 'text', value: 'initial' },
+      initial: 'editing',
+      states: {
+        editing: {
+          on: {
+            // @ts-expect-error - the current kind could still be text
+            edit: () => ({ context: { value: 123 } }),
+            // @ts-expect-error - a target without a context schema keeps the same union
+            save: () => ({ target: 'saved', context: { value: 123 } }),
+            replace: () => ({ context: { kind: 'number', value: 123 } })
+          }
+        },
+        saved: {}
+      }
+    });
+  });
+
   it('carries declared state types through machine state values and runtime nodes', () => {
     const s = setup({
       states: {

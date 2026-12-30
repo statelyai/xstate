@@ -5152,7 +5152,7 @@ type StateTransitionResult<
       context?: StateTransitionContext<
         TAllowContextMapper,
         TContext,
-        PartialContextPatch<TContext>,
+        SameContextPatch<TContext>,
         TExpressionEvent,
         TChildren,
         TEmitted,
@@ -5229,7 +5229,7 @@ type StateTransitionResult<
       context?: StateTransitionContext<
         TAllowContextMapper,
         TContext,
-        PartialContextPatch<TContext>,
+        SameContextPatch<TContext>,
         TExpressionEvent,
         TChildren,
         TEmitted,
@@ -5242,6 +5242,13 @@ type StateTransitionResult<
       reenter?: boolean;
       meta?: TMeta;
     };
+
+// A partial update to one union member could leave another member's discriminator in place.
+type SameContextPatch<TContext, TAll = TContext> = TContext extends unknown
+  ? [TAll] extends [TContext]
+    ? PartialContextPatch<TContext>
+    : TContext
+  : never;
 
 type PartialContextPatch<TContext> = Partial<TContext> & {
   call?: never;
