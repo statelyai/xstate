@@ -1,9 +1,10 @@
-import { restoreLogicSnapshot } from '../persist/index.ts';
-import { StateMachine } from '../StateMachine.ts';
 import {
-  isSnapshotRecord,
-  validatePersistedSnapshot
-} from '../persistedSnapshotValidation.ts';
+  prepareMachineSnapshot,
+  restoreLogicSnapshot,
+  type CheckpointRestore
+} from '../persist/index.ts';
+import { StateMachine } from '../StateMachine.ts';
+import { isSnapshotRecord } from '../persistedSnapshotValidation.ts';
 import { isMachineSnapshot } from '../State.ts';
 import { getTimerStart, recordTimerStart } from '../timerClock.ts';
 import {
@@ -117,7 +118,10 @@ function captureChildSessions(snapshot: unknown, executionId: string) {
     for (const child of Object.values<AnyActor | undefined>(state.children)) {
       if (!child || isRemoteActorRef(child)) continue;
       if (child.sessionId?.startsWith(prefix)) {
-        sessions[child.address] = Number(child.sessionId.slice(prefix.length));
+        const number = Number(child.sessionId.slice(prefix.length));
+        if (Number.isSafeInteger(number) && number >= 1) {
+          sessions[child.address] = number;
+        }
       }
       if ('logic' in child && child.logic instanceof StateMachine) {
         visit(child.getSnapshot());
@@ -144,53 +148,65 @@ function restoreChildSessions(
 
   const sessions = new Map<string, string>();
   const reserved = new Set<number>();
-  const legacyInactive: string[] = [];
-  const visit = (state: unknown, parent: string, source: AnyActorLogic) => {
+  const unmatched = new Set(Object.keys(childSessions));
+  for (const address of unmatched) {
+    const number = childSessions[address];
     if (
-      !(source instanceof StateMachine) ||
-      !isSnapshotRecord(state) ||
-      !isSnapshotRecord(state.children)
+      !Number.isSafeInteger(number) ||
+      number < 1 ||
+      number >= nextSessionId ||
+      reserved.has(number)
     ) {
+      throw new RangeError('Invalid or conflicting checkpoint childSessions.');
+    }
+    reserved.add(number);
+    sessions.set(address, executionId + ':' + number);
+  }
+
+  const machines = new Map<
+    string,
+    ReturnType<typeof prepareMachineSnapshot> | { error: unknown }
+  >();
+  const legacyInactive: string[] = [];
+  const visit = (
+    state: Snapshot<unknown>,
+    parent: string,
+    source: AnyActorLogic
+  ) => {
+    if (!(source instanceof StateMachine)) return;
+    let prepared;
+    try {
+      prepared = prepareMachineSnapshot(source, state);
+    } catch (error) {
+      if (parent === root) throw error;
+      // Let the actor's restore hook handle the failure. No descendants will start.
+      machines.set(parent, { error });
+      for (const address of unmatched) {
+        if (address.startsWith(parent + '/')) unmatched.delete(address);
+      }
       return;
     }
-    const { childLogics } = validatePersistedSnapshot(source._raw(), state);
-    const children = state.children;
-    for (const [id, child] of Object.entries(children)) {
-      if (
-        !isSnapshotRecord(child) ||
-        child.remote ||
-        !isSnapshotRecord(child.snapshot)
-      ) {
-        continue;
-      }
+    machines.set(parent, prepared);
+    const { snapshotChildren, childLogics } = prepared;
+    for (const [id, child] of Object.entries(snapshotChildren)) {
+      if (child.remote) continue;
       const address = parent + '/' + encodeAddressSegment(id);
-      if (child.address !== address) {
-        throw new TypeError('Mismatched address in checkpoint childSessions.');
+      if (child.address !== address || child.snapshot === undefined) {
+        throw new TypeError(
+          'Invalid embedded child address or snapshot in checkpoint childSessions.'
+        );
       }
-      const recorded = Object.hasOwn(childSessions, address);
-      if (recorded || child.snapshot.status === 'active') {
-        const number = childSessions[address];
-        if (
-          !recorded ||
-          !Number.isSafeInteger(number) ||
-          number < 1 ||
-          number >= nextSessionId ||
-          reserved.has(number)
-        ) {
-          throw new RangeError(
-            'Invalid or conflicting checkpoint childSessions.'
-          );
+      if (!unmatched.delete(address)) {
+        if (child.snapshot.status === 'active') {
+          throw new RangeError('Missing checkpoint childSessions entry.');
         }
-        reserved.add(number);
-        sessions.set(address, executionId + ':' + number);
-      } else {
         legacyInactive.push(address);
       }
       visit(child.snapshot, address, childLogics.get(id)!);
     }
   };
   visit(checkpoint.snapshot, root, logic);
-  if (sessions.size !== Object.keys(childSessions).length) {
+  if (unmatched.size) {
     throw new TypeError('Unknown address in checkpoint childSessions.');
   }
   let number = 1;
@@ -203,7 +219,7 @@ function restoreChildSessions(
     }
     sessions.set(address, executionId + ':' + number++);
   }
-  return sessions;
+  return { sessions, machines };
 }
 
 // Lifecycle events that address a child by `actorId`. Snapshot updates are
@@ -1028,7 +1044,7 @@ export function createDurable<TLogic extends AnyActorLogic>(
       ) {
         throw new Error('restore() requires a fresh durable execution');
       }
-      let childSessions: Map<string, string> | undefined;
+      let prepared: CheckpointRestore | undefined;
       if (checkpoint) {
         if (
           !Array.isArray(checkpoint.inbox) ||
@@ -1063,7 +1079,7 @@ export function createDurable<TLogic extends AnyActorLogic>(
           );
         }
         if (executionIdentity) {
-          childSessions = restoreChildSessions(
+          prepared = restoreChildSessions(
             checkpoint,
             executionIdentity.executionId,
             rootAddress,
@@ -1084,7 +1100,7 @@ export function createDurable<TLogic extends AnyActorLogic>(
             logic,
             persistedSnapshot,
             scope,
-            childSessions
+            prepared
           );
           return {
             snapshot: installSystemRuntime(

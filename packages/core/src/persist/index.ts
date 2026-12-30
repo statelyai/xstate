@@ -107,14 +107,14 @@ export function restoreLogicSnapshot<TLogic extends AnyActorLogic>(
   logic: TLogic,
   persisted: unknown,
   actorScope?: AnyActorScope,
-  childSessions?: ReadonlyMap<string, string>
+  checkpoint?: CheckpointRestore
 ): SnapshotFrom<TLogic> {
   if (logic instanceof StateMachine) {
     return restoreMachineSnapshot(
       logic,
       persisted as Snapshot<unknown>,
       actorScope,
-      childSessions
+      checkpoint
     ) as SnapshotFrom<TLogic>;
   }
   // Only `undefined` means "no snapshot": an explicit `null` (or another
@@ -133,11 +133,11 @@ function createRestoreHook(
   logic: AnyActorLogic,
   persisted: unknown,
   onContractViolation?: (error: ContractViolationError) => void,
-  childSessions?: ReadonlyMap<string, string>
+  checkpoint?: CheckpointRestore
 ): ActorRestoreHook {
   return {
     restore: (actorScope) =>
-      restoreLogicSnapshot(logic, persisted, actorScope, childSessions),
+      restoreLogicSnapshot(logic, persisted, actorScope, checkpoint),
     error: (error) => {
       if (error instanceof ContractViolationError) {
         onContractViolation?.(error);
@@ -174,28 +174,26 @@ function createRestoreErrorSnapshot(
   ) as any;
 }
 
-/**
- * @internal Restores a persisted machine snapshot: validates it, runs
- * `migrate` on version mismatch, recursively restores children (remote
- * children become address handles) and revives timers, history and actor refs
- * in context.
- */
-export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
-  machine: TMachine,
-  snapshot: Snapshot<unknown>,
-  actorScope?: AnyActorScope,
-  childSessions?: ReadonlyMap<string, string>
-): SnapshotFrom<TMachine> {
+type PreparedMachine = ReturnType<typeof prepareMachineSnapshot>;
+
+/** @internal */
+export interface CheckpointRestore {
+  sessions: ReadonlyMap<string, string>;
+  machines: ReadonlyMap<string, PreparedMachine | { error: unknown }>;
+}
+
+/** @internal */
+export function prepareMachineSnapshot(
+  machine: AnyStateMachine,
+  snapshot: Snapshot<unknown>
+) {
   // A reactive Proxy wraps state nodes but bound transitions use raw nodes.
   // Normalize here for both restoreActor and direct callers.
   if (machine instanceof StateMachine) {
-    machine = machine._raw() as TMachine;
+    machine = machine._raw();
   }
   // TODO(v7): remove with legacySnapshot.ts.
   snapshot = upgradeLegacyPersistedSnapshot(snapshot);
-  const usesInertScope = !actorScope;
-  const resolvedActorScope = (actorScope ??
-    createInertActorScope(machine)) as AnyActorScope;
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
     throw new InvalidSnapshotError(
       isDevelopment
@@ -253,13 +251,8 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     snapshot = migrate(snapshot, persistedVersion);
   }
 
-  const snapshotData = snapshot as any;
-  const { nodes, childLogics } = validatePersistedSnapshot(
-    machine,
-    snapshotData
-  );
-  const children: Record<string, AnyActor> = {};
-  const snapshotChildren: Record<
+  const validated = validatePersistedSnapshot(machine, snapshot);
+  const snapshotChildren = (snapshot as any).children as Record<
     string,
     {
       src?: string | AnyActorLogic;
@@ -272,8 +265,33 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
       relayRejections?: true;
       registryKey?: string;
     }
-  > = snapshotData.children;
+  >;
 
+  return { machine, snapshot, snapshotChildren, ...validated };
+}
+
+/**
+ * @internal Restores a persisted machine snapshot: validates it, runs
+ * `migrate` on version mismatch, recursively restores children (remote
+ * children become address handles) and revives timers, history and actor refs
+ * in context.
+ */
+export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
+  source: TMachine,
+  persisted: Snapshot<unknown>,
+  actorScope?: AnyActorScope,
+  checkpoint?: CheckpointRestore
+): SnapshotFrom<TMachine> {
+  const prepared =
+    actorScope && checkpoint?.machines.get(actorScope.self.address);
+  if (prepared && 'error' in prepared) throw prepared.error;
+  const { machine, snapshot, snapshotChildren, nodes, childLogics } =
+    prepared ?? prepareMachineSnapshot(source, persisted);
+  const snapshotData = snapshot as any;
+  const usesInertScope = !actorScope;
+  const resolvedActorScope = (actorScope ??
+    createInertActorScope(machine)) as AnyActorScope;
+  const children: Record<string, AnyActor> = {};
   const discardChildren = () => {
     for (const child of Object.values(children)) {
       if (child instanceof Actor) {
@@ -327,7 +345,7 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     const actor = resolvedActorScope.system.createActorRef(logic, {
       id: actorId,
       parent: resolvedActorScope.self,
-      _sessionId: childSessions?.get(
+      _sessionId: checkpoint?.sessions.get(
         resolvedActorScope.self.address + '/' + encodeAddressSegment(actorId)
       ),
       syncSnapshot: actorData.syncSnapshot,
@@ -339,7 +357,7 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
               (error) => {
                 contractViolation = error;
               },
-              childSessions
+              checkpoint
             )
           }
         : {}),

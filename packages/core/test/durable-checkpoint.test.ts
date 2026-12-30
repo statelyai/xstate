@@ -473,6 +473,12 @@ it('rebinds an inbox completion without reusing an active sibling session', asyn
   await live.executeEffects(work);
   const checkpoint = roundTrip(live.checkpoint(state));
   const legacy = { ...checkpoint, childSessions: { 'siblings/waiting': 1 } };
+  expect(() =>
+    createDurable(siblings, adapter('queue')).restore({
+      ...legacy,
+      nextSessionId: 2
+    })
+  ).toThrow(/Insufficient session numbers/);
   const older = createDurable(siblings, adapter('queue'));
   const [old] = older.restore(legacy);
   expect((await older.waitForEvent()).sessionId).toBe(
@@ -493,6 +499,178 @@ it('rebinds an inbox completion without reusing an active sibling session', asyn
   expect(restored.children.waiting!.sessionId).toBe(
     state.children.waiting!.sessionId
   );
+});
+
+function withWorker(worker: AnyActorLogic) {
+  return createMachine({
+    id: 'parent',
+    version: '1',
+    actors: { worker },
+    invoke: { id: 'worker', src: 'worker' }
+  });
+}
+
+it('migrates a pinned worker once before validating its state', () => {
+  const old = createMachine({
+    id: 'worker',
+    version: '1',
+    initial: 'oldWait',
+    states: { oldWait: {} }
+  });
+  const live = createDurable(withWorker(old), adapter('run'));
+  const [state] = live.initialTransition();
+  const checkpoint = roundTrip(live.checkpoint(state));
+  let calls = 0;
+  const updated = createMachine({
+    id: 'worker',
+    version: '2',
+    initial: 'newWait',
+    states: { newWait: {} },
+    migrate(snapshot, version) {
+      calls++;
+      expect(version).toBe('1');
+      return { ...snapshot, value: 'newWait' };
+    }
+  });
+  const [restored] = createDurable(withWorker(updated), adapter('run')).restore(
+    checkpoint
+  );
+  expect(restored.children.worker!.getSnapshot()).toMatchObject({
+    status: 'active',
+    value: 'newWait'
+  });
+  expect(restored.children.worker!.sessionId).toBe('run:1');
+  expect(calls).toBe(1);
+});
+
+it('upgrades legacy fields and migrates a pinned root before validation', () => {
+  const live = createDurable(parent, adapter('run'));
+  const [state] = live.initialTransition();
+  const checkpoint = JSON.parse(JSON.stringify(live.checkpoint(state)));
+  checkpoint.snapshot._nextTimerId = checkpoint.snapshot.nextTimerId;
+  delete checkpoint.snapshot.nextTimerId;
+  let calls = 0;
+  const updated = createMachine({
+    id: 'parent',
+    version: '2',
+    actors: { worker },
+    initial: 'busy',
+    states: { busy: { invoke: { id: 'worker', src: 'worker' } } },
+    migrate(snapshot, version) {
+      calls++;
+      expect(version).toBe('1');
+      expect(snapshot.nextTimerId).toBe(0);
+      return { ...snapshot, value: 'busy' };
+    }
+  });
+  const [restored] = createDurable(updated, adapter('run')).restore(checkpoint);
+  expect(restored.value).toBe('busy');
+  expect(restored.children.worker!.sessionId).toBe('run:1');
+  expect(calls).toBe(1);
+});
+
+it('reports machine identity and version errors before state errors', () => {
+  const live = createDurable(parent, adapter('run'));
+  const [state] = live.initialTransition();
+  const checkpoint = roundTrip(live.checkpoint(state));
+  for (const id of ['parent', 'other']) {
+    const updated = createMachine({
+      id,
+      version: '2',
+      initial: 'busy',
+      states: { busy: {} }
+    });
+    expect(() =>
+      createDurable(updated, adapter('run')).restore(checkpoint)
+    ).toThrow(id === 'parent' ? /version/ : /Machine ID mismatch/);
+  }
+});
+
+it('contains a child validation failure in the restored actor', () => {
+  const live = createDurable(withWorker(worker), adapter('run'));
+  const [state] = live.initialTransition();
+  const checkpoint = roundTrip(live.checkpoint(state));
+  const changed = createMachine({
+    initial: 'newWait',
+    states: { newWait: {} }
+  });
+  const [restored] = createDurable(withWorker(changed), adapter('run')).restore(
+    checkpoint
+  );
+  expect(restored.status).toBe('active');
+  expect(restored.children.worker!.getSnapshot().status).toBe('error');
+});
+
+it('contains a failed migration once even with recorded descendants', () => {
+  const live = createDurable(withWorker(parent), adapter('run'));
+  const [state] = live.initialTransition();
+  const checkpoint = roundTrip(live.checkpoint(state));
+  expect(checkpoint.childSessions).toHaveProperty('parent/worker/worker');
+  let calls = 0;
+  const failure = new Error('migration failed');
+  const changed = createMachine({
+    id: 'parent',
+    version: '2',
+    migrate() {
+      calls++;
+      throw failure;
+    }
+  });
+  const [restored] = createDurable(withWorker(changed), adapter('run')).restore(
+    checkpoint
+  );
+  expect(restored.children.worker!.getSnapshot()).toMatchObject({
+    status: 'error',
+    error: failure,
+    children: {}
+  });
+  expect(calls).toBe(1);
+});
+
+it('delivers a finished async job from the host FIFO without rerunning it', async () => {
+  let calls = 0;
+  const job = createAsyncLogic({ id: 'job', run: async () => ++calls });
+  const queue = createMachine({
+    id: 'queue',
+    actors: { job },
+    initial: 'busy',
+    states: {
+      busy: { invoke: { id: 'slot', src: 'job', onDone: { target: 'ready' } } },
+      ready: {}
+    }
+  });
+  const mailbox: AnyEventObject[] = [];
+  const host = () =>
+    createDurable(
+      queue,
+      {
+        ...adapter('run'),
+        sendEvent(source, target, event) {
+          if (target.address === 'queue') {
+            mailbox.push(event);
+            return;
+          }
+          return deliverEvent(source, target, event);
+        },
+        waitForEvent: () => mailbox.shift()!
+      },
+      { captureRootEvents: false }
+    );
+  const live = host();
+  const [state, start] = live.initialTransition();
+  await live.executeEffects(start);
+  const checkpoint = roundTrip(live.checkpoint(state));
+  expect(checkpoint.inbox).toEqual([]);
+  expect(mailbox).toHaveLength(1);
+  const resumed = host();
+  const [restored, effects] = resumed.restore(checkpoint);
+  await resumed.executeEffects(effects);
+  expect(mailbox).toHaveLength(1);
+  const reply = await resumed.waitForEvent();
+  const [done] = resumed.transition(restored, reply);
+  expect(done.value).toBe('ready');
+  expect(resumed.transition(done, reply)[0]).toBe(done);
+  expect(calls).toBe(1);
 });
 
 it('preserves the custom child session without interpreting its serialized data', () => {
@@ -521,8 +699,11 @@ it('preserves the custom child session without interpreting its serialized data'
   const machine = createMachine({
     id: 'm',
     version: '1',
-    actors: { custom },
-    invoke: { id: 'custom', src: 'custom' }
+    actors: { custom, parent },
+    invoke: [
+      { id: 'custom', src: 'custom' },
+      { id: 'nested', src: 'parent' }
+    ]
   });
   const host = () => createDurable(machine, adapter('run'));
   const live = host();
@@ -531,6 +712,12 @@ it('preserves the custom child session without interpreting its serialized data'
   const invalid = JSON.parse(JSON.stringify(checkpoint));
   invalid.snapshot.children.custom.address = 'wrong';
   expect(() => host().restore(invalid)).toThrow(/address/);
+  const missing = JSON.parse(JSON.stringify(checkpoint));
+  delete missing.snapshot.children.custom.snapshot;
+  expect(() => host().restore(missing)).toThrow(/childSessions/);
+  const nested = JSON.parse(JSON.stringify(checkpoint));
+  nested.snapshot.children.nested.snapshot.children.worker.address = 'wrong';
+  expect(() => host().restore(nested)).toThrow(/address/);
   expect(calls).toBe(0);
   const resumed = host();
   const [restored] = resumed.restore(checkpoint);
@@ -549,6 +736,9 @@ it('rejects invalid child session assignments before consuming the checkpoint', 
   const [state] = live.initialTransition();
   const checkpoint = roundTrip(live.checkpoint(state));
   const replay = createDurable(parent, adapter('queue'));
+  expect(() =>
+    replay.restore({ ...checkpoint, nextSessionId: undefined })
+  ).toThrow(/session counter/);
   for (const childSessions of [
     null,
     [],
