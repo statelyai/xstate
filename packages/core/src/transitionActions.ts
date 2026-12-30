@@ -352,6 +352,13 @@ export function getInvokeTimeout(
     : undefined;
 }
 
+export function getTimeoutChild(
+  children: AnyMachineSnapshot['children'],
+  actorId: string
+): AnyActor | undefined {
+  return Object.hasOwn(children, actorId) ? children[actorId] : undefined;
+}
+
 export function retireInvokeTimeouts(
   previous: AnyMachineSnapshot,
   snapshot: AnyMachineSnapshot,
@@ -362,10 +369,10 @@ export function retireInvokeTimeouts(
     const timeout = getInvokeTimeout(timer);
     if (!timeout) continue;
     const { actorId, sessionId } = timeout;
-    const child = previous.children[actorId];
+    const child = getTimeoutChild(previous.children, actorId);
     if (
       !child ||
-      child === snapshot.children[actorId] ||
+      child === getTimeoutChild(snapshot.children, actorId) ||
       child.sessionId !== sessionId
     )
       continue;
@@ -878,8 +885,8 @@ export function resolveActionsWithContext(
       const timeout = getInvokeTimeout(effect);
       if (
         timeout &&
-        snap.children[timeout.actorId] !==
-          currentSnapshot.children[timeout.actorId]
+        getTimeoutChild(snap.children, timeout.actorId) !==
+          getTimeoutChild(currentSnapshot.children, timeout.actorId)
       )
         continue;
     }

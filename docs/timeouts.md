@@ -67,7 +67,7 @@ uploading: {
 }
 ```
 
-`onTimeout` is required when an invocation has a `timeout`; omitting it throws at machine creation in development builds. The timer is canceled when the invoked actor completes, even if the state stays active. Unlike state timeouts, invocation timeouts are not resolved against named delays.
+`onTimeout` is required when an invocation has a `timeout`; omitting it throws at machine creation in development builds. XState cancels the timer when the invoked actor completes, fails, or is stopped with `enq.stop(...)`, even if the state stays active. A new child that reuses the same ID does not inherit the deadline. Unlike state timeouts, invocation timeouts are not resolved against named delays.
 
 ## Async logic timeouts
 

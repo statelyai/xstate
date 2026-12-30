@@ -87,7 +87,7 @@ describe.each([false, true])('invoke deadlines (restore: %s)', (restore) => {
     actor.stop();
   });
 
-  it.each(['ancestor', 'declined', 'local'])(
+  it.each(['ancestor', 'declined', 'local', 'replace'])(
     'retires the deadline on %s error handling',
     (mode) => {
       const clock = new SimulatedClock();
@@ -95,7 +95,9 @@ describe.each([false, true])('invoke deadlines (restore: %s)', (restore) => {
       const caught = vi.fn();
       const machine = createMachine({
         initial: 'working',
-        onError: () => {
+        actors: { worker },
+        onError: (_, enq) => {
+          if (mode === 'replace') enq.spawn('worker', { id: 'slot' });
           caught('ancestor');
           return {};
         },
@@ -112,7 +114,7 @@ describe.each([false, true])('invoke deadlines (restore: %s)', (restore) => {
                 mode === 'ancestor'
                   ? undefined
                   : () => {
-                      if (mode === 'declined') return;
+                      if (mode !== 'local') return;
                       caught('local');
                       return {};
                     }
@@ -128,7 +130,13 @@ describe.each([false, true])('invoke deadlines (restore: %s)', (restore) => {
         actor.stop();
         actor = restoreActor(machine, data, { clock }).start();
       }
-      expect(actor.getSnapshot().children.slot).toBeUndefined();
+      if (mode === 'replace') {
+        expect(actor.getSnapshot().children.slot!.getSnapshot().status).toBe(
+          'active'
+        );
+      } else {
+        expect(actor.getSnapshot().children.slot).toBeUndefined();
+      }
       expect.soft(actor.getSnapshot().timers).toEqual([]);
       clock.increment(51);
       expect(actor.getSnapshot().status).toBe('active');
@@ -269,6 +277,7 @@ it('propagates an unhandled failure from a timed invocation', () => {
   actor.getSnapshot().children.slot!.send({ type: 'fail' });
   expect(error).toHaveBeenCalledExactlyOnceWith(new Error('failed'));
   expect(actor.getSnapshot().status).toBe('error');
+  expect(actor.getSnapshot().timers).toEqual([]);
 });
 
 it('keeps the second region’s child and deadline when the first region exits', () => {
@@ -363,5 +372,121 @@ it('does not deliver or persist a previous session’s timeout after a child res
   expect.soft(actor.getPersistedSnapshot()).toMatchObject({ timers: [] });
   clock.increment(51);
   expect(fired).not.toHaveBeenCalled();
+  actor.stop();
+});
+
+it('keeps the original deadline when an inline invocation becomes registered', () => {
+  const simulated = new SimulatedClock();
+  const clock = {
+    setTimeout: simulated.setTimeout.bind(simulated),
+    clearTimeout: simulated.clearTimeout.bind(simulated)
+  };
+  const now = vi
+    .spyOn(Date, 'now')
+    .mockImplementation(() => 10000 + simulated.now());
+  const fired = vi.fn();
+  const parent = (registered: boolean) =>
+    createMachine({
+      actors: { worker },
+      initial: 'working',
+      states: {
+        working: {
+          invoke: {
+            id: 'slot',
+            src: registered ? 'worker' : worker,
+            timeout: 50,
+            onTimeout: () => {
+              fired();
+              return { target: 'expired' };
+            }
+          }
+        },
+        expired: {}
+      }
+    });
+  let actor = createActor(parent(false), { clock }).start();
+  try {
+    const registered = parent(true);
+    for (let i = 0; i < 2; i++) {
+      simulated.increment(10);
+      const data = JSON.parse(JSON.stringify(actor.getPersistedSnapshot()));
+      expect(data.children.slot).not.toHaveProperty('src');
+      actor.stop();
+      actor = restoreActor(registered, data, { clock }).start();
+      expect(actor.getSnapshot().children.slot!.getSnapshot().status).toBe(
+        'active'
+      );
+      expect(actor.getSnapshot().timers).toHaveLength(1);
+    }
+    simulated.increment(29);
+    expect(fired).not.toHaveBeenCalled();
+    simulated.increment(1);
+    expect(actor.getSnapshot().value).toBe('expired');
+    expect(fired).toHaveBeenCalledOnce();
+  } finally {
+    actor.stop();
+    now.mockRestore();
+  }
+});
+
+it.each([false, true])(
+  'requires an own child for a restored toString deadline (present: %s)',
+  (present) => {
+    const clock = new SimulatedClock();
+    const fired = vi.fn();
+    const machine = createMachine({
+      actors: { worker },
+      invoke: {
+        id: 'toString',
+        src: () => 'worker' as const,
+        timeout: 50,
+        onTimeout: () => {
+          fired();
+          return {};
+        }
+      }
+    });
+    const original = createActor(machine, { clock }).start();
+    const data = JSON.parse(JSON.stringify(original.getPersistedSnapshot()));
+    original.stop();
+    if (!present) delete data.children.toString;
+    const actor = restoreActor(machine, data, { clock }).start();
+    expect(Object.hasOwn(actor.getSnapshot().children, 'toString')).toBe(
+      present
+    );
+    expect.soft(actor.getSnapshot().timers).toHaveLength(Number(present));
+    clock.increment(51);
+    expect(fired).toHaveBeenCalledTimes(Number(present));
+    actor.stop();
+  }
+);
+
+it('preserves a timed invocation while entry replaces another child', () => {
+  const clock = new SimulatedClock();
+  const fired = vi.fn();
+  const machine = createMachine({
+    actors: { worker },
+    invoke: [
+      { id: 'other', src: 'worker' },
+      {
+        id: 'slot',
+        src: 'worker',
+        timeout: 50,
+        onTimeout: () => {
+          fired();
+        }
+      }
+    ],
+    entry: ({ children }, enq) => {
+      enq.stop(children.other);
+      enq.spawn('worker', { id: 'other' });
+    }
+  });
+  const actor = createActor(machine, { clock }).start();
+  clock.increment(50);
+  expect(fired).toHaveBeenCalledOnce();
+  expect(actor.getSnapshot().children.other!.getSnapshot().status).toBe(
+    'active'
+  );
   actor.stop();
 });

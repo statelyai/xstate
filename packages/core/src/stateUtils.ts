@@ -88,6 +88,7 @@ import {
   createSendToEffect,
   deriveDeferredStarts,
   getInvokeTimeout,
+  getTimeoutChild,
   retireInvokeTimeouts,
   mergeContextPatch,
   resolveActionsWithContext
@@ -396,16 +397,21 @@ export function isStaleInvokeTimeout(
 ): boolean {
   const timeout = getInvokeTimeout(timer);
   if (!timeout) return false;
-  const child = children[timeout.actorId];
+  const child = getTimeoutChild(children, timeout.actorId);
   if (!child || child.sessionId !== timeout.sessionId) return true;
   if (!restoredNodes) return false;
   return !restoredNodes.some((node) =>
-    node.invoke.some(
-      (def) =>
-        def.id === timeout.actorId &&
-        def.timeout !== undefined &&
-        (isFn(def.logic) || child.src === def.logic)
-    )
+    node.invoke.some(({ id, timeout: delay, logic }) => {
+      if (id !== timeout.actorId || delay === undefined) return false;
+      if (isFn(logic) || child.src === logic) return true;
+      return (
+        isStr(logic) &&
+        '_invoked' in child &&
+        child._invoked === true &&
+        Object.hasOwn(node.machine.sources.actors, logic) &&
+        child.src === node.machine.sources.actors[logic]
+      );
+    })
   );
 }
 
