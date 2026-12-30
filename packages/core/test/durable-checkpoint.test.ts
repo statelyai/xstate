@@ -608,9 +608,14 @@ it('rejects invalid saved sessions even when a branch migrates', () => {
   expect(() => restore(conflict)).toThrow(/childSessions/);
 });
 
-it.each([false, true])(
-  'keeps retired custom payloads opaque (migration fails: %s)',
-  (fail) => {
+it.each([
+  [false, false],
+  [false, true],
+  [true, false],
+  [true, true]
+])(
+  'keeps retired custom payloads opaque (migration fails: %s, rebound: %s)',
+  (fail, rebound) => {
     for (const address of ['arbitrary', 'root/worker/leaf/userData']) {
       let calls = 0;
       let migrations = 0;
@@ -634,7 +639,12 @@ it.each([false, true])(
         const worker = createMachine({
           id: 'worker',
           version,
-          actors: { leaf },
+          actors: {
+            leaf:
+              version === '2' && rebound
+                ? createMachine({ id: 'replacement' })
+                : leaf
+          },
           invoke: version === '1' ? { id: 'leaf', src: 'leaf' } : undefined,
           migrate(snapshot) {
             migrations++;
@@ -677,6 +687,93 @@ it.each([false, true])(
       expect(() => host('2').restore(missing)).toThrow(/Missing checkpoint/);
       expect(calls).toBe(0);
     }
+  }
+);
+
+it.each([false, true])(
+  'reserves nested sessions when a retired machine source now names custom logic (migration fails: %s)',
+  (fail) => {
+    const nested = createMachine({ id: 'nested' });
+    const old = createMachine({
+      id: 'old',
+      invoke: { id: 'a/b', src: nested }
+    });
+    let hooks = 0;
+    let migrations = 0;
+    const custom: AnyActorLogic = {
+      getInitialSnapshot: () => ({ status: 'active', context: {} }),
+      initialTransition: () => [{ status: 'active', context: {} }, []],
+      transition: (s) => [s, []],
+      getPersistedSnapshot: (s) => s,
+      restoreSnapshot: (s) => {
+        hooks++;
+        return s;
+      }
+    };
+    const failure = new Error('migration failed');
+    const host = (version: string, leaf: AnyActorLogic) => {
+      const worker = createMachine({
+        id: 'worker',
+        version,
+        actors: { leaf },
+        invoke: version === '1' ? { id: 'leaf', src: 'leaf' } : undefined,
+        migrate(snapshot) {
+          migrations++;
+          if (fail) throw failure;
+          return { ...snapshot, children: {} };
+        }
+      });
+      return createDurable(
+        createMachine({
+          id: 'root',
+          version: '1',
+          actors: { worker, nested },
+          invoke: [
+            { id: 'worker', src: 'worker' },
+            { id: 'sibling', src: 'nested' }
+          ]
+        }),
+        adapter('run')
+      );
+    };
+    const live = host('1', old);
+    const saved = roundTrip(live.checkpoint(live.initialTransition()[0]));
+    const path = 'root/worker/leaf/a%2Fb';
+    expect(saved.childSessions![path]).toBe(4);
+    const resumed = host('2', custom);
+    const [state] = resumed.restore(saved);
+    const worker = state.children.worker!.getSnapshot();
+    expect(state.status).toBe('active');
+    expect(worker.status).toBe(fail ? 'error' : 'active');
+    if (fail) expect(worker.error).toBe(failure);
+    expect(worker.children).toEqual({});
+    expect(resumed.checkpoint(state)).toMatchObject({ nextSessionId: 5 });
+    expect(resumed.checkpoint(state).childSessions).toEqual({
+      'root/worker': 1,
+      'root/sibling': 2
+    });
+    expect(migrations).toBe(1);
+    expect(hooks).toBe(0);
+    for (const invalid of [
+      { address: 'wrong' },
+      { remote: true },
+      { snapshot: null },
+      { snapshot: {} },
+      { src: 42 }
+    ]) {
+      const bad = JSON.parse(JSON.stringify(saved));
+      const child =
+        bad.snapshot.children.worker.snapshot.children.leaf.snapshot.children[
+          'a/b'
+        ];
+      Object.assign(child, invalid);
+      expect(() => host('2', custom).restore(bad)).toThrow(/childSessions/);
+    }
+    const unescaped = roundTrip(saved);
+    delete unescaped.childSessions![path];
+    unescaped.childSessions!['root/worker/leaf/a/b'] = 4;
+    expect(() => host('2', custom).restore(unescaped)).toThrow(/childSessions/);
+    expect(hooks).toBe(0);
   }
 );
 

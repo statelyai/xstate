@@ -160,7 +160,6 @@ function restoreChildSessions(
       throw new RangeError('Invalid or conflicting checkpoint childSessions.');
     }
     reserved.add(number);
-    sessions.set(address, executionId + ':' + number);
   }
 
   const machines = new Map<
@@ -174,8 +173,26 @@ function restoreChildSessions(
       : [];
   }
 
+  function isSnapshotStatus(status: unknown) {
+    return (
+      status === 'active' ||
+      status === 'done' ||
+      status === 'error' ||
+      status === 'stopped'
+    );
+  }
+
   function consumeSavedChild(address: string, child: Record<string, unknown>) {
-    if (child.address !== address || !isSnapshotRecord(child.snapshot)) {
+    if (
+      child.address !== address ||
+      !isSnapshotRecord(child.snapshot) ||
+      !isSnapshotStatus(child.snapshot.status) ||
+      (child.remote !== undefined && child.remote !== false) ||
+      (child.src !== undefined && typeof child.src !== 'string') ||
+      (child.syncSnapshot !== undefined &&
+        typeof child.syncSnapshot !== 'boolean') ||
+      (child.registryKey !== undefined && typeof child.registryKey !== 'string')
+    ) {
       throw new TypeError(
         'Invalid embedded child address or snapshot in checkpoint childSessions.'
       );
@@ -187,26 +204,41 @@ function restoreChildSessions(
     return recorded;
   }
 
-  function retiredSource(parent: AnyActorLogic | undefined, src: unknown) {
-    if (!(parent instanceof StateMachine) || typeof src !== 'string') return;
-    const actors = parent.sources.actors;
-    return Object.hasOwn(actors, src) ? actors[src] : undefined;
-  }
+  // The current registry cannot identify a retired source. Only account for
+  // recorded descendants backed by a machine envelope. Never restore them.
+  function retire(snapshot: unknown, parent: string) {
+    if (!isSnapshotRecord(snapshot)) return;
+    const { status, value, machine, historyValue, timers, nextTimerId } =
+      snapshot;
+    if (
+      !isSnapshotStatus(status) ||
+      (typeof value !== 'string' && !isSnapshotRecord(value)) ||
+      (machine !== undefined &&
+        (!isSnapshotRecord(machine) ||
+          typeof machine.id !== 'string' ||
+          typeof machine.version !== 'string')) ||
+      !isSnapshotRecord(historyValue) ||
+      !Array.isArray(timers) ||
+      typeof nextTimerId !== 'number' ||
+      !Number.isSafeInteger(nextTimerId) ||
+      nextTimerId < 0
+    ) {
+      return;
+    }
 
-  function retire(
-    snapshot: unknown,
-    parent: string,
-    source: AnyActorLogic | undefined
-  ) {
-    if (source && !(source instanceof StateMachine)) return;
-    for (const [id, child] of savedChildren(snapshot)) {
-      const address = parent + '/' + encodeAddressSegment(id);
-      // A removed source may no longer be registered. In that case only
-      // follow recorded sessions, never infer actors from custom data.
-      if (!source && !unmatched.has(address)) continue;
+    const children = savedChildren(snapshot);
+    if (
+      !children.some(([id]) =>
+        unmatched.has(parent + '/' + encodeAddressSegment(id))
+      )
+    ) {
+      return;
+    }
+    for (const [id, child] of children) {
       if (!isSnapshotRecord(child) || child.remote) continue;
+      const address = parent + '/' + encodeAddressSegment(id);
       consumeSavedChild(address, child);
-      retire(child.snapshot, address, retiredSource(source, child.src));
+      retire(child.snapshot, address);
     }
   }
 
@@ -225,11 +257,9 @@ function restoreChildSessions(
       if (parent === root) throw error;
       // Let the actor's restore hook handle the failure. No descendants will start.
       machines.set(parent, { error });
-      retire(original, parent, source);
-      return;
     }
-    machines.set(parent, prepared);
-    const { snapshotChildren, childLogics } = prepared;
+    if (prepared) machines.set(parent, prepared);
+    const snapshotChildren = prepared?.snapshotChildren;
     const retained = new Map<string, unknown>();
     // Match the map against what was saved, before migration added or
     // removed children. Only retained addresses reuse a session.
@@ -237,13 +267,22 @@ function restoreChildSessions(
       if (!isSnapshotRecord(child) || child.remote) continue;
       const address = parent + '/' + encodeAddressSegment(id);
       const recorded = consumeSavedChild(address, child);
-      if (!Object.hasOwn(snapshotChildren, id) || snapshotChildren[id].remote) {
-        retire(child.snapshot, address, retiredSource(source, child.src));
+      if (
+        !snapshotChildren ||
+        !Object.hasOwn(snapshotChildren, id) ||
+        snapshotChildren[id].remote
+      ) {
+        retire(child.snapshot, address);
         continue;
       }
-      if (!recorded) legacyInactive.push(address);
+      if (recorded) {
+        sessions.set(address, executionId + ':' + childSessions[address]);
+      } else {
+        legacyInactive.push(address);
+      }
       retained.set(id, child.snapshot);
     }
+    if (!prepared || !snapshotChildren) return;
     for (const [id, child] of Object.entries(snapshotChildren)) {
       if (child.remote) continue;
       const address = parent + '/' + encodeAddressSegment(id);
@@ -252,7 +291,12 @@ function restoreChildSessions(
           'Invalid embedded child address or snapshot in checkpoint childSessions.'
         );
       }
-      visit(child.snapshot, address, childLogics.get(id)!, retained.get(id));
+      visit(
+        child.snapshot,
+        address,
+        prepared.childLogics.get(id)!,
+        retained.get(id)
+      );
     }
   };
   visit(checkpoint.snapshot, root, logic, checkpoint.snapshot);
