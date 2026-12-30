@@ -188,8 +188,8 @@ var machine = MachineConfig.FromJson(json, new MachineImplementations<JsonElemen
 
 The reader follows the v6 `machine.schema.json`: `params`, `meta`, `description`, `version`,
 `timeout`/`onTimeout`, `onError`, `onSnapshot`, `onRejection`, guarded `reject` branches, state and transition `input`, root `actions`/`guards`
-maps, built-in `@xstate.raise`/`cancel`/`log`/`emit`/`assign` actions, and `@xstate.stateIn`/`@xstate.not`
-guards. Unknown keys throw with their JSON path (relax with `JsonConfigOptions.IgnoreUnknownKeys`).
+maps, built-in `@xstate.raise`/`cancel`/`log`/`emit`/`assign` actions, `@xstate.stateIn`/`@xstate.not`
+guards, `matches` on a transition, and `choice` (as a list of branches), `fork` and `join` states. Unknown keys throw with their JSON path (relax with `JsonConfigOptions.IgnoreUnknownKeys`).
 Keys v6 defines but the port cannot honour (`route`, `@expr`, non-empty `schemas`)
 throw `NotSupportedException`. `MachineConfig.ToJson(machine)` returns the source config verbatim
 for an imported machine and a best-effort config for a builder-built one.
@@ -229,7 +229,7 @@ twice, as written and after a `Parse → ToScxml → Parse` round trip, and both
 The tests of statechart behavior that every implementation of XState runs live in
 [`conformance/`](../conformance/README.md) at the repository root.
 `tests/XState.Tests/SharedConformanceTests.cs` reads them from there: 110 of 110 transition-table
-rows pass, and all 54 machines match `xstate@6.0.0-beta.16` step by step through
+rows pass, and all 58 machines match `xstate@6.0.0-beta.16` step by step through
 `MachineConfig.FromJson`: state value, context, status, output, tags and the effects of every
 step, including steps where a timer fires or a child finishes. A machine that does not match
 yet goes in `KnownDifferences` with the reason. That list is exact, and empty today: a listed

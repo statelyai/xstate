@@ -814,6 +814,60 @@ public class JsonImportTests
         Assert.Contains("$.states.fk", error.Message);
     }
 
+    private static string Joined(string join = """{ "id": "j", "type": "join", "target": "end" }""", string end = "{}", string left = """{ "target": "#j" }""") => $$"""
+        {
+          "initial": "p",
+          "states": {
+            "p": {
+              "type": "parallel",
+              "states": {
+                "l": { "initial": "a", "states": { "a": { "on": { "L": {{left}} } } } },
+                "r": {
+                  "initial": "a",
+                  "states": {
+                    "a": { "on": { "R": { "target": "b" } } },
+                    "b": { "always": { "target": "#j" }, "on": { "R": { "target": "a" } } }
+                  }
+                }
+              }
+            },
+            "j": {{join}},
+            "end": {{end}}
+          }
+        }
+        """;
+
+    [Fact]
+    public void A_join_is_taken_once_every_region_is_ready()
+    {
+        var machine = MachineConfig.FromJson(Joined());
+        var start = machine.GetInitialState().State;
+
+        // An event leaves the state: the region waits at the join.
+        var waiting = machine.Transition(start, Ev("L")).State;
+        Assert.True(waiting.Matches("p.l.j"));
+        Assert.True(waiting.Matches("p.r.a"));
+        Assert.True(machine.Transition(waiting, Ev("R")).State.Matches("end"));
+
+        // `always` holds the region in its state, where it still handles events.
+        var held = machine.Transition(start, Ev("R")).State;
+        Assert.True(held.Matches("p.r.b"));
+        Assert.True(machine.Transition(held, Ev("R")).State.Matches("p.r.a"));
+        Assert.True(machine.Transition(held, Ev("L")).State.Matches("end"));
+    }
+
+    [Theory]
+    [InlineData("""{ "id": "j", "type": "join" }""", "{}", """{ "target": "#j" }""")]
+    [InlineData("""{ "id": "j", "type": "join", "target": "end", "entry": [] }""", "{}", """{ "target": "#j" }""")]
+    [InlineData("""{ "id": "j", "type": "join", "target": "end" }""", """{ "on": { "X": { "target": "#j" } } }""", """{ "target": "#j" }""")]
+    [InlineData("""{ "id": "j", "type": "join", "target": "end" }""", "{}", """{ "target": ["#j", "#end"] }""")]
+    [InlineData("""{ "id": "j", "type": "join", "target": "end" }""", "{}", """{ "target": "#end" }""")]
+    public void Join_rules(string join, string end, string left)
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => MachineConfig.FromJson(Joined(join, end, left)));
+        Assert.Contains("join", error.Message);
+    }
+
     [Fact]
     public void An_empty_schemas_object_is_accepted()
     {

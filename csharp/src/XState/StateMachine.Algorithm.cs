@@ -654,14 +654,22 @@ public sealed partial class StateMachine<TContext>
 
         foreach (var exitNode in statesToExit)
         {
-            foreach (var historyNode in exitNode.Children.Where(c => c.Type is StateNodeType.History && !c.IsFork))
+            foreach (var historyNode in exitNode.Children.Where(c => c.Type is StateNodeType.History && !c.IsFork && !c.IsJoin))
             {
                 var recorded = historyNode.HistoryType is HistoryType.Deep
                     ? currentNodes.Where(n => IsAtomic(n) && IsDescendant(n, exitNode))
                     : currentNodes.Where(n => ReferenceEquals(n.Parent, exitNode));
 
+                // A region that waited at the join being taken is recorded as the region itself:
+                // its waiting state would take the join again when restored.
+                StateNode<TContext> Remembered(StateNode<TContext> node) =>
+                    node.WaitingFor is { } join &&
+                    transitions.Any(t => ReferenceEquals(t.Join, join) && ReferenceEquals(t.Source, node.Parent!.Parent))
+                        ? node.Parent!
+                        : node;
+
                 changedHistory ??= run.History.ToBuilder();
-                changedHistory[historyNode.Id] = [.. recorded.OrderBy(n => n.Order).Select(n => n.Id)];
+                changedHistory[historyNode.Id] = [.. recorded.OrderBy(n => n.Order).Select(n => Remembered(n).Id)];
             }
         }
 
@@ -1675,8 +1683,142 @@ public sealed partial class StateMachine<TContext>
             transition.Source.Id,
             Rejections.Validate(transition.Reject!(ArgsFor(run, evt, inPredicate, transition.Source.Id))));
 
+    /// <summary>The join that an eventless transition leads to. Its source waits in place.</summary>
+    private static StateNode<TContext>? AwaitedJoin(TransitionDefinition<TContext> transition) =>
+        transition.Join is null && transition.Targets.Count > 0 ? transition.Targets[0].WaitingFor : null;
+
+    /// <summary>
+    /// The joins whose eventless incoming transitions can be taken now, because every region
+    /// that leads to the join waits or has such a transition. At most one per parallel state, so
+    /// that its regions never leave for different joins (stateUtils.ts `getReadyJoins`).
+    /// </summary>
+    private HashSet<StateNode<TContext>> ReadyJoins(
+        Run run,
+        MachineEvent evt,
+        Func<string, bool> inPredicate,
+        HashSet<StateNode<TContext>> blocked)
+    {
+        var arrivals = new Dictionary<StateNode<TContext>, HashSet<StateNode<TContext>>>();
+        void Arrive(StateNode<TContext> join, StateNode<TContext> node)
+        {
+            foreach (var (region, waiting) in join.JoinRegions)
+            {
+                if (ReferenceEquals(node, waiting) || ReferenceEquals(node, region) || IsDescendant(node, region))
+                {
+                    if (!arrivals.TryGetValue(join, out var regions))
+                    {
+                        arrivals[join] = regions = [];
+                    }
+
+                    regions.Add(region);
+                }
+            }
+        }
+
+        foreach (var atomic in run.Nodes.Where(IsAtomic).OrderBy(n => n.Order))
+        {
+            if (atomic.WaitingFor is { } waitingFor)
+            {
+                Arrive(waitingFor, atomic);
+                continue;
+            }
+
+            if (atomic.Type is StateNodeType.Choice)
+            {
+                continue;
+            }
+
+            var stop = false;
+            for (StateNode<TContext>? node = atomic; node is not null && !stop; node = node.Parent)
+            {
+                foreach (var transition in node.Always)
+                {
+                    if (!PassesGuard(transition, run, evt, inPredicate))
+                    {
+                        continue;
+                    }
+
+                    if (AwaitedJoin(transition) is not { } join)
+                    {
+                        stop = true;
+                        break;
+                    }
+
+                    Arrive(join, node);
+                }
+            }
+        }
+
+        var ready = new HashSet<StateNode<TContext>>();
+        var owners = new HashSet<StateNode<TContext>>();
+        foreach (var join in arrivals.Keys.OrderBy(join => join.Order))
+        {
+            var owner = join.JoinRegions[0].Region.Parent!;
+            if (!blocked.Contains(join) && arrivals[join].Count == join.JoinRegions.Count && owners.Add(owner))
+            {
+                ready.Add(join);
+            }
+        }
+
+        return ready;
+    }
+
+    /// <summary>The outermost parallel state around a state with a join whose regions all wait.</summary>
+    private static StateNode<TContext>? CompletedJoinOwner(StateNode<TContext> node, Run run)
+    {
+        StateNode<TContext>? found = null;
+        for (var ancestor = node.Parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (ancestor.Always.Any(t => t.Join is { } join && join.JoinRegions.All(pair => run.Nodes.Contains(pair.Waiting))))
+            {
+                found = ancestor;
+            }
+        }
+
+        return found;
+    }
+
     /// <summary>stateUtils.ts `selectEventlessTransitions`.</summary>
     private List<TransitionDefinition<TContext>> SelectEventlessTransitions(Run run, MachineEvent evt)
+    {
+        if (!HasJoins)
+        {
+            return SelectEventlessTransitions(run, evt, null);
+        }
+
+        // A selected transition can remove an arrival that a join needs, by conflicting with it
+        // or by leaving the waiting state. That join is then blocked for this microstep, so that
+        // its other regions stay in place.
+        var inPredicate = MakeInPredicate(run);
+        var blocked = new HashSet<StateNode<TContext>>();
+        while (true)
+        {
+            var ready = ReadyJoins(run, evt, inPredicate, blocked);
+            var transitions = SelectEventlessTransitions(run, evt, ready);
+            var incomplete = ready.OrderBy(join => join.Order).FirstOrDefault(join =>
+            {
+                var arrived = transitions
+                    .Where(t => ReferenceEquals(AwaitedJoin(t), join))
+                    .Select(t => Builder.JoinResolver.RegionOf(t.Source, join))
+                    .ToHashSet();
+                return arrived.Count > 0 && join.JoinRegions.Any(pair =>
+                    run.Nodes.Contains(pair.Waiting)
+                        ? transitions.Any(t => ComputeExitSet([t], run).Contains(pair.Waiting))
+                        : !arrived.Contains(pair.Region));
+            });
+            if (incomplete is null)
+            {
+                return transitions;
+            }
+
+            blocked.Add(incomplete);
+        }
+    }
+
+    private List<TransitionDefinition<TContext>> SelectEventlessTransitions(
+        Run run,
+        MachineEvent evt,
+        HashSet<StateNode<TContext>>? readyJoins)
     {
         var inPredicate = MakeInPredicate(run);
         var enabled = new List<TransitionDefinition<TContext>>();
@@ -1693,13 +1835,25 @@ public sealed partial class StateMachine<TContext>
                 continue;
             }
 
-            for (StateNode<TContext>? node = atomic; node is not null; node = node.Parent)
+            // Once every region of a join waits, nothing inside the parallel state can come
+            // before it, since the effects of the arrivals already ran.
+            var start = (readyJoins is null ? null : CompletedJoinOwner(atomic, run)) ?? atomic;
+            for (StateNode<TContext>? node = start; node is not null; node = node.Parent)
             {
                 var found = false;
                 foreach (var transition in node.Always)
                 {
                     if (PassesGuard(transition, run, evt, inPredicate))
                     {
+                        // Until the join can be taken, the source stays active and its other
+                        // eventless transitions remain candidates.
+                        if (readyJoins is not null &&
+                            AwaitedJoin(transition) is { } awaited &&
+                            (atomic.WaitingFor is not null || !readyJoins.Contains(awaited)))
+                        {
+                            continue;
+                        }
+
                         // A rejecting eventless transition blocks fallback and is not reported.
                         if (transition.Reject is not null)
                         {
@@ -1750,7 +1904,9 @@ public sealed partial class StateMachine<TContext>
             Source = node,
             Event = null,
             TargetIds = [.. result.Targets],
-            Targets = [.. result.Targets.Select(t => Builder.MachineResolver.ResolveTarget(this, node, t))],
+            Targets = [.. result.Targets.Select(t => Builder.MachineResolver.ResolveTarget(this, node, t) is { IsJoin: true } join
+                ? throw Builder.JoinResolver.Invalid(join, $"the choice '#{node.Id}' returned it. Return a state that leads to the join instead.")
+                : Builder.MachineResolver.ResolveTarget(this, node, t))],
             Reenter = result.Reenter,
             InputResolver = result.Input is null ? null : _ => result.Input
         };
@@ -1761,6 +1917,8 @@ public sealed partial class StateMachine<TContext>
         Run run,
         MachineEvent evt,
         Func<string, bool> inPredicate) =>
+        // The transition of a join applies once every region that leads to the join waits.
+        (transition.Join is null || transition.Join.JoinRegions.All(pair => run.Nodes.Contains(pair.Waiting))) &&
         (transition.Matches is null || transition.Matches(evt)) &&
         (transition.Guard is null ||
          transition.Guard(new GuardArgs<TContext>(run.Context, evt, inPredicate)));

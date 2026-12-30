@@ -40,6 +40,13 @@ public sealed class StateBuilder<TContext>
 
     /// <summary>A fork: a history state that never remembers, so it always takes its targets.</summary>
     internal bool IsFork { get; set; }
+
+    /// <summary>A join, with the state it leads to.</summary>
+    internal bool IsJoin { get; set; }
+
+    /// <summary>A choice state read from JSON, whose branches are eventless transitions.</summary>
+    internal bool IsChoiceList { get; set; }
+    internal string? JoinTarget { get; set; }
     internal TransitionDraft<TContext>? HistoryDefaultDraft { get; set; }
     internal object? StateMeta { get; set; }
     internal string? StateDescription { get; set; }

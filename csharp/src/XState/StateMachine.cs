@@ -58,6 +58,9 @@ public sealed partial class StateMachine<TContext> : IMachineLogic
     /// </summary>
     public int? MaxMicrosteps { get; init; }
 
+    /// <summary>Whether the machine has join states, which change how eventless transitions are selected.</summary>
+    internal bool HasJoins { get; set; }
+
     /// <summary>
     /// Optional boundary check on incoming events. A non-null result rejects the event: the
     /// snapshot is returned unchanged with a single <see cref="DeadLetterEffect"/>

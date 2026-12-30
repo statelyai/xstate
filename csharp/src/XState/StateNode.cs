@@ -157,6 +157,12 @@ public sealed class TransitionDefinition<TContext>
     /// <c>ensures</c>). Experimental: the contract API may change in a minor release.
     /// </summary>
     public IReadOnlyList<TransitionPostcondition<TContext>> Ensures { get; init; } = [];
+
+    /// <summary>
+    /// On the eventless transition a parallel state takes once every region waits at a join:
+    /// that join.
+    /// </summary>
+    public StateNode<TContext>? Join { get; init; }
 }
 
 /// <summary>An invoked actor definition on a state node.</summary>
@@ -291,6 +297,28 @@ public sealed class StateNode<TContext>
     /// each of several regions of a parallel state. It is a history state that never remembers.
     /// </summary>
     public bool IsFork { get; init; }
+
+    /// <summary>
+    /// A join: a state the machine never rests in, beside a parallel state. It is taken once
+    /// every region that leads to it waits. Like a fork, it is a history state that never
+    /// remembers.
+    /// </summary>
+    public bool IsJoin { get; init; }
+
+    /// <summary>On a join: each region that leads to it, with the state where the region waits.</summary>
+    public IReadOnlyList<(StateNode<TContext> Region, StateNode<TContext> Waiting)> JoinRegions { get; internal set; } = [];
+
+    /// <summary>
+    /// On the state where a region waits at a join: that join. The state has the join's key, so
+    /// a waiting region shows the join in the state value.
+    /// </summary>
+    public StateNode<TContext>? WaitingFor { get; internal set; }
+
+    /// <summary>A choice state read from JSON, whose branches are eventless transitions.</summary>
+    internal bool IsChoiceList { get; init; }
+
+    /// <summary>On a join: the state it leads to, as written.</summary>
+    internal string? JoinTarget { get; init; }
 
     /// <summary>Default target for history nodes when no history recorded.</summary>
     public TransitionDefinition<TContext>? HistoryDefault { get; internal set; }

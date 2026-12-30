@@ -140,6 +140,9 @@ internal sealed class JsonMachineReader<TContext>
             case "fork":
                 ReadFork(state, node, path, isRoot);
                 break;
+            case "join":
+                ReadJoin(state, node, path, isRoot);
+                break;
             case var other:
                 throw new NotSupportedException(
                     $"State type '{other}' at {path} in machine '{_machineId}' is not supported.");
@@ -677,6 +680,33 @@ internal sealed class JsonMachineReader<TContext>
     }
 
     /// <summary>
+    /// A join: a state the machine never rests in, beside a parallel state. Like a fork it is kept
+    /// as a history state that never remembers; the transitions that lead to it are set up once
+    /// the whole machine is known.
+    /// </summary>
+    private void ReadJoin(StateBuilder<TContext> state, JsonElement node, string path, bool isRoot)
+    {
+        if (isRoot || JsonConfig.GetString(node, "target") is not { Length: > 0 } target)
+        {
+            throw new InvalidOperationException(
+                $"The join at {path} in machine '{_machineId}' needs one `target`, and cannot be the machine itself. To enter several regions, target a fork.");
+        }
+
+        foreach (var property in node.EnumerateObject())
+        {
+            if (property.Name is not ("type" or "target" or "id" or "description" or "meta" or "order"))
+            {
+                throw new InvalidOperationException(
+                    $"The join at {path} in machine '{_machineId}' cannot declare `{property.Name}`.");
+            }
+        }
+
+        state.Type = StateNodeType.History;
+        state.IsJoin = true;
+        state.JoinTarget = target;
+    }
+
+    /// <summary>
     /// A JSON choice state: a list of branches, each a transition whose guard is called
     /// <c>when</c>. The state takes the first branch that applies as soon as it is entered, so it
     /// is never seen in a settled snapshot. A function (<c>@code</c>) has no evaluator here.
@@ -724,6 +754,8 @@ internal sealed class JsonMachineReader<TContext>
             using var document = JsonDocument.Parse(transition.ToJsonString());
             state.AlwaysTransitions.Add(ReadTransition(document.RootElement.Clone(), branchPath, null));
         }
+
+        state.IsChoiceList = true;
 
         // No branch applied: a choice state must lead somewhere.
         var id = path;

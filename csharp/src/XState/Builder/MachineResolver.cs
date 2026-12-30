@@ -64,6 +64,7 @@ internal static class MachineResolver
             ResolveNode(machine, builder, node, missing);
         }
 
+        JoinResolver.FormatJoins(machine, [.. pairs.Select(pair => pair.Node)]);
         AppendRouteTransitions(machine, rootNode, pairs, missing);
 
         if (missing.Count > 0)
@@ -108,9 +109,12 @@ internal static class MachineResolver
             Id = id,
             HasExplicitId = builder.ExplicitId is not null,
             Type = builder.Type,
-            Order = order++,
+            Order = (order += JoinResolver.OrderStep),
             HistoryType = builder.HistoryType,
             IsFork = builder.IsFork,
+            IsJoin = builder.IsJoin,
+            IsChoiceList = builder.IsChoiceList,
+            JoinTarget = builder.JoinTarget,
             Output = builder.OutputResolver,
             Tags = builder.StateTags.ToHashSet(),
             Meta = builder.StateMeta,
