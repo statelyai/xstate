@@ -49,37 +49,33 @@ export type CallbackActorLogic<
 >;
 
 /**
- * Represents an actor created by `createCallbackLogic`.
+ * The `ActorRef` type for actors created by `createCallbackLogic`.
  *
- * The type of `self` within the actor's logic.
+ * `createActor(logic, ...)` satisfies `CallbackActorRef<TEvent, TInput>`, and
+ * `self` inside the actor's logic has type `CallbackActorRef<TEvent>`.
  *
  * @example
  *
  * ```ts
- * import { createCallbackLogic, createActor } from 'xstate';
+ * import {
+ *   createActor,
+ *   createCallbackLogic,
+ *   type CallbackActorRef
+ * } from 'xstate';
  *
- * // The events the actor receives.
  * type Event = { type: 'someEvent' };
- * // The actor's input.
  * type Input = { name: string };
  *
- * // Actor logic that logs whenever it receives an event of type `someEvent`.
- * const logic = createCallbackLogic<Event, Input>(
- *   ({ self, input, receive }) => {
- *     self;
- *     // ^? CallbackActorRef<Event, Input>
- *
- *     receive((event) => {
- *       if (event.type === 'someEvent') {
- *         console.log(`${input.name}: received "someEvent" event`);
- *         // logs 'myActor: received "someEvent" event'
- *       }
- *     });
- *   }
- * );
+ * const logic = createCallbackLogic<Event, Input>(({ input, receive }) => {
+ *   receive((event) => {
+ *     if (event.type === 'someEvent') {
+ *       console.log(`${input.name}: received "someEvent" event`);
+ *     }
+ *   });
+ * });
  *
  * const actor = createActor(logic, { input: { name: 'myActor' } });
- * //    ^? CallbackActorRef<Event, Input>
+ * const actorRef: CallbackActorRef<Event, Input> = actor;
  * ```
  *
  * @see {@link createCallbackLogic}
@@ -174,7 +170,7 @@ export interface CallbackLogicConfig<
  * const callbackLogic = createCallbackLogic(({ sendBack, receive }) => {
  *   let lockStatus = 'unlocked';
  *
- *   const handler = (event) => {
+ *   const handler = (event: MouseEvent) => {
  *     if (lockStatus === 'locked') {
  *       return;
  *     }

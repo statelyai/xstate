@@ -56,35 +56,31 @@ export type ObservableActorLogic<
 >;
 
 /**
- * Represents an actor created by `createObservableLogic` or
+ * The `ActorRef` type for actors created by `createObservableLogic` or
  * `createEventObservableLogic`.
  *
- * The type of `self` within the actor's logic.
+ * Both `createActor(logic, ...)` and `self` inside the actor's logic satisfy
+ * this type.
  *
  * @example
  *
  * ```ts
- * import { createObservableLogic, createActor } from 'xstate';
+ * import {
+ *   createActor,
+ *   createObservableLogic,
+ *   type ObservableActorRef
+ * } from 'xstate';
  * import { interval } from 'rxjs';
  *
- * // The type of the value observed by the actor's logic.
  * type Context = number;
- * // The actor's input.
  * type Input = { period?: number };
  *
- * // Actor logic that observes a number incremented every `input.period`
- * // milliseconds (default: 1_000).
- * const logic = createObservableLogic<Context, Input>(
- *   ({ input, self }) => {
- *     self;
- *     // ^? ObservableActorRef<Context>
- *
- *     return interval(input.period ?? 1_000);
- *   }
- * );
+ * const logic = createObservableLogic<Context, Input>(({ input }) => {
+ *   return interval(input.period ?? 1_000);
+ * });
  *
  * const actor = createActor(logic, { input: { period: 2_000 } });
- * //    ^? ObservableActorRef<Context>
+ * const actorRef: ObservableActorRef<Context> = actor;
  * ```
  *
  * @see {@link createObservableLogic}
