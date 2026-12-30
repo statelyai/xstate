@@ -37,10 +37,17 @@ class Chart:
         self.kind: dict[Path, str] = {}
         self.invokes: dict[Path, dict[str, dict[str, Any]]] = {}
         self.defaults: dict[Path, tuple[Path, dict]] = {}
+        # Joins: the waiting state of each region that leads to a join, the join a
+        # waiting state waits for, and the joins beside each parallel state.
+        self.waiting: dict[Path, dict[Path, Path]] = {}
+        self.waiting_for: dict[Path, Path] = {}
+        self.joins: dict[Path, list[Path]] = {}
         self._index((), config, config.get("id", ""))
-        self.order = {p: i for i, p in enumerate(self.nodes)}
-        for path, state in self.nodes.items():
-            self._validate(path, state)
+        self.order: dict[Path, float] = {p: i for i, p in enumerate(self.nodes)}
+        self._joins()
+        for path, state in list(self.nodes.items()):
+            if path not in self.waiting_for:
+                self._validate(path, state)
 
     def _index(self, path: Path, state: dict, implicit: str):
         if not isinstance(state, dict) or not isinstance(state.get("states", {}), dict):
@@ -72,11 +79,13 @@ class Chart:
                 raise ValueError(f"Escape literal dots in state key {key!r}")
             self._index(subpath, child, f"{implicit}.{key}" if implicit else key)
             # History and fork states are never rested in, so they are not children.
-            if self.kind[subpath] not in ("history", "fork"):
+            if self.kind[subpath] not in ("history", "fork", "join"):
                 self.children[path].append(subpath)
 
     def _validate(self, path: Path, state: dict):
         name, kind = self.names[path], self.kind[path]
+        if kind == "join":
+            return
         if kind not in {"atomic", "compound", "parallel", "final", "choice", "history", "fork"}:
             raise ValueError(f"Unknown state type {kind!r} at {name!r}")
         if kind == "compound":
@@ -173,10 +182,129 @@ class Chart:
             raise ValueError(f"Unknown target {target!r} at {self.names[source]!r}")
         return path
 
+    def region(self, source: Path, join: Path) -> Path | None:
+        """The ancestor of `source` that is a region of a parallel state beside `join`."""
+        return next(
+            (
+                p
+                for p in ancestors(source)
+                if len(p) >= 2 and self.kind[p[:-1]] == "parallel" and p[:-2] == join[:-1]
+            ),
+            None,
+        )
+
+    def _joins(self):
+        """Give each region that leads to a join a waiting state with the join's key."""
+        joins = [p for p in self.nodes if self.kind[p] == "join"]
+        if not joins:
+            return
+        incoming: dict[Path, list[Path]] = {join: [] for join in joins}
+
+        def invalid(join, reason):
+            raise ValueError(f"Invalid join {self.names[join]!r}: {reason}")
+
+        def lead(join, source):
+            if self.kind[source] == "final":
+                invalid(join, f"the final state {self.names[source]!r} cannot take a transition")
+            region = self.region(source, join)
+            if region is None:
+                invalid(
+                    join,
+                    f"{self.names[source]!r} is not in a region of a parallel state beside it",
+                )
+            if region not in incoming[join]:
+                incoming[join].append(region)
+
+        def plain(source, target):
+            paths = [self.resolve(source, t) for t in many(target)]
+            return next((p for p in paths if self.kind[p] == "join"), None), paths
+
+        for join in joins:
+            state = self.nodes[join]
+            if not join or not isinstance(state.get("target"), str):
+                invalid(join, "it needs one `target`")
+            if state.keys() - {"type", "target", "id", "description", "meta", "order"}:
+                invalid(join, "it cannot declare behavior")
+        for path, state in self.nodes.items():
+            kind = self.kind[path]
+            if kind == "compound" or kind == "history":
+                target = state.get("initial") if kind == "compound" else state.get("target")
+                target = target.get("target") if isinstance(target, dict) else target
+                if target and plain((*path, "") if kind == "compound" else path, target)[0]:
+                    raise ValueError(
+                        f"The state {self.names[path]!r} cannot start at or default to a join"
+                    )
+            if kind in ("history", "fork", "join"):
+                continue
+            groups = [*state.get("on", {}).values(), *state.get("after", {}).values()]
+            groups += [state.get("always"), state.get("onDone"), state.get("onTimeout")]
+            for invoke in self.invokes[path].values():
+                groups += [
+                    invoke.get(k)
+                    for k in ("onDone", "onError", "onTimeout", "onSnapshot", "onRejection")
+                ]
+            if isinstance(state.get("choice"), list):
+                groups.append(state["choice"])
+            for group in groups:
+                for option in many(group):
+                    option = {"target": option} if isinstance(option, str) else option
+                    if not isinstance(option, dict) or not option.get("target"):
+                        continue
+                    join, paths = plain(path, option["target"])
+                    if join is None:
+                        continue
+                    if len(paths) > 1:
+                        invalid(join, "a transition to a join cannot have other targets")
+                    lead(join, path)
+        for join in joins:
+            target, _ = plain(join, self.nodes[join]["target"])
+            if target is not None:
+                lead(target, join)
+        for join in joins:
+            regions = incoming[join]
+            owners = {region[:-1] for region in regions}
+            if len(regions) < 2:
+                invalid(join, "at least two regions must lead to it")
+            if len(owners) != 1:
+                invalid(join, "its regions must belong to the same parallel state")
+            self.waiting[join] = {}
+            for region in sorted(regions, key=self.order.__getitem__):
+                if self.kind[region] != "compound":
+                    invalid(join, f"the region {self.names[region]!r} needs child states")
+                path = (*region, join[-1])
+                if path in self.nodes:
+                    invalid(
+                        join, f"the region {self.names[region]!r} already has a child {join[-1]!r}"
+                    )
+                name = f"{self.names[region]}.{join[-1]}" if self.names[region] else join[-1]
+                if name in self.ids:
+                    invalid(join, f"the state id {name!r} is taken")
+                self.nodes[path] = {}
+                self.names[path] = name
+                self.ids[name] = path
+                self.kind[path] = "atomic"
+                self.children[path] = []
+                self.invokes[path] = {}
+                self.children[region].append(path)
+                # After the region and before its first child.
+                self.order[path] = self.order[region] + (len(self.children[region]) + 1) / 1e6
+                self.waiting[join][region] = path
+                self.waiting_for[path] = join
+            self.joins.setdefault(owners.pop(), []).append(join)
+
     def targets(self, source: Path, target) -> list[Path]:
         paths = [self.resolve(source, t) for t in many(target)]
         if not paths:
             raise ValueError(f"Empty target at {self.names[source]!r}")
+        join = next((p for p in paths if self.kind[p] == "join"), None)
+        if join is not None:
+            # A transition to a join leads to the waiting state of its region.
+            region = self.region(source, join)
+            if len(paths) > 1 or region not in self.waiting.get(join, {}):
+                raise ValueError(
+                    f"Invalid join {self.names[join]!r}: {self.names[source]!r} cannot lead to it"
+                )
+            return [self.waiting[join][region]]
         for a, b in combinations(paths, 2):
             shared = next(parent for parent in ancestors(a) if under(b, parent))
             if shared in (a, b) or self.kind[shared] != "parallel":

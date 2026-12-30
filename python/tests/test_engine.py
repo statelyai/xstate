@@ -650,3 +650,61 @@ def test_a_fork_enters_one_state_in_each_region():
 def test_a_fork_needs_targets_in_different_regions_and_no_behavior(fork):
     with pytest.raises(ValueError):
         Machine.from_json({**FORK, "states": {**FORK["states"], "fk": fork}})
+
+
+def joined(**changes):
+    states = {
+        "p": {
+            "type": "parallel",
+            "states": {
+                "l": {"initial": "a", "states": {"a": {"on": {"L": {"target": "#j"}}}}},
+                "r": {
+                    "initial": "a",
+                    "states": {
+                        "a": {"on": {"R": {"target": "b"}}},
+                        "b": {"always": {"target": "#j"}, "on": {"R": {"target": "a"}}},
+                    },
+                },
+            },
+        },
+        "j": {"id": "j", "type": "join", "target": "end"},
+        "end": {},
+    }
+    return {"initial": "p", "states": {**states, **changes}}
+
+
+def test_a_join_is_taken_once_every_region_is_ready():
+    machine = Machine.from_json(joined())
+    state, _ = machine.transition(machine.initial()[0], "L")
+    assert state.value == {"p": {"l": "j", "r": "a"}}
+    held, _ = machine.transition(machine.initial()[0], "R")
+    assert held.value == {"p": {"l": "a", "r": "b"}}
+    assert machine.transition(held, "L")[0].value == "end"
+    assert machine.transition(state, "R")[0].value == "end"
+    # A waiting region is part of the value, so a snapshot keeps it.
+    restored = machine.restore(json.loads(json.dumps(state.to_dict())))
+    assert machine.transition(restored, "R")[0].value == "end"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"j": {"id": "j", "type": "join"}},
+        {"j": {"id": "j", "type": "join", "target": "end", "entry": []}},
+        {"j": {"id": "j", "type": "join", "target": ["end", "p"]}},
+        {"end": {"on": {"X": {"target": "#j"}}}},
+        {"other": {"initial": "j2", "states": {"j2": {"type": "join", "target": "#j"}}}},
+    ],
+)
+def test_join_rules(changes):
+    with pytest.raises(ValueError):
+        Machine.from_json(joined(**changes))
+
+
+def test_a_function_cannot_return_a_join():
+    config = joined()
+    config["states"]["p"]["states"]["l"]["states"]["a"]["on"]["L"] = lambda s, enq: {"target": "#j"}
+    config["states"]["p"]["states"]["l"]["states"]["a"]["on"]["L2"] = {"target": "#j"}
+    machine = Machine(config)
+    with pytest.raises(ValueError, match="join"):
+        machine.transition(machine.initial()[0], "L")

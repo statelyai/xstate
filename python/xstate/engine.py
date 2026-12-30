@@ -253,14 +253,51 @@ class _Turn:
                 yield handlers[key]
 
     def match(self, path, always, recovery=False):
+        """The first transition of the state that applies: a move, False if the
+        event is refused, or None."""
+        move = next(self.matches(path, always, recovery), None)
+        if move is None and always and self.chart.kind[path] == "choice":
+            raise ValueError(f"No matching choice at {self.chart.names[path]!r}")
+        return move
+
+    def taken_join(self, path):
+        """The move of a join beside this parallel state whose regions all wait."""
+        chart = self.chart
+        for join in chart.joins.get(path, ()):
+            if all(waiting in self.active for waiting in chart.waiting[join].values()):
+                target = chart.resolve(join, chart.nodes[join]["target"])
+                if chart.kind[target] == "join":
+                    target = chart.targets(path, "#" + chart.names[target])[0]
+                result = {
+                    "target": chart.nodes[join]["target"],
+                    "_targets": [target],
+                    # Without it, a target inside the parallel state would not leave it.
+                    "reenter": under(target, path),
+                    "_join": join,
+                }
+                return self.move(path, result)
+        return None
+
+    def awaited(self, move):
+        """The join that a move leads to. Its source waits for the other regions."""
+        if not move or "_join" in move.result or len(move.targets) != 1:
+            return None
+        return self.chart.waiting_for.get(move.targets[0])
+
+    def matches(self, path, always, recovery=False):
+        """Every transition of the state that applies, in order. False ends them:
+        the event is refused."""
         state = self.chart.nodes[path]
         options = [state.get("choice", state.get("always"))] if always else self.candidates(path)
         if recovery:
             options = [state["onError"]]
+        if always and not recovery and (move := self.taken_join(path)):
+            yield move
         scope = self.scope(path)
         for group in options:
             if group is False:
-                return False
+                yield False
+                return
             for handler in many(group):
                 result = (
                     resolve(handler, scope)
@@ -297,11 +334,15 @@ class _Turn:
                     self.rejections.append(
                         {"source": self.chart.names[path], "reasons": result["reject"]}
                     )
-                    return False
-                return self.move(path, result)
-        if always and self.chart.kind[path] == "choice":
-            raise ValueError(f"No matching choice at {self.chart.names[path]!r}")
-        return None
+                    yield False
+                    return
+                move = self.move(path, result)
+                if (callable(handler) or "choice" in state) and self.awaited(move):
+                    raise ValueError(
+                        f"Invalid join: a function or choice in {self.chart.names[path]!r} "
+                        "returned it. Use a transition object, or return a state that leads to it."
+                    )
+                yield move
 
     def route(self):
         target = self.event.get("to")
@@ -320,9 +361,80 @@ class _Turn:
         source = next(p for p in ancestors(path) if p in self.active)
         return [self.move(source, {"reenter": source == path, **result, "target": target})]
 
-    def select(self, always=False):
+    def ready_joins(self, blocked):
+        """The joins whose `always` transitions can be taken now: every region
+        that leads to the join waits at it or has such a transition. At most one
+        per parallel state, so that its regions never leave for different joins."""
+        chart = self.chart
+        arrivals: dict[Path, set[Path]] = {}
+
+        def arrive(join, node):
+            for region, waiting in chart.waiting[join].items():
+                if node == waiting or under(node, region):
+                    arrivals.setdefault(join, set()).add(region)
+
+        for leaf in sorted(self.active, key=chart.order.__getitem__):
+            if chart.children[leaf]:
+                continue
+            if leaf in chart.waiting_for:
+                arrive(chart.waiting_for[leaf], leaf)
+                continue
+            for path in ancestors(leaf):
+                stop = False
+                self.source = chart.names[path]
+                for move in self.matches(path, True):
+                    join = self.awaited(move)
+                    if join is None:
+                        stop = True
+                        break
+                    arrive(join, path)
+                self.source = None
+                if stop:
+                    break
+        ready, owners = set(), set()
+        for join in sorted(arrivals, key=chart.order.__getitem__):
+            owner = next(iter(chart.waiting[join]))[:-1]
+            if (
+                join not in blocked
+                and len(arrivals[join]) == len(chart.waiting[join])
+                and owner not in owners
+            ):
+                ready.add(join)
+                owners.add(owner)
+        return ready
+
+    def select_with_joins(self):
+        """Eventless transitions in a machine that has joins."""
+        chart = self.chart
+        # A selected transition can remove an arrival that a join needs, by
+        # conflicting with it or by leaving the waiting state. That join is then
+        # blocked for this step, so that its other regions stay in place.
+        blocked: set[Path] = set()
+        while True:
+            ready = self.ready_joins(blocked)
+            moves = self.select(always=True, ready=ready)
+            incomplete = None
+            for join in sorted(ready, key=chart.order.__getitem__):
+                arrived = {chart.region(m.source, join) for m in moves if self.awaited(m) == join}
+                if arrived and any(
+                    any(waiting in m.exits for m in moves)
+                    if waiting in self.active
+                    else region not in arrived
+                    for region, waiting in chart.waiting[join].items()
+                ):
+                    incomplete = join
+                    break
+            if incomplete is None:
+                return moves
+            blocked.add(incomplete)
+
+    def select(self, always=False, ready=None):
         if not always and self.event["type"] == "xstate.route":
             return self.route()
+        if always and ready is None and self.chart.waiting:
+            return self.select_with_joins()
+        if ready is not None:
+            return self.select_ready(ready)
         chosen: list[_Move] = []
         cache: dict[Path, _Move | bool | None] = {}
         for leaf in sorted(self.active, key=self.chart.order.__getitem__):
@@ -346,11 +458,52 @@ class _Turn:
                 break
         return chosen
 
+    def select_ready(self, ready):
+        chart = self.chart
+        chosen: list[_Move] = []
+        for leaf in sorted(self.active, key=chart.order.__getitem__):
+            if chart.children[leaf]:
+                continue
+            # Once every region of a join waits, nothing inside the parallel state
+            # can come before it: the effects of the arrivals already ran.
+            start = next(
+                (
+                    p
+                    for p in reversed(list(ancestors(leaf[:-1])))
+                    if any(
+                        all(w in self.active for w in chart.waiting[join].values())
+                        for join in chart.joins.get(p, ())
+                    )
+                ),
+                leaf,
+            )
+            for path in ancestors(start):
+                found = None
+                self.source = chart.names[path]
+                for move in self.matches(path, True):
+                    join = self.awaited(move)
+                    # Until the join can be taken, the source stays active and its
+                    # other eventless transitions remain candidates.
+                    if join is not None and (leaf in chart.waiting_for or join not in ready):
+                        continue
+                    found = move
+                    break
+                self.source = None
+                if found is None:
+                    continue
+                if found:
+                    conflicts = [m for m in chosen if m.claims & found.claims]
+                    if found not in chosen and all(under(path, m.source) for m in conflicts):
+                        chosen = [m for m in chosen if m not in conflicts]
+                        chosen.append(found)
+                break
+        return chosen
+
     def move(self, source, result):
         if "target" not in result:
             return _Move(source, result, [], set(), set())
         chart = self.chart
-        targets = chart.targets(source, result["target"])
+        targets = result.get("_targets") or chart.targets(source, result["target"])
         reenter = result.get("reenter", False)
         effective = self.effective(targets)
 
@@ -428,6 +581,14 @@ class _Turn:
         checks = [check for m in moves for check in m.result.get("ensures", {}).items()]
         before = self.snapshot() if checks else None
         exits = set().union(*(m.exits for m in moves))
+        taken = {m.source: m.result["_join"] for m in moves if "_join" in m.result}
+
+        def remember(q):
+            # A region that waited at the join being taken is remembered as the
+            # region itself: its waiting state would take the join again.
+            waits = self.chart.waiting_for.get(q)
+            return q[:-1] if waits is not None and waits == taken.get(q[:-2]) else q
+
         for p in exits:
             for key in self.chart.nodes[p].get("states", {}):
                 child = (*p, key)
@@ -441,7 +602,7 @@ class _Turn:
                         and (not self.chart.children[q] if deep else q[:-1] == p)
                     ]
                     self.history[self.chart.names[child]] = [
-                        self.chart.names[q]
+                        self.chart.names[remember(q)]
                         for q in sorted(remembered, key=self.chart.order.__getitem__)
                     ]
         scopes = [self.scope(m.source) for m in moves]

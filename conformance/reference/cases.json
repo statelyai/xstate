@@ -3334,5 +3334,423 @@
       },
       "retry"
     ]
+  },
+  {
+    "name": "join",
+    "definition": {
+      "initial": "cart",
+      "states": {
+        "cart": {
+          "on": {
+            "CHECKOUT": {
+              "target": "begin"
+            }
+          }
+        },
+        "begin": {
+          "type": "fork",
+          "target": [
+            "checkout.payment.card",
+            "checkout.stock.checking"
+          ]
+        },
+        "checkout": {
+          "type": "parallel",
+          "on": {
+            "CANCEL": {
+              "target": "cancelled"
+            }
+          },
+          "states": {
+            "payment": {
+              "initial": "choosing",
+              "states": {
+                "choosing": {},
+                "card": {
+                  "on": {
+                    "PAID": {
+                      "target": "paid"
+                    }
+                  }
+                },
+                "paid": {
+                  "on": {
+                    "REFUND": {
+                      "target": "card"
+                    }
+                  },
+                  "always": {
+                    "target": "#ready"
+                  }
+                }
+              }
+            },
+            "stock": {
+              "initial": "checking",
+              "states": {
+                "checking": {
+                  "on": {
+                    "RESERVED": {
+                      "target": "#ready"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ready": {
+          "id": "ready",
+          "type": "join",
+          "target": "shipping"
+        },
+        "shipping": {
+          "on": {
+            "CHECKOUT": {
+              "target": "begin"
+            }
+          }
+        },
+        "cancelled": {}
+      }
+    },
+    "events": [
+      "CHECKOUT",
+      "PAID",
+      "REFUND",
+      "RESERVED",
+      "CANCEL"
+    ]
+  },
+  {
+    "name": "join-several",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "doc",
+      "initial": "review",
+      "context": {
+        "votes": 0,
+        "result": null
+      },
+      "states": {
+        "review": {
+          "type": "parallel",
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter review"
+            }
+          ],
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit review"
+            }
+          ],
+          "states": {
+            "legal": {
+              "initial": "reading",
+              "states": {
+                "reading": {
+                  "exit": [
+                    {
+                      "type": "log",
+                      "params": "exit legal.reading"
+                    }
+                  ],
+                  "on": {
+                    "LEGAL_OK": {
+                      "target": "#approved",
+                      "context": {
+                        "votes": 1
+                      }
+                    },
+                    "LEGAL_NO": {
+                      "target": "#rejected"
+                    }
+                  }
+                }
+              }
+            },
+            "finance": {
+              "initial": "reading",
+              "states": {
+                "reading": {
+                  "on": {
+                    "FIN_OK": {
+                      "target": "ok"
+                    },
+                    "FIN_NO": {
+                      "target": "no"
+                    }
+                  }
+                },
+                "ok": {
+                  "exit": [
+                    {
+                      "type": "log",
+                      "params": "exit finance.ok"
+                    }
+                  ],
+                  "always": {
+                    "target": "#approved",
+                    "context": {
+                      "result": "approved"
+                    }
+                  },
+                  "on": {
+                    "FIN_NO": {
+                      "target": "no"
+                    }
+                  }
+                },
+                "no": {
+                  "always": {
+                    "target": "#rejected",
+                    "context": {
+                      "result": "rejected"
+                    }
+                  },
+                  "on": {
+                    "FIN_OK": {
+                      "target": "ok"
+                    }
+                  }
+                }
+              }
+            },
+            "audit": {
+              "initial": "watching",
+              "states": {
+                "watching": {
+                  "exit": [
+                    {
+                      "type": "log",
+                      "params": "exit audit.watching"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "approved": {
+          "id": "approved",
+          "type": "join",
+          "target": "publishing"
+        },
+        "rejected": {
+          "id": "rejected",
+          "type": "join",
+          "target": "editing"
+        },
+        "publishing": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter publishing"
+            }
+          ]
+        },
+        "editing": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter editing"
+            }
+          ],
+          "on": {
+            "LEGAL_OK": {
+              "target": "review"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "LEGAL_OK",
+      "LEGAL_NO",
+      "FIN_OK",
+      "FIN_NO"
+    ]
+  },
+  {
+    "name": "join-done-history-reenter",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "work",
+      "context": {
+        "rounds": 0
+      },
+      "states": {
+        "work": {
+          "type": "parallel",
+          "on": {
+            "PAUSE": {
+              "target": "paused"
+            }
+          },
+          "states": {
+            "hist": {
+              "type": "history",
+              "history": "deep",
+              "target": "a"
+            },
+            "a": {
+              "initial": "one",
+              "states": {
+                "one": {
+                  "on": {
+                    "A": {
+                      "target": "two"
+                    }
+                  }
+                },
+                "two": {
+                  "type": "final"
+                }
+              },
+              "on": {
+                "xstate.done.state": {
+                  "target": "#again",
+                  "actions": [
+                    {
+                      "type": "log",
+                      "params": "a done"
+                    }
+                  ]
+                }
+              }
+            },
+            "b": {
+              "initial": "one",
+              "states": {
+                "one": {
+                  "on": {
+                    "B": {
+                      "target": "#again"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "again": {
+          "id": "again",
+          "type": "join",
+          "target": "work"
+        },
+        "paused": {
+          "on": {
+            "PAUSE": {
+              "target": "work.hist"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "A",
+      "B",
+      "PAUSE"
+    ]
+  },
+  {
+    "name": "join-nested",
+    "definition": {
+      "id": "m",
+      "initial": "outer",
+      "states": {
+        "outer": {
+          "type": "parallel",
+          "states": {
+            "left": {
+              "initial": "inner",
+              "states": {
+                "inner": {
+                  "type": "parallel",
+                  "states": {
+                    "x": {
+                      "initial": "go",
+                      "states": {
+                        "go": {
+                          "on": {
+                            "X": {
+                              "target": "#innerDone"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "y": {
+                      "initial": "go",
+                      "states": {
+                        "go": {
+                          "on": {
+                            "Y": {
+                              "target": "#innerDone"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "innerDone": {
+                  "id": "innerDone",
+                  "type": "join",
+                  "target": "#outerDone"
+                }
+              }
+            },
+            "right": {
+              "initial": "go",
+              "states": {
+                "go": {
+                  "on": {
+                    "R": {
+                      "target": "held"
+                    }
+                  }
+                },
+                "held": {
+                  "always": {
+                    "target": "#outerDone"
+                  },
+                  "on": {
+                    "R": {
+                      "target": "go"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "outerDone": {
+          "id": "outerDone",
+          "type": "join",
+          "target": "end"
+        },
+        "end": {
+          "type": "final"
+        }
+      }
+    },
+    "events": [
+      "X",
+      "Y",
+      "R"
+    ]
   }
 ]
