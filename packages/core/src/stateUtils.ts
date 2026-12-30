@@ -62,6 +62,7 @@ import {
   StateValue,
   TransitionDefinition,
   TimerKey,
+  LogicalTimer,
   AnyAction,
   AnyTransitionConfig,
   AnyActor,
@@ -86,6 +87,8 @@ import {
   createEmitEffect,
   createSendToEffect,
   deriveDeferredStarts,
+  getInvokeTimeout,
+  retireInvokeTimeouts,
   mergeContextPatch,
   resolveActionsWithContext
 } from './transitionActions.ts';
@@ -385,6 +388,26 @@ export function isInFinalState(
 }
 
 export const isStateId = (str: string) => str[0] === STATE_IDENTIFIER;
+
+export function isStaleInvokeTimeout(
+  timer: LogicalTimer,
+  children: AnyMachineSnapshot['children'],
+  restoredNodes?: AnyStateNode[]
+): boolean {
+  const timeout = getInvokeTimeout(timer);
+  if (!timeout) return false;
+  const child = children[timeout.actorId];
+  if (!child || child.sessionId !== timeout.sessionId) return true;
+  if (!restoredNodes) return false;
+  return !restoredNodes.some((node) =>
+    node.invoke.some(
+      (def) =>
+        def.id === timeout.actorId &&
+        def.timeout !== undefined &&
+        (isFn(def.logic) || child.src === def.logic)
+    )
+  );
+}
 
 export function matchesActorSession(
   event: EventObject,
@@ -2627,8 +2650,15 @@ export function macrostep(
     const children = { ...nextSnapshot.children };
     delete children[actorId!];
     actorScope.system._unregister(child);
-    nextSnapshot = cloneMachineSnapshot(nextSnapshot, { children });
+    const effects: ExecutableEffect[] = [];
+    nextSnapshot = retireInvokeTimeouts(
+      nextSnapshot,
+      cloneMachineSnapshot(nextSnapshot, { children }),
+      actorScope,
+      effects
+    );
     patchLastMicrostep(nextSnapshot);
+    if (effects.length) patchLastMicrostep(nextSnapshot, effects);
   }
 
   function completeMacrostep(checkInvariants = true) {
@@ -2714,6 +2744,10 @@ export function macrostep(
     const timer = nextSnapshot.timers[index];
     const timers = nextSnapshot.timers.filter((_, i) => i !== index);
     nextSnapshot = cloneMachineSnapshot(nextSnapshot, { timers });
+    if (isStaleInvokeTimeout(timer, nextSnapshot.children)) {
+      addMicrostep([nextSnapshot, []], []);
+      return completeMacrostep();
+    }
     if (timer.type === '@xstate.raise') {
       delayedEvent = timer.event;
       internalQueue.push(timer.event);

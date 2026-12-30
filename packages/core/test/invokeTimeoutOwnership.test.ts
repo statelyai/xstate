@@ -1,4 +1,10 @@
-import { createActor, createMachine, SimulatedClock, transition } from '../src';
+import {
+  _hotSwapActorLogic,
+  createActor,
+  createMachine,
+  SimulatedClock,
+  transition
+} from '../src';
 import { getAdjacencyMap } from '../src/graph/adjacency.ts';
 import { restoreActor } from '../src/persist/index.ts';
 
@@ -66,8 +72,8 @@ describe.each([false, true])('invoke deadlines (restore: %s)', (restore) => {
       actor = restoreActor(machine, persisted, { clock }).start();
     }
     const child = actor.getSnapshot().children[ids[0]];
-    actor.send({ type: 'tick' });
     clock.increment(20);
+    actor.send({ type: 'tick' });
     clock.increment(29);
     expect(fired).not.toHaveBeenCalled();
     clock.increment(2);
@@ -243,12 +249,8 @@ it('allows synthetic timeouts in a resolved state without a child', () => {
     }
   });
   const fromState = machine.resolveState({ value: 'working' });
-  expect(
-    transition(machine, fromState, {
-      type: 'xstate.timeout.actor',
-      actorId: 'slot'
-    })[0].value
-  ).toBe('expired');
+  const event = { type: 'xstate.timeout.actor', actorId: 'slot' };
+  expect(transition(machine, fromState, event)[0].value).toBe('expired');
   expect(
     Object.values(getAdjacencyMap(machine, { fromState })).map(
       (node) => node.state.value
@@ -326,5 +328,40 @@ it('keeps the second region’s child and deadline when the first region exits',
   expect(fired).not.toHaveBeenCalled();
   clock.increment(1);
   expect(fired).toHaveBeenCalledExactlyOnceWith('second');
+  actor.stop();
+});
+
+it('does not deliver or persist a previous session’s timeout after a child restart', () => {
+  const clock = new SimulatedClock();
+  const fired = vi.fn();
+  const parent = (logic: typeof worker) =>
+    createMachine({
+      actors: { worker: logic },
+      on: {
+        'xstate.timeout.actor': () => {
+          fired('parent');
+        }
+      },
+      initial: 'working',
+      states: {
+        working: {
+          invoke: {
+            id: 'slot',
+            src: 'worker',
+            timeout: 50,
+            onTimeout: () => {
+              fired('child');
+            }
+          }
+        }
+      }
+    });
+  const actor = createActor(parent(worker), { clock }).start();
+  const first = actor.getSnapshot().children.slot;
+  expect(_hotSwapActorLogic(actor, parent(worker.provide({})))).toBe(true);
+  expect(actor.getSnapshot().children.slot).not.toBe(first);
+  expect.soft(actor.getPersistedSnapshot()).toMatchObject({ timers: [] });
+  clock.increment(51);
+  expect(fired).not.toHaveBeenCalled();
   actor.stop();
 });
