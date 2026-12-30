@@ -375,59 +375,122 @@ it('does not deliver or persist a previous session’s timeout after a child res
   actor.stop();
 });
 
-it('keeps the original deadline when an inline invocation becomes registered', () => {
-  const simulated = new SimulatedClock();
-  const clock = {
-    setTimeout: simulated.setTimeout.bind(simulated),
-    clearTimeout: simulated.clearTimeout.bind(simulated)
-  };
-  const now = vi
-    .spyOn(Date, 'now')
-    .mockImplementation(() => 10000 + simulated.now());
-  const fired = vi.fn();
-  const parent = (registered: boolean) =>
-    createMachine({
-      actors: { worker },
-      initial: 'working',
-      states: {
-        working: {
-          invoke: {
-            id: 'slot',
-            src: registered ? 'worker' : worker,
-            timeout: 50,
-            onTimeout: () => {
-              fired();
-              return { target: 'expired' };
+it.each([
+  ['inline to registered', false],
+  ['registered to inline', false],
+  ['registered to inline', true]
+] as const)(
+  'keeps the original deadline from %s (simulate: %s)',
+  (direction, simulate) => {
+    const initiallyRegistered = direction === 'registered to inline';
+    const simulated = new SimulatedClock();
+    const clock = {
+      setTimeout: simulated.setTimeout.bind(simulated),
+      clearTimeout: simulated.clearTimeout.bind(simulated)
+    };
+    const now = vi
+      .spyOn(Date, 'now')
+      .mockImplementation(() => 10000 + simulated.now());
+    const fired = vi.fn();
+    const parent = (registered: boolean) =>
+      createMachine({
+        actors: { worker },
+        initial: 'working',
+        states: {
+          working: {
+            invoke: {
+              id: 'slot',
+              src: registered ? 'worker' : worker,
+              timeout: 50,
+              onTimeout: () => {
+                fired();
+                return { target: 'expired' };
+              }
             }
-          }
-        },
-        expired: {}
+          },
+          expired: {}
+        }
+      });
+    let actor = createActor(parent(initiallyRegistered), {
+      clock,
+      simulate
+    }).start();
+    try {
+      const updated = parent(!initiallyRegistered);
+      for (let i = 0; i < 2; i++) {
+        simulated.increment(10);
+        const data = JSON.parse(JSON.stringify(actor.getPersistedSnapshot()));
+        if (initiallyRegistered) {
+          expect(data.children.slot.src).toBe('worker');
+          expect(data.children.slot.invoked).toBe(simulate ? true : undefined);
+        } else {
+          expect(data.children.slot).not.toHaveProperty('src');
+        }
+        actor.stop();
+        actor = restoreActor(updated, data, { clock, simulate }).start();
+        expect(actor.getSnapshot().children.slot!.getSnapshot().status).toBe(
+          'active'
+        );
+        const { children, timers } = actor.getSnapshot();
+        expect(timers).toHaveLength(1);
+        expect(timers[0].event).toMatchObject({
+          actorId: 'slot',
+          sessionId: children.slot!.sessionId
+        });
       }
-    });
-  let actor = createActor(parent(false), { clock }).start();
-  try {
-    const registered = parent(true);
-    for (let i = 0; i < 2; i++) {
-      simulated.increment(10);
-      const data = JSON.parse(JSON.stringify(actor.getPersistedSnapshot()));
-      expect(data.children.slot).not.toHaveProperty('src');
+      simulated.increment(29);
+      expect(fired).not.toHaveBeenCalled();
+      simulated.increment(1);
+      expect(actor.getSnapshot().value).toBe('expired');
+      expect(fired).toHaveBeenCalledOnce();
+    } finally {
       actor.stop();
-      actor = restoreActor(registered, data, { clock }).start();
-      expect(actor.getSnapshot().children.slot!.getSnapshot().status).toBe(
-        'active'
-      );
-      expect(actor.getSnapshot().timers).toHaveLength(1);
+      now.mockRestore();
     }
-    simulated.increment(29);
-    expect(fired).not.toHaveBeenCalled();
-    simulated.increment(1);
-    expect(actor.getSnapshot().value).toBe('expired');
-    expect(fired).toHaveBeenCalledOnce();
-  } finally {
-    actor.stop();
-    now.mockRestore();
   }
-});
+);
+
+it.each(['alias', 'unrelated inline'] as const)(
+  'drops a registered deadline when the current source is an %s',
+  (mode) => {
+    const clock = new SimulatedClock();
+    const fired = vi.fn();
+    const parent = (original: boolean) =>
+      createMachine({
+        actors: { worker, alias: worker },
+        invoke: {
+          id: 'slot',
+          src: original
+            ? 'worker'
+            : mode === 'alias'
+              ? 'alias'
+              : worker.provide({}),
+          timeout: 50,
+          onTimeout: () => {
+            fired();
+          }
+        }
+      });
+    const original = createActor(parent(true), {
+      clock,
+      simulate: true
+    }).start();
+    const data = JSON.parse(JSON.stringify(original.getPersistedSnapshot()));
+    original.stop();
+    expect(data.children.slot).toMatchObject({ src: 'worker', invoked: true });
+    const actor = restoreActor(parent(false), data, {
+      clock,
+      simulate: true
+    }).start();
+    expect(actor.getSnapshot().children.slot!.getSnapshot().status).toBe(
+      'active'
+    );
+    expect(actor.getSnapshot().timers).toHaveLength(0);
+    clock.increment(51);
+    expect(fired).not.toHaveBeenCalled();
+    actor.stop();
+  }
+);
 
 it.each([false, true])(
   'requires an own child for a restored toString deadline (present: %s)',

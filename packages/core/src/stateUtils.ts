@@ -404,12 +404,20 @@ export function isStaleInvokeTimeout(
     node.invoke.some(({ id, timeout: delay, logic }) => {
       if (id !== timeout.actorId || delay === undefined) return false;
       if (isFn(logic) || child.src === logic) return true;
+      const actors = node.machine.sources.actors;
+      if (isStr(child.src)) {
+        return (
+          !isStr(logic) &&
+          Object.hasOwn(actors, child.src) &&
+          actors[child.src] === logic
+        );
+      }
       return (
         isStr(logic) &&
         '_invoked' in child &&
         child._invoked === true &&
-        Object.hasOwn(node.machine.sources.actors, logic) &&
-        child.src === node.machine.sources.actors[logic]
+        Object.hasOwn(actors, logic) &&
+        child.src === actors[logic]
       );
     })
   );
