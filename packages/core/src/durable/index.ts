@@ -323,11 +323,15 @@ function restoreChildSessions(
       if (!isEmbeddedChild(child)) continue;
       const address = parent + '/' + encodeAddressSegment(id);
       const recorded = consumeSavedChild(address, child);
+      const current =
+        snapshotChildren && Object.hasOwn(snapshotChildren, id)
+          ? snapshotChildren[id]
+          : undefined;
       if (
-        !snapshotChildren ||
-        !Object.hasOwn(snapshotChildren, id) ||
-        snapshotChildren[id].remote ||
-        snapshotChildren[id].snapshot === undefined
+        !current ||
+        current.remote ||
+        current.snapshot === undefined ||
+        (current.address !== undefined && current.address !== address)
       ) {
         if (recorded) retire(child.snapshot, address);
         continue;
@@ -1280,7 +1284,7 @@ export function createDurable<TLogic extends AnyActorLogic>(
       markSnapshotSeen(snapshot);
       for (const { event, source } of checkpoint?.inbox ?? []) {
         const child = lifecycleChild(snapshot, event);
-        // A reset at the same id must not inherit the previous child's reply.
+        // A replacement at the same id must not inherit the previous child's reply.
         if (
           child === null ||
           (child &&

@@ -137,20 +137,35 @@ and persist the whole result atomically. A checkpoint contains:
   `xstate.done.actor` or an event a child sent to its parent. Each entry's
   `source` is the sender's address, `{ '@actor': address }`.
 
-Restore with the same `executionId`. If the root or an embedded machine
-changes version, provide a [migration](./machine-versions.md) for that
-machine. If a second job replaces the first in the same slot, its saved
-session ID lets it accept its own journaled result and ignore a late
-result from the first job.
-The counter keeps future session numbers in sync with full replay.
-Completions saved in the inbox follow the restored child.
+Restore with the same `executionId` and root `machineId`. Adding an id to a
+previously anonymous root changes its children's addresses. The session
+counter keeps future numbers in sync with full replay. If a second job
+replaces the first in the same slot, its saved session ID lets it accept
+its own result and ignore a late reply from the first job.
 
-When a machine migrates its snapshot, embedded children restored at the
-same logical address keep their saved sessions. Renaming a child or
-starting it over without its snapshot gives it a fresh session. New
-children and actors created by restore hooks also receive fresh session
-numbers, even when the checkpoint contained no embedded children.
-Removing a child during migration does not free its number for reuse.
+When replaying journaled effects or reusing memoized results, reject a
+worker whose `machineId` or `machineVersion` differs from the recorded
+values. A version upgrade can resume from a checkpoint if the host does
+not replay earlier effects or reuse those results across versions. Use
+the [`migrate` option](./machine-versions.md) on each machine that changes
+version, including embedded machines.
+
+For a pinned checkpoint, add, remove, rename or reset children inside
+`migrate` so `restore()` can compare the saved children with the migrated
+ones. Keep the original child record's `address` when moving it onto an
+occupied id. A missing address at that id means the same child continues.
+Only children restored at the same logical address keep their sessions
+and queued completions. Renamed, new and reset children and actors created
+by restore hooks get fresh sessions. Removing a child does not free its
+number for reuse. Resetting a child by omitting its `snapshot` works only
+at runtime. TypeScript requires `snapshot` on embedded child records.
+
+You can use `machineVersions().migrateSnapshot()` before
+`restore({ ...checkpoint, snapshot })` for state or context changes that
+leave embedded children unchanged. That helper migrates only the snapshot,
+so changing children can leave `childSessions` inconsistent and cause
+`restore()` to throw. You can also pre-migrate a bare snapshot, but
+restoring it alone loses the checkpoint's inbox and session numbers.
 
 Older checkpoints and bare snapshots still load. To recover exact session
 IDs, replay the full journal if the counter is missing or a child whose
@@ -214,10 +229,9 @@ timer and effect descriptor retain the declared delay, keeping restoration
 effect IDs and descriptors stable across retries. Host-owned deadlines remain
 the host's responsibility.
 
-Persist `durable.machineId` and
-`durable.machineVersion` with the execution and reject a worker whose values
-differ: a changed machine reorders effect ids, and memoized results silently
-misalign.
+Persist `durable.machineId` and `durable.machineVersion` with the execution.
+Check both before replaying effects or reusing memoized results. A changed
+machine can reorder effect IDs and associate a result with the wrong effect.
 
 ## Identity
 

@@ -4,6 +4,7 @@ import {
   createMachine,
   createStepLogic,
   InvalidSnapshotError,
+  machineVersions,
   stopActor,
   types,
   type AnyEventObject,
@@ -893,6 +894,130 @@ it('discards queued and external completions when migration resets a child', asy
   expect(state.children.worker!.sessionId).toBe('queue:2');
   expect(replay.checkpoint(state).inbox).toEqual([]);
   expect(replay.transition(state, stale)[0].value).toBe('working');
+});
+
+it.each([false, true])(
+  'rejects the displaced job’s completion after an occupied rename (queued: %s)',
+  async (queued) => {
+    const queue = (version: string, migrate?: (s: any) => unknown) =>
+      createMachine({
+        id: 'queue',
+        version,
+        actors: { worker },
+        initial: 'busy',
+        states: {
+          busy: {
+            invoke: [
+              { id: 'a', src: 'worker', onDone: { target: 'ready' } },
+              { id: 'b', src: 'worker' }
+            ],
+            on: {
+              GO: ({ children }, enq) =>
+                enq.sendTo(children.a, { type: 'WORK' })
+            }
+          },
+          ready: {}
+        },
+        migrate
+      });
+    const live = createDurable(queue('1'), adapter('queue'));
+    const [initial, start] = live.initialTransition();
+    await live.executeEffects(start);
+    const active = roundTrip(live.checkpoint(initial));
+    const [busy, effects] = live.transition(initial, { type: 'GO' });
+    await live.executeEffects(effects);
+    const pending = roundTrip(live.checkpoint(busy));
+    expect(pending.inbox).toHaveLength(1);
+    const stale = await live.waitForEvent();
+    expect(stale.sessionId).toBe('queue:1');
+
+    const updated = queue('2', (s) => ({
+      ...s,
+      children: { a: s.children.b }
+    }));
+    const replay = createDurable(updated, adapter('queue'));
+    const [restored, resume] = replay.restore(queued ? pending : active);
+    expect(replay.checkpoint(restored).inbox).toEqual([]);
+    expect(restored.children.a!.sessionId).toBe('queue:3');
+    await replay.executeEffects(resume);
+    const [waiting] = replay.transition(restored, stale);
+    expect(waiting.value).toBe('busy');
+    const [working, work] = replay.transition(waiting, { type: 'GO' });
+    await replay.executeEffects(work);
+    const fresh = await replay.waitForEvent();
+    expect(fresh.sessionId).toBe('queue:3');
+    expect(replay.transition(working, fresh)[0].value).toBe('ready');
+  }
+);
+
+it('retires descendants of a displaced child while keeping an addressless sibling', () => {
+  const tree = (version: string, migrate?: (s: any) => unknown) =>
+    createMachine({
+      id: 'tree',
+      version,
+      actors: { branch: withWorker(worker), worker },
+      invoke: [
+        { id: 'a', src: 'branch' },
+        { id: 'b', src: 'branch' },
+        { id: 'keep', src: 'worker' }
+      ],
+      migrate
+    });
+  const live = createDurable(tree('1'), adapter('run'));
+  const cp = roundTrip(live.checkpoint(live.initialTransition()[0]));
+  const updated = tree('2', (s) => ({
+    ...s,
+    children: {
+      a: s.children.b,
+      keep: { ...s.children.keep, address: undefined }
+    }
+  }));
+  const replay = createDurable(updated, adapter('run'));
+  const [state] = replay.restore(cp);
+  expect(replay.checkpoint(state).childSessions).toEqual({
+    'tree/a': cp.nextSessionId,
+    'tree/a/worker': cp.nextSessionId! + 1,
+    'tree/keep': cp.childSessions!['tree/keep']
+  });
+});
+
+it('accepts a pre-migrated checkpoint only when its saved child sessions still match', async () => {
+  const config = {
+    id: 'queue',
+    context: { count: 0 },
+    actors: { worker },
+    invoke: { id: 'job', src: 'worker' }
+  } as const;
+  const v1 = createMachine({ ...config, version: '1' });
+  const v2 = createMachine({ ...config, version: '2' });
+  const versions = machineVersions([v1, v2]);
+  const live = createDurable(v1, adapter('run'));
+  const cp = roundTrip(live.checkpoint(live.initialTransition()[0]));
+  for (const remove of [false, true]) {
+    const snapshot = await versions.migrateSnapshot(cp.snapshot, {
+      to: '2',
+      migrations: {
+        '1': (s) => ({
+          ...s,
+          context: { count: 1 },
+          children: remove ? {} : s.children
+        })
+      }
+    });
+    const replay = createDurable(v2, adapter('run'));
+    if (remove) {
+      expect(() => replay.restore({ ...cp, snapshot })).toThrow(
+        /Unknown address in checkpoint childSessions/
+      );
+      expect(
+        createDurable(v2, adapter('run')).restore(snapshot)[0].children
+      ).toEqual({});
+    } else {
+      const [state] = replay.restore({ ...cp, snapshot });
+      expect(state.context.count).toBe(1);
+      expect(state.children.job!.sessionId).toBe('run:1');
+    }
+  }
 });
 
 function migratingTree(
