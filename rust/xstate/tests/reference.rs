@@ -4,10 +4,80 @@
 #![cfg(all(feature = "json", feature = "serde"))]
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use xstate::json::{JsonEvent, JsonMachine, Sources};
-use xstate::Snapshot;
+use xstate::{Effect, Snapshot};
+
+/// What the named actions of a case were asked to do, in the order they ran.
+type Log = Arc<Mutex<Vec<Value>>>;
+
+/// The names a case lists under `sources`. An action records that it ran and
+/// an actor never finishes.
+fn sources(case: &Value, log: &Log) -> Sources {
+    let names = |kind: &str| -> Vec<String> {
+        case["sources"][kind]
+            .as_array()
+            .map(|names| {
+                names
+                    .iter()
+                    .map(|n| n.as_str().unwrap().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut sources = Sources::new();
+    for name in names("actions") {
+        let log = log.clone();
+        sources = sources.action(name.clone(), move |params| {
+            log.lock()
+                .unwrap()
+                .push(json!({ "type": "action", "name": name, "params": params }));
+        });
+    }
+    for name in names("actors") {
+        sources = sources.actor(name, |_| std::future::pending());
+    }
+    sources
+}
+
+/// An id is the machine's own only if the definition gave it.
+fn named(id: &str) -> Value {
+    if id.starts_with("xstate.") {
+        Value::Null
+    } else {
+        json!(id)
+    }
+}
+
+/// The effects of one step in the shared form of `conformance/README.md`.
+/// Actions run, so that they land in the log between the other effects.
+fn describe(effects: Vec<Effect<JsonEvent>>, log: &Log) -> Value {
+    for effect in effects {
+        let entry = match effect {
+            Effect::Action(action) => {
+                action.run();
+                continue;
+            }
+            Effect::Emit(emitted) => {
+                let event = emitted.downcast_ref::<JsonEvent>().expect("a JSON event");
+                json!({ "type": "emit", "event": event.to_value() })
+            }
+            Effect::Schedule { id, delay, .. } => json!({
+                "type": "schedule",
+                "delay": delay.as_millis() as u64,
+                "id": id.as_deref().map_or(Value::Null, named),
+            }),
+            Effect::Cancel { id } => json!({ "type": "cancel", "id": named(&id) }),
+            Effect::Spawn(spawn) => json!({ "type": "start", "id": spawn.id() }),
+            Effect::Stop { id } => json!({ "type": "stop", "id": id }),
+            other => panic!("no shared form for {other:?}"),
+        };
+        log.lock().unwrap().push(entry);
+    }
+    Value::Array(std::mem::take(&mut *log.lock().unwrap()))
+}
 
 fn read(file: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -16,8 +86,9 @@ fn read(file: &str) -> Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-fn record(machine: &JsonMachine, snapshot: &Snapshot<Value>) -> Value {
+fn record(machine: &JsonMachine, snapshot: &Snapshot<Value>, effects: Value) -> Value {
     json!({
+        "effects": effects,
         "value": snapshot.value(),
         "context": snapshot.context(),
         "status": snapshot.status(),
@@ -29,6 +100,7 @@ fn record(machine: &JsonMachine, snapshot: &Snapshot<Value>) -> Value {
 struct Walk<'a> {
     name: &'a str,
     machine: &'a JsonMachine,
+    log: &'a Log,
     events: &'a [String],
     steps: &'a serde_json::Map<String, Value>,
     depth: usize,
@@ -37,10 +109,15 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    fn visit(&mut self, snapshot: &Snapshot<Value>, prefix: &mut Vec<String>) {
+    fn visit(
+        &mut self,
+        snapshot: &Snapshot<Value>,
+        effects: Vec<Effect<JsonEvent>>,
+        prefix: &mut Vec<String>,
+    ) {
         let key = prefix.join(",");
         let expected = &self.steps[&key];
-        let actual = record(self.machine, snapshot);
+        let actual = record(self.machine, snapshot, describe(effects, self.log));
         self.checked += 1;
         if &actual != expected {
             self.failures.push(format!(
@@ -56,11 +133,11 @@ impl Walk<'_> {
         let saved = serde_json::to_string(snapshot).unwrap();
         let snapshot: Snapshot<Value> = serde_json::from_str(&saved).unwrap();
         for event in self.events {
-            let (next, _) = self
+            let (next, effects) = self
                 .machine
                 .transition(&snapshot, JsonEvent::new(event.clone()));
             prefix.push(event.clone());
-            self.visit(&next, prefix);
+            self.visit(&next, effects, prefix);
             prefix.pop();
         }
     }
@@ -88,7 +165,8 @@ fn matches_the_javascript_reference() {
     {
         let name = case["name"].as_str().unwrap();
         assert_eq!(recorded["name"], name, "expected.json is out of date");
-        let machine = match JsonMachine::from_json(&case["definition"], Sources::new()) {
+        let log = Log::default();
+        let machine = match JsonMachine::from_json(&case["definition"], sources(case, &log)) {
             Ok(machine) => machine,
             Err(error) => {
                 failures.push(format!("{name}: {error}"));
@@ -104,14 +182,15 @@ fn matches_the_javascript_reference() {
         let mut walk = Walk {
             name,
             machine: &machine,
+            log: &log,
             events: &events,
             steps: recorded["steps"].as_object().unwrap(),
             depth,
             checked: 0,
             failures: Vec::new(),
         };
-        let (snapshot, _) = machine.initial();
-        walk.visit(&snapshot, &mut Vec::new());
+        let (snapshot, effects) = machine.initial();
+        walk.visit(&snapshot, effects, &mut Vec::new());
         checked += walk.checked;
         failures.extend(walk.failures);
     }

@@ -23,10 +23,47 @@ KNOWN_DIFFERENCES = {
 }
 
 
-def record(state):
+def named(id):
+    """An id is the machine's own only if the definition gave it."""
+    return None if id is None or id.startswith(("after:", "xstate.")) else id
+
+
+def describe(effect):
+    """One effect in the shared form of conformance/README.md."""
+    data = effect.data
+    match effect.kind:
+        case "action":
+            return dict(
+                type="action", name=data["type"], params=data["args"][0] if data["args"] else None
+            )
+        case "emit":
+            return dict(type="emit", event=data["event"])
+        case "schedule":
+            return dict(type="schedule", delay=data["delay"], id=named(data["id"]))
+        case "cancel":
+            return dict(type="cancel", id=named(data["id"]))
+        case "spawn":
+            return dict(type="start", id=data["id"])
+        case "stop":
+            return dict(type="stop", id=data["id"])
+    raise AssertionError(f"No shared form for the effect {effect.kind!r}")
+
+
+def load(case):
+    """The names a case lists under `sources` do nothing: only the request is compared."""
+    sources = case.get("sources", {})
+    return Machine.from_json(
+        case["definition"],
+        actions={name: lambda *args, **kwargs: None for name in sources.get("actions", [])},
+        actors={name: object() for name in sources.get("actors", [])},
+    )
+
+
+def record(state, effects):
     return json.loads(
         json.dumps(
             dict(
+                effects=[describe(effect) for effect in effects],
                 value=state.value,
                 context=state.context,
                 status=state.status,
@@ -41,13 +78,13 @@ def differences(case, steps):
     """Send every sequence of events and list the steps that differ."""
     found = []
     checked = 0
-    machine = Machine.from_json(case["definition"])
+    machine = load(case)
 
-    def visit(state, prefix):
+    def visit(state, effects, prefix):
         nonlocal checked
         key = ",".join(prefix)
         checked += 1
-        actual = record(state)
+        actual = record(state, effects)
         if actual != steps[key]:
             found.append(f"after [{key}]\n  expected {steps[key]}\n  actual   {actual}")
             return
@@ -56,11 +93,9 @@ def differences(case, steps):
         # A snapshot that went through JSON has to behave the same.
         state = machine.restore(json.loads(json.dumps(state.to_dict())))
         for event in case["events"]:
-            following, _ = machine.transition(state, event)
-            visit(following, [*prefix, event])
+            visit(*machine.transition(state, event), [*prefix, event])
 
-    initial, _ = machine.initial()
-    visit(initial, [])
+    visit(*machine.initial(), [])
     return found, checked
 
 

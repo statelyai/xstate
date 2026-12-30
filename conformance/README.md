@@ -7,7 +7,7 @@ A test of how a statechart behaves goes here, so every implementation gets it. A
 | Folder | Level | Holds | Run by |
 | --- | --- | --- | --- |
 | `tables/` | 1 | 110 rows of machine, start state, events and expected state | `python/tests/test_upstream.py`, `csharp/tests/XState.Tests/SharedConformanceTests.cs`, `rust/xstate/tests/upstream.rs` |
-| `reference/` | 2 | 40 machines in XState's JSON format and 2,630 recorded steps | `python/tests/test_reference.py`, `csharp/tests/XState.Tests/SharedConformanceTests.cs`, `rust/xstate/tests/reference.rs` |
+| `reference/` | 2 | 49 machines in XState's JSON format and 4,358 recorded steps, with the effects of each step | `python/tests/test_reference.py`, `csharp/tests/XState.Tests/SharedConformanceTests.cs`, `rust/xstate/tests/reference.rs` |
 | `scxml/` | 3 | The script that fetches the pinned SCXML charts | `python/tests/test_scxml.py`, `rust/scxml/tests/scion.rs` |
 
 The [Conformance workflow](../.github/workflows/conformance.yml) checks the files against the JavaScript package. A change in this folder also starts every language's workflow.
@@ -27,12 +27,27 @@ XSTATE_JS=/tmp/reference/node_modules/xstate node conformance/tables/check.cjs
 | File | Holds |
 | --- | --- |
 | `cases.json` | Machines in [XState's JSON format](../docs/serialization.md), each with a list of event types |
-| `expected.json` | What the JavaScript package does with them: state value, context, status, output and tags after every sequence of up to four events |
+| `expected.json` | What the JavaScript package does with them: state value, context, status, output, tags and effects after every sequence of up to four events |
 | `generate.cjs` | Writes `expected.json` from the JavaScript package, or checks it |
 
 An implementation loads each definition through its JSON import, sends every sequence of events, and compares what it gets with `expected.json` after each step. The key of a step is its events joined by commas, and `""` is the initial state. Tags are sorted.
 
-The cases use no named guards, actions or actors, so they need nothing but the definition. Effects are never run.
+A case may list names under `sources`: `"sources": { "actions": ["log"], "actors": ["worker"] }`. The runner supplies an action that does nothing for each action name and a child that never finishes for each actor name. Effects are never run: what is compared is the request.
+
+### Effects
+
+Each step has an `effects` list: what the transition asked its host to do, in order. Every implementation turns its own effects into this form before comparing.
+
+| Effect | Form |
+| --- | --- |
+| A named action | `{ "type": "action", "name": "log", "params": "enter a" }`, with `params` null when the definition gives none |
+| An emitted event | `{ "type": "emit", "event": { "type": "moved", "step": 1 } }`. A rejection is the emitted event `xstate.rejection` |
+| A timer: `after` or a delayed raise | `{ "type": "schedule", "delay": 100, "id": null }`. `id` is the id the definition gave the raise, otherwise null |
+| A cancelled timer | `{ "type": "cancel", "id": null }`, with the same rule for `id` |
+| An invoked child starting | `{ "type": "start", "id": "job" }` |
+| An invoked child stopping | `{ "type": "stop", "id": "job" }` |
+
+An event raised without a delay is handled inside the step and is not an effect. Effects only one implementation has are left out: JavaScript and C# create a child before they start it and tell a finished machine's actor to end, and C# reports an event sent to a finished machine.
 
 ## `scxml/`: SCXML charts
 
@@ -61,6 +76,6 @@ Then run each implementation. When one disagrees with `expected.json`, the imple
 
 | | Tables | Reference | Known differences |
 | --- | --- | --- | --- |
-| Python | 110 of 110 | 39 of 40 machines | `fork`: fork and join states are not implemented |
-| C# | 110 of 110 | 35 of 40 machines | `done-state-output`, `nested-parallel-done`, `matches-on-type`: JSON `matches` is not imported. `fork`: not implemented. `choice`: a JSON `choice` state is not imported |
-| Rust | 110 of 110 | 40 of 40 machines | None |
+| Python | 110 of 110 | 48 of 49 machines | `fork`: fork and join states are not implemented |
+| C# | 110 of 110 | 48 of 49 machines | `fork`: fork and join states are not implemented |
+| Rust | 110 of 110 | 49 of 49 machines | None |

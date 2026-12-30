@@ -449,7 +449,8 @@ struct Branch {
     guard: Option<Guard>,
     /// Event fields that must be equal for the branch to apply.
     matches: Option<Map<String, Value>>,
-    reject: bool,
+    /// What a rejecting branch reports: `{ "source": .., "reasons": [..] }`.
+    reject: Option<Value>,
     targets: Vec<String>,
     context: Option<Map<String, Value>>,
     acts: Vec<Act>,
@@ -497,8 +498,17 @@ fn handler(branches: Vec<Branch>) -> HandlerFn<Value, JsonEvent> {
                     continue;
                 }
             }
-            if branch.reject {
-                // Nothing happens and no parent state gets the event.
+            if let Some(rejection) = &branch.reject {
+                // Nothing happens and no parent state gets the event. The
+                // host hears why, as in JavaScript. An eventless transition
+                // that rejects only blocks the ones after it.
+                if let Some(event) = event {
+                    enq.emit(
+                        JsonEvent::new("xstate.rejection")
+                            .with("event", event.to_value())
+                            .with("rejections", Value::Array(vec![rejection.clone()])),
+                    );
+                }
                 return Some(Transition {
                     refused: true,
                     ..Transition::stay()
@@ -536,6 +546,8 @@ struct Loader<'a> {
     state_refs: Vec<(String, String)>,
     /// The `output` of each final state, by state id.
     outputs: HashMap<String, Value>,
+    /// The id of the state whose transitions are being read.
+    source: String,
 }
 
 fn object<'v>(value: &'v Value, path: &str) -> Result<&'v Map<String, Value>, JsonError> {
@@ -627,6 +639,7 @@ impl<'a> Loader<'a> {
             delays: HashMap::new(),
             state_refs: Vec::new(),
             outputs: HashMap::new(),
+            source: String::new(),
         };
         if let Some(delays) = root.get("delays") {
             for (name, value) in object(delays, "$.delays")? {
@@ -911,9 +924,9 @@ impl<'a> Loader<'a> {
                             "`reject` is a list of reasons with a `type`, with no target, context or actions beside it",
                         );
                     }
-                    true
+                    Some(serde_json::json!({ "source": self.source, "reasons": reasons }))
                 }
-                None => false,
+                None => None,
             };
             let targets = match branch.get("target") {
                 Some(target) => strings(target, &format!("{path}.target"))?,
@@ -973,6 +986,7 @@ impl<'a> Loader<'a> {
         path: &str,
         is_root: bool,
     ) -> Result<StateBuilder<Value, JsonEvent>, JsonError> {
+        self.source.clone_from(&id);
         if is_root {
             known_keys(json, &[NODE_KEYS, MACHINE_KEYS], path)?;
         } else {
@@ -1129,6 +1143,7 @@ impl<'a> Loader<'a> {
                     &path,
                     false,
                 )?);
+                self.source.clone_from(&id);
             }
         }
 

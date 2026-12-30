@@ -152,9 +152,13 @@ class Effects:
                 "enter",
             )
 
-    def exit(self, state, name, invokes):
-        for key, _, _ in reversed(list(timers(state, name))):
+    # As in JavaScript, a state that is exited cancels its timers, then runs
+    # its exit actions, then stops its children.
+    def cancel_timers(self, state, name):
+        for key, _, _ in timers(state, name):
             self.append(Effect("cancel", {"id": key}), name, "exit")
+
+    def stop_children(self, name, invokes):
         for key in invokes:
             self.append(Effect("stop", {"id": key}), name, "exit")
 

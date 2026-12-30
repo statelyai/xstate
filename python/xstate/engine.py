@@ -474,13 +474,14 @@ class _Turn:
     def leave(self, p):
         state = self.chart.nodes[p]
         self.source = self.chart.names[p]
+        self.effects.cancel_timers(state, self.source)
         self.context = self.effects.apply(
             run_handler(state.get("exit"), self.scope(p), self.chart.machine),
             self.scope(p),
             self.source,
         )
         self.source = None
-        self.effects.exit(state, self.chart.names[p], self.chart.invokes[p])
+        self.effects.stop_children(self.chart.names[p], self.chart.invokes[p])
 
     def enter(self, targets):
         planned = self.active.copy()

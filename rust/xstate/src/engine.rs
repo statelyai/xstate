@@ -164,7 +164,10 @@ where
         }
         let inner = &*self.inner;
         let work = inner.work_from(snapshot).unwrap_or_else(|e| panic!("{e}"));
-        !inner.select(&work, &Trigger::Event(event)).is_empty()
+        inner
+            .select(&work, &Trigger::Event(event))
+            .iter()
+            .any(|taken| !taken.refused)
     }
 
     /// The machine's output, once the snapshot is done.
@@ -600,8 +603,10 @@ where
             }
             let eventless = matches!(trigger, Trigger::Always);
             self.eval(node, handler, &work.config, &work.context, event, eventless)
-                .map(|taken| match taken.refused {
+                .map(|taken| match taken.refused && taken.effects.is_empty() {
                     true => Offer::Forbidden,
+                    // A refusal that says why is kept for its effects. It has
+                    // no target, so it changes nothing else.
                     false => Offer::Taken(handler, taken),
                 })
         };
@@ -1070,12 +1075,13 @@ where
     fn leave_when_done(&self, work: &mut Work<C, E>) {
         let active: Vec<usize> = work.config.iter().collect();
         for &state in active.iter().rev() {
-            self.run_actions(work, &self.nodes[state].exit);
+            // As in JavaScript: timers first, then exit actions, then children.
             for index in 0..self.nodes[state].after.len() {
                 work.effects.push(Effect::Cancel {
                     id: self.timer_id(state, index),
                 });
             }
+            self.run_actions(work, &self.nodes[state].exit);
             for child in &self.nodes[state].invoke {
                 work.effects.push(Effect::Stop {
                     id: child.id.clone(),
@@ -1124,12 +1130,13 @@ where
         }
 
         for state in exits.iter_rev() {
-            self.run_actions(work, &self.nodes[state].exit);
+            // As in JavaScript: timers first, then exit actions, then children.
             for index in 0..self.nodes[state].after.len() {
                 work.effects.push(Effect::Cancel {
                     id: self.timer_id(state, index),
                 });
             }
+            self.run_actions(work, &self.nodes[state].exit);
             for child in &self.nodes[state].invoke {
                 work.effects.push(Effect::Stop {
                     id: child.id.clone(),
