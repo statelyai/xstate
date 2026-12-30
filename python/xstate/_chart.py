@@ -108,15 +108,15 @@ class Chart:
             if any(target == path[:-1] or not under(target, path[:-1]) for target in targets):
                 raise ValueError(f"History target must stay inside {self.names[path[:-1]]!r}")
         if kind == "fork":
-            targets = state.get("target")
-            if not path or not isinstance(targets, list) or len(targets) < 2:
+            listed = state.get("target")
+            if not path or not isinstance(listed, list) or len(listed) < 2:
                 raise ValueError(f"A fork needs a list of at least two targets at {name!r}")
             if self.kind[path[:-1]] == "parallel":
                 raise ValueError(f"The fork {name!r} cannot be a region of a parallel state")
             if state.keys() - {"type", "target", "id", "description", "meta", "order"}:
                 raise ValueError(f"A fork cannot declare behavior at {name!r}")
             # `targets` refuses two targets that are not in different regions.
-            self.targets(path, targets)
+            self.targets(path, listed)
         if kind == "choice":
             choice = state.get("choice")
             if isinstance(choice, list):
@@ -212,7 +212,7 @@ class Chart:
                     join,
                     f"{self.names[source]!r} is not in a region of a parallel state beside it",
                 )
-            if region not in incoming[join]:
+            if region is not None and region not in incoming[join]:
                 incoming[join].append(region)
 
         def plain(source, target):
