@@ -16,7 +16,6 @@
     ".": "./dist/xstate-store-react.js",
     "./package.json": "./package.json"
   },
-  "types": "dist/xstate-store-react.cjs.d.ts",
   "sideEffects": false,
   "files": [
     "dist"
