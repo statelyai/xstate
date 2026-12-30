@@ -195,19 +195,14 @@ function restoreChildSessions(
     );
   }
 
-  function consumeSavedChild(
-    address: string,
-    child: Record<string, unknown>,
-    retired = false
-  ) {
+  function consumeSavedChild(address: string, child: Record<string, unknown>) {
     const { src } = child;
     if (
       child.address !== address ||
       !isSnapshotRecord(child.snapshot) ||
       (src !== undefined &&
         typeof src !== 'string' &&
-        (retired ||
-          !isSnapshotRecord(src) ||
+        (!isSnapshotRecord(src) ||
           typeof src.transition !== 'function' ||
           typeof src.getInitialSnapshot !== 'function')) ||
       (child.syncSnapshot !== undefined &&
@@ -233,26 +228,27 @@ function restoreChildSessions(
 
   // The current registry cannot identify a retired source. Only account for
   // recorded descendants backed by a machine envelope. Never restore them.
-  function recordedChildren(snapshot: unknown, parent: string) {
-    if (!isSnapshotRecord(snapshot)) return [];
+  function isMachineEnvelope(snapshot: unknown) {
+    if (!isSnapshotRecord(snapshot)) return false;
     const { status, value, machine, historyValue, timers, nextTimerId } =
       snapshot;
-    if (
-      !isSnapshotStatus(status) ||
-      (typeof value !== 'string' && !isSnapshotRecord(value)) ||
-      (machine !== undefined &&
-        (!isSnapshotRecord(machine) ||
-          typeof machine.id !== 'string' ||
-          typeof machine.version !== 'string')) ||
-      !isSnapshotRecord(historyValue) ||
-      !Array.isArray(timers) ||
-      typeof nextTimerId !== 'number' ||
-      !Number.isSafeInteger(nextTimerId) ||
-      nextTimerId < 0
-    ) {
-      return [];
-    }
+    return (
+      isSnapshotStatus(status) &&
+      (typeof value === 'string' || isSnapshotRecord(value)) &&
+      (machine === undefined ||
+        (isSnapshotRecord(machine) &&
+          typeof machine.id === 'string' &&
+          typeof machine.version === 'string')) &&
+      isSnapshotRecord(historyValue) &&
+      Array.isArray(timers) &&
+      typeof nextTimerId === 'number' &&
+      Number.isSafeInteger(nextTimerId) &&
+      nextTimerId >= 0
+    );
+  }
 
+  function recordedChildren(snapshot: unknown, parent: string) {
+    if (!isMachineEnvelope(snapshot)) return [];
     const children = savedChildren(snapshot);
     if (
       !children.some(([id]) =>
@@ -269,30 +265,50 @@ function restoreChildSessions(
     for (const [id, child] of children) {
       if (!isEmbeddedChild(child)) continue;
       const address = parent + '/' + encodeAddressSegment(id);
-      if (consumeSavedChild(address, child, true)) {
+      if (consumeSavedChild(address, child)) {
         retire(child.snapshot, address);
       }
     }
+  }
+
+  // Give migrations their own child records so in-place edits cannot change
+  // the saved paths we reconcile. Leave opaque payloads and inline logic alone.
+  function migrationInput(snapshot: unknown, parent: string): unknown {
+    if (!isSnapshotRecord(snapshot) || !isSnapshotRecord(snapshot.children))
+      return snapshot;
+    const children = Object.fromEntries(
+      savedChildren(snapshot).map(([id, child]) => {
+        if (!isSnapshotRecord(child)) return [id, child];
+        const address = parent + '/' + encodeAddressSegment(id);
+        const copy = { ...child };
+        if (unmatched.has(address) && isMachineEnvelope(child.snapshot)) {
+          copy.snapshot = migrationInput(child.snapshot, address);
+        }
+        return [id, copy];
+      })
+    );
+    return { ...snapshot, children };
   }
 
   const visit = (
     state: Snapshot<unknown>,
     parent: string,
     source: AnyActorLogic,
-    original: unknown
+    original: unknown,
+    ancestorMigrated = false
   ) => {
-    // A parent migration can replace the snapshot and the logic at the same address.
-    const replaced = original !== undefined && state !== original;
     if (!(source instanceof StateMachine)) {
-      if (replaced) retire(original, parent);
+      if (ancestorMigrated) retire(original, parent);
       return;
     }
-    const saved = replaced
+    const saved = ancestorMigrated
       ? recordedChildren(original, parent)
       : savedChildren(original);
     let prepared;
     try {
-      prepared = prepareMachineSnapshot(source, state);
+      prepared = prepareMachineSnapshot(source, state, (snapshot) =>
+        saved.length ? migrationInput(snapshot, parent) : snapshot
+      );
     } catch (error) {
       if (parent === root) throw error;
       // Let the actor's restore hook handle the failure. No descendants will start.
@@ -310,7 +326,8 @@ function restoreChildSessions(
       if (
         !snapshotChildren ||
         !Object.hasOwn(snapshotChildren, id) ||
-        snapshotChildren[id].remote
+        snapshotChildren[id].remote ||
+        snapshotChildren[id].snapshot === undefined
       ) {
         if (recorded) retire(child.snapshot, address);
         continue;
@@ -324,18 +341,14 @@ function restoreChildSessions(
     }
     if (!prepared || !snapshotChildren) return;
     for (const [id, child] of Object.entries(snapshotChildren)) {
-      if (child.remote) continue;
+      if (child.remote || child.snapshot === undefined) continue;
       const address = parent + '/' + encodeAddressSegment(id);
-      if (child.address !== address || child.snapshot === undefined) {
-        throw new TypeError(
-          'Invalid embedded child address or snapshot in checkpoint childSessions.'
-        );
-      }
       visit(
         child.snapshot,
         address,
         prepared.childLogics.get(id)!,
-        retained.get(id)
+        retained.get(id),
+        ancestorMigrated || prepared.migrated
       );
     }
   };
@@ -1267,7 +1280,14 @@ export function createDurable<TLogic extends AnyActorLogic>(
       markSnapshotSeen(snapshot);
       for (const { event, source } of checkpoint?.inbox ?? []) {
         const child = lifecycleChild(snapshot, event);
-        if (child === null) {
+        // A reset at the same id must not inherit the previous child's reply.
+        if (
+          child === null ||
+          (child &&
+            prepared &&
+            !isRemoteActorRef(child) &&
+            !prepared.sessions.has(child.address))
+        ) {
           continue;
         }
         pendingRootEvents.push({

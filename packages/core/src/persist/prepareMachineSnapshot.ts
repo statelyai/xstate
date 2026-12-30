@@ -20,7 +20,8 @@ export interface CheckpointRestore {
 /** @internal */
 export function prepareMachineSnapshot(
   machine: AnyStateMachine,
-  snapshot: Snapshot<unknown>
+  snapshot: Snapshot<unknown>,
+  migrationInput?: (snapshot: Snapshot<unknown>) => unknown
 ) {
   // A reactive Proxy wraps state nodes but bound transitions use raw nodes.
   // Normalize here for both restoreActor and direct callers.
@@ -74,7 +75,8 @@ export function prepareMachineSnapshot(
         : xstateError(35, persistedMachine.id, machine.id)
     );
   }
-  if (persistedVersion !== machine.version) {
+  const migrated = persistedVersion !== machine.version;
+  if (migrated) {
     const migrate = (machine.config as any).migrate;
     if (typeof migrate !== 'function') {
       throw new Error(
@@ -83,7 +85,10 @@ export function prepareMachineSnapshot(
           : xstateError(36, persistedVersion, machine.version)
       );
     }
-    snapshot = migrate(snapshot, persistedVersion);
+    snapshot = migrate(
+      migrationInput ? migrationInput(snapshot) : snapshot,
+      persistedVersion
+    );
   }
 
   const validated = validatePersistedSnapshot(machine, snapshot);
@@ -102,5 +107,5 @@ export function prepareMachineSnapshot(
     }
   >;
 
-  return { machine, snapshot, snapshotChildren, ...validated };
+  return { machine, snapshot, snapshotChildren, migrated, ...validated };
 }

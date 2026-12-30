@@ -137,17 +137,20 @@ and persist the whole result atomically. A checkpoint contains:
   `xstate.done.actor` or an event a child sent to its parent. Each entry's
   `source` is the sender's address, `{ '@actor': address }`.
 
-Restore with the same `executionId` and machine version. If a second job
-replaces the first in the same slot, its saved session ID lets it accept
-its own journaled result and ignore a late result from the first job.
+Restore with the same `executionId`. If the root or an embedded machine
+changes version, provide a [migration](./machine-versions.md) for that
+machine. If a second job replaces the first in the same slot, its saved
+session ID lets it accept its own journaled result and ignore a late
+result from the first job.
 The counter keeps future session numbers in sync with full replay.
 Completions saved in the inbox follow the restored child.
 
-When a machine migrates its snapshot, embedded children that keep their
-logical addresses keep their saved sessions. New children and actors
-created by restore hooks receive fresh session numbers, even when the
-checkpoint contained no embedded children. Removing a child during
-migration does not free its number for reuse.
+When a machine migrates its snapshot, embedded children restored at the
+same logical address keep their saved sessions. Renaming a child or
+starting it over without its snapshot gives it a fresh session. New
+children and actors created by restore hooks also receive fresh session
+numbers, even when the checkpoint contained no embedded children.
+Removing a child during migration does not free its number for reuse.
 
 Older checkpoints and bare snapshots still load. To recover exact session
 IDs, replay the full journal if the counter is missing or a child whose

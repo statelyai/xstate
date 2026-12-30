@@ -725,6 +725,176 @@ it.each(['machine', 'arbitrary', 'parent/worker/leaf/userData'])(
   }
 );
 
+it.each(['rename', 'add', 'reset'])(
+  'allocates fresh sessions after a nested %s',
+  (kind) => {
+    const branch = (version: string, migrate?: (s: any) => unknown) =>
+      withWorker(
+        createMachine({
+          id: 'branch',
+          version,
+          actors: { job: withWorker(worker) },
+          invoke: { id: 'old', src: 'job' },
+          migrate
+        })
+      );
+    const live = createDurable(branch('1'), adapter('run'));
+    const saved = roundTrip(live.checkpoint(live.initialTransition()[0]));
+    const replay = createDurable(
+      branch('2', (s) => {
+        const { old } = s.children;
+        return {
+          ...s,
+          children:
+            kind === 'rename'
+              ? { next: old }
+              : kind === 'add'
+                ? { old, next: { src: 'job', snapshot: old.snapshot } }
+                : { old: { src: 'job' } }
+        };
+      }),
+      adapter('run')
+    );
+    const [state] = replay.restore(saved);
+    const path = 'parent/worker/' + (kind === 'reset' ? 'old' : 'next');
+    const map = replay.checkpoint(state).childSessions!;
+    expect(map[path]).toBe(4);
+    expect(map[path + '/worker']).toBe(5);
+    if (kind === 'add') expect(map['parent/worker/old/worker']).toBe(3);
+  }
+);
+
+it.each([false, true])(
+  'matches the saved tree before in-place migration (add: %s)',
+  (add) => {
+    const live = createDurable(withWorker(withWorker(worker)), adapter('run'));
+    const saved = roundTrip(live.checkpoint(live.initialTransition()[0]));
+    const original = roundTrip(saved);
+    const machine = createMachine({
+      id: 'parent',
+      version: '2',
+      actors: { worker: withWorker(worker) },
+      invoke: { id: 'worker', src: 'worker' },
+      migrate(s: any) {
+        const children = s.children.worker.snapshot.children;
+        if (add)
+          children.extra = {
+            ...children.worker,
+            address: 'parent/worker/extra'
+          };
+        else delete children.worker;
+        return s;
+      }
+    });
+    const replay = createDurable(machine, adapter('run'));
+    const [state] = replay.restore(saved);
+    expect(saved).toEqual(original);
+    expect(replay.checkpoint(state).childSessions).toEqual({
+      'parent/worker': 1,
+      ...(add && { 'parent/worker/worker': 2, 'parent/worker/extra': 3 })
+    });
+  }
+);
+
+it.each(['custom', 'machine', 'error'])(
+  'passes unchanged child records to new %s logic',
+  (kind) => {
+    const custom = customCursor({
+      status: 'active',
+      children: { data: { address: 'other' } }
+    });
+    const host = (leaf: AnyActorLogic, migrate?: (s: any) => unknown) =>
+      createDurable(
+        withWorker(
+          createMachine({
+            id: 'branch',
+            version: migrate ? '2' : '1',
+            actors: { leaf },
+            invoke: { id: 'leaf', src: 'leaf' },
+            migrate
+          })
+        ),
+        adapter('run')
+      );
+    const live = host(kind === 'custom' ? withWorker(worker) : custom);
+    const saved = roundTrip(live.checkpoint(live.initialTransition()[0]));
+    let calls = 0;
+    const next = createMachine({
+      id: 'next',
+      version: '2',
+      migrate:
+        kind === 'error'
+          ? undefined
+          : () => {
+              calls++;
+              return {
+                status: 'active',
+                value: {},
+                context: {},
+                children: {},
+                historyValue: {},
+                timers: [],
+                nextTimerId: 0
+              };
+            }
+    });
+    const replay = host(kind === 'custom' ? custom : next, (s) => ({ ...s }));
+    const [state] = replay.restore(saved);
+    const leaf = state.children.worker!.getSnapshot().children.leaf;
+    expect(leaf.sessionId).toBe('run:2');
+    expect(leaf.getSnapshot().status).toBe(
+      kind === 'error' ? 'error' : 'active'
+    );
+    expect(calls).toBe(Number(kind === 'machine'));
+  }
+);
+
+it('retires an in-memory inline grandchild', () => {
+  const branch = createMachine({
+    entry: (_, enq) => enq.spawn(worker, { id: 'inline' })
+  });
+  const live = createDurable(withWorker(branch), adapter('run'));
+  const saved = live.checkpoint(live.initialTransition()[0], {
+    __unsafeAllowInlineActors: true
+  });
+  const machine = createMachine({
+    id: 'parent',
+    version: '2',
+    migrate: (s) => ({ ...s, children: {} })
+  });
+  const replay = createDurable(machine, adapter('run'));
+  expect(replay.checkpoint(replay.restore(saved)[0]).nextSessionId).toBe(3);
+});
+
+it('discards queued and external completions when migration resets a child', async () => {
+  const live = createDurable(parent, adapter('queue'));
+  const [initial, start] = live.initialTransition();
+  await live.executeEffects(start);
+  const [busy, work] = live.transition(initial, { type: 'GO' });
+  await live.executeEffects(work);
+  const saved = roundTrip(live.checkpoint(busy));
+  expect(saved.inbox).toHaveLength(1);
+  const stale = await live.waitForEvent();
+  const updated = createMachine({
+    id: 'parent',
+    version: '2',
+    actors: { worker },
+    initial: 'working',
+    states: {
+      working: {
+        invoke: { id: 'worker', src: 'worker', onDone: { target: 'success' } }
+      },
+      success: {}
+    },
+    migrate: (s: any) => ({ ...s, children: { worker: { src: 'worker' } } })
+  });
+  const replay = createDurable(updated, adapter('queue'));
+  const [state] = replay.restore(saved);
+  expect(state.children.worker!.sessionId).toBe('queue:2');
+  expect(replay.checkpoint(state).inbox).toEqual([]);
+  expect(replay.transition(state, stale)[0].value).toBe('working');
+});
+
 function migratingTree(
   version: string,
   ids: string[],
