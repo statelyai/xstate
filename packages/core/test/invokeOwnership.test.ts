@@ -539,3 +539,70 @@ it('keeps a context spawn when hot swap adds an invoke with its ID', () => {
   expect(child.getSnapshot().status).toBe('active');
   actor.stop();
 });
+
+it.each([false, true])(
+  'rejects a return that would change an earlier snapshot’s invoke owner (timed: %s)',
+  (timed) => {
+    const clock = new SimulatedClock();
+    const fired = vi.fn();
+    const invoke = {
+      id: 'slot',
+      src: 'worker',
+      ...(timed && {
+        timeout: 100,
+        onTimeout: () => {
+          fired();
+        }
+      })
+    } as const;
+    const companion = worker.provide({});
+    const make = (layout: 'both' | 'parent' | 'nested') =>
+      createMachine({
+        actors: { worker, companion: layout === 'both' ? companion : worker },
+        invoke: { id: 'other', src: 'companion' },
+        initial: 'inside',
+        states: {
+          inside: {
+            ...(layout !== 'nested' && { invoke }),
+            initial: 'idle',
+            states: {
+              idle: { on: { go: { target: 'sub' } } },
+              sub: layout === 'parent' ? {} : { invoke }
+            },
+            on: { leave: { target: 'outside' } }
+          },
+          outside: {}
+        }
+      });
+    const original = make('both');
+    const actor = createActor(original, { clock }).start();
+    const saved = actor.getSnapshot();
+    const slot = saved.children.slot!;
+    const checkReplay = () => {
+      const [next, effects] = transition(original, saved, { type: 'leave' });
+      expect(next.children.slot).toBeUndefined();
+      expect(next.timers).toHaveLength(0);
+      expect(effects.map((effect) => effect.type)).toEqual(
+        timed ? ['@xstate.cancel', '@xstate.stop'] : ['@xstate.stop']
+      );
+    };
+    checkReplay();
+    expect(_hotSwapActorLogic(actor, make('parent'))).toBe(true);
+    actor.send({ type: 'go' });
+    expect(_hotSwapActorLogic(actor, make('nested'))).toBe(true);
+    const before = actor.getSnapshot();
+    expect(before.children.slot).toBe(slot);
+    expect(_hotSwapActorLogic(actor, original)).toBe(false);
+    checkReplay();
+    expect(actor.getSnapshot()).toBe(before);
+    expect(before.children.other!.getSnapshot().status).toBe('active');
+    expect(slot.getSnapshot().status).toBe('active');
+    expect(before.timers).toHaveLength(timed ? 1 : 0);
+    actor.send({ type: 'leave' });
+    expect(slot.getSnapshot().status).toBe('stopped');
+    expect(actor.getSnapshot().timers).toHaveLength(0);
+    clock.increment(100);
+    expect(fired).not.toHaveBeenCalled();
+    actor.stop();
+  }
+);

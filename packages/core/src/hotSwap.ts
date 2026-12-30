@@ -42,9 +42,10 @@ function resolveInvokeOwner(
  * leaving the actor unchanged, when the actor is not a running machine actor
  * with the same machine id, a state or history id does not exist on the new
  * machine, a live invocation has no unambiguous owner at or below its old
- * path, a child's logic cannot be resolved statically, context or a pending
- * timer references a child that would restart, or the new machine's validator
- * rejects the snapshot.
+ * path, retaining a child would change its owner in an earlier snapshot of
+ * the target machine, a child's logic cannot be resolved statically, context or a
+ * pending timer references a child that would restart, or the new machine's
+ * validator rejects the snapshot.
  *
  * @experimental Used by framework integrations; not part of the stable API.
  */
@@ -147,6 +148,15 @@ export function hotSwapActorLogic(
     }
   }
 
+  // Earlier snapshots of this machine still use the same child as their key.
+  const targetOwners = getInvokeOwners(machine);
+  for (const [childId, owner] of owners) {
+    const retained = children[childId];
+    if (!retained) continue;
+    const previous = targetOwners.get(retained);
+    if (previous !== undefined && previous !== owner) return false;
+  }
+
   // Context is user-owned and timers were scheduled against the old refs, so
   // neither can be rebound to a restarted child.
   const restarting = new Set<unknown>(restarts.map(([, child]) => child));
@@ -223,7 +233,7 @@ export function hotSwapActorLogic(
   }
   const next = buildSnapshot();
   for (const [childId, owner] of owners) {
-    getInvokeOwners(machine).set(children[childId]!, owner);
+    targetOwners.set(children[childId]!, owner);
   }
   actor._setSnapshot(next);
   actor._next(next);
