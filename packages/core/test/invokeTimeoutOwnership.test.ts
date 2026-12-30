@@ -455,21 +455,21 @@ it.each(['alias', 'unrelated inline'] as const)(
   (mode) => {
     const clock = new SimulatedClock();
     const fired = vi.fn();
+    const invocation = {
+      id: 'slot',
+      timeout: 50,
+      onTimeout: () => {
+        fired();
+      }
+    } as const;
     const parent = (original: boolean) =>
       createMachine({
         actors: { worker, alias: worker },
-        invoke: {
-          id: 'slot',
-          src: original
-            ? 'worker'
-            : mode === 'alias'
-              ? 'alias'
-              : worker.provide({}),
-          timeout: 50,
-          onTimeout: () => {
-            fired();
-          }
-        }
+        invoke: original
+          ? { ...invocation, src: 'worker' }
+          : mode === 'alias'
+            ? { ...invocation, src: 'alias' }
+            : { ...invocation, src: worker.provide({}) }
       });
     const original = createActor(parent(true), {
       clock,
