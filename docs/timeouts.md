@@ -67,7 +67,9 @@ uploading: {
 }
 ```
 
-`onTimeout` is required when an invocation has a `timeout`; omitting it throws at machine creation in development builds. XState cancels the timer when the invoked actor completes, fails, or is stopped with `enq.stop(...)`, even if the state stays active. A new child that reuses the same ID does not inherit the deadline. Older snapshots may still contain the original timeout. If a replacement has the same ID and source as the original child, XState may restore that timeout for the replacement. Unlike state timeouts, invocation timeouts are not resolved against named delays.
+`onTimeout` is required when an invocation has a `timeout`; omitting it throws at machine creation in development builds. XState cancels the timer when the invoked actor completes, fails, or is stopped with `enq.stop(...)`, even if the state stays active. A new child that reuses the same ID does not inherit the deadline. Unlike state timeouts, invocation timeouts are not resolved against named delays.
+
+When restoring an older snapshot, XState can apply the original timeout to a replacement with the same ID and source. If a function selects the source, XState does not rerun it during restore. A replacement with the same ID may then inherit the timeout even if its saved source differs.
 
 ## Async logic timeouts
 

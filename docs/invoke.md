@@ -269,7 +269,9 @@ The runtime delivers child completion, error, and snapshot events. Application s
 
 ## Timing out an invocation
 
-`timeout` bounds how long the invocation may run. When it elapses, `onTimeout` is taken. A handler that exits the owning state stops the child; a targetless handler leaves it running unless it calls `enq.stop(...)`. If the child completes, fails, or is stopped with `enq.stop(...)` before the deadline, XState cancels the timeout even when the state stays active. A new child that reuses the same ID does not inherit the deadline. Older snapshots may still contain the original timeout. If a replacement has the same ID and source as the original child, XState may restore that timeout for the replacement.
+`timeout` bounds how long the invocation may run. When it elapses, `onTimeout` is taken. A handler that exits the owning state stops the child; a targetless handler leaves it running unless it calls `enq.stop(...)`. If the child completes, fails, or is stopped with `enq.stop(...)` before the deadline, XState cancels the timeout even when the state stays active. A new child that reuses the same ID does not inherit the deadline.
+
+When restoring an older snapshot, XState can apply the original timeout to a replacement with the same ID and source. If a function selects the source, XState does not rerun it during restore. A replacement with the same ID may then inherit the timeout even if its saved source differs.
 
 ```ts
 authorizing: {
