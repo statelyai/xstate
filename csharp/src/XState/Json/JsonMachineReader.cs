@@ -267,7 +267,15 @@ internal sealed class JsonMachineReader<TContext>
 
         if (JsonConfig.TryProp(node, "after", out var after) && after.ValueKind is JsonValueKind.Object)
         {
-            foreach (var entry in after.EnumerateObject())
+            // The order of a JavaScript object: delays written as whole numbers first, shortest
+            // first, then named delays as written.
+            static (int Group, uint Number) JavaScriptOrder(string key) =>
+                uint.TryParse(key, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number)
+                && number.ToString(System.Globalization.CultureInfo.InvariantCulture) == key
+                    ? (0, number)
+                    : (1, 0);
+
+            foreach (var entry in after.EnumerateObject().OrderBy(entry => JavaScriptOrder(entry.Name)))
             {
                 var delayPath = $"{path}.after.{entry.Name}";
                 var delay = ResolveDelay(entry.Name, delayPath);

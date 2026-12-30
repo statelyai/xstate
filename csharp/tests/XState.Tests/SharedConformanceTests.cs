@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using XState.Json;
@@ -144,7 +145,7 @@ public class SharedConformanceTests
         var expected = Read("reference", "expected.json");
         var index = cases.Select((item, i) => (item, i)).First(pair => pair.item!["name"]!.GetValue<string>() == name).i;
         var definition = cases[index]!["definition"]!;
-        var events = cases[index]!["events"]!.AsArray().Select(e => e!.GetValue<string>()).ToArray();
+        var events = cases[index]!["events"]!.AsArray();
         var recorded = expected["cases"]![index]!;
         Assert.Equal(name, recorded["name"]!.GetValue<string>());
         var steps = recorded["steps"]!.AsObject();
@@ -156,7 +157,7 @@ public class SharedConformanceTests
         {
             var machine = MachineConfig.FromJson(definition.ToJsonString(), Sources(cases[index]!));
 
-            void Visit(TransitionResult<JsonElement> result, List<string> prefix)
+            void Visit(TransitionResult<JsonElement> result, List<string> prefix, Host host)
             {
                 var state = result.State;
                 var key = string.Join(",", prefix);
@@ -164,21 +165,28 @@ public class SharedConformanceTests
                 checkedSteps++;
                 if (!JsonNode.DeepEquals(actual, steps[key]))
                 {
-                    failures.Add($"after [{key}]\n  expected {steps[key]!.ToJsonString()}\n  actual   {actual.ToJsonString()}");
+                    failures.Add($"after [{key}]\n  expected {steps[key]?.ToJsonString()}\n  actual   {actual.ToJsonString()}");
                     return;
                 }
+
+                host = host.Follow(result.Effects);
 
                 if (prefix.Count == depth)
                 {
                     return;
                 }
 
-                foreach (var type in events)
+                foreach (var entry in events)
                 {
-                    prefix.Add(type);
+                    if (host.Step(entry!) is not var (label, evt, next))
+                    {
+                        continue;
+                    }
+
+                    prefix.Add(label);
                     try
                     {
-                        Visit(machine.Transition(state, new NamedEvent(type)), prefix);
+                        Visit(machine.Transition(state, evt), prefix, next);
                     }
                     catch (Exception error) when (error is not Xunit.Sdk.XunitException)
                     {
@@ -189,7 +197,7 @@ public class SharedConformanceTests
                 }
             }
 
-            Visit(machine.GetInitialState(), []);
+            Visit(machine.GetInitialState(), [], new Host([], []));
         }
         catch (Exception error) when (error is not Xunit.Sdk.XunitException)
         {
@@ -208,6 +216,86 @@ public class SharedConformanceTests
             failures.Count == 0,
             $"'{name}': {failures.Count} difference(s) from {expected["reference"]}:\n{string.Join("\n", failures.Take(5))}");
         Assert.Equal(steps.Count, checkedSteps);
+    }
+
+    /// <summary>
+    /// What a walk knows besides the snapshot: the timers that were set and not cancelled, and
+    /// the children that are running.
+    /// </summary>
+    private sealed record Host(
+        ImmutableList<(string Key, long Delay, MachineEvent Event)> Timers,
+        ImmutableList<string> Children)
+    {
+        public Host Follow(IEnumerable<Effect> effects)
+        {
+            var (timers, children) = (Timers, Children);
+            foreach (var effect in effects)
+            {
+                switch (effect)
+                {
+                    case RaiseEffect raise:
+                        var key = TimerKey.For(raise.Id, raise.Seq, raise.Event).Serialize();
+                        timers = timers.RemoveAll(timer => timer.Key == key)
+                            .Add((key, (long)raise.Delay.TotalMilliseconds, raise.Event));
+                        break;
+                    case CancelEffect cancel:
+                        var cancelled = cancel.Key.Serialize();
+                        timers = timers.RemoveAll(timer => timer.Key == cancelled);
+                        break;
+                    case StartEffect start:
+                        children = children.Add(start.Id);
+                        break;
+                    case StopChildEffect stop:
+                        children = children.Remove(stop.ChildId);
+                        break;
+                }
+            }
+
+            return new Host(timers, children);
+        }
+
+        /// <summary>
+        /// The name of a step, its event and the host after it, or null for a step that cannot
+        /// happen: no timer is set, or the child is not running.
+        /// </summary>
+        public (string Label, MachineEvent Event, Host Next)? Step(JsonNode entry)
+        {
+            if (entry is JsonValue value)
+            {
+                var type = value.GetValue<string>();
+                if (type != "@timer")
+                {
+                    return (type, new NamedEvent(type), this);
+                }
+
+                if (Timers.IsEmpty)
+                {
+                    return null;
+                }
+
+                // The first of the timers with the shortest delay.
+                var first = Timers.MinBy(timer => timer.Delay);
+                return ("@timer", first.Event, this with { Timers = Timers.Remove(first) });
+            }
+
+            var kind = entry["done"] is not null ? "done" : entry["error"] is not null ? "error" : null;
+            if (kind is null)
+            {
+                var data = JsonSerializer.SerializeToElement(entry);
+                return (entry["type"]!.GetValue<string>(), new NamedEvent(entry["type"]!.GetValue<string>(), data), this);
+            }
+
+            var id = entry[kind]!.GetValue<string>();
+            if (!Children.Contains(id))
+            {
+                return null;
+            }
+
+            MachineEvent evt = kind == "done"
+                ? new DoneActorEvent(id, entry["output"] is { } output ? JsonSerializer.SerializeToElement(output) : null)
+                : new ErrorActorEvent(id, new InvalidOperationException(entry["data"]?.ToString()));
+            return ($"@{kind}:{id}", evt, this with { Children = Children.Remove(id) });
+        }
     }
 
     /// <summary>
