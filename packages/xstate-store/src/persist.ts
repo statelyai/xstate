@@ -181,10 +181,8 @@ function mergeContext<TContext>(
     : { ...currentContext, ...persistedContext };
 }
 
-// Compares by value. Unknown class instances count as different, and functions
-// count as missing because they cannot be stored.
+// Compares by value. Unknown class instances count as different.
 function isEqual(a: any, b: any): boolean {
-  if (typeof a === 'function') a = undefined;
   if (Object.is(a, b)) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
   const prototype = Object.getPrototypeOf(a);
@@ -379,18 +377,26 @@ function persistSnapshotFromLogic<
     }
   }
 
+  // Whether writing the context would leave the stored data as it is
   function isStored(context: TContext, raw: string) {
     const { pick, migrate, version = 0 } = options;
+    const readBack = (value: TContext) =>
+      deserializeValue(
+        options,
+        serializeValue(options, {
+          context: pick ? pick(value) : value,
+          version
+        })
+      ).context;
     try {
       // Read again, because `merge` may have changed the first copy
-      const parsed = deserializeValue(options, raw);
-      let stored = parsed.context;
-      if (migrate && parsed.version !== version) {
-        // Unlike stored data, migrated data has not been through `pick`
-        const migrated = migrate(stored, parsed.version);
-        stored = pick ? pick(migrated) : migrated;
-      }
-      return isEqual(pick ? pick(context) : context, stored);
+      const stored = deserializeValue(options, raw);
+      return isEqual(
+        readBack(context),
+        migrate && stored.version !== version
+          ? readBack(migrate(stored.context, stored.version))
+          : stored.context
+      );
     } catch {
       return false;
     }

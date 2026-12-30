@@ -697,6 +697,77 @@ describe('broadcast storage', () => {
         }
       );
 
+      it.each([
+        [
+          'a custom merge',
+          {
+            merge: (persisted: any, current: any) => ({
+              ...current,
+              ...persisted,
+              date: new Date(persisted.date)
+            })
+          }
+        ],
+        [
+          'a custom deserializer',
+          {
+            deserialize: (str: string) => {
+              const value = JSON.parse(str);
+              value.context.date = new Date(value.context.date);
+              return value;
+            }
+          }
+        ],
+        [
+          'a migration',
+          {
+            version: 1,
+            migrate: (persisted: any) => ({
+              ...persisted,
+              date: new Date(persisted.date)
+            })
+          }
+        ]
+      ])(
+        'does not write received data back when %s restores a date',
+        async (_, options) => {
+          const baseStorage = createMemoryStorage();
+          const createDateStore = (options?: {}) => {
+            const store = createStore({
+              context: { name: '', date: new Date(5) },
+              on: {
+                rename: (context, event: { name: string }) => ({
+                  ...context,
+                  name: event.name
+                })
+              }
+            }).with(
+              persist({
+                name: 'date',
+                storage: createBroadcastStorage(baseStorage),
+                throttle: 1000,
+                ...options
+              })
+            );
+            subscribeToBroadcastStorage(store);
+            return store;
+          };
+          const store1 = createDateStore(options);
+          const store2 = createDateStore();
+
+          store1.trigger.rename({ name: 'old' });
+          await vi.advanceTimersByTimeAsync(500);
+          store2.trigger.rename({ name: 'new' });
+          await flushStorage(store2);
+          await vi.advanceTimersByTimeAsync(100);
+          store2.trigger.rename({ name: 'newer' });
+          await vi.advanceTimersByTimeAsync(1000);
+
+          expect(store1.getSnapshot().context.name).toBe('newer');
+          expect(store2.getSnapshot().context.name).toBe('newer');
+        }
+      );
+
       it('restores migrated data that cannot be serialized without `pick`', async () => {
         const baseStorage = createMemoryStorage();
         const onError = vi.fn();
