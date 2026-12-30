@@ -227,7 +227,24 @@ pub(crate) enum NodeKind {
     Compound,
     Parallel,
     Final,
-    History { deep: bool },
+    History {
+        deep: bool,
+    },
+    /// A state beside a parallel state that is taken once every region that
+    /// leads to it waits. It is never active: a transition to it leads to
+    /// the waiting state of the source's region instead.
+    Join,
+}
+
+/// A join, and the transition its parallel state takes once every region
+/// that leads to the join waits.
+pub(crate) struct JoinEdge<C, E> {
+    pub join: usize,
+    /// The parallel state beside the join.
+    pub owner: usize,
+    /// Each region that leads to the join, with the state where it waits.
+    pub regions: Vec<(usize, usize)>,
+    pub handler: Handler<C, E>,
 }
 
 pub(crate) struct Node<C, E> {
@@ -248,8 +265,11 @@ pub(crate) struct Node<C, E> {
     pub exit: Vec<ActionFn<C, E>>,
     pub invoke: Vec<Child<C, E>>,
     pub tags: Vec<String>,
-    /// Where a history state goes when it remembers nothing.
+    /// Where a history state goes when it remembers nothing, and where a
+    /// join leads.
     pub history_default: Vec<usize>,
+    /// On the state where a region waits at a join: that join.
+    pub waiting_for: Option<usize>,
 }
 
 pub(crate) struct Inner<C, E, O> {
@@ -264,6 +284,8 @@ pub(crate) struct Inner<C, E, O> {
     pub done_event: Option<DoneEventFn<E>>,
     /// Whether any state has an eventless transition.
     pub has_always: bool,
+    /// The joins, in document order.
+    pub joins: Vec<JoinEdge<C, E>>,
     /// Tells this machine's snapshots from any other machine's.
     pub serial: u64,
 }

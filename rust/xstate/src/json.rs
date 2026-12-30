@@ -886,7 +886,7 @@ impl<'a> Loader<'a> {
         &mut self,
         value: &Value,
         path: &str,
-        declared: &mut Vec<String>,
+        declared: &mut crate::builder::Declared,
     ) -> Result<Vec<Branch>, JsonError> {
         let mut branches = Vec::new();
         for (index, item) in items(value).into_iter().enumerate() {
@@ -932,7 +932,10 @@ impl<'a> Loader<'a> {
                 Some(target) => strings(target, &format!("{path}.target"))?,
                 None => Vec::new(),
             };
-            declared.extend(targets.iter().cloned());
+            declared.all.extend(targets.iter().cloned());
+            if targets.len() > 1 {
+                declared.together.extend(targets.iter().cloned());
+            }
             let context = match branch.get("context") {
                 Some(context) => {
                     data(context, &format!("{path}.context"))?;
@@ -1051,13 +1054,28 @@ impl<'a> Loader<'a> {
                 if targets.is_empty() {
                     return invalid(path, "a fork state needs `target`");
                 }
-                builder.declared_targets.extend(targets.iter().cloned());
+                builder.declared_targets.all.extend(targets.iter().cloned());
                 let targets = targets.clone();
                 builder
                     .always
                     .push(RawHandler::Static(Transition::to_all(targets)));
             }
-            Some("join") => return unsupported(path, "a join state"),
+            Some("join") => {
+                let [_] = targets.as_slice() else {
+                    return invalid(path, "a join state needs one `target`");
+                };
+                if is_root {
+                    return invalid(path, "a join cannot be the machine itself");
+                }
+                if let Some(key) = json.keys().find(|key| {
+                    !["type", "target", "id", "description", "meta", "order"]
+                        .contains(&key.as_str())
+                }) {
+                    return invalid(path, format!("a join cannot declare `{key}`"));
+                }
+                builder.kind = Some(NodeKind::Join);
+                builder.history_default = targets.clone();
+            }
             Some(other) => {
                 return invalid(
                     &format!("{path}.type"),
@@ -1096,11 +1114,14 @@ impl<'a> Loader<'a> {
                 if let Some(when) = transition.remove("when") {
                     transition.insert("guard".into(), when);
                 }
+                let before = builder.declared_targets.all.len();
                 branches.extend(self.branches(
                     &Value::Object(transition),
                     &path,
                     &mut builder.declared_targets,
                 )?);
+                let added = builder.declared_targets.all[before..].to_vec();
+                builder.declared_targets.choice.extend(added);
             }
             builder.always.push(RawHandler::Dynamic(handler(branches)));
         }

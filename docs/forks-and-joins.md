@@ -162,7 +162,7 @@ A join can target a fork, a [choice state](choice-states.md), a [history state](
 
 A waiting region is part of the state value, so a [persisted snapshot](persistence.md) needs no extra field. Renaming a join changes the value of regions that wait at it, so treat its key like any other state key when you migrate snapshots.
 
-The [Python, C# and Rust packages](https://github.com/statelyai/xstate) support forks in machine JSON. They do not support joins, so they reject machine JSON that contains one.
+The [Python, C# and Rust packages](https://github.com/statelyai/xstate) read forks and joins from machine JSON and follow the same rules.
 
 ## TypeScript
 

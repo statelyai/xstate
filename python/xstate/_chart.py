@@ -243,8 +243,6 @@ class Chart:
                     invoke.get(k)
                     for k in ("onDone", "onError", "onTimeout", "onSnapshot", "onRejection")
                 ]
-            if isinstance(state.get("choice"), list):
-                groups.append(state["choice"])
             for group in groups:
                 for option in many(group):
                     option = {"target": option} if isinstance(option, str) else option

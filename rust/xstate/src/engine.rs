@@ -87,6 +87,9 @@ struct Taken<'a, C, E> {
     refused: bool,
     effects: Vec<Effect<E>>,
     raised: Vec<E>,
+    /// The join this transition takes, for the transition of a parallel
+    /// state whose regions all wait at it.
+    join: Option<usize>,
 }
 
 impl<C, E, O> Machine<C, E, O>
@@ -240,7 +243,7 @@ where
             .children
             .iter()
             .copied()
-            .filter(|&c| !self.is_history(c))
+            .filter(|&c| !self.is_history(c) && self.nodes[c].kind != NodeKind::Join)
     }
 
     /// The active child of an active compound state. States are numbered
@@ -533,6 +536,7 @@ where
                 refused: false,
                 effects: Vec::new(),
                 raised: Vec::new(),
+                join: None,
             }),
             Handler::Dynamic(f) => {
                 let active = self.active_check(config);
@@ -550,14 +554,25 @@ where
                     .targets
                     .iter()
                     .map(|target| {
-                        resolve_target(&self.nodes, &self.ids, source, target).unwrap_or_else(
+                        let node = resolve_target(&self.nodes, &self.ids, source, target).unwrap_or_else(
                             |reason| {
                                 panic!(
                                     "a transition function on state `{}` returned the target `{target}`: {reason}",
                                     self.nodes[source].id
                                 )
                             },
-                        )
+                        );
+                        if self.nodes[node].kind != NodeKind::Join {
+                            return node;
+                        }
+                        // A transition to a join leads to the waiting state
+                        // of its region.
+                        crate::builder::waiting_state(&self.nodes, source, node).unwrap_or_else(|| {
+                            panic!(
+                                "a transition function on state `{}` returned the join `{target}`, which only a transition declared in one of its regions can lead to",
+                                self.nodes[source].id
+                            )
+                        })
                     })
                     .collect();
                 if let Some((a, b)) = crate::builder::exclusive_pair(&self.nodes, &targets) {
@@ -576,6 +591,7 @@ where
                     refused: transition.refused,
                     effects: enq.effects,
                     raised: enq.raised,
+                    join: None,
                 })
             }
         }
@@ -644,11 +660,193 @@ where
         }
     }
 
-    fn select<'a>(&'a self, work: &Work<C, E>, trigger: &Trigger<'_, E>) -> Few<Taken<'a, C, E>> {
-        let event = match trigger {
-            Trigger::Event(event) => Some(*event),
+    // ----- joins -----
+
+    /// The join that a transition leads to. Its source waits for the other
+    /// regions.
+    fn awaited(&self, taken: &Taken<'_, C, E>) -> Option<usize> {
+        match (taken.join, &*taken.targets) {
+            (None, [target]) => self.nodes[*target].waiting_for,
             _ => None,
+        }
+    }
+
+    fn all_wait(&self, config: &NodeSet, edge: &crate::machine::JoinEdge<C, E>) -> bool {
+        edge.regions
+            .iter()
+            .all(|(_, waiting)| config.contains(waiting))
+    }
+
+    /// The eventless transitions of a state that apply, in order: first
+    /// those of the joins beside it whose regions all wait. `None` ends
+    /// them: the state refuses.
+    #[allow(clippy::type_complexity)]
+    fn always_offers<'a: 'w, 'w>(
+        &'a self,
+        node: usize,
+        work: &'w Work<C, E>,
+    ) -> Box<dyn Iterator<Item = Option<(&'a Handler<C, E>, Taken<'a, C, E>)>> + 'w> {
+        let joins = self
+            .joins
+            .iter()
+            .filter(move |edge| edge.owner == node && self.all_wait(&work.config, edge))
+            .filter_map(move |edge| {
+                let mut taken =
+                    self.eval(node, &edge.handler, &work.config, &work.context, None, true)?;
+                taken.join = Some(edge.join);
+                Some(Some((&edge.handler, taken)))
+            });
+        let own = self.nodes[node].always.iter().filter_map(move |handler| {
+            if matches!(handler, Handler::Forbidden) {
+                return Some(None);
+            }
+            let taken = self.eval(node, handler, &work.config, &work.context, None, true)?;
+            Some(match taken.refused && taken.effects.is_empty() {
+                true => None,
+                false => Some((handler, taken)),
+            })
+        });
+        Box::new(joins.chain(own))
+    }
+
+    /// The joins whose eventless transitions can be taken now: every region
+    /// that leads to the join waits at it or has such a transition. At most
+    /// one per parallel state, so that its regions never leave for
+    /// different joins.
+    fn ready_joins(&self, work: &Work<C, E>, blocked: &[usize]) -> Vec<usize> {
+        let mut arrivals: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut arrive = |join: usize, node: usize| {
+            let edge = self.join_edge(join);
+            for &(region, waiting) in &edge.regions {
+                if node == waiting || node == region || self.is_descendant(node, region) {
+                    let regions = arrivals.entry(join).or_default();
+                    if !regions.contains(&region) {
+                        regions.push(region);
+                    }
+                }
+            }
         };
+        for leaf in self.active_leaves(&work.config).iter() {
+            if let Some(join) = self.nodes[leaf].waiting_for {
+                arrive(join, leaf);
+                continue;
+            }
+            let mut current = Some(leaf);
+            'up: while let Some(node) = current {
+                current = self.parent(node);
+                for offer in self.always_offers(node, work) {
+                    match offer.and_then(|(_, taken)| self.awaited(&taken)) {
+                        Some(join) => arrive(join, node),
+                        None => break 'up,
+                    }
+                }
+            }
+        }
+        let mut ready = Vec::new();
+        let mut owners = Vec::new();
+        for (join, regions) in arrivals {
+            let edge = self.join_edge(join);
+            if !blocked.contains(&join)
+                && regions.len() == edge.regions.len()
+                && !owners.contains(&edge.owner)
+            {
+                ready.push(join);
+                owners.push(edge.owner);
+            }
+        }
+        ready
+    }
+
+    fn join_edge(&self, join: usize) -> &crate::machine::JoinEdge<C, E> {
+        self.joins
+            .iter()
+            .find(|edge| edge.join == join)
+            .expect("a join has an edge")
+    }
+
+    /// Eventless transitions in a machine that has joins.
+    fn select_with_joins<'a>(&'a self, work: &Work<C, E>) -> Few<Taken<'a, C, E>> {
+        // A selected transition can remove an arrival that a join needs, by
+        // conflicting with it or by leaving the waiting state. That join is
+        // then blocked for this step, so that its other regions stay.
+        let mut blocked = Vec::new();
+        loop {
+            let ready = self.ready_joins(work, &blocked);
+            let taken = self.select_ready(work, &ready);
+            let incomplete = ready.iter().copied().find(|&join| {
+                let edge = self.join_edge(join);
+                let arrived: Vec<usize> = taken
+                    .iter()
+                    .filter(|t| self.awaited(t) == Some(join))
+                    .filter_map(|t| crate::builder::join_region(&self.nodes, t.source, join))
+                    .collect();
+                !arrived.is_empty()
+                    && edge.regions.iter().any(|(region, waiting)| {
+                        if work.config.contains(waiting) {
+                            taken
+                                .iter()
+                                .any(|t| self.exit_set(work, t).contains(waiting))
+                        } else {
+                            !arrived.contains(region)
+                        }
+                    })
+            });
+            match incomplete {
+                Some(join) => blocked.push(join),
+                None => return taken,
+            }
+        }
+    }
+
+    fn select_ready<'a>(&'a self, work: &Work<C, E>, ready: &[usize]) -> Few<Taken<'a, C, E>> {
+        let mut chosen: Few<(&Handler<C, E>, Taken<'a, C, E>)> = Few::new();
+        for leaf in self.active_leaves(&work.config).iter() {
+            // Once every region of a join waits, nothing inside the parallel
+            // state can come before it: the effects of the arrivals already ran.
+            let mut start = leaf;
+            let mut above = self.parent(leaf);
+            while let Some(node) = above {
+                if self
+                    .joins
+                    .iter()
+                    .any(|edge| edge.owner == node && self.all_wait(&work.config, edge))
+                {
+                    start = node;
+                }
+                above = self.parent(node);
+            }
+            let waits = self.nodes[leaf].waiting_for.is_some();
+            let mut current = Some(start);
+            'up: while let Some(node) = current {
+                current = self.parent(node);
+                for offer in self.always_offers(node, work) {
+                    let Some((handler, taken)) = offer else {
+                        break 'up;
+                    };
+                    // Until the join can be taken, the source stays active and
+                    // its other eventless transitions remain candidates.
+                    if let Some(join) = self.awaited(&taken) {
+                        if waits || !ready.contains(&join) {
+                            continue;
+                        }
+                    }
+                    let known = chosen
+                        .iter()
+                        .any(|(other, t)| std::ptr::eq(*other, handler) && t.source == node);
+                    if !known {
+                        chosen.push((handler, taken));
+                    }
+                    break 'up;
+                }
+            }
+        }
+        self.without_conflicts(work, chosen, &Trigger::Always)
+    }
+
+    fn select<'a>(&'a self, work: &Work<C, E>, trigger: &Trigger<'_, E>) -> Few<Taken<'a, C, E>> {
+        if matches!(trigger, Trigger::Always) && !self.joins.is_empty() {
+            return self.select_with_joins(work);
+        }
         let mut chosen: Few<(&Handler<C, E>, Taken<'a, C, E>)> = Few::new();
 
         match *trigger {
@@ -702,6 +900,21 @@ where
             }
         }
 
+        self.without_conflicts(work, chosen, trigger)
+    }
+
+    /// Drops the transitions that cannot run together with an earlier or
+    /// deeper one.
+    fn without_conflicts<'a>(
+        &'a self,
+        work: &Work<C, E>,
+        chosen: Few<(&'a Handler<C, E>, Taken<'a, C, E>)>,
+        trigger: &Trigger<'_, E>,
+    ) -> Few<Taken<'a, C, E>> {
+        let event = match trigger {
+            Trigger::Event(event) => Some(*event),
+            _ => None,
+        };
         // One transition has nothing to conflict with.
         if chosen.len() <= 1 {
             return chosen.into_iter().map(|(_, taken)| taken).collect();
@@ -1123,6 +1336,19 @@ where
                         } else {
                             self.parent(n) == Some(state)
                         }
+                    })
+                    // A region that waited at the join being taken is
+                    // remembered as the region itself: its waiting state
+                    // would take the join again.
+                    .map(|n| match (self.nodes[n].waiting_for, self.parent(n)) {
+                        (Some(join), Some(region))
+                            if taken.iter().any(|t| {
+                                t.join == Some(join) && Some(t.source) == self.parent(region)
+                            }) =>
+                        {
+                            region
+                        }
+                        _ => n,
                     })
                     .collect();
                 work.history.insert(child, remembered);

@@ -7,7 +7,7 @@ A test of how a statechart behaves goes here, so every implementation gets it. A
 | Folder | Level | Holds | Run by |
 | --- | --- | --- | --- |
 | `tables/` | 1 | 110 rows of machine, start state, events and expected state | `python/tests/test_upstream.py`, `csharp/tests/XState.Tests/SharedConformanceTests.cs`, `rust/xstate/tests/upstream.rs` |
-| `reference/` | 2 | 54 machines in XState's JSON format and 4,920 recorded steps, with the effects of each step | `python/tests/test_reference.py`, `csharp/tests/XState.Tests/SharedConformanceTests.cs`, `rust/xstate/tests/reference.rs` |
+| `reference/` | 2 | 58 machines in XState's JSON format and 6,284 recorded steps, with the effects of each step | `python/tests/test_reference.py`, `csharp/tests/XState.Tests/SharedConformanceTests.cs`, `rust/xstate/tests/reference.rs` |
 | `scxml/` | 3 | The script that fetches the pinned SCXML charts | `python/tests/test_scxml.py`, `rust/scxml/tests/scion.rs` |
 
 The [Conformance workflow](../.github/workflows/conformance.yml) checks the files against the JavaScript package. A change in this folder also starts every language's workflow.
@@ -90,6 +90,6 @@ Then run each implementation. When one disagrees with `expected.json`, the imple
 
 | | Tables | Reference | Known differences |
 | --- | --- | --- | --- |
-| Python | 110 of 110 | 54 of 54 machines | None |
-| C# | 110 of 110 | 54 of 54 machines | None |
-| Rust | 110 of 110 | 54 of 54 machines | None |
+| Python | 110 of 110 | 58 of 58 machines | None |
+| C# | 110 of 110 | 58 of 58 machines | None |
+| Rust | 110 of 110 | 58 of 58 machines | None |

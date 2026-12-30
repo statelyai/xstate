@@ -39,7 +39,7 @@ pub struct StateBuilder<C, E> {
     pub(crate) tags: Vec<String>,
     pub(crate) history_default: Vec<String>,
     /// Targets that functions may return, checked when the machine is built.
-    pub(crate) declared_targets: Vec<String>,
+    pub(crate) declared_targets: Declared,
     /// Only the machine's own builder has a context.
     pub(crate) context: Option<C>,
 }
@@ -73,7 +73,7 @@ impl<C, E> StateBuilder<C, E> {
             invoke: Vec::new(),
             tags: Vec::new(),
             history_default: Vec::new(),
-            declared_targets: Vec::new(),
+            declared_targets: Declared::default(),
             context: None,
         }
     }
@@ -320,14 +320,32 @@ impl<C, E: EventType> StateBuilder<C, E> {
         let mut raw: Vec<Raw<C, E>> = Vec::new();
         flatten(self, None, None, &mut nodes, &mut raw)?;
 
-        let mut ids = HashMap::new();
-        for (index, node) in nodes.iter().enumerate() {
-            if ids.insert(node.id.clone(), index).is_some() {
-                return Err(BuildError::DuplicateId {
-                    id: node.id.clone(),
-                });
+        let index_ids = |nodes: &[Node<C, E>]| {
+            let mut ids = HashMap::new();
+            for (index, node) in nodes.iter().enumerate() {
+                if ids.insert(node.id.clone(), index).is_some() {
+                    return Err(BuildError::DuplicateId {
+                        id: node.id.clone(),
+                    });
+                }
             }
+            Ok(ids)
+        };
+        let mut ids = index_ids(&nodes)?;
+        if nodes.iter().any(|node| node.kind == NodeKind::Join) {
+            add_waiting_states(&mut nodes, &mut raw, &ids)?;
+            ids = index_ids(&nodes)?;
         }
+        // A transition to a join leads to the waiting state of its region.
+        let aim = |nodes: &[Node<C, E>], source: usize, target: usize| match nodes[target].kind {
+            NodeKind::Join => {
+                waiting_state(nodes, source, target).ok_or_else(|| BuildError::InvalidState {
+                    state: nodes[target].id.clone(),
+                    reason: format!("is a join, and `{}` cannot lead to it", nodes[source].id),
+                })
+            }
+            _ => Ok(target),
+        };
 
         for (index, raw) in raw.into_iter().enumerate() {
             let state = nodes[index].id.clone();
@@ -349,7 +367,7 @@ impl<C, E: EventType> StateBuilder<C, E> {
                             let mut targets = t
                                 .targets
                                 .iter()
-                                .map(|target| resolve_one(target))
+                                .map(|target| aim(&nodes, index, resolve_one(target)?))
                                 .collect::<Result<Vec<_>, _>>()?;
                             if let Some((a, b)) = exclusive_pair(&nodes, &targets) {
                                 return Err(BuildError::InvalidState {
@@ -438,7 +456,7 @@ impl<C, E: EventType> StateBuilder<C, E> {
                 let parent = nodes[index].parent.expect("a history state has a parent");
                 history_default.extend(nodes[parent].initial);
             }
-            for target in &raw.declared_targets {
+            for target in &raw.declared_targets.all {
                 resolve_one(target)?;
             }
 
@@ -474,11 +492,38 @@ impl<C, E: EventType> StateBuilder<C, E> {
             }
         }
 
+        // The transition each join's parallel state takes once its regions wait.
+        let mut joins = Vec::new();
+        for join in 0..nodes.len() {
+            if nodes[join].kind != NodeKind::Join {
+                continue;
+            }
+            let regions: Vec<(usize, usize)> = (0..nodes.len())
+                .filter(|&n| nodes[n].waiting_for == Some(join))
+                .map(|waiting| (nodes[waiting].parent.expect("a region"), waiting))
+                .collect();
+            let owner = nodes[regions[0].0].parent.expect("a parallel state");
+            let target = aim(&nodes, owner, nodes[join].history_default[0])?;
+            joins.push(crate::machine::JoinEdge {
+                join,
+                owner,
+                regions,
+                handler: Handler::Static {
+                    targets: vec![target],
+                    context: None,
+                    // Without it, a target inside the parallel state would not leave it.
+                    reenter: target == owner || (owner < target && target <= nodes[owner].last),
+                    update: None,
+                },
+            });
+        }
+
         Ok(Machine {
             inner: Arc::new(Inner {
                 id,
                 context,
-                has_always: nodes.iter().any(|node| !node.always.is_empty()),
+                has_always: !joins.is_empty() || nodes.iter().any(|node| !node.always.is_empty()),
+                joins,
                 serial: NEXT_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 nodes,
                 ids,
@@ -497,7 +542,270 @@ struct Raw<C, E> {
     after: Vec<(Duration, RawHandler<C, E>)>,
     on_done: Option<RawHandler<C, E>>,
     history_default: Vec<String>,
-    declared_targets: Vec<String>,
+    declared_targets: Declared,
+}
+
+/// The targets a state's transition functions may return.
+#[derive(Default)]
+pub(crate) struct Declared {
+    pub all: Vec<String>,
+    /// Those of transitions with more than one target.
+    pub together: Vec<String>,
+    /// Those of the branches of a choice state.
+    pub choice: Vec<String>,
+}
+
+/// The ancestor of `source`, or `source` itself, that is a region of a
+/// parallel state beside `join`.
+pub(crate) fn join_region<C, E>(nodes: &[Node<C, E>], source: usize, join: usize) -> Option<usize> {
+    let beside = nodes[join].parent?;
+    let mut node = source;
+    loop {
+        let parent = nodes[node].parent?;
+        if nodes[parent].kind == NodeKind::Parallel && nodes[parent].parent == Some(beside) {
+            return Some(node);
+        }
+        node = parent;
+    }
+}
+
+/// The state where the region of `source` waits at `join`.
+pub(crate) fn waiting_state<C, E>(
+    nodes: &[Node<C, E>],
+    source: usize,
+    join: usize,
+) -> Option<usize> {
+    let region = join_region(nodes, source, join)?;
+    nodes[region]
+        .children
+        .iter()
+        .copied()
+        .find(|&child| nodes[child].waiting_for.is_some() && nodes[child].key == nodes[join].key)
+}
+
+/// Gives each region that leads to a join a waiting state with the join's
+/// key, right after the region and before its first child.
+fn add_waiting_states<C, E>(
+    nodes: &mut Vec<Node<C, E>>,
+    raw: &mut Vec<Raw<C, E>>,
+    ids: &HashMap<String, usize>,
+) -> Result<(), BuildError> {
+    let joins: Vec<usize> = (0..nodes.len())
+        .filter(|&n| nodes[n].kind == NodeKind::Join)
+        .collect();
+    if joins.is_empty() {
+        return Ok(());
+    }
+    let invalid = |join: usize, reason: String| BuildError::InvalidState {
+        state: nodes[join].id.clone(),
+        reason: format!("is a join, and {reason}"),
+    };
+    let resolved = |source: usize, target: &String| resolve_target(nodes, ids, source, target).ok();
+    let is_join = |node: usize| nodes[node].kind == NodeKind::Join;
+    let mut incoming: Vec<Vec<usize>> = vec![Vec::new(); joins.len()];
+    let mut lead = |join: usize, source: usize| -> Result<(), BuildError> {
+        if nodes[source].kind == NodeKind::Final {
+            return Err(invalid(join, format!("the final state `{}` cannot take a transition; target the join from the completion of its parent", nodes[source].id)));
+        }
+        let Some(region) = join_region(nodes, source, join) else {
+            return Err(invalid(
+                join,
+                format!(
+                    "`{}` is not in a region of a parallel state beside it",
+                    nodes[source].id
+                ),
+            ));
+        };
+        let regions = &mut incoming[joins.iter().position(|&j| j == join).expect("a join")];
+        if !regions.contains(&region) {
+            regions.push(region);
+        }
+        Ok(())
+    };
+
+    for (index, raw) in raw.iter().enumerate() {
+        match nodes[index].kind {
+            NodeKind::Join => {
+                // A join can lead to another join.
+                if let Some(target) = raw.history_default.first().and_then(|t| resolved(index, t)) {
+                    if is_join(target) {
+                        lead(target, index)?;
+                    }
+                }
+                continue;
+            }
+            NodeKind::History { .. } => {
+                if let Some(join) = raw
+                    .history_default
+                    .iter()
+                    .filter_map(|t| resolved(index, t))
+                    .find(|&t| is_join(t))
+                {
+                    return Err(invalid(
+                        join,
+                        format!(
+                            "the history state `{}` cannot default to it",
+                            nodes[index].id
+                        ),
+                    ));
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if let Some(initial) = &raw.initial {
+            if let Some(&join) = nodes[index]
+                .children
+                .iter()
+                .find(|&&c| nodes[c].key == *initial && is_join(c))
+            {
+                return Err(invalid(
+                    join,
+                    format!("`{}` cannot start at it", nodes[index].id),
+                ));
+            }
+        }
+        for (targets, problem) in [
+            (
+                &raw.declared_targets.together,
+                "a transition to a join cannot have other targets",
+            ),
+            (
+                &raw.declared_targets.choice,
+                "a choice state cannot lead to it; lead to a state that leads to the join instead",
+            ),
+        ] {
+            if let Some(join) = targets
+                .iter()
+                .filter_map(|t| resolved(index, t))
+                .find(|&t| is_join(t))
+            {
+                return Err(invalid(join, problem.to_owned()));
+            }
+        }
+        for target in &raw.declared_targets.all {
+            if let Some(join) = resolved(index, target).filter(|&t| is_join(t)) {
+                lead(join, index)?;
+            }
+        }
+    }
+
+    // (region, join), so that the last join of the last region comes first:
+    // an insertion then moves no state that is still to be found.
+    let mut insertions: Vec<(usize, usize, String)> = Vec::new();
+    for (&join, regions) in joins.iter().zip(&incoming) {
+        let owner = regions.first().and_then(|&region| nodes[region].parent);
+        if regions.len() < 2 {
+            return Err(invalid(join, "at least two regions must lead to it".into()));
+        }
+        for &region in regions {
+            if nodes[region].parent != owner {
+                return Err(invalid(
+                    join,
+                    "its regions must belong to the same parallel state".into(),
+                ));
+            }
+            if nodes[region].kind != NodeKind::Compound {
+                return Err(invalid(
+                    join,
+                    format!(
+                        "the region `{}` needs child states, so that it can wait at the join",
+                        nodes[region].id
+                    ),
+                ));
+            }
+            if nodes[region]
+                .children
+                .iter()
+                .any(|&c| nodes[c].key == nodes[join].key)
+            {
+                return Err(invalid(
+                    join,
+                    format!(
+                        "the region `{}` already has a child state `{}`",
+                        nodes[region].id, nodes[join].key
+                    ),
+                ));
+            }
+            insertions.push((region, join, nodes[join].key.clone()));
+        }
+    }
+    insertions.sort_unstable_by(|a, b| b.cmp(a));
+    for (region, _, key) in insertions {
+        let at = region + 1;
+        for node in nodes.iter_mut() {
+            if let Some(parent) = &mut node.parent {
+                if *parent >= at {
+                    *parent += 1;
+                }
+            }
+            if node.last >= at {
+                node.last += 1;
+            }
+            for child in &mut node.children {
+                if *child >= at {
+                    *child += 1;
+                }
+            }
+        }
+        let id = match nodes[region].id.as_str() {
+            "" => key.clone(),
+            region => format!("{region}.{key}"),
+        };
+        nodes.insert(
+            at,
+            Node {
+                key,
+                id,
+                parent: Some(region),
+                last: at,
+                children: Vec::new(),
+                kind: NodeKind::Atomic,
+                initial: None,
+                on: Vec::new(),
+                always: Vec::new(),
+                after: Vec::new(),
+                on_done: None,
+                entry: Vec::new(),
+                exit: Vec::new(),
+                invoke: Vec::new(),
+                tags: Vec::new(),
+                history_default: Vec::new(),
+                // Set to the join once every state has its final place.
+                waiting_for: Some(usize::MAX),
+            },
+        );
+        nodes[region].children.insert(0, at);
+        raw.insert(
+            at,
+            Raw {
+                initial: None,
+                on: Vec::new(),
+                always: Vec::new(),
+                after: Vec::new(),
+                on_done: None,
+                history_default: Vec::new(),
+                declared_targets: Declared::default(),
+            },
+        );
+    }
+    for index in 0..nodes.len() {
+        if nodes[index].waiting_for.is_none() {
+            continue;
+        }
+        let owner = nodes[index].parent.and_then(|region| nodes[region].parent);
+        let beside = owner
+            .and_then(|owner| nodes[owner].parent)
+            .expect("a join has a parent");
+        let join = nodes[beside]
+            .children
+            .iter()
+            .copied()
+            .find(|&c| nodes[c].kind == NodeKind::Join && nodes[c].key == nodes[index].key)
+            .expect("the join of a waiting state");
+        nodes[index].waiting_for = Some(join);
+    }
+    Ok(())
 }
 
 /// Two of `targets` that cannot be active together: neither holds the
@@ -556,11 +864,12 @@ fn flatten<C, E>(
         }
     }
     let kind = match state.kind {
-        Some(kind @ (NodeKind::Final | NodeKind::History { .. })) => {
+        Some(kind @ (NodeKind::Final | NodeKind::History { .. } | NodeKind::Join)) => {
             if !state.states.is_empty() {
                 return Err(BuildError::InvalidState {
                     state: id,
-                    reason: "is a final or history state, which cannot have child states".into(),
+                    reason: "is a final, history or join state, which cannot have child states"
+                        .into(),
                 });
             }
             kind
@@ -588,6 +897,7 @@ fn flatten<C, E>(
         invoke: state.invoke,
         tags: state.tags,
         history_default: Vec::new(),
+        waiting_for: None,
     });
     raw.push(Raw {
         initial: state.initial,

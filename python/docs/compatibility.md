@@ -6,7 +6,7 @@ The cases cover flat and parallel states, wildcard events, eventless transitions
 
 | Area | Python behavior |
 | --- | --- |
-| Statecharts | Compound and parallel states, choice, shallow and deep history, multiple targets, routes, reentry, state input, final output, context patches, tags, and rejection reasons. |
+| Statecharts | Compound and parallel states, choice, fork and join, shallow and deep history, multiple targets, routes, reentry, state input, final output, context patches, tags, and rejection reasons. |
 | Event checks | `snapshot.check(event)` reports accepted, partial, rejected, or unhandled. `can` accepts the first two. Both can run transition functions. |
 | Validation | Use `Machine(..., validate=fn)`. The function receives a kind and a value and raises on failure. Kinds are input, event, context, and output. JSON schemas are metadata. |
 | Definitions | The importer accepts data-only MachineJSON with named Python implementations. It requires transition objects, rejects executable expressions, and does not import TypeScript, arbitrary closures, or embedded actor implementations. |

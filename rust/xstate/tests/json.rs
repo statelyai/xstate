@@ -307,11 +307,94 @@ fn what_is_not_run_yet_is_refused_by_name() {
         "$.states.a.on.go.guard: an `@expr` or `@code` expression is not supported by XState for Rust yet"
     );
     assert_eq!(
-        error(
-            json!({ "initial": "a", "states": { "a": {}, "j": { "type": "join", "target": "a" } } })
-        ),
-        "$.states.j: a join state is not supported by XState for Rust yet"
+        error(json!({ "initial": "a", "states": { "a": { "route": {} } } })),
+        "$.states.a.route: a route state is not supported by XState for Rust yet"
     );
+}
+
+fn joined(change: impl FnOnce(&mut Value)) -> Value {
+    let mut definition = json!({
+        "initial": "p",
+        "states": {
+            "p": {
+                "type": "parallel",
+                "states": {
+                    "l": { "initial": "a", "states": { "a": { "on": { "L": { "target": "#j" } } } } },
+                    "r": {
+                        "initial": "a",
+                        "states": {
+                            "a": { "on": { "R": { "target": "b" } } },
+                            "b": { "always": { "target": "#j" }, "on": { "R": { "target": "a" } } }
+                        }
+                    }
+                }
+            },
+            "j": { "id": "j", "type": "join", "target": "end" },
+            "end": {}
+        }
+    });
+    change(&mut definition);
+    definition
+}
+
+#[test]
+fn a_join_is_taken_once_every_region_is_ready() {
+    let machine = JsonMachine::from_json(&joined(|_| {}), Sources::new()).unwrap();
+    let (start, _) = machine.initial();
+    let send = |snapshot: &xstate::Snapshot<Value>, event: &str| {
+        machine.transition(snapshot, JsonEvent::new(event)).0
+    };
+
+    // An event leaves the state: the region waits at the join.
+    let waiting = send(&start, "L");
+    assert_eq!(
+        json!(waiting.value()),
+        json!({ "p": { "l": "j", "r": "a" } })
+    );
+    assert_eq!(json!(send(&waiting, "R").value()), json!("end"));
+
+    // `always` holds the region in its state, where it still handles events.
+    let held = send(&start, "R");
+    assert_eq!(json!(held.value()), json!({ "p": { "l": "a", "r": "b" } }));
+    assert_eq!(
+        json!(send(&send(&held, "R"), "L").value()),
+        json!({ "p": { "l": "j", "r": "a" } })
+    );
+    assert_eq!(json!(send(&held, "L").value()), json!("end"));
+
+    // A waiting region is part of the value, so a snapshot keeps it.
+    let saved = serde_json::to_string(&waiting).unwrap();
+    let restored: xstate::Snapshot<Value> = serde_json::from_str(&saved).unwrap();
+    assert_eq!(json!(send(&restored, "R").value()), json!("end"));
+}
+
+#[test]
+fn join_rules() {
+    assert_eq!(
+        error(joined(|d| d["states"]["j"] = json!({ "type": "join" }))),
+        "$.states.j: a join state needs one `target`"
+    );
+    assert_eq!(
+        error(joined(|d| d["states"]["j"]["entry"] = json!([]))),
+        "$.states.j: a join cannot declare `entry`"
+    );
+    for change in [
+        // One region is not enough.
+        (|d: &mut Value| d["states"]["p"]["states"]["r"]["states"]["b"] = json!({}))
+            as fn(&mut Value),
+        // Only a region of the parallel state beside the join leads to it.
+        |d| d["states"]["end"] = json!({ "on": { "X": { "target": "#j" } } }),
+        // A transition to a join has no other target.
+        |d| {
+            d["states"]["p"]["states"]["l"]["states"]["a"]["on"]["L"]["target"] =
+                json!(["#j", "#end"])
+        },
+        // A region cannot have a child with the join's key.
+        |d| d["states"]["p"]["states"]["l"]["states"]["j"] = json!({}),
+    ] {
+        let error = error(joined(change));
+        assert!(error.contains("is a join, and"), "{error}");
+    }
 }
 
 #[test]

@@ -68,7 +68,7 @@ Three levels. An implementation states which it passes, in its README.
 | Level | What | Source |
 | --- | --- | --- |
 | 1. Tables | The transition tables taken from `packages/core/test`: 110 rows of machine, start state, events, expected state. | [`conformance/tables`](conformance/README.md) |
-| 2. Reference | Shared JSON definitions, loaded through the implementation's JSON import. Every sequence of up to four events is compared with what the pinned JavaScript package recorded: value, context, status, output and tags after every step, and the effects the step asked for, in order (actions, emitted events, timers set and cancelled, children started and stopped). | [`conformance/reference`](conformance/README.md): 54 machines, 4,920 steps, including steps where a timer fires or a child finishes |
+| 2. Reference | Shared JSON definitions, loaded through the implementation's JSON import. Every sequence of up to four events is compared with what the pinned JavaScript package recorded: value, context, status, output and tags after every step, and the effects the step asked for, in order (actions, emitted events, timers set and cancelled, children started and stopped). | [`conformance/reference`](conformance/README.md): 58 machines, 6,284 steps, including steps where a timer fires or a child finishes |
 | 3. SCXML | The W3C SCXML 1.0 IRP tests, through the implementation's SCXML import. | `conformance/scxml/fetch.sh` (Python, Rust), `csharp/tests/XState.Scxml.Tests/w3c` |
 
 Rules for all three:
@@ -99,9 +99,9 @@ As of 2026-12-29, from each folder's README and tests.
 | --- | --- | --- | --- |
 | Follows | `6.0.0-beta.16` | `6.0.0-beta.16` for the shared tests | `6.0.0-beta.16` |
 | Level 1: tables | 110 of 110 | 110 of 110 | 110 of 110 |
-| Level 2: reference, effects included | 54 of 54 machines | 54 of 54 machines | 54 of 54 machines, 4,920 steps |
+| Level 2: reference, effects included | 58 of 58 machines | 58 of 58 machines | 58 of 58 machines, 6,284 steps |
 | Level 3: SCXML | 316 SCION fixtures (127 supplemental, 189 W3C), through a test adapter. No import API | 180 of 196 W3C tests, through `XState.Scxml` | The same 316 SCION fixtures as Python, all passing, through a test runner (`rust/scxml`). No import API |
-| Machine JSON import | Yes, without expressions | Yes | Yes, without expressions, join or route states (`json` feature) |
+| Machine JSON import | Yes, without expressions | Yes | Yes, without expressions or route states (`json` feature) |
 | Persistence | Snapshots, children and timers | Snapshots, `persisted-snapshot/v1` JSON | Snapshots only |
 | Typed events and context | Dataclasses, checked by type checkers | Records, `On<Toggle>` | Enums. Event keys give handlers the typed payload; state names can be an enum. Paths, ids and reachability are checked when the machine is built |
 | Guide and example in the package | Yes | No | Yes (`AGENTS.md`, `examples/checkout.rs`) |
@@ -109,7 +109,7 @@ As of 2026-12-29, from each folder's README and tests.
 
 ## Open questions
 
-- **Join states.** Python, C# and Rust have fork states and refuse a join. No shared case has one.
+- **A child that starts and stops in one step.** JavaScript asks to stop it and then to start it. Python and Rust ask for neither. No shared case covers it, because the start that JavaScript asks for looks like a mistake there.
 - **JavaScript on the shared files.** `packages/core` produces the expected results but does not run the tables or cases as part of `pnpm test`. The Conformance workflow checks them against the published package instead.
 - **One SCXML suite.** Python and Rust run the SCION fixtures and C# the W3C IRP files. They overlap but are not the same set.
 - **Expressions.** `@expr` and `@code` need an evaluator per language. Until one expression language is chosen for all, a definition that uses them is not portable.
