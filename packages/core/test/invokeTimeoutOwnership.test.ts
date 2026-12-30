@@ -334,9 +334,9 @@ it('keeps the second region’s child and deadline when the first region exits',
 it('does not deliver or persist a previous session’s timeout after a child restart', () => {
   const clock = new SimulatedClock();
   const fired = vi.fn();
-  const parent = (logic: typeof worker) =>
+  const parent = (restart: boolean) =>
     createMachine({
-      actors: { worker: logic },
+      actors: { worker: restart ? worker.provide({}) : worker },
       on: {
         'xstate.timeout.actor': () => {
           fired('parent');
@@ -356,9 +356,9 @@ it('does not deliver or persist a previous session’s timeout after a child res
         }
       }
     });
-  const actor = createActor(parent(worker), { clock }).start();
+  const actor = createActor(parent(false), { clock }).start();
   const first = actor.getSnapshot().children.slot;
-  expect(_hotSwapActorLogic(actor, parent(worker.provide({})))).toBe(true);
+  expect(_hotSwapActorLogic(actor, parent(true))).toBe(true);
   expect(actor.getSnapshot().children.slot).not.toBe(first);
   expect.soft(actor.getPersistedSnapshot()).toMatchObject({ timers: [] });
   clock.increment(51);
