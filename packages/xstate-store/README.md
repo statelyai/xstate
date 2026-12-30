@@ -1,6 +1,6 @@
 # `@xstate/store`
 
-XState Store is a library for **simple event-based state management**. If you want a state management library that allows you to update a store's state via events, `@xstate/store` is a great option. If you need more complex application logic needs, like state machines/statecharts, effects, communicating actors, and more, consider [using XState instead](https://github.com/statelyai/xstate).
+XState Store is a library for **simple event-based state management**. If you want a state management library that allows you to update a store's state via events, `@xstate/store` is a great option. If you need more complex application logic, like state machines/statecharts, effects, communicating actors, and more, consider [using XState instead](https://github.com/statelyai/xstate).
 
 <!-- store capabilities from src/index.ts and runtime dependency requirements from package.json -->
 
@@ -15,9 +15,9 @@ XState Store is a library for **simple event-based state management**. If you wa
 ## Installation
 
 ```bash
-# yarn add @xstate/store
-# pnpm add @xstate/store
-npm install @xstate/store
+# yarn add @xstate/store@alpha
+# pnpm add @xstate/store@alpha
+npm install @xstate/store@alpha
 ```
 
 ## XState integration
@@ -310,7 +310,7 @@ on: {
     return produce(context, (draft) => {
       draft.donuts--;
     });
-  };
+  }
 }
 ```
 
@@ -329,7 +329,7 @@ on: {
       }
 
       draft.donuts--;
-    });
+    })
 }
 ```
 
@@ -356,9 +356,10 @@ const donutStore = createStore({
     //   type: 'changeFlavor';
     //   flavor: string;
     // }
-    changeFlavor: (context, event: { flavor: string }) => {
-      context.favoriteFlavor = event.flavor;
-    }
+    changeFlavor: (context, event: { flavor: string }) => ({
+      ...context,
+      favoriteFlavor: event.flavor
+    })
   }
 });
 
