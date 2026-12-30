@@ -77,14 +77,14 @@ export type ObservableActorLogic<
  * const logic = createObservableLogic<Context, Input>(
  *   ({ input, self }) => {
  *     self;
- *     // ^? ObservableActor<Event, Input>
+ *     // ^? ObservableActorRef<Context>
  *
  *     return interval(input.period ?? 1_000);
  *   }
  * );
  *
  * const actor = createActor(logic, { input: { period: 2_000 } });
- * //    ^? ObservableActor<Event, Input>
+ * //    ^? ObservableActorRef<Context>
  * ```
  *
  * @see {@link createObservableLogic}
@@ -199,7 +199,7 @@ export interface EventObservableLogicConfig<
  *   one argument, an object with the following properties:
  *
  *   - `input` - Data that was provided to the observable actor
- *   - `self` - The parent actor
+ *   - `self` - The observable actor itself
  *   - `system` - The actor system to which the observable actor belongs
  *
  *   It should return a {@link Subscribable}, which is compatible with an RxJS
@@ -347,10 +347,12 @@ export function createObservableLogic<
  *
  * Event observable actor logic is described by an observable stream of
  * {@link https://stately.ai/docs/transitions#event-objects | event objects}.
- * Actors created from event observable logic (“event observable actors”) can:
+ * Actors created from event observable logic ("event observable actors") can:
  *
- * - Implicitly send events to its parent actor
- * - Emit snapshots of its emitted event objects
+ * - Send each event emitted by the observable to their parent actor
+ *
+ * Unlike {@link createObservableLogic}, event observable actors do not store
+ * emitted events in snapshot `context`.
  *
  * Sending events to event observable actors will have no effect.
  *
@@ -386,7 +388,7 @@ export function createObservableLogic<
  *   properties:
  *
  *   - `input` - Data that was provided to the event observable actor
- *   - `self` - The parent actor
+ *   - `self` - The event observable actor itself
  *   - `system` - The actor system to which the event observable actor belongs.
  *
  *   It should return a {@link Subscribable}, which is compatible with an RxJS

@@ -118,7 +118,7 @@ export type CallbackLogicFunction<
   input: TInput;
   /** The actor system to which the callback actor belongs */
   system: AnyActorSystem;
-  /** The parent actor of the callback actor */
+  /** The callback actor itself */
   self: CallbackActorRef<TEvent>;
   /** A function that can send events back to the parent actor */
   sendBack: (event: TSentEvent) => void;
@@ -158,16 +158,19 @@ export interface CallbackLogicConfig<
  * - Receive events via the `receive` function
  * - Send events to the parent actor via the `sendBack` function
  *
- * Callback actors are a bit different from other actors in that they:
+ * Callback actors differ from other actors in that they:
  *
  * - Do not work with `onDone`
- * - Do not produce a snapshot using `.getSnapshot()`
- * - Do not emit values when used with `.subscribe()`
- * - Can not be stopped with `.stop()`
+ * - Do not maintain a `context` or produce an `output` value
+ *
+ * `.getSnapshot()` still returns a {@link CallbackSnapshot}, and `.subscribe()`
+ * notifies observers with that snapshot.
  *
  * @example
  *
  * ```typescript
+ * import { createCallbackLogic } from 'xstate';
+ *
  * const callbackLogic = createCallbackLogic(({ sendBack, receive }) => {
  *   let lockStatus = 'unlocked';
  *
@@ -194,18 +197,18 @@ export interface CallbackLogicConfig<
  * });
  * ```
  *
- * @param callback - The callback function used to describe the callback logic
+ * @param callback - The callback function used to describe the callback logic.
  *   The callback function is passed an object with the following properties:
  *
- *   - `receive` - A function that can send events back to the parent actor; the
- *       listener is then called whenever events are received by the callback
- *       actor
+ *   - `receive` - A function that registers a listener called whenever the
+ *       callback actor receives an event
  *   - `sendBack` - A function that can send events back to the parent actor
  *   - `input` - Data that was provided to the callback actor
- *   - `self` - The parent actor of the callback actor
- *   - `system` - The actor system to which the callback actor belongs The callback
- *       function can (optionally) return a cleanup function, which is called
- *       when the actor is stopped.
+ *   - `self` - The callback actor itself
+ *   - `system` - The actor system to which the callback actor belongs.
+ *
+ *   The callback function can return a cleanup function that runs when the
+ *   actor stops.
  *
  * @returns Callback logic
  * @see {@link CallbackLogicFunction} for more information about the callback function and its object argument
