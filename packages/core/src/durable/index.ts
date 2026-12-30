@@ -168,12 +168,39 @@ function restoreChildSessions(
     ReturnType<typeof prepareMachineSnapshot> | { error: unknown }
   >();
   const legacyInactive: string[] = [];
+  function savedChildren(snapshot: unknown) {
+    return isSnapshotRecord(snapshot) && isSnapshotRecord(snapshot.children)
+      ? Object.entries(snapshot.children)
+      : [];
+  }
+
+  // A retired subtree has no current logic. Only follow embedded records
+  // with matching addresses, since custom data may also contain children.
+  function retire(snapshot: unknown, parent: string) {
+    for (const [id, child] of savedChildren(snapshot)) {
+      const address = parent + '/' + encodeAddressSegment(id);
+      if (
+        isSnapshotRecord(child) &&
+        !child.remote &&
+        child.address === address &&
+        isSnapshotRecord(child.snapshot)
+      ) {
+        if (!unmatched.delete(address) && child.snapshot.status === 'active') {
+          throw new RangeError('Missing checkpoint childSessions entry.');
+        }
+        retire(child.snapshot, address);
+      }
+    }
+  }
+
   const visit = (
     state: Snapshot<unknown>,
     parent: string,
-    source: AnyActorLogic
+    source: AnyActorLogic,
+    original: unknown
   ) => {
     if (!(source instanceof StateMachine)) return;
+    const saved = savedChildren(original);
     let prepared;
     try {
       prepared = prepareMachineSnapshot(source, state);
@@ -181,13 +208,33 @@ function restoreChildSessions(
       if (parent === root) throw error;
       // Let the actor's restore hook handle the failure. No descendants will start.
       machines.set(parent, { error });
-      for (const address of unmatched) {
-        if (address.startsWith(parent + '/')) unmatched.delete(address);
-      }
+      retire(original, parent);
       return;
     }
     machines.set(parent, prepared);
     const { snapshotChildren, childLogics } = prepared;
+    const retained = new Map<string, unknown>();
+    // Match the map against what was saved, before migration added or
+    // removed children. Only retained addresses reuse a session.
+    for (const [id, child] of saved) {
+      if (!isSnapshotRecord(child) || child.remote) continue;
+      const address = parent + '/' + encodeAddressSegment(id);
+      if (child.address !== address || !isSnapshotRecord(child.snapshot)) {
+        throw new TypeError(
+          'Invalid embedded child address or snapshot in checkpoint childSessions.'
+        );
+      }
+      const recorded = unmatched.delete(address);
+      if (!recorded && child.snapshot.status === 'active') {
+        throw new RangeError('Missing checkpoint childSessions entry.');
+      }
+      if (!Object.hasOwn(snapshotChildren, id) || snapshotChildren[id].remote) {
+        retire(child.snapshot, address);
+        continue;
+      }
+      if (!recorded) legacyInactive.push(address);
+      retained.set(id, child.snapshot);
+    }
     for (const [id, child] of Object.entries(snapshotChildren)) {
       if (child.remote) continue;
       const address = parent + '/' + encodeAddressSegment(id);
@@ -196,16 +243,10 @@ function restoreChildSessions(
           'Invalid embedded child address or snapshot in checkpoint childSessions.'
         );
       }
-      if (!unmatched.delete(address)) {
-        if (child.snapshot.status === 'active') {
-          throw new RangeError('Missing checkpoint childSessions entry.');
-        }
-        legacyInactive.push(address);
-      }
-      visit(child.snapshot, address, childLogics.get(id)!);
+      visit(child.snapshot, address, childLogics.get(id)!, retained.get(id));
     }
   };
-  visit(checkpoint.snapshot, root, logic);
+  visit(checkpoint.snapshot, root, logic, checkpoint.snapshot);
   if (unmatched.size) {
     throw new TypeError('Unknown address in checkpoint childSessions.');
   }
@@ -1096,6 +1137,15 @@ export function createDurable<TLogic extends AnyActorLogic>(
       const { snapshot, scope } = inExecution(() =>
         withExecutionIdentity(executionIdentity, () => {
           const scope = createInertActorScope(logic);
+          if (prepared && checkpoint?.nextSessionId !== undefined) {
+            // Materialize the root first, then reserve the saved range before
+            // restore hooks or newly migrated children can allocate sessions.
+            const identity = scope.system._identity;
+            identity.nextSessionId = Math.max(
+              identity.nextSessionId,
+              checkpoint.nextSessionId
+            );
+          }
           const snapshot = restoreLogicSnapshot(
             logic,
             persistedSnapshot,

@@ -6,6 +6,7 @@ import {
   stopActor,
   types,
   type AnyEventObject,
+  type AnyActor,
   type AnyActorLogic
 } from '../src/index.ts';
 import {
@@ -509,6 +510,160 @@ function withWorker(worker: AnyActorLogic) {
     invoke: { id: 'worker', src: 'worker' }
   });
 }
+
+function migratingTree(
+  version: string,
+  ids: string[],
+  migrate?: (snapshot: any) => unknown
+) {
+  const branch = createMachine({
+    id: 'branch',
+    version,
+    actors: { worker },
+    invoke: ids.map((id) => ({ id, src: 'worker' as const })),
+    migrate
+  });
+  return createMachine({
+    id: 'tree',
+    version: '1',
+    actors: { branch, worker },
+    invoke: [
+      { id: 'branch', src: 'branch' },
+      { id: 'sibling', src: 'worker' }
+    ]
+  });
+}
+
+function saveTree(ids: string[]) {
+  const host = createDurable(migratingTree('1', ids), adapter('run'));
+  return roundTrip(host.checkpoint(host.initialTransition()[0]));
+}
+
+it.each([true, false])(
+  'reconciles an embedded migration (adding a leaf: %s)',
+  (adding) => {
+    const before = ['keep', ...(adding ? [] : ['old'])];
+    const after = ['keep', ...(adding ? ['new'] : [])];
+    const saved = saveTree(before);
+    const template = JSON.parse(JSON.stringify(saveTree(after)));
+    let calls = 0;
+    const updated = migratingTree('2', after, (snapshot) => {
+      calls++;
+      return {
+        ...snapshot,
+        children: template.snapshot.children.branch.snapshot.children
+      };
+    });
+    const host = () => createDurable(updated, adapter('run'));
+    const replay = host();
+    const [state] = replay.restore(saved);
+    const next = roundTrip(replay.checkpoint(state));
+    const { childSessions: map, nextSessionId: floor } = saved;
+    expect(next.childSessions).toEqual({
+      'tree/branch': map!['tree/branch'],
+      'tree/sibling': map!['tree/sibling'],
+      'tree/branch/keep': map!['tree/branch/keep'],
+      ...(adding && { 'tree/branch/new': floor })
+    });
+    expect(next.nextSessionId).toBe(floor! + Number(adding));
+    const again = host();
+    expect(roundTrip(again.checkpoint(again.restore(next)[0]))).toEqual(next);
+    expect(calls).toBe(1);
+  }
+);
+
+it('rejects invalid saved sessions even when a branch migrates', () => {
+  const saved = saveTree(['keep', 'old']);
+  const updated = migratingTree('2', ['keep'], (snapshot) => ({
+    ...snapshot,
+    children: { keep: snapshot.children.keep }
+  }));
+  const restore = (input: typeof saved) =>
+    createDurable(updated, adapter('run')).restore(input);
+  for (const address of [
+    'tree/sibling',
+    'tree/branch/keep',
+    'tree/branch/old'
+  ]) {
+    const copy = roundTrip(saved);
+    delete copy.childSessions![address];
+    expect(() => restore(copy)).toThrow(/childSessions/);
+  }
+  for (const address of [
+    'tree/branch/ghost',
+    'tree/branch/old/ghost',
+    'tree/ghost'
+  ]) {
+    const copy = roundTrip(saved);
+    copy.childSessions![address] = copy.nextSessionId!;
+    copy.nextSessionId = copy.nextSessionId! + 1;
+    expect(() => restore(copy)).toThrow(/childSessions/);
+  }
+  const bad = JSON.parse(JSON.stringify(saved));
+  bad.snapshot.children.branch.snapshot.children.old.address = 'wrong';
+  expect(() => restore(bad)).toThrow(/address/);
+  const conflict = roundTrip(saved);
+  conflict.childSessions!['tree/branch/old'] =
+    conflict.childSessions!['tree/sibling'];
+  expect(() => restore(conflict)).toThrow(/childSessions/);
+});
+
+it('reserves pinned sessions before a custom restore hook starts a helper', async () => {
+  const inner = createMachine({
+    id: 'inner',
+    actors: { worker },
+    invoke: { id: 'helper', src: 'worker' }
+  });
+  const helpers: AnyActor[] = [];
+  let delivered = 0;
+  const custom: AnyActorLogic = {
+    getInitialSnapshot: () => ({ status: 'active', context: {} }),
+    initialTransition: () => [{ status: 'active', context: {} }, []],
+    transition: (snapshot, event) => {
+      if (event.type === 'PING') delivered++;
+      return [snapshot, []];
+    },
+    getPersistedSnapshot: (snapshot) => snapshot,
+    restoreSnapshot: (snapshot, scope) => {
+      helpers.push(
+        inner.initialTransition(undefined, scope!)[0].children.helper!
+      );
+      return snapshot;
+    }
+  };
+  const pair = createMachine({
+    id: 'pair',
+    version: '1',
+    actors: { custom, worker },
+    invoke: [
+      { id: 'owner', src: 'custom' },
+      { id: 'sibling', src: 'worker' }
+    ]
+  });
+  const host = () => createDurable(pair, adapter('run'));
+  const live = host();
+  let saved = roundTrip(live.checkpoint(live.initialTransition()[0]));
+  for (let i = 0; i < 2; i++) {
+    const replay = host();
+    const [state, effects] = replay.restore(saved);
+    await replay.executeEffects(effects);
+    expect(helpers).toHaveLength(i + 1);
+    const helper = helpers[i];
+    helper.start();
+    const owner = state.children.owner!;
+    expect([
+      owner.sessionId,
+      state.children.sibling!.sessionId,
+      helper.sessionId
+    ]).toEqual(['run:1', 'run:2', 'run:' + (3 + i)]);
+    deliverEvent(helper, { '@actor': owner.address } as unknown as AnyActor, {
+      type: 'PING'
+    });
+    expect(delivered).toBe(i + 1);
+    saved = roundTrip(replay.checkpoint(state));
+    expect(saved.nextSessionId).toBe(4 + i);
+  }
+});
 
 it('migrates a pinned worker once before validating its state', () => {
   const old = createMachine({

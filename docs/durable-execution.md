@@ -143,6 +143,11 @@ its own journaled result and ignore a late result from the first job.
 The counter keeps future session numbers in sync with full replay.
 Completions saved in the inbox follow the restored child.
 
+If an embedded machine migrates its snapshot, children that keep their
+logical addresses keep their sessions. New children and actors created
+by restore hooks receive fresh session numbers. Removing a child during
+migration does not free its number for reuse.
+
 Older checkpoints and bare snapshots still load. To recover exact session
 IDs, replay the full journal if the counter is missing or a child whose
 reply you need lacks a saved session number. Older checkpoints that saved
