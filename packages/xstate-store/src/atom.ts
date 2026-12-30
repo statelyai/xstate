@@ -42,6 +42,8 @@ class SignalNode implements ReactiveNode {
   _fn: any;
   /** Comparator function (atoms) or `isFn` boolean (subscriptions). */
   _compare: any;
+  /** Error of the last evaluation (computed atoms). */
+  _failure: { error: unknown; operationId: number } | undefined;
 
   constructor(flags: ReactiveFlags, value: any, fn: any, compare: any) {
     this.deps = undefined;
@@ -52,6 +54,7 @@ class SignalNode implements ReactiveNode {
     this._value = value;
     this._fn = fn;
     this._compare = compare;
+    this._failure = undefined;
   }
 }
 
@@ -70,6 +73,7 @@ let pendingObservedNodes: Set<SignalNode>;
 let pendingSources: Set<SignalNode>;
 let hasPendingSources = false;
 let operationDepth = 0;
+let operationId = 0;
 let settlingSources = false;
 let observeNode: typeof observe | undefined;
 let scheduleObservedNode: ((node: SignalNode) => void) | undefined;
@@ -173,8 +177,9 @@ function settleSources(): void {
 
 // Hold depth even before any source exists: user code can create the first one.
 function endOperation(): void {
-  if (!--operationDepth && settleObservedGraph !== undefined) {
-    settleObservedGraph();
+  if (!--operationDepth) {
+    ++operationId;
+    settleObservedGraph?.();
   }
 }
 
@@ -216,7 +221,9 @@ function updateComputed(atom: SignalNode): boolean {
   ++cycle;
   atom.depsTail = undefined;
   atom.flags = ReactiveFlags.Mutable | ReactiveFlags.RecursedCheck;
-  let changed = false;
+  // Recovering from an error is a change even if the value is the same
+  let changed = atom._failure !== undefined;
+  atom._failure = undefined;
   try {
     const oldValue = atom._value;
     // Call user callbacks through locals so `this` stays undefined.
@@ -232,12 +239,12 @@ function updateComputed(atom: SignalNode): boolean {
       atom._value = newValue;
       changed = true;
     }
+  } catch (error) {
+    atom._failure = { error, operationId };
+    changed = true;
   } finally {
     activeSub = prevSub;
     atom.flags &= ~ReactiveFlags.RecursedCheck;
-    if (atom._value === UNINITIALIZED) {
-      atom.flags |= ReactiveFlags.Dirty;
-    }
     const depsTail = (atom as ReactiveNode).depsTail;
     if (
       depsTail !== undefined
@@ -286,6 +293,16 @@ function reconcileComputed(atom: SignalNode): void {
   }
 }
 
+function readComputed(atom: SignalNode): any {
+  if (atom.flags & (ReactiveFlags.Dirty | ReactiveFlags.Pending)) {
+    reconcileComputed(atom);
+  }
+  if (atom._failure !== undefined) {
+    throw atom._failure.error;
+  }
+  return atom._value;
+}
+
 function notifySubscription(sub: SignalNode): void {
   const flags = sub.flags;
   if (flags === ReactiveFlags.None) {
@@ -300,20 +317,15 @@ function notifySubscription(sub: SignalNode): void {
     activeSub = undefined;
     sub.flags = ReactiveFlags.Watching | ReactiveFlags.RecursedCheck;
     try {
-      if (atom.flags & (ReactiveFlags.Dirty | ReactiveFlags.Pending)) {
-        reconcileComputed(atom);
-      }
+      const value = readComputed(atom);
       if (sub._compare) {
         const listener: (value: any) => void = sub._fn;
-        listener(atom._value);
+        listener(value);
       } else {
-        (sub._fn as Observer<any>).next?.(atom._value);
+        (sub._fn as Observer<any>).next?.(value);
       }
-      if (
-        sub.flags !== ReactiveFlags.None &&
-        atom.flags & (ReactiveFlags.Dirty | ReactiveFlags.Pending)
-      ) {
-        reconcileComputed(atom);
+      if (sub.flags !== ReactiveFlags.None) {
+        readComputed(atom);
       }
     } finally {
       activeSub = prevSub;
@@ -399,7 +411,8 @@ function updateNodeSnapshot<T>(
   compare: (previous: T, next: T) => boolean = Object.is
 ): void {
   // Settling changes the value without recollecting the getter's dependencies.
-  if (!compare(node._value, nextValue)) {
+  if (node._failure !== undefined || !compare(node._value, nextValue)) {
+    node._failure = undefined;
     node._value = nextValue;
     const subs = node.subs;
     if (subs !== undefined) {
@@ -471,13 +484,17 @@ function createComputedAtomInternal<T>(
     compare === Object.is ? undefined : compare
   );
   const get = (): T => {
-    if (node.flags & (ReactiveFlags.Dirty | ReactiveFlags.Pending)) {
-      reconcileComputed(node);
+    // The cause may be outside the graph so retry once per operation
+    if (
+      node._failure !== undefined &&
+      node._failure.operationId !== operationId
+    ) {
+      node.flags |= ReactiveFlags.Dirty;
     }
     if (activeSub !== undefined) {
       link(node, activeSub, cycle);
     }
-    const snapshot = node._value;
+    const snapshot = readComputed(node);
     if (hasPendingSources && !operationDepth) {
       settleObservedGraph!();
     }
