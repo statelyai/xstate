@@ -3,6 +3,7 @@ import {
   createAsyncLogic,
   createMachine,
   createStepLogic,
+  InvalidSnapshotError,
   stopActor,
   types,
   type AnyEventObject,
@@ -605,6 +606,53 @@ it.each([{ cursor: 'abc' }, { cursor: 'abc', status: 'pending' }])(
   }
 );
 
+it.each([
+  {},
+  { cursor: 'abc' },
+  { cursor: 'abc', status: 'pending' },
+  { cursor: 'abc', status: 'bad' }
+])('retires a recorded custom leaf with payload %j', (data) => {
+  const branch = createMachine({
+    actors: { leaf: customCursor(data), worker },
+    invoke: [
+      { id: 'leaf', src: 'leaf' },
+      { id: 'peer', src: 'worker' }
+    ]
+  });
+  const live = createDurable(withWorker(branch), adapter('run'));
+  const saved = roundTrip(live.checkpoint(live.initialTransition()[0]));
+  const machine = createMachine({
+    id: 'parent',
+    version: '2',
+    migrate: (s) => ({ ...s, children: {} })
+  });
+  const host = () => createDurable(machine, adapter('run'));
+  const replay = host();
+  const [state] = replay.restore(saved);
+  expect(state.children).toEqual({});
+  expect(replay.checkpoint(state).childSessions).toBeUndefined();
+  expect(replay.checkpoint(state).nextSessionId).toBe(4);
+
+  const invalid = JSON.parse(JSON.stringify(saved));
+  invalid.snapshot.children.worker.snapshot.status = 'bad';
+  expect(() => host().restore(invalid)).toThrow(/Unknown address/);
+  delete saved.childSessions!['parent/worker/leaf'];
+  expect(() => host().restore(saved)).toThrow(
+    /Missing checkpoint childSessions/
+  );
+});
+
+it('uses snapshot validation for malformed counter-only checkpoints', () => {
+  const host = () => createDurable(parent, adapter('run'));
+  const live = host();
+  const saved = JSON.parse(
+    JSON.stringify(live.checkpoint(live.initialTransition()[0]))
+  );
+  delete saved.childSessions;
+  saved.snapshot.children.worker = null;
+  expect(() => host().restore(saved)).toThrow(InvalidSnapshotError);
+});
+
 it('keeps in-memory inline actor sources on pinned restore', () => {
   const inline = createMachine({
     id: 'inline',
@@ -924,7 +972,7 @@ it.each([false, true])(
       { address: 'wrong' },
       { remote: true },
       { snapshot: null },
-      { snapshot: {} },
+      { snapshot: [] },
       { src: 42 }
     ]) {
       const bad = JSON.parse(JSON.stringify(saved));

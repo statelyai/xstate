@@ -204,7 +204,6 @@ function restoreChildSessions(
     if (
       child.address !== address ||
       !isSnapshotRecord(child.snapshot) ||
-      (retired && !isSnapshotStatus(child.snapshot.status)) ||
       (src !== undefined &&
         typeof src !== 'string' &&
         (retired ||
@@ -219,6 +218,7 @@ function restoreChildSessions(
         'Invalid embedded child address or snapshot in checkpoint childSessions.'
       );
     }
+    // A recorded leaf may persist custom data without an XState status.
     const recorded = unmatched.delete(address);
     if (
       !recorded &&
@@ -1237,8 +1237,8 @@ export function createDurable<TLogic extends AnyActorLogic>(
             checkpoint?.nextSessionId !== undefined &&
             (prepared ||
               !(logic instanceof StateMachine) ||
-              !savedChildren(checkpoint.snapshot).some(([, child]) =>
-                isEmbeddedChild(child)
+              !savedChildren(checkpoint.snapshot).some(
+                ([, child]) => isSnapshotRecord(child) && !child.remote
               ))
           ) {
             // Materialize the root first, then reserve the saved range before
