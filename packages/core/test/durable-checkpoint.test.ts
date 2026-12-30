@@ -511,6 +511,172 @@ function withWorker(worker: AnyActorLogic) {
   });
 }
 
+it.each([false, true])(
+  'reserves the counter before a migration adds a job (remote: %s)',
+  async (remote) => {
+    const live = createDurable(parent, adapter('queue'));
+    const [initial, start] = live.initialTransition();
+    await live.executeEffects(start);
+    const template = roundTrip(live.checkpoint(initial));
+    const byAddress = roundTrip(
+      live.checkpoint(initial, { embedChildren: false })
+    );
+    const [busy, work] = live.transition(initial, { type: 'GO' });
+    await live.executeEffects(work);
+    const stale = await live.waitForEvent();
+    const [done] = live.transition(busy, stale);
+    const saved = remote ? byAddress : roundTrip(live.checkpoint(done));
+    expect(saved.childSessions).toBeUndefined();
+    expect(saved.nextSessionId).toBe(2);
+    const updated = createMachine({
+      id: 'parent',
+      version: '2',
+      actors: { worker },
+      initial: 'working',
+      states: {
+        working: {
+          invoke: { id: 'worker', src: 'worker', onDone: { target: 'success' } }
+        },
+        success: {}
+      },
+      migrate: () => template.snapshot
+    });
+    const replay = createDurable(updated, adapter('queue'));
+    const [restored] = replay.restore(saved);
+    expect(restored.children.worker!.sessionId).toBe('queue:2');
+    expect(replay.transition(restored, stale)[0].value).toBe('working');
+    expect(replay.checkpoint(restored).nextSessionId).toBe(3);
+  }
+);
+
+it('reserves the saved counter before a custom root restores a helper', () => {
+  const ids: string[] = [];
+  const root: AnyActorLogic = {
+    getInitialSnapshot: () => ({ status: 'active' }),
+    initialTransition: (_, scope) => {
+      ids.push(
+        parent.initialTransition(undefined, scope)[0].children.worker!
+          .sessionId!
+      );
+      return [{ status: 'active' }, []];
+    },
+    transition: (s) => [s, []],
+    getPersistedSnapshot: (s) => s,
+    restoreSnapshot: (s, scope) => {
+      ids.push(
+        parent.initialTransition(undefined, scope!)[0].children.worker!
+          .sessionId!
+      );
+      return s;
+    }
+  };
+  const host = () => createDurable(root, adapter('queue'));
+  const live = host();
+  const saved = roundTrip(live.checkpoint(live.initialTransition()[0]));
+  expect(saved.childSessions).toBeUndefined();
+  host().restore(saved);
+  expect(ids).toEqual(['queue:1', 'queue:2']);
+});
+
+function customCursor(data: object): AnyActorLogic {
+  return {
+    getInitialSnapshot: () => ({ status: 'active' }),
+    initialTransition: () => [{ status: 'active' }, []],
+    transition: (s) => [s, []],
+    getPersistedSnapshot: () =>
+      data as ReturnType<AnyActorLogic['getPersistedSnapshot']>,
+    restoreSnapshot: (s) => ({ status: 'active', context: s })
+  };
+}
+
+it.each([{ cursor: 'abc' }, { cursor: 'abc', status: 'pending' }])(
+  'restores custom payload %j with a recorded session',
+  (data) => {
+    const host = () =>
+      createDurable(withWorker(customCursor(data)), adapter('run'));
+    const live = host();
+    const saved = roundTrip(live.checkpoint(live.initialTransition()[0]));
+    expect(
+      host().restore(saved)[0].children.worker!.getSnapshot().context
+    ).toEqual(data);
+    expect(() => host().restore({ ...saved, childSessions: {} })).toThrow(
+      /Missing checkpoint/
+    );
+  }
+);
+
+it('keeps in-memory inline actor sources on pinned restore', () => {
+  const inline = createMachine({
+    id: 'inline',
+    entry: (_, enq) => enq.spawn(worker, { id: 'child' })
+  });
+  const host = () => createDurable(inline, adapter('run'));
+  const live = host();
+  const saved = live.checkpoint(live.initialTransition()[0], {
+    __unsafeAllowInlineActors: true
+  });
+  expect(host().restore(saved)[0].children.child!.sessionId).toBe('run:1');
+});
+
+it.each(['machine', 'arbitrary', 'parent/worker/leaf/userData'])(
+  'keeps the session when migration switches logic at a retained address (%s)',
+  (address) => {
+    const custom = customCursor({
+      status: 'active',
+      value: 'data',
+      children: { userData: { address, snapshot: { status: 'active' } } }
+    });
+    const machine = createMachine({
+      actors: { worker },
+      invoke: { id: 'nested', src: 'worker' }
+    });
+    const host = (leaf: AnyActorLogic, migrate?: (s: any) => unknown) =>
+      createDurable(
+        withWorker(
+          createMachine({
+            id: 'branch',
+            version: migrate ? '2' : '1',
+            actors: { leaf },
+            invoke: { id: 'leaf', src: 'leaf' },
+            migrate
+          })
+        ),
+        adapter('run')
+      );
+    function save(leaf: AnyActorLogic) {
+      const live = host(leaf);
+      return roundTrip(live.checkpoint(live.initialTransition()[0]));
+    }
+    const toCustom = address === 'machine';
+    const next = toCustom ? custom : machine;
+    const saved = save(toCustom ? machine : custom);
+    if (toCustom) {
+      // Without a migration, the live custom actor cannot own nested sessions.
+      expect(() => host(custom).restore(saved)).toThrow(/childSessions/);
+    }
+    const template = JSON.parse(JSON.stringify(save(next))).snapshot.children
+      .worker.snapshot;
+    let calls = 0;
+    const replay = host(next, (s) => {
+      calls++;
+      return { ...s, children: template.children };
+    });
+    const [state] = replay.restore(saved);
+    const leaf = state.children.worker!.getSnapshot().children.leaf;
+    expect(leaf.sessionId).toBe('run:2');
+    expect(leaf.getSnapshot().status).toBe('active');
+    if (!toCustom)
+      expect(leaf.getSnapshot().children.nested.sessionId).toBe('run:3');
+    expect(calls).toBe(1);
+    expect(replay.checkpoint(state).nextSessionId).toBe(4);
+    const invalid = JSON.parse(JSON.stringify(saved));
+    invalid.snapshot.children.worker.snapshot.children.bad = null;
+    expect(() => host(next, () => template).restore(invalid)).toThrow(
+      /childSessions/
+    );
+  }
+);
+
 function migratingTree(
   version: string,
   ids: string[],
@@ -769,6 +935,29 @@ it.each([false, true])(
       Object.assign(child, invalid);
       expect(() => host('2', custom).restore(bad)).toThrow(/childSessions/);
     }
+    for (const bad of [null, { remote: 'yes' }, { remote: true }]) {
+      const copy = JSON.parse(JSON.stringify(saved));
+      copy.snapshot.children.worker.snapshot.children.leaf.snapshot.children.bad =
+        bad;
+      expect(() => host('2', custom).restore(copy)).toThrow(/childSessions/);
+    }
+    const gap = JSON.parse(JSON.stringify(saved));
+    const peers =
+      gap.snapshot.children.worker.snapshot.children.leaf.snapshot.children;
+    const entry = peers['a/b'];
+    const mid = 'root/worker/leaf/mid';
+    peers.mid = {
+      ...entry,
+      address: mid,
+      snapshot: {
+        ...entry.snapshot,
+        status: 'done',
+        children: { deep: { ...entry, address: mid + '/deep' } }
+      }
+    };
+    gap.childSessions[mid + '/deep'] = gap.nextSessionId++;
+    expect(() => host('2', custom).restore(gap)).toThrow(/childSessions/);
+
     const unescaped = roundTrip(saved);
     delete unescaped.childSessions![path];
     unescaped.childSessions!['root/worker/leaf/a/b'] = 4;
