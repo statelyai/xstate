@@ -654,7 +654,7 @@ public sealed partial class StateMachine<TContext>
 
         foreach (var exitNode in statesToExit)
         {
-            foreach (var historyNode in exitNode.Children.Where(c => c.Type is StateNodeType.History))
+            foreach (var historyNode in exitNode.Children.Where(c => c.Type is StateNodeType.History && !c.IsFork))
             {
                 var recorded = historyNode.HistoryType is HistoryType.Deep
                     ? currentNodes.Where(n => IsAtomic(n) && IsDescendant(n, exitNode))

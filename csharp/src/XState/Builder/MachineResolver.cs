@@ -110,6 +110,7 @@ internal static class MachineResolver
             Type = builder.Type,
             Order = order++,
             HistoryType = builder.HistoryType,
+            IsFork = builder.IsFork,
             Output = builder.OutputResolver,
             Tags = builder.StateTags.ToHashSet(),
             Meta = builder.StateMeta,

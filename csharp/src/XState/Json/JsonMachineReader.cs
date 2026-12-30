@@ -137,6 +137,9 @@ internal sealed class JsonMachineReader<TContext>
             case "choice":
                 // Read below, from the `choice` list.
                 break;
+            case "fork":
+                ReadFork(state, node, path, isRoot);
+                break;
             case var other:
                 throw new NotSupportedException(
                     $"State type '{other}' at {path} in machine '{_machineId}' is not supported.");
@@ -637,6 +640,40 @@ internal sealed class JsonMachineReader<TContext>
 
         var property = evt.GetType().GetProperty(char.ToUpperInvariant(name[0]) + name[1..]);
         return property?.GetValue(evt) is { } found ? JsonSerializer.SerializeToNode(found, found.GetType()) : null;
+    }
+
+    /// <summary>
+    /// A fork: a state the machine never rests in, which leads to one state in each of several
+    /// regions of a parallel state. It is kept as a history state that never remembers, so its
+    /// targets are always its default.
+    /// </summary>
+    private void ReadFork(StateBuilder<TContext> state, JsonElement node, string path, bool isRoot)
+    {
+        if (isRoot ||
+            !JsonConfig.TryProp(node, "target", out var target) ||
+            target.ValueKind is not JsonValueKind.Array ||
+            target.GetArrayLength() < 2 ||
+            target.EnumerateArray().Any(item => item.ValueKind is not JsonValueKind.String))
+        {
+            throw new InvalidOperationException(
+                $"The fork at {path} in machine '{_machineId}' needs a `target` list with one state in each region it enters, and cannot be the machine itself.");
+        }
+
+        foreach (var property in node.EnumerateObject())
+        {
+            if (property.Name is not ("type" or "target" or "id" or "description" or "meta" or "order"))
+            {
+                throw new InvalidOperationException(
+                    $"The fork at {path} in machine '{_machineId}' cannot declare `{property.Name}`.");
+            }
+        }
+
+        var draft = new Builder.TransitionDraft<TContext>();
+        draft.TargetIds.AddRange(target.EnumerateArray().Select(item => item.GetString()!));
+        state.Type = StateNodeType.History;
+        state.IsFork = true;
+        state.HistoryDefaultTarget = draft.TargetIds[0];
+        state.HistoryDefaultDraft = draft;
     }
 
     /// <summary>

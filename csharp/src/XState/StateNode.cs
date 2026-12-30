@@ -286,6 +286,12 @@ public sealed class StateNode<TContext>
     /// <summary>For history nodes.</summary>
     public HistoryType HistoryType { get; init; }
 
+    /// <summary>
+    /// A fork: a state the machine never rests in, which always leads to its targets, one in
+    /// each of several regions of a parallel state. It is a history state that never remembers.
+    /// </summary>
+    public bool IsFork { get; init; }
+
     /// <summary>Default target for history nodes when no history recorded.</summary>
     public TransitionDefinition<TContext>? HistoryDefault { get; internal set; }
 

@@ -759,6 +759,62 @@ public class JsonImportTests
     }
 
     [Fact]
+    public void A_fork_enters_one_state_in_each_region()
+    {
+        var machine = MachineConfig.FromJson(
+            """
+            {
+              "initial": "cart",
+              "states": {
+                "cart": { "on": { "CHECKOUT": { "target": "begin" } } },
+                "begin": { "type": "fork", "target": ["checkout.payment.card", "checkout.stock.reserved"] },
+                "checkout": {
+                  "type": "parallel",
+                  "states": {
+                    "payment": { "initial": "choosing", "states": { "choosing": {}, "card": {} } },
+                    "stock": { "initial": "checking", "states": { "checking": {}, "reserved": {} } },
+                    "notice": { "initial": "shown", "states": { "shown": {} } }
+                  }
+                }
+              }
+            }
+            """);
+
+        var state = machine.Transition(machine.GetInitialState().State, Ev("CHECKOUT")).State;
+
+        Assert.True(state.Matches("checkout.payment.card"));
+        Assert.True(state.Matches("checkout.stock.reserved"));
+        Assert.True(state.Matches("checkout.notice.shown"));
+    }
+
+    [Theory]
+    [InlineData("""{ "type": "fork", "target": ["p.l.b"] }""")]
+    [InlineData("""{ "type": "fork", "target": "p.l.b" }""")]
+    [InlineData("""{ "type": "fork", "target": ["p.l.b", "p.r.y"], "entry": [] }""")]
+    public void A_fork_needs_several_targets_and_no_behavior(string fork)
+    {
+        var config = $$"""
+            {
+              "initial": "a",
+              "states": {
+                "a": {},
+                "fk": {{fork}},
+                "p": {
+                  "type": "parallel",
+                  "states": {
+                    "l": { "initial": "a", "states": { "a": {}, "b": {} } },
+                    "r": { "initial": "x", "states": { "x": {}, "y": {} } }
+                  }
+                }
+              }
+            }
+            """;
+
+        var error = Assert.Throws<InvalidOperationException>(() => MachineConfig.FromJson(config));
+        Assert.Contains("$.states.fk", error.Message);
+    }
+
+    [Fact]
     public void An_empty_schemas_object_is_accepted()
     {
         var machine = MachineConfig.FromJson(

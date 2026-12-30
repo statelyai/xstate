@@ -37,6 +37,9 @@ public sealed class StateBuilder<TContext>
     internal Func<ActionArgs<TContext>, object?>? OutputResolver { get; set; }
     internal HashSet<string> StateTags { get; } = [];
     internal string? HistoryDefaultTarget { get; set; }
+
+    /// <summary>A fork: a history state that never remembers, so it always takes its targets.</summary>
+    internal bool IsFork { get; set; }
     internal TransitionDraft<TContext>? HistoryDefaultDraft { get; set; }
     internal object? StateMeta { get; set; }
     internal string? StateDescription { get; set; }

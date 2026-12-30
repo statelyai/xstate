@@ -18,10 +18,7 @@ public class SharedConformanceTests
     /// Shared reference cases where C# does not yet match JavaScript, each with the reason.
     /// A case listed here that starts matching fails the suite, so the list cannot go stale.
     /// </summary>
-    private static readonly Dictionary<string, string> KnownDifferences = new(StringComparer.Ordinal)
-    {
-        ["fork"] = "fork and join states are not implemented",
-    };
+    private static readonly Dictionary<string, string> KnownDifferences = new(StringComparer.Ordinal);
 
     private static readonly string Root = FindConformance();
 
