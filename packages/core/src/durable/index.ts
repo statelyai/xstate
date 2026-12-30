@@ -174,22 +174,39 @@ function restoreChildSessions(
       : [];
   }
 
-  // A retired subtree has no current logic. Only follow embedded records
-  // with matching addresses, since custom data may also contain children.
-  function retire(snapshot: unknown, parent: string) {
+  function consumeSavedChild(address: string, child: Record<string, unknown>) {
+    if (child.address !== address || !isSnapshotRecord(child.snapshot)) {
+      throw new TypeError(
+        'Invalid embedded child address or snapshot in checkpoint childSessions.'
+      );
+    }
+    const recorded = unmatched.delete(address);
+    if (!recorded && child.snapshot.status === 'active') {
+      throw new RangeError('Missing checkpoint childSessions entry.');
+    }
+    return recorded;
+  }
+
+  function retiredSource(parent: AnyActorLogic | undefined, src: unknown) {
+    if (!(parent instanceof StateMachine) || typeof src !== 'string') return;
+    const actors = parent.sources.actors;
+    return Object.hasOwn(actors, src) ? actors[src] : undefined;
+  }
+
+  function retire(
+    snapshot: unknown,
+    parent: string,
+    source: AnyActorLogic | undefined
+  ) {
+    if (source && !(source instanceof StateMachine)) return;
     for (const [id, child] of savedChildren(snapshot)) {
       const address = parent + '/' + encodeAddressSegment(id);
-      if (
-        isSnapshotRecord(child) &&
-        !child.remote &&
-        child.address === address &&
-        isSnapshotRecord(child.snapshot)
-      ) {
-        if (!unmatched.delete(address) && child.snapshot.status === 'active') {
-          throw new RangeError('Missing checkpoint childSessions entry.');
-        }
-        retire(child.snapshot, address);
-      }
+      // A removed source may no longer be registered. In that case only
+      // follow recorded sessions, never infer actors from custom data.
+      if (!source && !unmatched.has(address)) continue;
+      if (!isSnapshotRecord(child) || child.remote) continue;
+      consumeSavedChild(address, child);
+      retire(child.snapshot, address, retiredSource(source, child.src));
     }
   }
 
@@ -208,7 +225,7 @@ function restoreChildSessions(
       if (parent === root) throw error;
       // Let the actor's restore hook handle the failure. No descendants will start.
       machines.set(parent, { error });
-      retire(original, parent);
+      retire(original, parent, source);
       return;
     }
     machines.set(parent, prepared);
@@ -219,17 +236,9 @@ function restoreChildSessions(
     for (const [id, child] of saved) {
       if (!isSnapshotRecord(child) || child.remote) continue;
       const address = parent + '/' + encodeAddressSegment(id);
-      if (child.address !== address || !isSnapshotRecord(child.snapshot)) {
-        throw new TypeError(
-          'Invalid embedded child address or snapshot in checkpoint childSessions.'
-        );
-      }
-      const recorded = unmatched.delete(address);
-      if (!recorded && child.snapshot.status === 'active') {
-        throw new RangeError('Missing checkpoint childSessions entry.');
-      }
+      const recorded = consumeSavedChild(address, child);
       if (!Object.hasOwn(snapshotChildren, id) || snapshotChildren[id].remote) {
-        retire(child.snapshot, address);
+        retire(child.snapshot, address, retiredSource(source, child.src));
         continue;
       }
       if (!recorded) legacyInactive.push(address);

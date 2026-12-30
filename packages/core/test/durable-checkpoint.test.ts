@@ -608,6 +608,78 @@ it('rejects invalid saved sessions even when a branch migrates', () => {
   expect(() => restore(conflict)).toThrow(/childSessions/);
 });
 
+it.each([false, true])(
+  'keeps retired custom payloads opaque (migration fails: %s)',
+  (fail) => {
+    for (const address of ['arbitrary', 'root/worker/leaf/userData']) {
+      let calls = 0;
+      let migrations = 0;
+      const leaf: AnyActorLogic = {
+        getInitialSnapshot: () => ({ status: 'active', context: {} }),
+        initialTransition: () => [{ status: 'active', context: {} }, []],
+        transition: (s) => [s, []],
+        getPersistedSnapshot: () => ({
+          status: 'active',
+          output: undefined,
+          error: undefined,
+          value: 'data',
+          children: { userData: { address, snapshot: { status: 'active' } } }
+        }),
+        restoreSnapshot: (s) => {
+          calls++;
+          return s;
+        }
+      };
+      const host = (version: string) => {
+        const worker = createMachine({
+          id: 'worker',
+          version,
+          actors: { leaf },
+          invoke: version === '1' ? { id: 'leaf', src: 'leaf' } : undefined,
+          migrate(snapshot) {
+            migrations++;
+            if (fail) throw new Error('migration failed');
+            return { ...snapshot, children: {} };
+          }
+        });
+        return createDurable(
+          createMachine({
+            id: 'root',
+            version: '1',
+            actors: { worker },
+            invoke: { id: 'worker', src: 'worker' }
+          }),
+          adapter('run')
+        );
+      };
+      const live = host('1');
+      const saved = roundTrip(live.checkpoint(live.initialTransition()[0]));
+      expect(saved.childSessions).toEqual({
+        'root/worker': 1,
+        'root/worker/leaf': 2
+      });
+      const replay = host('2');
+      const [state] = replay.restore(saved);
+      expect(state.status).toBe('active');
+      expect(state.children.worker!.getSnapshot()).toMatchObject({
+        status: fail ? 'error' : 'active',
+        children: {}
+      });
+      expect(replay.checkpoint(state).nextSessionId).toBe(3);
+      expect(migrations).toBe(1);
+      expect(calls).toBe(0);
+      const forged = roundTrip(saved);
+      forged.nextSessionId = 4;
+      forged.childSessions!['root/worker/leaf/userData'] = 3;
+      expect(() => host('2').restore(forged)).toThrow(/Unknown address/);
+      const missing = roundTrip(saved);
+      delete missing.childSessions!['root/worker/leaf'];
+      expect(() => host('2').restore(missing)).toThrow(/Missing checkpoint/);
+      expect(calls).toBe(0);
+    }
+  }
+);
+
 it('reserves pinned sessions before a custom restore hook starts a helper', async () => {
   const inner = createMachine({
     id: 'inner',
