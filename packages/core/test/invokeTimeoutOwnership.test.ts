@@ -1,0 +1,330 @@
+import { createActor, createMachine, SimulatedClock, transition } from '../src';
+import { getAdjacencyMap } from '../src/graph/adjacency.ts';
+import { restoreActor } from '../src/persist/index.ts';
+
+const worker = createMachine({
+  on: {
+    fail: () => {
+      throw new Error('failed');
+    }
+  }
+});
+
+describe.each([false, true])('invoke deadlines (restore: %s)', (restore) => {
+  it.each([
+    'running',
+    'cancel',
+    'slot',
+    'other',
+    'entry stop',
+    'entry replace'
+  ])('keeps a deadline only for the original child: %s', (mode) => {
+    const clock = new SimulatedClock();
+    const fired = vi.fn();
+    const input = vi.fn(() => ({}));
+    const machine = createMachine({
+      actors: { worker },
+      invoke: {
+        id: 'slot',
+        src: 'worker',
+        input,
+        timeout: 50,
+        onTimeout: () => {
+          fired();
+          return {};
+        }
+      },
+      entry: ({ children }, enq) => {
+        if (mode === 'entry stop' || mode === 'entry replace')
+          enq.stop(children.slot);
+        if (mode === 'entry replace') enq.spawn('worker', { id: 'slot' });
+      },
+      on: {
+        cancel: ({ children }, enq) => {
+          enq.stop(children.slot);
+          if (mode === 'slot' || mode === 'other')
+            enq.spawn('worker', { id: mode });
+        },
+        tick: () => ({})
+      }
+    });
+    let actor = createActor(machine, { clock }).start();
+    if (['cancel', 'slot', 'other'].includes(mode))
+      actor.send({ type: 'cancel' });
+    const running = mode === 'running';
+    const ids =
+      mode === 'cancel' || mode === 'entry stop'
+        ? []
+        : [mode === 'other' ? 'other' : 'slot'];
+    const persisted = JSON.parse(JSON.stringify(actor.getPersistedSnapshot()));
+    expect(Object.keys(actor.getSnapshot().children)).toEqual(ids);
+    expect.soft(actor.getSnapshot().timers).toHaveLength(Number(running));
+    expect.soft(persisted.timers).toHaveLength(Number(running));
+
+    if (restore) {
+      actor.stop();
+      actor = restoreActor(machine, persisted, { clock }).start();
+    }
+    const child = actor.getSnapshot().children[ids[0]];
+    actor.send({ type: 'tick' });
+    clock.increment(20);
+    clock.increment(29);
+    expect(fired).not.toHaveBeenCalled();
+    clock.increment(2);
+    expect(fired).toHaveBeenCalledTimes(Number(running));
+    expect(input).toHaveBeenCalledTimes(1);
+    expect(Object.keys(actor.getSnapshot().children)).toEqual(ids);
+    if (ids.length) {
+      expect(actor.getSnapshot().children[ids[0]]).toBe(child);
+      expect(child!.getSnapshot().status).toBe('active');
+    }
+    actor.stop();
+  });
+
+  it.each(['ancestor', 'declined', 'local'])(
+    'retires the deadline on %s error handling',
+    (mode) => {
+      const clock = new SimulatedClock();
+      const fired = vi.fn();
+      const caught = vi.fn();
+      const machine = createMachine({
+        initial: 'working',
+        onError: () => {
+          caught('ancestor');
+          return {};
+        },
+        states: {
+          working: {
+            invoke: {
+              id: 'slot',
+              src: worker,
+              timeout: 50,
+              onTimeout: () => {
+                fired();
+              },
+              onError:
+                mode === 'ancestor'
+                  ? undefined
+                  : () => {
+                      if (mode === 'declined') return;
+                      caught('local');
+                      return {};
+                    }
+            }
+          }
+        }
+      });
+      let actor = createActor(machine, { clock }).start();
+      actor.getSnapshot().children.slot!.send({ type: 'fail' });
+      const data = JSON.parse(JSON.stringify(actor.getPersistedSnapshot()));
+      expect.soft(data.timers).toEqual([]);
+      if (restore) {
+        actor.stop();
+        actor = restoreActor(machine, data, { clock }).start();
+      }
+      expect(actor.getSnapshot().children.slot).toBeUndefined();
+      expect.soft(actor.getSnapshot().timers).toEqual([]);
+      clock.increment(51);
+      expect(actor.getSnapshot().status).toBe('active');
+      expect(actor.getSnapshot().value).toBe('working');
+      expect(caught).toHaveBeenCalledExactlyOnceWith(
+        mode === 'local' ? 'local' : 'ancestor'
+      );
+      expect(fired).not.toHaveBeenCalled();
+      actor.stop();
+    }
+  );
+});
+
+it.each(['empty', 'spawn later', 'different source'])(
+  'discards an old unbound deadline on restore: %s',
+  (mode) => {
+    const clock = new SimulatedClock();
+    const fired = vi.fn();
+    const other = vi.fn();
+    const machine = createMachine({
+      actors: { worker, replacement: worker.provide({}) },
+      initial: 'working',
+      on: {
+        'xstate.timeout.actor': () => {
+          fired('parent');
+        },
+        spawn: (_, enq) => {
+          enq.spawn('worker', { id: 'slot' });
+        }
+      },
+      states: {
+        working: {
+          after: {
+            60: () => {
+              other();
+            }
+          },
+          invoke: {
+            id: 'slot',
+            src: 'worker',
+            timeout: 50,
+            onTimeout: () => {
+              fired('child');
+            }
+          }
+        }
+      }
+    });
+    const original = createActor(machine, { clock }).start();
+    const legacy = JSON.parse(JSON.stringify(original.getPersistedSnapshot()));
+    original.stop();
+    if (mode === 'different source') legacy.children.slot.src = 'replacement';
+    else delete legacy.children.slot;
+    const actor = restoreActor(machine, legacy, { clock }).start();
+    expect.soft(actor.getSnapshot().timers).toHaveLength(1);
+    if (mode === 'spawn later') actor.send({ type: 'spawn' });
+    clock.increment(61);
+    expect(other).toHaveBeenCalledOnce();
+    expect(fired).not.toHaveBeenCalled();
+    if (mode !== 'empty')
+      expect(actor.getSnapshot().children.slot!.getSnapshot().status).toBe(
+        'active'
+      );
+    actor.stop();
+  }
+);
+
+it('ignores a queued firing after reentry and keeps the new deadline', () => {
+  const clock = new SimulatedClock();
+  const fired = vi.fn();
+  const machine = createMachine({
+    initial: 'working',
+    states: {
+      working: {
+        invoke: {
+          id: 'slot',
+          src: worker,
+          timeout: 50,
+          onTimeout: () => {
+            fired();
+          }
+        },
+        on: {
+          restart: { target: 'working', reenter: true },
+          queue: ({ self }, enq) =>
+            enq(() => {
+              self.send({ type: 'restart' });
+              clock.increment(50);
+            })
+        }
+      }
+    }
+  });
+  const actor = createActor(machine, { clock }).start();
+  const child = actor.getSnapshot().children.slot;
+  actor.send({ type: 'queue' });
+  expect(actor.getSnapshot().children.slot).not.toBe(child);
+  clock.increment(49);
+  expect(fired).not.toHaveBeenCalled();
+  clock.increment(1);
+  expect(fired).toHaveBeenCalledOnce();
+  actor.stop();
+});
+
+it('allows synthetic timeouts in a resolved state without a child', () => {
+  const machine = createMachine({
+    initial: 'working',
+    states: {
+      working: {
+        invoke: {
+          id: 'slot',
+          src: worker,
+          timeout: 50,
+          onTimeout: { target: 'expired' }
+        }
+      },
+      expired: {}
+    }
+  });
+  const fromState = machine.resolveState({ value: 'working' });
+  expect(
+    transition(machine, fromState, {
+      type: 'xstate.timeout.actor',
+      actorId: 'slot'
+    })[0].value
+  ).toBe('expired');
+  expect(
+    Object.values(getAdjacencyMap(machine, { fromState })).map(
+      (node) => node.state.value
+    )
+  ).toContain('expired');
+});
+
+it('propagates an unhandled failure from a timed invocation', () => {
+  const machine = createMachine({
+    invoke: { id: 'slot', src: worker, timeout: 50, onTimeout: () => {} }
+  });
+  const actor = createActor(machine, { clock: new SimulatedClock() });
+  const error = vi.fn();
+  actor.subscribe({ error });
+  actor.start();
+  actor.getSnapshot().children.slot!.send({ type: 'fail' });
+  expect(error).toHaveBeenCalledExactlyOnceWith(new Error('failed'));
+  expect(actor.getSnapshot().status).toBe('error');
+});
+
+it('keeps the second region’s child and deadline when the first region exits', () => {
+  const clock = new SimulatedClock();
+  const fired = vi.fn();
+  const invoke = (region: string) =>
+    ({
+      id: 'slot',
+      src: 'worker',
+      timeout: 50,
+      onTimeout: () => {
+        fired(region);
+        return {};
+      }
+    }) as const;
+  const machine = createMachine({
+    actors: {
+      worker: createMachine({
+        initial: 'busy',
+        states: {
+          busy: { on: { finish: { target: 'done' } } },
+          done: { type: 'final' }
+        }
+      })
+    },
+    type: 'parallel',
+    states: {
+      first: {
+        initial: 'working',
+        states: {
+          working: {
+            invoke: invoke('first'),
+            on: { leave: { target: 'idle' } }
+          },
+          idle: {}
+        }
+      },
+      second: {
+        initial: 'idle',
+        states: {
+          idle: { on: { begin: { target: 'working' } } },
+          working: { invoke: invoke('second') }
+        }
+      }
+    }
+  });
+  const actor = createActor(machine, { clock }).start();
+  actor.getSnapshot().children.slot!.send({ type: 'finish' });
+  expect(actor.getSnapshot().timers).toHaveLength(0);
+  actor.send({ type: 'begin' });
+  const child = actor.getSnapshot().children.slot!;
+  clock.increment(20);
+  actor.send({ type: 'leave' });
+  expect(actor.getSnapshot().children.slot).toBe(child);
+  expect(child.getSnapshot().status).toBe('active');
+  clock.increment(29);
+  expect(fired).not.toHaveBeenCalled();
+  clock.increment(1);
+  expect(fired).toHaveBeenCalledExactlyOnceWith('second');
+  actor.stop();
+});
