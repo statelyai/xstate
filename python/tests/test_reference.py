@@ -59,6 +59,47 @@ def load(case):
     )
 
 
+def follow(host, effects):
+    """The timers that are set and the children that are running after a step."""
+    timers, children = list(host[0]), list(host[1])
+    for effect in effects:
+        data = effect.data
+        match effect.kind:
+            case "schedule":
+                if data["id"] is not None:
+                    timers = [timer for timer in timers if timer["id"] != data["id"]]
+                timers.append(data)
+            case "cancel":
+                timers = [timer for timer in timers if timer["id"] != data["id"]]
+            case "spawn":
+                children.append(data["id"])
+            case "stop":
+                children = [child for child in children if child != data["id"]]
+    return timers, children
+
+
+def step(entry, host):
+    """The name of a step, its event and the host after it, or None if it cannot happen."""
+    timers, children = host
+    if entry == "@timer":
+        if not timers:
+            return None
+        # The first of the timers with the shortest delay.
+        first = min(timers, key=lambda timer: timer["delay"])
+        return "@timer", first["event"], ([t for t in timers if t is not first], children)
+    if isinstance(entry, str):
+        return entry, entry, host
+    kind = "done" if "done" in entry else "error" if "error" in entry else None
+    if kind is None:
+        return entry["type"], entry, host
+    id = entry[kind]
+    if id not in children:
+        return None
+    event = {"type": f"xstate.{kind}.actor", "actorId": id}
+    event |= {"output": entry.get("output")} if kind == "done" else {"error": entry.get("data")}
+    return f"@{kind}:{id}", event, (timers, [child for child in children if child != id])
+
+
 def record(state, effects):
     return json.loads(
         json.dumps(
@@ -80,22 +121,25 @@ def differences(case, steps):
     checked = 0
     machine = load(case)
 
-    def visit(state, effects, prefix):
+    def visit(state, effects, prefix, host):
         nonlocal checked
         key = ",".join(prefix)
         checked += 1
         actual = record(state, effects)
-        if actual != steps[key]:
-            found.append(f"after [{key}]\n  expected {steps[key]}\n  actual   {actual}")
+        if actual != steps.get(key):
+            found.append(f"after [{key}]\n  expected {steps.get(key)}\n  actual   {actual}")
             return
+        host = follow(host, effects)
         if len(prefix) == EXPECTED["depth"]:
             return
         # A snapshot that went through JSON has to behave the same.
         state = machine.restore(json.loads(json.dumps(state.to_dict())))
-        for event in case["events"]:
-            visit(*machine.transition(state, event), [*prefix, event])
+        for entry in case["events"]:
+            if (next := step(entry, host)) is not None:
+                label, event, after = next
+                visit(*machine.transition(state, event), [*prefix, label], after)
 
-    visit(*machine.initial(), [])
+    visit(*machine.initial(), [], ([], []))
     return found, checked
 
 

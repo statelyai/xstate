@@ -1180,7 +1180,14 @@ impl<'a> Loader<'a> {
             }
         }
         if let Some(after) = json.get("after") {
-            for (delay, transition) in object(after, &format!("{path}.after"))? {
+            // The order of a JavaScript object: delays written as whole
+            // numbers first, shortest first, then named delays as written.
+            let mut entries: Vec<_> = object(after, &format!("{path}.after"))?.iter().collect();
+            entries.sort_by_key(|(delay, _)| match delay.parse::<u32>() {
+                Ok(number) if number.to_string() == **delay => (0, number),
+                _ => (1, 0),
+            });
+            for (delay, transition) in entries {
                 let path = format!("{path}.after.{delay}");
                 let duration = self.duration(&Value::String(delay.clone()), &path)?;
                 let branches = self.branches(transition, &path, &mut builder.declared_targets)?;

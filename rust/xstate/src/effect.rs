@@ -19,6 +19,19 @@ pub(crate) enum Sig<E> {
     Done(usize),
 }
 
+impl<E: Clone> Clone for Signal<E> {
+    fn clone(&self) -> Self {
+        Self(match &self.0 {
+            Sig::Event(event) => Sig::Event(event.clone()),
+            Sig::After { node, index } => Sig::After {
+                node: *node,
+                index: *index,
+            },
+            Sig::Done(node) => Sig::Done(*node),
+        })
+    }
+}
+
 impl<E> From<E> for Signal<E> {
     fn from(event: E) -> Self {
         Self(Sig::Event(event))

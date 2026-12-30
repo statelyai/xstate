@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use xstate::json::{JsonEvent, JsonMachine, Sources};
-use xstate::{Effect, Snapshot};
+use xstate::{Effect, Signal, Snapshot};
 
 /// What the named actions of a case were asked to do, in the order they ran.
 type Log = Arc<Mutex<Vec<Value>>>;
@@ -51,10 +51,78 @@ fn named(id: &str) -> Value {
     }
 }
 
+/// What a walk knows besides the snapshot: the timers that were set and not
+/// cancelled, and the children that are running.
+#[derive(Clone, Default)]
+struct Host {
+    timers: Vec<Timer>,
+    children: Vec<String>,
+}
+
+#[derive(Clone)]
+struct Timer {
+    id: Option<String>,
+    delay: u64,
+    signal: Signal<JsonEvent>,
+}
+
+impl Host {
+    fn follow(&mut self, effect: &Effect<JsonEvent>) {
+        match effect {
+            Effect::Schedule { id, delay, signal } => {
+                if id.is_some() {
+                    self.timers.retain(|timer| &timer.id != id);
+                }
+                self.timers.push(Timer {
+                    id: id.clone(),
+                    delay: delay.as_millis() as u64,
+                    signal: signal.clone(),
+                });
+            }
+            Effect::Cancel { id } => self.timers.retain(|t| t.id.as_ref() != Some(id)),
+            Effect::Spawn(spawn) => self.children.push(spawn.id().to_owned()),
+            Effect::Stop { id } => self.children.retain(|child| child != id),
+            _ => {}
+        }
+    }
+
+    /// The name of a step and the signal it sends, or `None` for a step
+    /// that cannot happen: no timer is set, or the child is not running.
+    fn step(&mut self, entry: &Value) -> Option<(String, Signal<JsonEvent>)> {
+        if entry == "@timer" {
+            // The first of the timers with the shortest delay.
+            let delay = self.timers.iter().map(|timer| timer.delay).min()?;
+            let at = self.timers.iter().position(|t| t.delay == delay)?;
+            return Some(("@timer".to_owned(), self.timers.remove(at).signal));
+        }
+        if let Some(event_type) = entry.as_str() {
+            return Some((event_type.to_owned(), JsonEvent::new(event_type).into()));
+        }
+        let (kind, id) = match (entry.get("done"), entry.get("error")) {
+            (Some(id), _) => ("done", id.as_str().unwrap()),
+            (_, Some(id)) => ("error", id.as_str().unwrap()),
+            _ => {
+                let event = JsonEvent::from_value(entry).expect("an event object");
+                return Some((entry["type"].as_str().unwrap().to_owned(), event.into()));
+            }
+        };
+        let at = self.children.iter().position(|child| child == id)?;
+        self.children.remove(at);
+        let event = JsonEvent::new(format!("xstate.{kind}.actor")).with("actorId", id);
+        let event = if kind == "done" {
+            event.with("output", entry["output"].clone())
+        } else {
+            event.with("error", entry["data"].clone())
+        };
+        Some((format!("@{kind}:{id}"), event.into()))
+    }
+}
+
 /// The effects of one step in the shared form of `conformance/README.md`.
 /// Actions run, so that they land in the log between the other effects.
-fn describe(effects: Vec<Effect<JsonEvent>>, log: &Log) -> Value {
+fn describe(effects: Vec<Effect<JsonEvent>>, log: &Log, host: &mut Host) -> Value {
     for effect in effects {
+        host.follow(&effect);
         let entry = match effect {
             Effect::Action(action) => {
                 action.run();
@@ -101,7 +169,7 @@ struct Walk<'a> {
     name: &'a str,
     machine: &'a JsonMachine,
     log: &'a Log,
-    events: &'a [String],
+    events: &'a [Value],
     steps: &'a serde_json::Map<String, Value>,
     depth: usize,
     checked: usize,
@@ -114,10 +182,18 @@ impl Walk<'_> {
         snapshot: &Snapshot<Value>,
         effects: Vec<Effect<JsonEvent>>,
         prefix: &mut Vec<String>,
+        mut host: Host,
     ) {
         let key = prefix.join(",");
-        let expected = &self.steps[&key];
-        let actual = record(self.machine, snapshot, describe(effects, self.log));
+        let Some(expected) = self.steps.get(&key) else {
+            self.failures.push(format!(
+                "{} after [{key}]: the reference has no such step",
+                self.name
+            ));
+            return;
+        };
+        let effects = describe(effects, self.log, &mut host);
+        let actual = record(self.machine, snapshot, effects);
         self.checked += 1;
         if &actual != expected {
             self.failures.push(format!(
@@ -132,12 +208,14 @@ impl Walk<'_> {
         // A snapshot that went through JSON has to behave the same.
         let saved = serde_json::to_string(snapshot).unwrap();
         let snapshot: Snapshot<Value> = serde_json::from_str(&saved).unwrap();
-        for event in self.events {
-            let (next, effects) = self
-                .machine
-                .transition(&snapshot, JsonEvent::new(event.clone()));
-            prefix.push(event.clone());
-            self.visit(&next, effects, prefix);
+        for entry in self.events {
+            let mut host = host.clone();
+            let Some((label, signal)) = host.step(entry) else {
+                continue;
+            };
+            let (next, effects) = self.machine.transition(&snapshot, signal);
+            prefix.push(label);
+            self.visit(&next, effects, prefix, host);
             prefix.pop();
         }
     }
@@ -173,24 +251,19 @@ fn matches_the_javascript_reference() {
                 continue;
             }
         };
-        let events: Vec<String> = case["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|e| e.as_str().unwrap().to_owned())
-            .collect();
+        let events = case["events"].as_array().unwrap();
         let mut walk = Walk {
             name,
             machine: &machine,
             log: &log,
-            events: &events,
+            events,
             steps: recorded["steps"].as_object().unwrap(),
             depth,
             checked: 0,
             failures: Vec::new(),
         };
         let (snapshot, effects) = machine.initial();
-        walk.visit(&snapshot, effects, &mut Vec::new());
+        walk.visit(&snapshot, effects, &mut Vec::new(), Host::default());
         checked += walk.checked;
         failures.extend(walk.failures);
     }

@@ -2908,5 +2908,431 @@
       "off",
       "on"
     ]
+  },
+  {
+    "name": "timers-fire",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "waiting",
+      "context": {
+        "n": 0
+      },
+      "states": {
+        "waiting": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter waiting"
+            }
+          ],
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit waiting"
+            }
+          ],
+          "after": {
+            "100": {
+              "target": "late",
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "100 passed"
+                }
+              ]
+            },
+            "500": {
+              "target": "gone"
+            }
+          },
+          "on": {
+            "again": {
+              "target": "waiting",
+              "reenter": true
+            },
+            "skip": {
+              "target": "late"
+            }
+          }
+        },
+        "late": {
+          "after": {
+            "50": {
+              "target": "waiting",
+              "context": {
+                "n": 1
+              }
+            },
+            "20": {
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "20 passed"
+                }
+              ]
+            }
+          },
+          "on": {
+            "skip": {
+              "target": "gone"
+            }
+          }
+        },
+        "gone": {
+          "type": "final"
+        }
+      }
+    },
+    "events": [
+      "@timer",
+      "again",
+      "skip"
+    ]
+  },
+  {
+    "name": "timers-shortest-first",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "type": "parallel",
+      "states": {
+        "slow": {
+          "initial": "a",
+          "states": {
+            "a": {
+              "after": {
+                "300": {
+                  "target": "b"
+                }
+              }
+            },
+            "b": {
+              "entry": [
+                {
+                  "type": "log",
+                  "params": "slow done"
+                }
+              ],
+              "after": {
+                "300": {
+                  "target": "a"
+                }
+              }
+            }
+          }
+        },
+        "fast": {
+          "initial": "a",
+          "states": {
+            "a": {
+              "after": {
+                "10": {
+                  "target": "b"
+                }
+              }
+            },
+            "b": {
+              "entry": [
+                {
+                  "type": "log",
+                  "params": "fast done"
+                }
+              ],
+              "on": {
+                "reset": {
+                  "target": "a"
+                }
+              }
+            }
+          }
+        },
+        "same": {
+          "initial": "a",
+          "states": {
+            "a": {
+              "after": {
+                "300": {
+                  "target": "b"
+                }
+              }
+            },
+            "b": {
+              "entry": [
+                {
+                  "type": "log",
+                  "params": "same done"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "@timer",
+      "reset"
+    ]
+  },
+  {
+    "name": "delayed-raise-fires",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "a",
+      "states": {
+        "a": {
+          "on": {
+            "arm": {
+              "actions": [
+                {
+                  "type": "@xstate.raise",
+                  "event": {
+                    "type": "fire",
+                    "level": 2
+                  },
+                  "delay": 200,
+                  "id": "alarm"
+                }
+              ]
+            },
+            "soon": {
+              "actions": [
+                {
+                  "type": "@xstate.raise",
+                  "event": {
+                    "type": "fire",
+                    "level": 1
+                  },
+                  "delay": 10
+                }
+              ]
+            },
+            "disarm": {
+              "actions": [
+                {
+                  "type": "@xstate.cancel",
+                  "id": "alarm"
+                }
+              ]
+            },
+            "fire": [
+              {
+                "matches": {
+                  "level": 2
+                },
+                "target": "b",
+                "actions": [
+                  {
+                    "type": "log",
+                    "params": "alarm"
+                  }
+                ]
+              },
+              {
+                "actions": [
+                  {
+                    "type": "log",
+                    "params": "soon"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "b": {
+          "on": {
+            "arm": {
+              "target": "a"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "arm",
+      "soon",
+      "disarm",
+      "@timer"
+    ]
+  },
+  {
+    "name": "child-finishes",
+    "sources": {
+      "actions": [
+        "log"
+      ],
+      "actors": [
+        "worker"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "idle",
+      "context": {
+        "result": null
+      },
+      "states": {
+        "idle": {
+          "on": {
+            "start": {
+              "target": "busy"
+            }
+          }
+        },
+        "busy": {
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit busy"
+            }
+          ],
+          "invoke": {
+            "src": "worker",
+            "id": "job",
+            "onDone": {
+              "target": "finished",
+              "context": {
+                "result": "ok"
+              },
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "job done"
+                }
+              ]
+            },
+            "onError": {
+              "target": "failed",
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "job failed"
+                }
+              ]
+            }
+          },
+          "on": {
+            "stop": {
+              "target": "idle"
+            }
+          }
+        },
+        "finished": {
+          "on": {
+            "start": {
+              "target": "busy"
+            }
+          }
+        },
+        "failed": {
+          "type": "final"
+        }
+      }
+    },
+    "events": [
+      "start",
+      "stop",
+      {
+        "done": "job",
+        "output": {
+          "n": 1
+        }
+      },
+      {
+        "error": "job",
+        "data": "boom"
+      }
+    ]
+  },
+  {
+    "name": "child-and-timer",
+    "sources": {
+      "actions": [
+        "log"
+      ],
+      "actors": [
+        "worker",
+        "helper"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "busy",
+      "states": {
+        "busy": {
+          "invoke": [
+            {
+              "src": "worker",
+              "id": "job",
+              "onDone": {
+                "target": "rest"
+              }
+            },
+            {
+              "src": "helper",
+              "id": "aid",
+              "onDone": {
+                "actions": [
+                  {
+                    "type": "log",
+                    "params": "aid done"
+                  }
+                ]
+              }
+            }
+          ],
+          "after": {
+            "1000": {
+              "target": "timedOut"
+            }
+          }
+        },
+        "rest": {
+          "after": {
+            "50": {
+              "target": "busy"
+            }
+          }
+        },
+        "timedOut": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "timed out"
+            }
+          ],
+          "on": {
+            "retry": {
+              "target": "busy"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "@timer",
+      {
+        "done": "job",
+        "output": null
+      },
+      {
+        "done": "aid",
+        "output": null
+      },
+      "retry"
+    ]
   }
 ]

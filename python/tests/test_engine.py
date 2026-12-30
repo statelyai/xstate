@@ -198,11 +198,12 @@ def test_timer_and_invoke_read_entry_update_and_cleanup():
         delays={"retry": lambda s: s.context["size"] * 100},
     )
     snapshot, effects = machine.initial()
-    assert effects[0].data == {"id": "upload.pending:0", "input": 5, "src": "send"}
-    assert [e.data["delay"] for e in effects[1:]] == [500, 60000]
+    # Timers are set as the state is entered and children start last, as in JavaScript.
+    assert [e.data["delay"] for e in effects[:2]] == [500, 60000]
+    assert effects[2].data == {"id": "upload.pending:0", "input": 5, "src": "send"}
     for event in [
+        effects[0].data["event"],
         effects[1].data["event"],
-        effects[2].data["event"],
         {"type": "xstate.done.actor", "actorId": "upload.pending:0"},
     ]:
         done, cleanup = machine.transition(snapshot, event)

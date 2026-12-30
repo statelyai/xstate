@@ -76,20 +76,74 @@ function record(state, effects) {
   };
 }
 
+// What a walk knows besides the snapshot: the timers that were set and not
+// cancelled, and the children that are running.
+function follow({ timers, children }, effects) {
+  timers = [...timers];
+  children = new Set(children);
+  for (const effect of effects) {
+    const { type, id, delay, event } = xstate.describeExecutableEffect(effect);
+    // A raise is known by its id and an `after` timer by its event. A raise
+    // without an id cannot be replaced or cancelled.
+    const key = id ?? (event?.type === 'xstate.after' ? JSON.stringify(event) : undefined);
+    const others = () => timers.filter((timer) => key === undefined || timer.key !== key);
+    if (type === '@xstate.raise') timers = [...others(), { key, delay, event }];
+    else if (type === '@xstate.cancel') timers = others();
+    else if (type === '@xstate.start') children.add(id);
+    else if (type === '@xstate.stop') children.delete(id);
+  }
+  return { timers, children };
+}
+
+// The name of a step in a sequence, and the event it sends. An entry of
+// `events` is an event type, an event object, "@timer" (the timer with the
+// shortest delay fires), or `{ "done": id, "output" }` and
+// `{ "error": id, "data" }` (a child finishes). A step that cannot happen,
+// because no timer is set or the child is not running, ends the sequence.
+function stepOf(entry, host) {
+  if (entry === '@timer') {
+    // The first of the timers with the shortest delay.
+    const next = host.timers.reduce((a, b) => (a && a.delay <= b.delay ? a : b), undefined);
+    if (!next) return undefined;
+    return {
+      label: '@timer',
+      event: next.event,
+      host: { ...host, timers: host.timers.filter((timer) => timer !== next) }
+    };
+  }
+  if (typeof entry === 'string') return { label: entry, event: { type: entry }, host };
+  const id = entry.done ?? entry.error;
+  if (id === undefined) return { label: entry.type, event: entry, host };
+  if (!host.children.has(id)) return undefined;
+  const children = new Set(host.children);
+  children.delete(id);
+  return {
+    label: `@${'done' in entry ? 'done' : 'error'}:${id}`,
+    event:
+      'done' in entry
+        ? { type: 'xstate.done.actor', output: entry.output, actorId: id }
+        : { type: 'xstate.error.actor', error: entry.data, actorId: id },
+    host: { ...host, children }
+  };
+}
+
 const expected = {
   reference: `xstate@${VERSION}`,
   depth: DEPTH,
   cases: cases.map(({ name, definition, events, sources }) => {
     const machine = xstate.machineFromJSON(definition, sourcesOf(sources));
     const steps = {};
-    const walk = ([state, effects], prefix) => {
+    const walk = ([state, effects], prefix, host) => {
       steps[prefix.join(',')] = record(state, effects);
       if (prefix.length === DEPTH) return;
-      for (const type of events) {
-        walk(xstate.transition(machine, state, { type }), [...prefix, type]);
+      host = follow(host, effects);
+      for (const entry of events) {
+        const step = stepOf(entry, host);
+        if (!step) continue;
+        walk(xstate.transition(machine, state, step.event), [...prefix, step.label], step.host);
       }
     };
-    walk(xstate.initialTransition(machine), []);
+    walk(xstate.initialTransition(machine), [], { timers: [], children: new Set() });
     return { name, steps };
   })
 };
