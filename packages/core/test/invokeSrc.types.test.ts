@@ -357,4 +357,84 @@ describe('invoke src functions choosing between actors', () => {
       }
     });
   });
+
+  it('infers onDone arguments when the declared child matches one actor', () => {
+    const x = createMachine({
+      schemas: { output: z.object({ n: z.number() }) }
+    });
+    const y = createMachine({
+      schemas: {
+        input: z.object({ index: z.number() }),
+        output: z.object({ t: z.string() })
+      }
+    });
+    const s = setup({
+      schemas: {
+        ...schemas,
+        children: {
+          one: types<ActorRefFrom<typeof x>>(),
+          two: types<ActorRefFrom<typeof y>>()
+        }
+      },
+      actors: { x, y }
+    });
+    s.createMachine({
+      context,
+      invoke: [
+        {
+          id: 'one',
+          src: () => 'x',
+          onDone: ({ output }) => {
+            output.n satisfies number;
+            // @ts-expect-error output is not `any`
+            output.t;
+          }
+        },
+        {
+          id: 'two',
+          src: () => y,
+          input: ({ context }) => ({ index: context.index }),
+          onDone: ({ event }) => {
+            event.output.t satisfies string;
+            // @ts-expect-error output is not `any`
+            event.output.n;
+          }
+        }
+      ]
+    });
+  });
+
+  it('keeps invoke inference in generic functions with several actors', () => {
+    function create<Input, Output>() {
+      const generic = createAsyncLogic({
+        run: async (_args: { input: Input }): Promise<Output> => {
+          throw new Error('not implemented');
+        }
+      });
+      return setup({
+        schemas: {
+          events: { trigger: types<{ input: Input }>() },
+          children: { save: types<ActorRefFrom<typeof save>>() }
+        },
+        actors: { generic, save }
+      }).createMachine({
+        initial: 'idle',
+        states: {
+          idle: {
+            invoke: {
+              id: 'save',
+              src: 'save',
+              input: { id: '1' },
+              onDone: ({ output }) => {
+                output satisfies string;
+                return { target: 'done' };
+              }
+            }
+          },
+          done: {}
+        }
+      });
+    }
+    expect(create).toBeDefined();
+  });
 });

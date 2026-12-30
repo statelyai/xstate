@@ -982,11 +982,15 @@ type InlineInvokeConfig<
         >;
       };
 
+// Symbol-keyed, so editors do not suggest the key.
+declare const unsatisfiable: unique symbol;
+
 // Unsatisfiable rather than `undefined`: a unit type would make `input` a
 // discriminant and drop contextual typing from the other invoke branches.
-type UnregisteredLogicInput = {
-  'Register this actor logic in `actors` to give it `input`': never;
-};
+// Errors show this name: register the logic in `actors` to give it `input`.
+interface UnregisteredLogicInput {
+  [unsatisfiable]: never;
+}
 
 /** Distributes, so a child declared as several refs accepts logic for each. */
 type LogicForEachChildRef<TActorRef> = TActorRef extends unknown
@@ -1004,46 +1008,86 @@ type SourcesMatchingChild<
     : never
   : never;
 
+// Has no call signature, so it leaves callback inference to other branches.
+interface HandledByRegisteredBranch {
+  [unsatisfiable]: never;
+}
+
 /**
- * The `id` and `src` of an invoke whose `src` function returns one of `TKeys`.
- * With an `id` declared in `schemas.children`, the function can only return
- * sources that match that child.
+ * With fewer than two `TKeys`, a registered branch already types the invoke,
+ * and a second callback signature here would lose its `event.output` inference.
+ * The check is per property: a conditional around the whole branch would stay
+ * unresolved in generic functions and drop inference there.
  */
-type DynamicInvokeSrc<
+type DynamicInvokeHandlers<TBase, TKeys> = {
+  [P in keyof TBase]: P extends 'onDone' | 'onError'
+    ? true extends IsUnion<TKeys>
+      ? TBase[P]
+      : HandledByRegisteredBranch
+    : TBase[P];
+};
+
+/**
+ * An invoke whose `src` function returns one of `TKeys`, with `input` accepted
+ * by source `K`.
+ */
+type DynamicInvokeBranch<
   TContext extends MachineContext,
   TEvent extends EventObject,
+  TEmitted extends EventObject,
   TChildren extends Record<string, AnyActorRef | undefined>,
+  TActionMap extends Sources['actions'],
   TActorMap extends Sources['actors'],
-  TKeys extends keyof TActorMap
-> =
-  HasExplicitChildren<TChildren> extends true
-    ?
-        | {
-            id?: undefined;
-            src: (
-              args: InvokeSrcArgs<TContext, TEvent, TActorMap>
-            ) => TKeys | TActorMap[TKeys];
-          }
-        | Values<{
-            [C in keyof TChildren & string]: {
-              id: C;
-              src: (
-                args: InvokeSrcArgs<TContext, TEvent, TActorMap>
-              ) =>
-                | SourcesMatchingChild<TActorMap, TKeys, TChildren[C]>
-                | TActorMap[SourcesMatchingChild<
-                    TActorMap,
-                    TKeys,
-                    TChildren[C]
-                  >];
-            };
-          }>
-    : {
-        id?: string;
-        src: (
-          args: InvokeSrcArgs<TContext, TEvent, TActorMap>
-        ) => TKeys | TActorMap[TKeys];
-      };
+  TGuardMap extends Sources['guards'],
+  TDelayMap extends Sources['delays'],
+  TMeta extends MetaObject,
+  TSystemRegistry extends SystemRegistry,
+  TInput,
+  TRejection extends EventObject,
+  K extends keyof TActorMap,
+  TKeys extends keyof TActorMap,
+  TId
+> = DynamicInvokeHandlers<
+  Next_InvokeConfigBase<
+    TContext,
+    TEvent,
+    TEmitted,
+    TChildren,
+    TActionMap,
+    TActorMap,
+    TGuardMap,
+    TDelayMap,
+    TMeta,
+    TSystemRegistry,
+    DoneActorEvent<OutputFrom<TActorMap[TKeys]>>,
+    ErrorActorEvent<ErrorFrom<TActorMap[TKeys]>>,
+    TRejection,
+    RejectionActorEvent<
+      RejectionFromLogic<TActorMap[TKeys]>,
+      EventFromLogic<TActorMap[TKeys]>
+    >,
+    TInput
+  >,
+  TKeys
+> & {
+  src: (
+    args: InvokeSrcArgs<TContext, TEvent, TActorMap>
+  ) => TKeys | TActorMap[TKeys];
+  input?:
+    | ((
+        args: InvokeInputArgs<
+          TContext,
+          TEvent,
+          TEmitted,
+          TChildren,
+          TInput,
+          TSystemRegistry
+        >
+      ) => InputFrom<TActorMap[K]>)
+    | ([unknown] extends [InputFrom<TActorMap[K]>]
+        ? NonReducibleUnknown
+        : InputFrom<TActorMap[K]>);
+} & TId;
 
 /**
  * Invoke config whose `src` function chooses between several actors. Registered
@@ -1065,59 +1109,57 @@ type DynamicInvokeConfig<
   TInput = undefined,
   TRejection extends EventObject = EventObject
 > =
-  | {
-      [K in keyof TActorMap & string]: IsUnion<
-        keyof TActorMap & string
-      > extends true
-        ? Next_InvokeConfigBase<
-            TContext,
-            TEvent,
-            TEmitted,
-            TChildren,
-            TActionMap,
-            TActorMap,
-            TGuardMap,
-            TDelayMap,
-            TMeta,
-            TSystemRegistry,
-            DoneActorEvent<
-              OutputFrom<TActorMap[SourcesAcceptingInputOf<TActorMap, K>]>
-            >,
-            ErrorActorEvent<
-              ErrorFrom<TActorMap[SourcesAcceptingInputOf<TActorMap, K>]>
-            >,
-            TRejection,
-            RejectionActorEvent<
-              RejectionFromLogic<
-                TActorMap[SourcesAcceptingInputOf<TActorMap, K>]
-              >,
-              EventFromLogic<TActorMap[SourcesAcceptingInputOf<TActorMap, K>]>
-            >,
-            TInput
-          > & {
-            input?:
-              | ((
-                  args: InvokeInputArgs<
-                    TContext,
-                    TEvent,
-                    TEmitted,
-                    TChildren,
-                    TInput,
-                    TSystemRegistry
-                  >
-                ) => InputFrom<TActorMap[K]>)
-              | ([unknown] extends [InputFrom<TActorMap[K]>]
-                  ? NonReducibleUnknown
-                  : InputFrom<TActorMap[K]>);
-          } & DynamicInvokeSrc<
-              TContext,
-              TEvent,
-              TChildren,
-              TActorMap,
-              SourcesAcceptingInputOf<TActorMap, K>
-            >
-        : never;
-    }[keyof TActorMap & string]
+  | (IsUnion<keyof TActorMap & string> extends true
+      ? {
+          [K in keyof TActorMap & string]:
+            | DynamicInvokeBranch<
+                TContext,
+                TEvent,
+                TEmitted,
+                TChildren,
+                TActionMap,
+                TActorMap,
+                TGuardMap,
+                TDelayMap,
+                TMeta,
+                TSystemRegistry,
+                TInput,
+                TRejection,
+                K,
+                SourcesAcceptingInputOf<TActorMap, K>,
+                HasExplicitChildren<TChildren> extends true
+                  ? { id?: undefined }
+                  : { id?: string }
+              >
+            // With an `id` declared in `schemas.children`, the function can only
+            // return sources that match that child.
+            | (HasExplicitChildren<TChildren> extends true
+                ? Values<{
+                    [C in keyof TChildren & string]: DynamicInvokeBranch<
+                      TContext,
+                      TEvent,
+                      TEmitted,
+                      TChildren,
+                      TActionMap,
+                      TActorMap,
+                      TGuardMap,
+                      TDelayMap,
+                      TMeta,
+                      TSystemRegistry,
+                      TInput,
+                      TRejection,
+                      K,
+                      SourcesMatchingChild<
+                        TActorMap,
+                        SourcesAcceptingInputOf<TActorMap, K>,
+                        TChildren[C]
+                      >,
+                      { id: C }
+                    >;
+                  }>
+                : never);
+        }[keyof TActorMap & string]
+      : never)
   | ([keyof TActorMap & string] extends [never]
       ? never
       : Omit<

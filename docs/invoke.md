@@ -117,7 +117,7 @@ const machine = s.createMachine({
 
 `input` must be accepted by every actor the function can return. Unregistered logic that takes `input` needs to be registered when the setup already registers other actors.
 
-TypeScript cannot infer the `onDone` arguments from a `src` function, so annotate them when `onDone` is a function. The annotation is checked against the registered actors' outputs:
+When a setup registers several actors, TypeScript cannot infer the `onDone` arguments from a `src` function unless the invoke has an `id` whose type in `schemas.children` matches only one of them. Otherwise, annotate the arguments when `onDone` is a function. The annotation is checked against the registered actors' outputs:
 
 ```ts
 onDone: ({ output }: { output: { total: number } }) => ({ target: 'done' });
