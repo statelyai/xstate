@@ -16,7 +16,7 @@ The `lower-actions` transform inlines supported named `assign` actions as contex
 
 ## Baseline and verify
 
-<!-- baseline and verify commands, options, and exit codes from src/cli.ts and src/verify/cli.ts -->
+<!-- baseline and verify commands, options, exit codes, and comparison scope from src/cli.ts, src/verify/cli.ts, src/verify/run.ts, and src/verify/diff.ts -->
 Use `baseline` and `verify` to check that a migrated machine behaves like the v5 original:
 
 ```bash
@@ -42,3 +42,5 @@ These options configure `baseline` and `verify`:
 Run `npx @xstate/codemod@beta verify --help` for the full list of options.
 
 `baseline` exits with `0` on success, `1` on a usage or input error, and `4` on a load or run error. `verify` exits with `0` when equivalent, `1` on a usage or input error, `3` when diverged, and `4` on a load or run error.
+
+Exit `0` from `verify` means every compared step matched or had only classified intentional differences. It does not prove full machine equivalence. `verify` checks only the sampled sequences, provided `--events` cases, `--stubs`, and compared trace fields. By default, `verify` excludes `actions` from comparison. A report with `startError` can still exit `0` with later steps untested. Check `startError` and provide `--events` and `--stubs` for the paths that matter before you rely on exit `0`.
