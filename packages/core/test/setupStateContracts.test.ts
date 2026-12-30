@@ -2,6 +2,35 @@ import { createActor, createAsyncLogic, setup, types } from '../src/index.ts';
 import type { StateValueFrom } from '../src/types.ts';
 
 describe('setup state contracts', () => {
+  it('updates generic context without a target', () => {
+    function createGenericMachine<T extends object>(initialData: T) {
+      return setup({
+        schemas: {
+          context: types<{ data: T }>(),
+          events: { replace: types<{ data: T }>() }
+        }
+      }).createMachine({
+        context: { data: initialData },
+        initial: 'editing',
+        states: {
+          editing: {
+            on: {
+              replace: ({ event }) => ({
+                context: { data: event.data }
+              })
+            }
+          }
+        }
+      });
+    }
+
+    const actor = createActor(createGenericMachine({ name: 'A' })).start();
+    actor.send({ type: 'replace', data: { name: 'B' } });
+    expect(actor.getSnapshot().value).toBe('editing');
+    expect(actor.getSnapshot().context.data.name).toBe('B');
+    actor.stop();
+  });
+
   it('carries declared state types through machine state values and runtime nodes', () => {
     const s = setup({
       states: {
