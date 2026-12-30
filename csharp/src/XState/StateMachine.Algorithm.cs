@@ -1761,8 +1761,9 @@ public sealed partial class StateMachine<TContext>
         Run run,
         MachineEvent evt,
         Func<string, bool> inPredicate) =>
-        transition.Guard is null ||
-        transition.Guard(new GuardArgs<TContext>(run.Context, evt, inPredicate));
+        (transition.Matches is null || transition.Matches(evt)) &&
+        (transition.Guard is null ||
+         transition.Guard(new GuardArgs<TContext>(run.Context, evt, inPredicate)));
 
     private Func<string, bool> MakeInPredicate(Run run)
     {

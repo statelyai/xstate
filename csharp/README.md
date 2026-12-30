@@ -190,7 +190,7 @@ The reader follows the v6 `machine.schema.json`: `params`, `meta`, `description`
 `timeout`/`onTimeout`, `onError`, `onSnapshot`, `onRejection`, guarded `reject` branches, state and transition `input`, root `actions`/`guards`
 maps, built-in `@xstate.raise`/`cancel`/`log`/`emit`/`assign` actions, and `@xstate.stateIn`/`@xstate.not`
 guards. Unknown keys throw with their JSON path (relax with `JsonConfigOptions.IgnoreUnknownKeys`).
-Keys v6 defines but the port cannot honour (`route`, `matches`, `@expr`, non-empty `schemas`)
+Keys v6 defines but the port cannot honour (`route`, `@expr`, non-empty `schemas`)
 throw `NotSupportedException`. `MachineConfig.ToJson(machine)` returns the source config verbatim
 for an imported machine and a best-effort config for a builder-built one.
 
@@ -229,10 +229,11 @@ twice, as written and after a `Parse → ToScxml → Parse` round trip, and both
 The tests of statechart behavior that every implementation of XState runs live in
 [`conformance/`](../conformance/README.md) at the repository root.
 `tests/XState.Tests/SharedConformanceTests.cs` reads them from there: 110 of 110 transition-table
-rows pass, and 35 of 40 machines match `xstate@6.0.0-beta.16` step by step through
-`MachineConfig.FromJson`. The other five use parts of the JSON format this library does not
-import yet (`matches`, fork states, JSON `choice`) and are listed in `KnownDifferences` with the
-reason. That list is exact: a listed machine that starts matching fails the suite.
+rows pass, and 48 of 49 machines match `xstate@6.0.0-beta.16` step by step through
+`MachineConfig.FromJson`: state value, context, status, output, tags and the effects of every
+step. The other one uses fork states, which this library does not have, and is listed in
+`KnownDifferences` with the reason. That list is exact: a listed machine that starts matching
+fails the suite.
 
 ## Layout
 

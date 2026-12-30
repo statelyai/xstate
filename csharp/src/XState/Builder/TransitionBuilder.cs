@@ -19,6 +19,11 @@ public sealed class TransitionDraft<TContext>
     public EventDescriptor? Event { get; init; }
     public Guard<TContext>? Guard { get; set; }
 
+    /// <summary>
+    /// A test on the event itself, checked before the guard (the JSON format's <c>matches</c>).
+    /// </summary>
+    public Func<MachineEvent, bool>? Matches { get; set; }
+
     /// <summary>Name of a machine-registered guard, when the transition referenced one.</summary>
     public string? GuardName { get; set; }
 

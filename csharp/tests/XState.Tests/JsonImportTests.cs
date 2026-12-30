@@ -689,9 +689,6 @@ public class JsonImportTests
     // Known v6 keys this port cannot honour are named, with their path, instead of being dropped.
     [InlineData("""{ "id": "m", "route": { "guard": "g" }, "initial": "a", "states": { "a": {} } }""", "route", "$")]
     [InlineData(
-        """{ "id": "m", "initial": "a", "states": { "a": { "on": { "GO": { "matches": { "x": 1 } } } } } }""",
-        "matches", "$.states.a.on.GO")]
-    [InlineData(
         """{ "id": "m", "initial": "a", "states": { "a": { "invoke": { "src": "s", "registryKey": "k" } } } }""",
         "registryKey", "$.states.a.invoke")]
     [InlineData("""{ "id": "m", "schemas": { "context": {} }, "initial": "a", "states": { "a": {} } }""", "schemas", "$")]
@@ -708,22 +705,57 @@ public class JsonImportTests
     }
 
     [Fact]
-    public void Choice_states_are_rejected_with_the_builder_alternative()
+    public void A_choice_state_takes_its_first_branch_that_applies()
     {
-        var error = Assert.Throws<NotSupportedException>(() => MachineConfig.FromJson(
+        var machine = MachineConfig.FromJson(
             """
             {
               "id": "routing",
-              "initial": "pick",
+              "initial": "idle",
+              "context": { "vip": false },
               "states": {
-                "pick": { "type": "choice", "choice": [{ "target": "a" }] },
-                "a": {}
+                "idle": { "on": { "GO": { "target": "pick" }, "UPGRADE": { "context": { "vip": true } } } },
+                "pick": {
+                  "type": "choice",
+                  "choice": [
+                    { "when": { "type": "isVip" }, "target": "lounge" },
+                    { "target": "hall" }
+                  ]
+                },
+                "lounge": {},
+                "hall": {}
               }
             }
-            """));
+            """,
+            new MachineImplementations<JsonElement>().Guard(
+                "isVip", args => args.Context.GetProperty("vip").GetBoolean()));
 
-        Assert.Contains("$.states.pick", error.Message);
-        Assert.Contains(".Choice(", error.Message);
+        var idle = machine.GetInitialState().State;
+        Assert.True(machine.Transition(idle, Ev("GO")).State.Matches("hall"));
+
+        var upgraded = machine.Transition(idle, Ev("UPGRADE")).State;
+        Assert.True(machine.Transition(upgraded, Ev("GO")).State.Matches("lounge"));
+    }
+
+    [Fact]
+    public void A_choice_state_whose_branches_all_decline_fails()
+    {
+        var machine = MachineConfig.FromJson(
+            """
+            {
+              "id": "routing",
+              "initial": "idle",
+              "states": {
+                "idle": { "on": { "GO": { "target": "pick" } } },
+                "pick": { "type": "choice", "choice": [{ "when": { "type": "never" }, "target": "idle" }] }
+              }
+            }
+            """,
+            new MachineImplementations<JsonElement>().Guard("never", _ => false));
+
+        var error = Assert.ThrowsAny<Exception>(
+            () => machine.Transition(machine.GetInitialState().State, Ev("GO")));
+        Assert.Contains("$.states.pick", error.ToString());
     }
 
     [Fact]
@@ -1551,12 +1583,43 @@ public class JsonImportTests
             {
               "id": "m",
               "initial": "a",
-              "states": { "a": { "on": { "GO": { "target": "b", "matches": { "x": 1 } } } }, "b": {} }
+              "states": { "a": { "input": 1, "on": { "GO": { "target": "b" } } }, "b": {} }
             }
             """,
             options: new JsonConfigOptions { IgnoreUnknownKeys = true }));
 
-        Assert.Contains("'matches'", error.Message);
+        Assert.Contains("input", error.Message);
+    }
+
+    [Fact]
+    public void Matches_selects_a_transition_by_the_fields_of_the_event()
+    {
+        var machine = MachineConfig.FromJson(
+            """
+            {
+              "id": "m",
+              "initial": "a",
+              "states": {
+                "a": {
+                  "on": {
+                    "GO": [
+                      { "matches": { "to": "b", "fast": true }, "target": "b" },
+                      { "matches": { "to": "c" }, "target": "c" }
+                    ]
+                  }
+                },
+                "b": {},
+                "c": {}
+              }
+            }
+            """);
+        var start = machine.GetInitialState().State;
+        MachineEvent Go(string json) => new NamedEvent("GO", JsonDocument.Parse(json).RootElement.Clone());
+
+        Assert.True(machine.Transition(start, Go("""{ "type": "GO", "to": "b", "fast": true }""")).State.Matches("b"));
+        Assert.True(machine.Transition(start, Go("""{ "type": "GO", "to": "c", "fast": true }""")).State.Matches("c"));
+        Assert.True(machine.Transition(start, Go("""{ "type": "GO", "to": "b" }""")).State.Matches("a"));
+        Assert.True(machine.Transition(start, Ev("GO")).State.Matches("a"));
     }
 
     [Fact]

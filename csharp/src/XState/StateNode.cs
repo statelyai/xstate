@@ -94,6 +94,12 @@ public sealed class TransitionDefinition<TContext>
     public Guard<TContext>? Guard { get; internal set; }
 
     /// <summary>
+    /// A test on the event itself, checked before <see cref="Guard"/> (the JSON format's
+    /// <c>matches</c>: the event fields that must be equal for the transition to apply).
+    /// </summary>
+    public Func<MachineEvent, bool>? Matches { get; internal set; }
+
+    /// <summary>
     /// The guard's portable identity when it was referenced by name (<c>{ type, params }</c>);
     /// null for an inline predicate. <see cref="Guard"/> is the resolved predicate either way.
     /// </summary>

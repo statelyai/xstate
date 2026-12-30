@@ -642,6 +642,7 @@ internal static class MachineResolver
             InputResolver = draft.InputResolver,
             Meta = draft.Meta,
             Description = draft.Description,
+            Matches = draft.Matches,
             Actions = ResolveActions(machine, draft.Actions, $"#{source.Id} transition", missing),
             Reject = draft.Reject,
             StaticRejectReasons = draft.StaticRejectReasons,
