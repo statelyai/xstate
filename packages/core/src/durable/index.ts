@@ -1,8 +1,8 @@
+import { restoreLogicSnapshot } from '../persist/index.ts';
 import {
   prepareMachineSnapshot,
-  restoreLogicSnapshot,
   type CheckpointRestore
-} from '../persist/index.ts';
+} from '../persist/prepareMachineSnapshot.ts';
 import { StateMachine } from '../StateMachine.ts';
 import { isSnapshotRecord } from '../persistedSnapshotValidation.ts';
 import { isMachineSnapshot } from '../State.ts';
