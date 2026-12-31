@@ -1498,7 +1498,9 @@ function computeEntrySet(
 
     if (stateNode.type === 'compound') {
       addTargetsToEnter(
-        resolveTransition(stateNode.initial).targets ?? [],
+        // As on startup, follow the declared initial target. Run initial
+        // content at entry, after the transition has updated context.
+        stateNode.initial.target ?? [],
         stateNode,
         true,
         stateNode
