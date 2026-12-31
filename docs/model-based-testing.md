@@ -254,7 +254,29 @@ const paths = getShortestPaths(cartMachine, {
 
 An event array or a callback returning events still replaces all defaults. Its element types must include every event type that requires a payload. Include synthetic events explicitly when using this mode, for example with `getAllOwnEvents(snapshot)`. A broadly annotated array can declare event variants it never returns; TypeScript cannot prove its runtime contents.
 
-`getPathsFromEvents()` replays the supplied typed sequence and does not require cases for unrelated events.
+The returned steps are typed with the machine's own events plus the synthetic events in your list, so you can narrow on `event.type` when you replay a path. Each path starts with an `xstate.init` step, which has no event to replay:
+
+```ts
+const paths = getShortestPaths(checkoutMachine, {
+  events: [
+    { type: 'SUBMIT', value: 1 },
+    { type: 'xstate.done.actor', actorId: 'payment', output: { ok: true } }
+  ]
+});
+
+for (const { event } of paths.at(-1)!.steps.slice(1)) {
+  if (event.type === 'xstate.done.actor') {
+    // Your code that makes the invoked actor finish.
+    completeActor(event.actorId, event.output);
+  } else {
+    actor.send(event);
+  }
+}
+```
+
+With an `events` map or the default events, steps are typed with the machine's own events only, although they can also contain synthetic events at runtime. Pass a list or a callback to get the synthetic types.
+
+`getPathsFromEvents()` replays the supplied typed sequence, including synthetic events, and does not require cases for unrelated events.
 
 Let discovery functions infer their type arguments when supplying event lists. Custom callbacks annotated as `PathGenerator` use the same required-case checks.
 

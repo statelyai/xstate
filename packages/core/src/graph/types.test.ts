@@ -1,5 +1,6 @@
 import z from 'zod';
 import {
+  createAsyncLogic,
   createMachine,
   createStepLogic,
   types,
@@ -8,12 +9,14 @@ import {
   type SnapshotFrom
 } from '../index.ts';
 import {
+  adjacencyMapToArray,
   getShortestPaths,
   getSimplePaths,
   getAdjacencyMap,
   getPathsFromEvents,
   type PathGenerator,
-  type EventCases
+  type EventCases,
+  type TraversalEvent
 } from './index.ts';
 
 describe('getShortestPath types', () => {
@@ -457,5 +460,109 @@ describe('required traversal payload cases', () => {
     getShortestPaths(machine);
     getSimplePaths(machine);
     getAdjacencyMap(machine);
+  });
+});
+
+describe('synthetic events in generated paths', () => {
+  const machine = createMachine({
+    schemas: { events: { SUBMIT: types<{ value: number }>() } },
+    initial: 'loading',
+    states: {
+      loading: {
+        invoke: {
+          id: 'load',
+          src: createAsyncLogic({ run: async () => 1 }),
+          onDone: { target: 'ready' }
+        }
+      },
+      ready: { on: { SUBMIT: { target: 'submitted' } } },
+      submitted: {}
+    }
+  });
+  type MachineEvent = EventFromLogic<typeof machine>;
+  const events = [
+    { type: 'xstate.done.actor', actorId: 'load', output: 1 },
+    { type: 'SUBMIT', value: 1 }
+  ] as const;
+
+  it.each([getShortestPaths, getSimplePaths])(
+    'narrows listed synthetic events',
+    (getPaths) => {
+      const path = getPaths(machine, { events }).at(-1)!;
+      const visited: unknown[] = [];
+      for (const { event } of path.steps) {
+        if (event.type === 'xstate.done.actor') {
+          event.actorId satisfies string;
+          visited.push(event.actorId);
+        } else if (event.type === 'SUBMIT') {
+          event.value satisfies number;
+          visited.push(event.value);
+        }
+        // @ts-expect-error The list has no delay events.
+        void (event.type === 'xstate.after');
+      }
+      expect(visited).toEqual(['load', 1]);
+
+      // @ts-expect-error The path can contain an invoke completion.
+      const ownEvents: MachineEvent[] = path.steps.map((step) => step.event);
+      expect(ownEvents).toHaveLength(3);
+    }
+  );
+
+  it('narrows synthetic events returned from a callback', () => {
+    const paths = getShortestPaths(machine, {
+      events: (snapshot) =>
+        snapshot.value === 'loading'
+          ? [{ type: 'xstate.done.actor', actorId: 'load' }]
+          : [{ type: 'SUBMIT', value: 1 }]
+    });
+    const [, { event }] = paths.at(-1)!.steps;
+    expect(event.type === 'xstate.done.actor' && event.actorId).toBe('load');
+  });
+
+  it('includes every synthetic event for a broadly annotated list', () => {
+    const list: TraversalEvent<SnapshotFrom<typeof machine>, MachineEvent>[] = [
+      ...events
+    ];
+    const [, { event }] = getShortestPaths(machine, { events: list }).at(
+      -1
+    )!.steps;
+    if (event.type === 'xstate.after') {
+      event.delay satisfies string | number;
+    }
+    expect(event.type === 'xstate.done.actor' && event.actorId).toBe('load');
+  });
+
+  it('keeps the event type when the list has no synthetic events', () => {
+    const paths = getShortestPaths(machine, {
+      events: [{ type: 'SUBMIT', value: 1 }]
+    });
+    const ownEvents: MachineEvent[] = paths[0].steps.map((step) => step.event);
+    expect(ownEvents).toHaveLength(1);
+  });
+
+  it('narrows synthetic events in adjacency maps', () => {
+    const adjacency = getAdjacencyMap(machine, { events });
+    const actorIds = adjacencyMapToArray(adjacency).flatMap(({ event }) =>
+      event.type === 'xstate.done.actor' ? [event.actorId] : []
+    );
+    expect(actorIds).toContain('load');
+  });
+
+  it('getPathsFromEvents accepts and returns synthetic events', () => {
+    const [path] = getPathsFromEvents(machine, events);
+    expect(path.state.value).toBe('submitted');
+    const { event } = path.steps[1];
+    expect(event.type === 'xstate.done.actor' && event.actorId).toBe('load');
+
+    const generated = getShortestPaths(machine, { events }).at(-1)!;
+    const [replayed] = getPathsFromEvents(
+      machine,
+      generated.steps.slice(1).map((step) => step.event)
+    );
+    expect(replayed.state.value).toBe('submitted');
+
+    // @ts-expect-error A synthetic event needs its actor id.
+    getPathsFromEvents(machine, [{ type: 'xstate.done.actor' }]);
   });
 });

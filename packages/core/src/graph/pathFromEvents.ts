@@ -5,7 +5,13 @@ import {
   EventObject,
   Snapshot
 } from '../index.ts';
-import { StatePath, Steps, TraversalOptions, TraversalEvent } from './types.ts';
+import {
+  EventFromTraversal,
+  StatePath,
+  Steps,
+  TraversalOptions,
+  TraversalEvent
+} from './types.ts';
 import { resolveTraversalOptions } from './graph.ts';
 import { alterPath } from './alterPath.ts';
 import { createMockActorScope } from './actorScope.ts';
@@ -16,16 +22,18 @@ export function getPathsFromEvents<
   TSnapshot extends Snapshot<unknown>,
   TEvent extends EventObject,
   TInput,
-  TSystem extends ActorSystem<any> = ActorSystem<any>
+  TSystem extends ActorSystem<any> = ActorSystem<any>,
+  const TEvents extends readonly TraversalEvent<TSnapshot, TEvent>[] =
+    readonly TEvent[]
 >(
   logic: ActorLogic<TSnapshot, TEvent, TInput, TSystem>,
-  events: TEvent[],
+  events: TEvents,
   options?: Omit<TraversalOptions<TSnapshot, TEvent, TInput>, 'events'> & {
     events?:
       | readonly TraversalEvent<TSnapshot, TEvent>[]
       | ((state: TSnapshot) => readonly TraversalEvent<TSnapshot, TEvent>[]);
   }
-): Array<StatePath<TSnapshot, TEvent>> {
+): Array<StatePath<TSnapshot, EventFromTraversal<TSnapshot, TEvent, TEvents>>> {
   const resolvedOptions = resolveTraversalOptions(logic, {
     events,
     ...options
@@ -48,7 +56,8 @@ export function getPathsFromEvents<
   const steps: Steps<TSnapshot, TEvent> = [];
   let state = fromState;
   let stateSerial = serializeState(state, undefined, undefined);
-  for (const event of events) {
+  // The runtime accepts invoke and delay events that `TEvent` leaves out.
+  for (const event of events as readonly TEvent[]) {
     if (steps.length >= limit) {
       throw new Error('Traversal limit exceeded');
     }

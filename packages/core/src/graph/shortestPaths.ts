@@ -8,11 +8,13 @@ import { getAdjacencyMap } from './adjacency.ts';
 import { alterPath } from './alterPath.ts';
 import { resolveTraversalOptions } from './graph.ts';
 import {
+  AdjacencyMap,
   SerializedEvent,
   SerializedSnapshot,
   StatePath,
   StatePlanMap,
   EventCaseOptionsArgs,
+  EventFromTraversal,
   EventListOptions,
   TraversalEvent,
   TraversalOptions
@@ -33,7 +35,12 @@ export function getShortestPaths<
 >(
   logic: TLogic,
   options: EventListOptions<NoInfer<TLogic>, TEvents>
-): Array<StatePath<SnapshotFrom<TLogic>, EventFromLogic<TLogic>>>;
+): Array<
+  StatePath<
+    SnapshotFrom<TLogic>,
+    EventFromTraversal<SnapshotFrom<TLogic>, EventFromLogic<TLogic>, TEvents>
+  >
+>;
 export function getShortestPaths<TLogic extends AnyActorLogic>(
   logic: TLogic,
   options?: TraversalOptions<
@@ -52,7 +59,10 @@ export function getShortestPaths<TLogic extends AnyActorLogic>(
   const fromState =
     resolvedOptions.fromState ??
     logic.getInitialSnapshot(createMockActorScope(), options?.input);
-  const adjacency = getAdjacencyMap(logic, { ...resolvedOptions, fromState });
+  const adjacency = getAdjacencyMap(logic, {
+    ...resolvedOptions,
+    fromState
+  }) as AdjacencyMap<TInternalState, TEvent>;
 
   // weight, state, event
   const weightMap = new Map<

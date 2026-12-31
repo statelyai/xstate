@@ -15,6 +15,7 @@ import {
   AdjacencyMap,
   AdjacencyValue,
   EventCaseOptionsArgs,
+  EventFromTraversal,
   EventListOptions,
   TraversalEvent
 } from './types';
@@ -42,7 +43,10 @@ export function getAdjacencyMap<
 >(
   logic: TLogic,
   options: EventListOptions<NoInfer<TLogic>, TEvents>
-): AdjacencyMap<SnapshotFrom<TLogic>, EventFromLogic<TLogic>>;
+): AdjacencyMap<
+  SnapshotFrom<TLogic>,
+  EventFromTraversal<SnapshotFrom<TLogic>, EventFromLogic<TLogic>, TEvents>
+>;
 export function getAdjacencyMap<
   TSnapshot extends Snapshot<unknown>,
   TEvent extends EventObject,

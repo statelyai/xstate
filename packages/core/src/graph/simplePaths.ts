@@ -5,11 +5,13 @@ import {
   SnapshotFrom
 } from '../index.ts';
 import {
+  AdjacencyMap,
   SerializedEvent,
   SerializedSnapshot,
   StatePath,
   Steps,
   EventCaseOptionsArgs,
+  EventFromTraversal,
   EventListOptions,
   TraversalEvent,
   TraversalOptions,
@@ -34,7 +36,12 @@ export function getSimplePaths<
 >(
   logic: TLogic,
   options: EventListOptions<NoInfer<TLogic>, TEvents>
-): Array<StatePath<SnapshotFrom<TLogic>, EventFromLogic<TLogic>>>;
+): Array<
+  StatePath<
+    SnapshotFrom<TLogic>,
+    EventFromTraversal<SnapshotFrom<TLogic>, EventFromLogic<TLogic>, TEvents>
+  >
+>;
 export function getSimplePaths<TLogic extends AnyActorLogic>(
   logic: TLogic,
   options?: TraversalOptions<
@@ -54,7 +61,10 @@ export function getSimplePaths<TLogic extends AnyActorLogic>(
   const serializeState = resolvedOptions.serializeState as (
     ...args: Parameters<typeof resolvedOptions.serializeState>
   ) => SerializedSnapshot;
-  const adjacency = getAdjacencyMap(logic, { ...resolvedOptions, fromState });
+  const adjacency = getAdjacencyMap(logic, {
+    ...resolvedOptions,
+    fromState
+  }) as AdjacencyMap<TState, TEvent>;
   const stateMap = new Map<SerializedSnapshot, TState>();
   const visitCtx: VisitedContext<TState, TEvent> = {
     vertices: new Set(),
