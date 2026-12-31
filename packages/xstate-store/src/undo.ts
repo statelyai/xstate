@@ -15,6 +15,8 @@ import {
   createEnqueueObject,
   createTransitionResult,
   START_SNAPSHOT,
+  PERSIST_INTERNALS,
+  PERSIST_REVISION,
   PERSIST_REHYDRATE_EVENT_TYPE
 } from './store.ts';
 
@@ -280,7 +282,10 @@ function undoRedoFromLogic<
         const result = logic.transition(snapshot, event);
         const [state, effects] = result;
 
-        if (event.type === PERSIST_REHYDRATE_EVENT_TYPE) {
+        if (
+          event.type === PERSIST_REHYDRATE_EVENT_TYPE &&
+          snapshot[PERSIST_INTERNALS]
+        ) {
           // Keep the history unless storage held different data
           const loaded = !isSameData(state.context, snapshot.context);
           return [
@@ -375,6 +380,10 @@ function undoRedoFromLogic<
           if (events[i].synced) state = { ...state, ...events[i].synced };
         }
 
+        // Replay reconstructs the data. The next write follows the live revision.
+        if (snapshot[PERSIST_INTERNALS]) {
+          state = { ...state, [PERSIST_REVISION]: snapshot[PERSIST_REVISION] };
+        }
         return [
           { ...state, events, undoStack, [START_SNAPSHOT]: startSnapshot },
           []
@@ -412,7 +421,10 @@ function undoRedoFromLogic<
       const result = logic.transition(snapshot, event);
       const [state, effects] = result;
 
-      if (event.type === PERSIST_REHYDRATE_EVENT_TYPE) {
+      if (
+        event.type === PERSIST_REHYDRATE_EVENT_TYPE &&
+        snapshot[PERSIST_INTERNALS]
+      ) {
         // Keep the history unless storage held different data
         if (isSameData(state.context, snapshot.context)) {
           let events = snapshot.events;

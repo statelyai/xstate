@@ -10,6 +10,8 @@ import {
 import {
   assertNoInternalEventTypeCollisions,
   createTransitionResult,
+  PERSIST_INTERNALS,
+  PERSIST_REVISION,
   PERSIST_REHYDRATE_EVENT_TYPE
 } from './store.ts';
 
@@ -126,8 +128,6 @@ export type PersistOptions<
   | PersistEventOptions<TContext, TEvent>;
 
 // Internal helpers
-const PERSIST_INTERNALS: unique symbol = Symbol.for('xstate-store-persist');
-const PERSIST_REVISION: unique symbol = Symbol('xstate-store-persist-revision');
 const PERSIST_HISTORY_VERSION: unique symbol = Symbol(
   'xstate-store-persist-history-version'
 );

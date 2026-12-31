@@ -2324,3 +2324,39 @@ it('keeps the synced event sequence when equivalent context came from different 
     { type: 'inc' }
   ]);
 });
+
+for (const strategy of ['snapshot', 'event'] as const) {
+  it(`records application rehydrate events without persist (${strategy})`, () => {
+    const store = createStore({
+      context: { count: 0 },
+      on: {
+        inc: (ctx) => ({ count: ctx.count + 1 }),
+        '__persist.rehydrate': (ctx) => ({ count: ctx.count + 10 })
+      }
+    }).with(undoRedo({ strategy }));
+    store.trigger.inc();
+    store.trigger['__persist.rehydrate']();
+    store.trigger.undo();
+    expect(store.getSnapshot().context.count).toBe(1);
+  });
+
+  it(`saves the first edit after an undo with ${strategy} persistence`, () => {
+    const storage = createMockStorage();
+    const open = () =>
+      createStore({
+        context: { count: 0 },
+        on: {
+          inc: (ctx) => ({ count: ctx.count + 1 }),
+          addTen: (ctx) => ({ count: ctx.count + 10 })
+        }
+      })
+        .with(persist({ name: 'after-undo', storage, strategy }))
+        .with(undoRedo());
+    const store = open();
+    store.trigger.inc();
+    store.trigger.inc();
+    store.trigger.undo();
+    store.trigger.addTen();
+    expect(open().getSnapshot().context.count).toBe(11);
+  });
+}
