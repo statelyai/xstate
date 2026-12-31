@@ -2,13 +2,14 @@
 'xstate': patch
 ---
 
-The bundled docs for error E48 now point to `restoreActor(...)` from `xstate/persist` instead of the removed `snapshot` option. To resume an actor later, save its snapshot before calling `stop()` and restore it:
+The guide for error E48 now shows how to resume a stopped actor. Save the snapshot before stopping. Use `restoreActor` in place of the removed `snapshot` option.
 
 ```ts
 import { restoreActor } from 'xstate/persist';
 
-const persisted = actor.getPersistedSnapshot();
+const saved = actor.getPersistedSnapshot();
 actor.stop();
 
-const resumed = restoreActor(machine, persisted).start();
+// Before: createActor(machine, { snapshot: saved })
+const resumed = restoreActor(machine, saved).start();
 ```
