@@ -45,7 +45,7 @@ The root of a machine is a state node. It accepts everything a [state node](#sta
 | `actors` | `Record<string, ActorLogic>` | Named actor logic sources. See [invoke](invoke.md). |
 | `delays` | `Record<string, number \| (args) => number>` | Named delay sources. See [delays](delays.md). |
 | `version` | `string` | The machine's own version, stamped onto persisted snapshots with the machine `id`. Requires `id`. See [persistence](persistence.md). |
-| `migrate` | `(persistedSnapshot, fromVersion) => unknown` | Upgrades a persisted snapshot whose `version` does not match. Restoring a mismatched snapshot without it throws. |
+| `migrate` | `(persistedSnapshot, fromVersion) => unknown` | Upgrades a persisted snapshot whose `version` does not match. Restoring a mismatched snapshot without `migrate` produces an actor in an `'error'` state. |
 | `meta` | `object` | Metadata for the root state node. Must match `schemas.meta`. |
 | `tags` | `string[]` | Tags for the root state node. Must match `schemas.tags`. |
 | `options` | `{ maxIterations }` | Microsteps one event may take before `InfiniteTransitionError` is thrown. Unbounded by default. |
@@ -152,7 +152,7 @@ const machine = createMachine({
     },
     check: {
       type: 'choice',
-      choice: ({ context }) => (context.size > 0 ? 'done' : 'failed')
+      choice: ({ context }) => ({ target: context.size > 0 ? 'done' : 'failed' })
     },
     done: { type: 'final', output: ({ context }) => ({ url: context.url }) },
     failed: {}
