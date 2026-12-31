@@ -4,8 +4,17 @@
 "@xstate/scxml": patch
 ---
 
-Preserve outputs from completed compound and nested parallel regions when the remaining regions finish later.
+Parallel states keep each region's output until the last region finishes, including nested parallel regions.
 
-Graph traversal explores paths that differ by a completed region's output. Effect snapshot codecs preserve JSON region outputs with existing schemas.
+```ts
+// The upload region finishes first with 'saved'. Validation finishes later.
+onDone: ({ event }) => {
+  // Before, event.output.upload could be undefined.
+  // Now, event.output.upload is 'saved'.
+  return { target: 'ready' };
+}
+```
+
+Graph traversal distinguishes snapshots with different region outputs. Existing Effect schemas preserve JSON region outputs.
 
 Imported SCXML parallel completion events leave `_event.data` undefined. Compound state completion still carries `<donedata>`.

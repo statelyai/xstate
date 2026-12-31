@@ -1838,11 +1838,6 @@ function microstep(
         }
       }
 
-      // Keep only the inputs of states still active after exiting, so exited
-      // (and re-entered) states never see a stale input.
-      const stateInputMap: Record<string, Record<string, unknown>> = {};
-      let stateInputsChanged = false;
-      const activeIds = new Set([...mutStateNodeSet].map((sn) => sn.id));
       const previousRegionOutputs = currentSnapshot._parallelRegionOutputs;
       let changedRegionOutputs:
         | NonNullable<typeof previousRegionOutputs>
@@ -1864,6 +1859,12 @@ function microstep(
           }
         }
       }
+
+      // Keep only the inputs of states still active after exiting, so exited
+      // (and re-entered) states never see a stale input.
+      const stateInputMap: Record<string, Record<string, unknown>> = {};
+      let stateInputsChanged = false;
+      const activeIds = new Set([...mutStateNodeSet].map((sn) => sn.id));
       for (const [id, input] of Object.entries(
         currentSnapshot._stateInputs ?? {}
       )) {
