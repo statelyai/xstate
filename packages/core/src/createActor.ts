@@ -475,7 +475,11 @@ function errorActor(
     a.observers.clear();
   }
   if (!hasActiveObserver) {
-    reportError = !a._parent;
+    const parent = a._parent;
+    reportError =
+      !parent ||
+      parent._processingStatus === ProcessingStatus.Stopped ||
+      (parent._snapshot != null && parent._snapshot.status !== 'active');
   }
   if (reportError) {
     setTimeout(() => {

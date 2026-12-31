@@ -516,4 +516,115 @@ describe('error precedence', () => {
     expect(childUnhandledPassiveError).toHaveBeenCalledExactlyOnceWith(boom);
     expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
   });
+
+  it('(o) child cleanup error while parent fails is reported when child has no active observer', async () => {
+    const parentErr = new Error('parent failed');
+    const cleanupErr = new Error('cleanup failed');
+    const makeParent = () =>
+      createActor(
+        createMachine({
+          invoke: {
+            id: 'child',
+            src: createCallbackLogic(() => () => {
+              throw cleanupErr;
+            })
+          },
+          on: {
+            FAIL: () => {
+              throw parentErr;
+            }
+          }
+        })
+      ).start();
+
+    const parentPassive = makeParent();
+    const childPassive = parentPassive.getSnapshot().children.child as any;
+    const passiveError = vi.fn();
+    childPassive.subscribe({
+      next: () => {},
+      error: passiveError,
+      passive: true
+    });
+    parentPassive.send({ type: 'FAIL' });
+    await sleep(10);
+
+    expect(parentPassive.getSnapshot().status).toBe('error');
+    expect(childPassive.getSnapshot().status).toBe('error');
+    expect(passiveError).toHaveBeenCalledExactlyOnceWith(cleanupErr);
+    expect(reported).toHaveBeenCalledTimes(2);
+    expect(reported).toHaveBeenCalledWith(parentErr);
+    expect(reported).toHaveBeenCalledWith(cleanupErr);
+
+    reported.mockClear();
+
+    const parentUnobserved = makeParent();
+    const childUnobserved = parentUnobserved.getSnapshot().children
+      .child as any;
+    parentUnobserved.send({ type: 'FAIL' });
+    await sleep(10);
+
+    expect(parentUnobserved.getSnapshot().status).toBe('error');
+    expect(childUnobserved.getSnapshot().status).toBe('error');
+    expect(reported).toHaveBeenCalledTimes(2);
+    expect(reported).toHaveBeenCalledWith(parentErr);
+    expect(reported).toHaveBeenCalledWith(cleanupErr);
+  });
+
+  it('(p) child cleanup error during parent.stop() is reported unless child has an active error observer', async () => {
+    const cleanupErr = new Error('cleanup on stop');
+    const makeParent = () =>
+      createActor(
+        createMachine({
+          invoke: {
+            id: 'child',
+            src: createCallbackLogic(() => () => {
+              throw cleanupErr;
+            })
+          }
+        })
+      ).start();
+
+    const parentPassive = makeParent();
+    const childPassive = parentPassive.getSnapshot().children.child as any;
+    const passiveError = vi.fn();
+    childPassive.subscribe({
+      next: () => {},
+      error: passiveError,
+      passive: true
+    });
+    parentPassive.stop();
+    await sleep(10);
+
+    expect(parentPassive.getSnapshot().status).toBe('stopped');
+    expect(childPassive.getSnapshot().status).toBe('error');
+    expect(passiveError).toHaveBeenCalledExactlyOnceWith(cleanupErr);
+    expect(reported).toHaveBeenCalledExactlyOnceWith(cleanupErr);
+
+    reported.mockClear();
+
+    const parentUnobserved = makeParent();
+    const childUnobserved = parentUnobserved.getSnapshot().children
+      .child as any;
+    parentUnobserved.stop();
+    await sleep(10);
+
+    expect(parentUnobserved.getSnapshot().status).toBe('stopped');
+    expect(childUnobserved.getSnapshot().status).toBe('error');
+    expect(reported).toHaveBeenCalledExactlyOnceWith(cleanupErr);
+
+    reported.mockClear();
+
+    const parentActiveError = makeParent();
+    const childActiveError = parentActiveError.getSnapshot().children
+      .child as any;
+    const activeError = vi.fn();
+    childActiveError.subscribe({ error: activeError });
+    parentActiveError.stop();
+    await sleep(10);
+
+    expect(parentActiveError.getSnapshot().status).toBe('stopped');
+    expect(childActiveError.getSnapshot().status).toBe('error');
+    expect(activeError).toHaveBeenCalledExactlyOnceWith(cleanupErr);
+    expect(reported).not.toHaveBeenCalled();
+  });
 });
