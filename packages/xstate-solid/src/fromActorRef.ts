@@ -53,7 +53,8 @@ export function snapshotStore(
       const { unsubscribe } = currentActor.subscribe({
         next: update,
         error: update,
-        complete: noop
+        complete: noop,
+        passive: true
       });
       update();
       return unsubscribe;

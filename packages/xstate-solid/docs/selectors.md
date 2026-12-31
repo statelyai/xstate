@@ -32,7 +32,7 @@ Read plain objects and arrays through the accessor to track changes. Actor refs 
 `useActor(...)` returns a reactive snapshot as its first tuple member.
 
 <!-- observation semantics from ../src/fromActorRef.ts -->
-When an actor fails, the accessor updates to its error snapshot. Read `snapshot().status` and `snapshot().error` to render the failure; the adapter does not throw it into an error boundary.
+When an actor fails, the accessor updates to its error snapshot. Read `snapshot().status` and `snapshot().error` to render the failure; the adapter does not throw it into an error boundary. Observing an actor with `fromActorRef(...)` or `useActor(...)` does not handle the actor's error; attach a separate `actorRef.subscribe({ error: ... })` handler if needed.
 
 ## Change detection
 
