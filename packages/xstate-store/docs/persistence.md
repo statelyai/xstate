@@ -18,7 +18,7 @@ const persistedStore = store.with(
 
 Choose a stable key. Do not store secrets in browser storage.
 
-The default snapshot strategy stores context. Use `pick` to store only part of it; on hydration the stored part is shallowly merged over the initial context, or combined by your own `merge(persisted, current)`. Use `throttle` for frequent edits such as a draft document, and `filter` to skip transient events such as hover changes.
+The default snapshot strategy stores context. Use `pick` to store only part of it; on hydration the stored part is shallowly merged over the initial context, or combined by your own `merge(persisted, current)`. Context keys set to `undefined` are restored as `undefined`. Use `throttle` for frequent edits such as a draft document, and `filter` to skip transient events such as hover changes.
 
 Use the event strategy when the event history is useful for replay or audit. A positive `maxEvents` caps the stored history: older events are folded into a context checkpoint and replay starts from it. A checkpoint holds the context but not the undo history, so an undo or redo that changes the state saves the resulting context as a new checkpoint.
 
@@ -89,7 +89,7 @@ isHydrated(persistedStore); // true
 
 ## Sync across tabs
 
-Wrap the storage with `createBroadcastStorage(storage)` to announce each write on a `BroadcastChannel`, then call `subscribeToBroadcastStorage(store)` in every tab. When another tab writes the same key, the store rehydrates from storage:
+Wrap the storage with `createBroadcastStorage(storage)` to announce each write on a `BroadcastChannel`, then call `subscribeToBroadcastStorage(store)` in every tab. When another tab writes the same key, the store rehydrates from storage. Without a custom `merge`, the first tab to save wins: a change that still waits for `throttle` is replaced when another tab saves different data. A change made while the stored data is being read is kept, and the data that was read is ignored:
 
 ```ts
 import {

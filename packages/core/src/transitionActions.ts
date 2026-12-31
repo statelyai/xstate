@@ -34,6 +34,7 @@ import {
 } from './system.ts';
 import type {
   ActorTermination,
+  ActorTimeoutEvent,
   AnyAction,
   AnyActor,
   AnyActorLogic,
@@ -337,6 +338,53 @@ function updateLogicalTimers(
   };
 }
 
+function createCancelEffect(actorScope: AnyActorScope, key: TimerKey) {
+  return makeBuiltIn('@xstate.cancel', actorScope.self, key, [actorScope, key]);
+}
+
+export function getInvokeTimeout(
+  timer: Pick<LogicalTimer, 'type' | 'id' | 'seq' | 'event'>
+): ActorTimeoutEvent | undefined {
+  return timer.type === '@xstate.raise' &&
+    timer.id === undefined &&
+    timer.seq === undefined &&
+    timer.event.type === 'xstate.timeout.actor'
+    ? (timer.event as ActorTimeoutEvent)
+    : undefined;
+}
+
+export function getTimeoutChild(
+  children: AnyMachineSnapshot['children'],
+  actorId: string
+): AnyActor | undefined {
+  return Object.hasOwn(children, actorId) ? children[actorId] : undefined;
+}
+
+export function retireInvokeTimeouts(
+  previous: AnyMachineSnapshot,
+  snapshot: AnyMachineSnapshot,
+  actorScope: AnyActorScope,
+  effects: ExecutableEffect[]
+): AnyMachineSnapshot {
+  for (const timer of snapshot.timers) {
+    const timeout = getInvokeTimeout(timer);
+    if (!timeout) continue;
+    const { actorId, sessionId } = timeout;
+    const child = getTimeoutChild(previous.children, actorId);
+    if (
+      !child ||
+      child === getTimeoutChild(snapshot.children, actorId) ||
+      child.sessionId !== sessionId
+    )
+      continue;
+    const key = getTimerKey(timer);
+    const cancel = createCancelEffect(actorScope, key);
+    snapshot = updateLogicalTimers(snapshot, cancel, actorScope);
+    effects.push(cancel);
+  }
+  return snapshot;
+}
+
 export function mergeContextPatch(
   context: MachineContext,
   patch: MachineContext
@@ -431,9 +479,7 @@ export function createTransitionEnqueue(
     cancel: (id: string | TimerKey) => {
       if (!checkClosed()) {
         const key = isStr(id) ? { id } : id;
-        actions.push(
-          makeBuiltIn('@xstate.cancel', actorScope.self, key, [actorScope, key])
-        );
+        actions.push(createCancelEffect(actorScope, key));
       }
     },
     emit: (emittedEvent) => {
@@ -556,8 +602,10 @@ export function createTransitionEnqueue(
         );
         childUpdates.set(effect, { actor: actorInstance });
         actions.push(effect);
-        localAllocation ??= getAllocation(actorScope);
-        recordStoppedChild(actorScope, actorInstance, localAllocation);
+        if (createActors) {
+          localAllocation ??= getAllocation(actorScope);
+          recordStoppedChild(actorScope, actorInstance, localAllocation);
+        }
       }
     }
   };
@@ -828,6 +876,16 @@ export function resolveActionsWithContext(
       };
     }
 
+    if (ownsChildren && effect.kind === 'builtin') {
+      const timeout = getInvokeTimeout(effect);
+      if (
+        timeout &&
+        getTimeoutChild(snap.children, timeout.actorId) !==
+          getTimeoutChild(currentSnapshot.children, timeout.actorId)
+      )
+        continue;
+    }
+
     const childUpdate = childUpdates.get(raw as object);
     if (childUpdate) {
       if (!ownsChildren) {
@@ -837,10 +895,77 @@ export function resolveActionsWithContext(
       applyChildUpdate(snap, childUpdate, actorScope);
     }
 
+    if (effect.kind === 'builtin' && effect.type === '@xstate.cancel') {
+      const key = readTimerKey(effect);
+      if (key && 'event' in key) {
+        const timers = snap.timers ?? [];
+        const matched: LogicalTimer[] = [];
+        const remaining: LogicalTimer[] = [];
+        for (const timer of timers) {
+          (matchesTimerKey(timer, key) ? matched : remaining).push(timer);
+        }
+        if (matched.length > 0) {
+          snap = { ...snap, timers: remaining };
+          for (let i = 0; i < matched.length; i++) {
+            const resolved = getTimerKey(matched[i]);
+            if (i === 0) {
+              delete effect.id;
+              delete effect.seq;
+              delete effect.event;
+              Object.assign(effect, resolved);
+              effect.args = [effect.args[0], resolved];
+              effects.push(effect);
+            } else {
+              effects.push(
+                makeBuiltIn('@xstate.cancel', effect.source, resolved, [
+                  effect.args[0],
+                  resolved
+                ])
+              );
+            }
+          }
+          continue;
+        }
+        const builtIn = getBuiltInTimerIdentity(key.event);
+        if (builtIn) {
+          const builtInKey: TimerKey = { event: builtIn };
+          if (
+            timers.some((t) => {
+              if (t.id !== undefined || t.seq !== undefined) {
+                return false;
+              }
+              const pendingIdentity = getBuiltInTimerIdentity(t.event);
+              return (
+                pendingIdentity !== undefined &&
+                matchesTimerKey({ event: pendingIdentity }, builtInKey)
+              );
+            })
+          ) {
+            continue;
+          }
+          if (
+            Object.keys(key.event).length === Object.keys(builtIn).length &&
+            Object.keys(builtIn).every((field) =>
+              Object.hasOwn(key.event, field)
+            )
+          ) {
+            const canonical = { event: builtIn };
+            effect.event = builtIn;
+            effect.args = [effect.args[0], canonical];
+          }
+        }
+        effects.push(effect);
+        continue;
+      }
+    }
+
     snap = updateLogicalTimers(snap, effect, actorScope);
     effects.push(effect);
   }
 
+  if (ownsChildren) {
+    snap = retireInvokeTimeouts(currentSnapshot, snap, actorScope, effects);
+  }
   return [snap, effects];
 }
 

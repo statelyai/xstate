@@ -946,13 +946,13 @@ describe('join states', () => {
         '"other" is not in a region'
       ],
       [
-        'a final source',
+        'a join with only one non-final source',
         () =>
           create({
             a: region(),
             b: region({ type: 'final', always: { target: '#j' } })
           }),
-        'final state "p.b.one" cannot take a transition'
+        'at least two regions must lead to it'
       ],
       [
         'a region with no child states',

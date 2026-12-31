@@ -107,6 +107,18 @@ export function createEnqueueObject<TEmitted extends EventObject>(
     }
   };
 }
+
+// Sent by `persist` to load stored state; `undoRedo` must not record it
+export const PERSIST_INTERNALS: unique symbol = Symbol.for(
+  'xstate-store-persist'
+);
+export const PERSIST_REVISION: unique symbol = Symbol(
+  'xstate-store-persist-revision'
+);
+export const PERSIST_REDO = Symbol('xstate-store-persist-redo');
+export const PERSIST_REHYDRATE_EVENT_TYPE = '__persist.rehydrate';
+export const START_SNAPSHOT: unique symbol = Symbol('xstate-store-undo-start');
+
 function getDistinctEventTypes(eventTypes: readonly string[]): string[] {
   return [...new Set(eventTypes)];
 }
@@ -215,7 +227,9 @@ function createStoreCore<
 ): Store<TContext, TEventPayloadMap, TEmitted> {
   type StoreEvent = ExtractEvents<TEventPayloadMap>;
   let listeners: Map<TEmitted['type'], Set<any>> | undefined;
-  let inspectionObservers: Set<Observer<StoreInspectionEvent>> | undefined;
+  let inspectionObservers:
+    | Map<Observer<StoreInspectionEvent>, symbol>
+    | undefined;
   const initialSnapshot = logic.getInitialSnapshot();
   let currentSnapshot: TSnapshot = initialSnapshot;
   const atom = createAtom<StoreSnapshot<TContext>>(currentSnapshot);
@@ -244,7 +258,7 @@ function createStoreCore<
     atom.set(nextSnapshot);
 
     if (inspectionObservers?.size) {
-      for (const observer of inspectionObservers) {
+      for (const observer of inspectionObservers.keys()) {
         observer.next?.({
           type: '@xstate.transition',
           event: storeEvent,
@@ -347,15 +361,30 @@ function createStoreCore<
         typeof observerOrFn === 'function'
           ? { next: observerOrFn }
           : observerOrFn;
-      (inspectionObservers ??= new Set()).add(observer);
+      inspectionObservers ??= new Map();
+      const previous = inspectionObservers.get(observer);
+      const registration = Symbol();
+      inspectionObservers.set(observer, registration);
 
-      observer.next?.({
-        type: '@xstate.transition',
-        event: { type: 'xstate.init' },
-        snapshot: currentSnapshot,
-        actorRef: store,
-        rootId: store.sessionId
-      });
+      try {
+        observer.next?.({
+          type: '@xstate.transition',
+          event: { type: 'xstate.init' },
+          snapshot: currentSnapshot,
+          actorRef: store,
+          rootId: store.sessionId
+        });
+      } catch (error) {
+        // A nested inspect() may have successfully registered the same observer.
+        if (inspectionObservers.get(observer) === registration) {
+          if (previous) {
+            inspectionObservers.set(observer, previous);
+          } else {
+            inspectionObservers.delete(observer);
+          }
+        }
+        throw error;
+      }
 
       return {
         unsubscribe() {

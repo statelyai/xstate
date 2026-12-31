@@ -80,6 +80,7 @@ import type {
   ExecutableEffect,
   ExecutableEffectFrom,
   HistoryValue,
+  PersistedHistoryValue,
   InputFrom,
   MachineContext,
   MetaObject,
@@ -555,7 +556,7 @@ export class StateMachine<
     config: {
       value: StateValue;
       context?: TContext;
-      historyValue?: HistoryValue;
+      historyValue?: HistoryValue | PersistedHistoryValue;
       status?: SnapshotStatus;
       output?: TOutput;
       error?: unknown;
@@ -591,7 +592,18 @@ export class StateMachine<
           : config.status || 'active',
         output: config.output,
         error: config.error,
-        historyValue: config.historyValue
+        historyValue:
+          config.historyValue &&
+          Object.fromEntries(
+            Object.entries(config.historyValue).map(([key, entries]) => [
+              key,
+              entries.map((entry) =>
+                entry instanceof StateNode
+                  ? entry
+                  : this.getStateNodeById(`#${entry.id}`)
+              )
+            ])
+          )
       },
       this
     ) as MachineSnapshot<

@@ -2753,6 +2753,47 @@ describe('state input lifetime', () => {
     expect(actor.getSnapshot().getInputs()).toEqual({});
   });
 
+  it('reapplies initial input when a compound state targets itself without reentering', () => {
+    const entryInputs: unknown[] = [];
+    const machine = setup({
+      states: {
+        form: {
+          states: {
+            step: { schemas: { input: z.object({ n: z.number() }) } },
+            other: {}
+          }
+        }
+      }
+    }).createMachine({
+      initial: 'form',
+      states: {
+        form: {
+          initial: { target: 'step', input: { n: 1 } },
+          on: { RESET: { target: 'form' } },
+          states: {
+            step: {
+              entry: ({ input }) => {
+                entryInputs.push(input);
+              },
+              on: { NEXT: { target: 'other' } }
+            },
+            other: {}
+          }
+        }
+      }
+    });
+
+    const actor = createActor(machine).start();
+    actor.send({ type: 'RESET' });
+    actor.send({ type: 'NEXT' });
+    actor.send({ type: 'RESET' });
+
+    expect(entryInputs).toEqual([{ n: 1 }, { n: 1 }, { n: 1 }]);
+    expect(actor.getSnapshot().getInputs()).toEqual({
+      'form.step': { n: 1 }
+    });
+  });
+
   it('replaces the input and drops descendant inputs on a reentering self-transition', () => {
     const machine = setup({
       states: {

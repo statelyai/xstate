@@ -1,6 +1,6 @@
 # @xstate/store-react
 
-React adapter for [@xstate/store](https://stately.ai/docs/xstate-store).
+React adapter for [@xstate/store](https://stately.ai/docs/xstate/v6/store/quick-start).
 
 ## Installation
 
@@ -89,37 +89,82 @@ const App = () => {
 };
 ```
 
-To wire up an inspector, pass a stable `inspect` callback. The inspector is subscribed while the option is provided and unsubscribed when it is removed or the component unmounts. Stores emit `@xstate.transition` events. With `@statelyai/inspect`, forward these through its public `snapshot()` method; its `inspect` observer accepts the XState v5 inspection protocol.
+Pass a stable `inspect` callback or observer in `options.inspect` to observe store events. The inspector subscribes while `inspect` is provided and unsubscribes when `inspect` is removed or the component unmounts.
 
 Changes to `inspect` take effect after a render commits. Suspended or discarded renders keep the previously committed callback active.
 
-```tsx
-import type { StoreInspectionEvent } from '@xstate/store';
-import { createBrowserInspector } from '@statelyai/inspect';
+The store sends an `@xstate.transition` event when the inspector subscribes and after each transition. Pass the snapshot and event to `inspector.snapshot`. The SDK's `inspector.inspect` expects fields that store events omit (`microsteps`, `actions`, and `sent`).
 
-// Outside the component: keep the callback stable between renders.
-const inspector = createBrowserInspector();
+Keep the callback outside the component so it stays stable across renders. Wait for `inspector.ready` before displaying a link to the inspector.
+
+```bash
+npm install @statelyai/sdk
+```
+
+```tsx
+import { useEffect, useState } from 'react';
+import { createInspector } from '@statelyai/sdk/inspect';
+import {
+  type StoreInspectionEvent,
+  useSelector,
+  useStore
+} from '@xstate/store-react';
+
+const inspector = createInspector();
+
 const inspectStore = (event: StoreInspectionEvent) => {
-  inspector.snapshot(event.actorRef, event.snapshot, { event: event.event });
+  inspector.snapshot(event.rootId, event.snapshot, event.event);
 };
 
-// Inside the component:
-const store = useStore(
-  {
-    context: { count: 0 },
-    on: {
-      inc: (ctx) => ({ ...ctx, count: ctx.count + 1 })
-    }
-  },
-  { inspect: inspectStore }
-);
+const Counter = () => {
+  const [inspectorUrl, setInspectorUrl] = useState<string | null>(null);
+  const store = useStore(
+    {
+      context: { count: 0 },
+      on: {
+        inc: (ctx) => ({ ...ctx, count: ctx.count + 1 })
+      }
+    },
+    { inspect: inspectStore }
+  );
+
+  useEffect(() => {
+    let active = true;
+    inspector.ready
+      .then(() => {
+        if (active) {
+          setInspectorUrl(inspector.inspectorUrl);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const count = useSelector(store, (s) => s.context.count);
+
+  return (
+    <div>
+      <button onClick={() => store.send({ type: 'inc' })}>
+        Count: {count}
+      </button>
+      {inspectorUrl && (
+        <a href={inspectorUrl} target="_blank" rel="noreferrer">
+          Open inspector
+        </a>
+      )}
+    </div>
+  );
+};
 ```
 
 **Arguments:**
 
 - `definition` - Store configuration object, or store logic created with `createStoreLogic()` (followed by its `input`)
 - `options?` - Options object:
-  - `inspect?` - Observer or callback that receives [inspection events](https://stately.ai/docs/inspection) from the store
+  - `inspect?` - Observer or callback that receives [inspection events](https://stately.ai/docs/xstate/v6/inspection) from the store. Store events are `@xstate.transition` events with `event`, `snapshot`, `actorRef`, and `rootId`, and omit `microsteps`, `actions`, and `sent`.
 
 **Returns:** Store instance (stable across re-renders)
 
@@ -127,7 +172,7 @@ const store = useStore(
 
 ### `useAtom(atom, selector?, compare?)`
 
-Subscribes to an atom and returns its value.
+Subscribes to an existing atom created with `createAtom()` and returns its value. You can also call `useAtom(config, input?)` with `createAtomConfig()` to create a stable local atom.
 
 ```tsx
 import { createAtom, useAtom } from '@xstate/store-react';
@@ -144,11 +189,39 @@ const App = () => {
 
 **Arguments:**
 
-- `atom` - Atom created with `createAtom()`
-- `selector?` - Selector function
-- `compare?` - Equality function
+- `atom` - Atom created with `createAtom()`, or an atom config created with `createAtomConfig()` followed by `input` when defined
+- `selector?` - Function to select a value from an existing atom
+- `compare?` - Equality function for an existing atom. Defaults to `===`.
 
 **Returns:** Atom value (re-renders on change)
+
+---
+
+### `useAtomState(atom)` or `useAtomState(config, input?)`
+
+Subscribes to an existing atom or creates a stable local atom from `createAtomConfig()` for the lifetime of a React component.
+
+```tsx
+import { createAtomConfig, useAtomState } from '@xstate/store-react';
+
+const countConfig = createAtomConfig(
+  (input: { initialCount: number }) => input.initialCount
+);
+
+const App = () => {
+  const [count, countAtom] = useAtomState(countConfig, { initialCount: 1 });
+
+  return <button onClick={() => countAtom.set((c) => c + 1)}>{count}</button>;
+};
+```
+
+**Arguments:**
+
+- `atom` - Atom created with `createAtom()`
+- `config` - Atom config created with `createAtomConfig()`
+- `input?` - Initial input for `config`, required when `config` expects input
+
+**Returns:** Readonly `[value, atom]` tuple where `value` is the plain current value. The component re-renders when the value changes.
 
 ---
 
@@ -186,4 +259,4 @@ const App = () => {
 
 All exports from `@xstate/store` are re-exported, including `createStore`, `createAtom`, and more.
 
-See the [XState Store docs](https://stately.ai/docs/xstate-store) for the full API, and the [React-specific docs](https://stately.ai/docs/xstate-store#react) for more React examples.
+See the [XState Store docs](https://stately.ai/docs/xstate/v6/store/quick-start) for the full API, and the [framework bindings docs](https://stately.ai/docs/xstate/v6/store/frameworks) for adapter usage.

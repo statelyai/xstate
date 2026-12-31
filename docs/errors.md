@@ -890,3 +890,13 @@ State "{stateId}" cannot use a join as its initial target.
 Value: the ID of the compound or history state.
 
 A join is entered only from the regions of a parallel state. Use another state as the `initial` state or the default history `target`.
+
+## E84
+
+```text
+Cannot persist an actor with an active enq.listen() helper because its mapper functions cannot be serialized. Stop it with enq.stop(ref) before persisting, or use pure system transitions with systemLogic.mappers.
+Cannot persist an actor with an active enq.subscribeTo() helper because its mapper functions cannot be serialized. Stop it with enq.stop(ref) before persisting, use invoke with onDone/onError/onSnapshot, or use pure system transitions with systemLogic.mappers.
+Cannot persist an actor with an active enq.ask() helper because its mapper functions cannot be serialized. Stop it with enq.stop(ref) before persisting, wait for it to settle, or use invoke with onDone/onError/onSnapshot.
+```
+
+The error identifies the active helper. Its mapper functions cannot be saved in a snapshot. Stop the helper with `enq.stop(ref)` before persisting, or wait for a pending `enq.ask()` to settle. See [listen and subscribe persistence](listen-and-subscribe.md#persistence) for alternatives.
