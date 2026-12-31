@@ -105,8 +105,9 @@ on: {
 ```ts
 // named guards
 const machine = createMachine({
+  context: { available: 5, quantity: 1 },
   guards: {
-    hasStock: (available, quantity) => available >= quantity
+    hasStock: (available: number, quantity: number) => available >= quantity
   },
   initial: 'browsing',
   states: {
@@ -124,12 +125,14 @@ const machine = createMachine({
 ```
 
 ```ts
-// check another state (replaces stateIn)
-play: ({ self }) => {
-  if (self.getSnapshot().matches('volume.muted')) return;
-  // or by state id: self.getSnapshot().matches('#muted')
+import { matchesState } from 'xstate';
+
+// check another state in the current microstep (replaces stateIn)
+play: ({ value }) => {
+  if (matchesState('volume.muted', value)) return;
+  // for the last committed snapshot and #id, use ({ self }): self.getSnapshot().matches('#muted')
   return { target: 'playing' };
-};
+}
 ```
 
 See [guards](guards.md).
@@ -141,7 +144,7 @@ See [guards](guards.md).
 ```ts
 entry: ({ context, children, actions }, enq) => {
   enq(() => startEffect());              // any effect function
-  enq(actions.notify, { msg: 'Hello' }); // named action, params first
+  enq(actions.notify, { msg: 'Hello' }); // named action with its arguments
   enq.raise({ type: 'tick' }, { delay: 300, id: 'debounce' });
   enq.cancel('debounce');
   enq.sendTo(children.worker, { type: 'ping' });
@@ -374,7 +377,7 @@ See [snapshots](snapshots.md) and [states](states.md).
 ```ts
 // final state completes its parent; onDone belongs to the parent
 sent: { type: 'final', output: ({ context }) => ({ id: context.id }) }
-uploading: { states: { sent: { type: 'final' } }, onDone: { target: 'uploaded' } }
+uploading: { initial: 'sent', states: { sent: { type: 'final' } }, onDone: { target: 'uploaded' } }
 
 // history state; a non-empty default target is required
 hist: { type: 'history', target: 'stopped' }
@@ -425,7 +428,7 @@ const s = setup({
 s.createMachine({
   initial: { target: 'loading', input: { id: 'a1' } },
   states: {
-    loading: { entry: ({ input }) => input.id },
+    loading: { entry: ({ input }, enq) => { enq.log(input.id); } },
     active: {
       states: {
         playback: { initial: 'playing', states: { playing: {} } },
@@ -483,8 +486,8 @@ const orderSetup = setup({
   states: { paying: { schemas: { input: z.object({ id: z.string() }) } } }
 });
 
-const state = orderSetup.createStateConfig({ on: { go: { target: 'paying' } } });
-const machine = orderSetup.createMachine({ context: { total: 0 }, initial: 'idle' });
+const state = orderSetup.createStateConfig({ on: { submit: { target: 'paying', input: { id: 'p1' } } } });
+const machine = orderSetup.createMachine({ context: { total: 0 }, initial: 'idle', states: { idle: state, paying: {} } });
 const testMachine = machine.provide({ actors: { chargeCard: fakeChargeCard } });
 ```
 
@@ -493,6 +496,7 @@ const testMachine = machine.provide({ actors: { chargeCard: fakeChargeCard } });
 ## Persistence
 
 ```ts
+import { machineVersions } from 'xstate';
 import { restoreActor } from 'xstate/persist';
 
 const persisted = actor.getPersistedSnapshot();

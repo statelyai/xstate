@@ -93,11 +93,13 @@ type _GroupTestValues<TTestValue extends string | TestValue> =
  * Creates a state machine (statechart) with the given configuration.
  *
  * The state machine represents the pure logic of a state machine actor.
+ * Provide named actions, guards, actors, and delays with
+ * `setup({ ... }).createMachine(config)` or `machine.provide({ ... })`.
  *
  * @example
  *
  * ```ts
- * import { createMachine } from 'xstate';
+ * import { createActor, createMachine } from 'xstate';
  *
  * const lightMachine = createMachine({
  *   id: 'light',
@@ -128,8 +130,6 @@ type _GroupTestValues<TTestValue extends string | TestValue> =
  * ```
  *
  * @param config The state machine configuration.
- * @param options DEPRECATED: use `setup({ ... })` or `machine.provide({ ... })`
- *   to provide machine sources instead.
  * @public
  */
 // Overload 1: With schemas.context — context type inferred from schema

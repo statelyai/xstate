@@ -7,7 +7,10 @@ import {
   StoreLogic,
   StoreSnapshot
 } from './types.ts';
-import { assertNoInternalEventTypeCollisions } from './store.ts';
+import {
+  assertNoInternalEventTypeCollisions,
+  createTransitionResult
+} from './store.ts';
 
 /**
  * Storage interface compatible with `localStorage`, `sessionStorage`, and async
@@ -392,7 +395,8 @@ function persistSnapshotFromLogic<
       }
 
       // Delegate to wrapped logic
-      const [nextSnapshot, effects] = logic.transition(snapshot, event);
+      const result = logic.transition(snapshot, event);
+      const [nextSnapshot, effects] = result;
 
       const revision = (snapshot[PERSIST_REVISION] ?? 0) + 1;
 
@@ -406,12 +410,20 @@ function persistSnapshotFromLogic<
 
       // Don't write to storage until hydrated
       if (!snapshotWithMeta._persist?.hydrated) {
-        return [snapshotWithMeta, effects];
+        return createTransitionResult(
+          snapshotWithMeta,
+          effects,
+          result._allowed
+        );
       }
 
       // Check filter
       if (options.filter && !options.filter(event as TEvent)) {
-        return [snapshotWithMeta, effects];
+        return createTransitionResult(
+          snapshotWithMeta,
+          effects,
+          result._allowed
+        );
       }
 
       // Commit before wrapped effects can trigger another event. Subscribers can
@@ -426,7 +438,11 @@ function persistSnapshotFromLogic<
           void writeSnapshotToStorage(internals as any, nextSnapshot.context);
         }
       };
-      return [snapshotWithMeta, [persistEffect, ...effects]];
+      return createTransitionResult(
+        snapshotWithMeta,
+        [persistEffect, ...effects],
+        result._allowed
+      );
     }
   };
 
@@ -522,7 +538,8 @@ function persistEventFromLogic<
       }
 
       // Delegate to wrapped logic
-      const [nextSnapshot, effects] = logic.transition(snapshot, event);
+      const result = logic.transition(snapshot, event);
+      const [nextSnapshot, effects] = result;
       let prevEvents: TEvent[] = snapshot._persistEvents ?? [];
       let prevCheckpoint: unknown = snapshot._persistCheckpoint ?? null;
       const historyVersion = internals.historyVersion;
@@ -557,7 +574,7 @@ function persistEventFromLogic<
       // Don't write to storage until hydrated. These events are saved with the
       // next one, unless hydration restores a stored history.
       if (!persistMeta.hydrated) {
-        return [
+        return createTransitionResult(
           {
             ...nextSnapshot,
             [PERSIST_REVISION]: revision,
@@ -567,8 +584,9 @@ function persistEventFromLogic<
             _persist: persistMeta,
             [PERSIST_INTERNALS]: internals
           },
-          effects
-        ];
+          effects,
+          result._allowed
+        );
       }
 
       const snapshotWithEvents = {
@@ -596,7 +614,11 @@ function persistEventFromLogic<
           void writeEventsToStorage(internals, nextEvents, nextCheckpoint);
         }
       };
-      return [snapshotWithEvents, [persistEffect, ...effects]];
+      return createTransitionResult(
+        snapshotWithEvents,
+        [persistEffect, ...effects],
+        result._allowed
+      );
     }
   };
 
@@ -971,7 +993,9 @@ export function subscribeToBroadcastStorage(store: {
       data.type === 'xstate-store-update' &&
       data.name === storeName
     ) {
-      void rehydrateStore(store);
+      rehydrateStore(store).catch((error) => {
+        internals.options.onError?.(error);
+      });
     }
   };
 

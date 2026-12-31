@@ -1,4 +1,5 @@
 import isDevelopment from '#is-development';
+import { diagnoseRemovedSystemId } from './devDiagnostics.ts';
 import { xstateError } from './xstateError.ts';
 import { NULL_EVENT, STATE_DELIMITER } from './constants.ts';
 import type { SetupStateSchemas } from './schema.types.ts';
@@ -272,6 +273,7 @@ export class StateNode<
       this.type === 'final' || !this.parent ? this.config.output : undefined;
     this.tags = toArray(config.tags).slice();
     this.invoke = toArray(this.config.invoke).map((invokeConfig, i) => {
+      diagnoseRemovedSystemId(invokeConfig);
       const { src, registryKey } = invokeConfig;
       const invokeId = createInvokeId(this.id, i);
       const resolvedId = invokeConfig.id ?? invokeId;
@@ -728,7 +730,9 @@ function formatInitialTransition(
   const resolved = targetStrings.map((t) =>
     t.startsWith('#')
       ? stateNode.machine.getStateNodeById(t.slice(1))
-      : stateNode.states[t]
+      : Object.hasOwn(stateNode.states, t)
+        ? stateNode.states[t]
+        : undefined
   );
   const missing = targetStrings.find((_, i) => !resolved[i]);
   if (missing !== undefined) {

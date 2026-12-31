@@ -48,7 +48,7 @@ import type {
   Subscription,
   TimerKey
 } from '../types.ts';
-import { matchesTimerKey } from '../timerKey.ts';
+import { matchesTimerOccurrence } from '../timerKey.ts';
 
 /** @experimental */
 export interface DurableEffectMetadata {
@@ -614,7 +614,7 @@ export function createDurable<TLogic extends AnyActorLogic>(
                 source.getSnapshot()?.timers as
                   | readonly LogicalTimer[]
                   | undefined
-              )?.find((pending) => matchesTimerKey(pending, key));
+              )?.find((pending) => matchesTimerOccurrence(pending, key));
               if (timer) {
                 const previousStart = getTimerStart(timer);
                 if (previousStart !== undefined && !timerDeadline) {

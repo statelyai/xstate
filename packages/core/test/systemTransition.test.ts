@@ -1462,3 +1462,24 @@ it('relays child rejections to invoke onRejection and listeners like live actors
   expect(live.getSnapshot().context).toEqual(next.actors.root.snapshot.context);
   live.stop();
 });
+
+it('skips scheduling a superseded timer occurrence within the same transition', () => {
+  const machine = createMachine({
+    id: 'm',
+    on: {
+      GO: (_, enq) => {
+        enq.raise({ type: 'FIRST' }, { id: 'shared', delay: 100 });
+        enq.raise({ type: 'SECOND' }, { id: 'shared', delay: 5000 });
+      }
+    }
+  });
+
+  const [initial] = initialSystemTransition({ root: machine });
+  const [next] = systemTransition({ root: machine }, initial, 'm', {
+    type: 'GO'
+  });
+
+  expect(next.timers).toHaveLength(1);
+  expect(next.timers[0]?.dueAt).toBe(5000);
+  expect(next.counters.timer).toBe(1);
+});

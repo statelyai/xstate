@@ -158,7 +158,7 @@ type SchemaFromStoreInputConfig<
 
 /**
  * An actor logic creator which creates store [actor
- * logic](https://stately.ai/docs/actors#actor-logic) for use with XState.
+ * logic](https://stately.ai/docs/xstate/v6/actor-logic) for use with XState.
  *
  * @param config An object containing the store configuration
  * @param config.context The initial context for the store, either a function
@@ -166,7 +166,7 @@ type SchemaFromStoreInputConfig<
  * @param config.schemas Optional standard-schema definitions used as type
  *   sources for context, events, and emitted events
  * @param config.on An object defining the transitions for different event types
- * @returns An actor logic creator function that creates store actor logic
+ * @returns Store actor logic for use with XState
  */
 export function fromStore<
   TContext extends StoreContext,

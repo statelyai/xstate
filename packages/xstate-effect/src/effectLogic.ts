@@ -642,7 +642,7 @@ export function createEffectStreamLogic<
 
 /**
  * Creates actor logic that runs a Stream of events and relays each item to the
- * parent machine as an event, the way `fromEventObservable` does. The actor
+ * parent machine as an event, the way `createEventObservableLogic` does. The actor
  * has no output: it reaches `done` when the stream completes and `error` when
  * it fails. Accepts the same forms as `createEffectStreamLogic`. Its resources close
  * when the stream completes, fails or is interrupted.

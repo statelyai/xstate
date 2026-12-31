@@ -161,7 +161,7 @@ export function useAtom<TValue, TInput>(
 export function useAtom<T, S>(
   atom: BaseAtom<T>,
   selector: (value: T) => S,
-  compare?: (a: S | undefined, b: S) => boolean
+  compare?: (a: S, b: S) => boolean
 ): Accessor<S>;
 export function useAtom(
   definition: AnyAtom | AtomConfig<any, any>,

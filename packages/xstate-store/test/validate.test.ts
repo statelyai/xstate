@@ -345,3 +345,36 @@ it('throws a validation error for async schemas', () => {
     eventType: 'ping'
   });
 });
+
+it('throws for unknown events named after Object.prototype members', () => {
+  const store = createStore({
+    schemas: {
+      events: {
+        send: z.object({})
+      },
+      emitted: {
+        known: z.object({})
+      }
+    },
+    context: {},
+    on: {
+      send: (ctx, _, enq) => {
+        (enq.emit as any).toString();
+        return ctx;
+      }
+    }
+  }).with(validateSchemas());
+
+  expect(
+    getThrown(() => store.send({ type: 'toString' } as any))
+  ).toMatchObject({
+    reason: 'unknownEvent',
+    eventType: 'toString',
+    payload: {}
+  });
+  expect(getThrown(() => store.trigger.send())).toMatchObject({
+    reason: 'unknownEmitted',
+    eventType: 'toString',
+    payload: {}
+  });
+});

@@ -15,7 +15,6 @@
     ".": "./dist/xstate-store-vue.js",
     "./package.json": "./package.json"
   },
-  "types": "dist/xstate-store-vue.cjs.d.ts",
   "sideEffects": false,
   "files": [
     "dist"
