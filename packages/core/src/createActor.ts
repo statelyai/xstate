@@ -808,7 +808,14 @@ function calculateWithRegistry<TResult>(
 
 function initActor(a: any, options?: ActorOptions<any>): void {
   const opts = (
-    options ? { ...defaultOptions, ...options } : defaultOptions
+    options
+      ? {
+          ...options,
+          // `undefined` counts as omitted
+          clock: options.clock ?? defaultOptions.clock,
+          logger: options.logger ?? defaultOptions.logger
+        }
+      : defaultOptions
   ) as InternalActorOptions<any> & typeof defaultOptions;
   const { clock, logger, parent, syncSnapshot, id, registryKey, inspect } =
     opts;
