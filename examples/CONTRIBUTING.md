@@ -144,7 +144,7 @@ delays: {
 - `createObservableLogic` and `createEventObservableLogic` — observable actors
 - `createListenerLogic` — event listener actors
 - `createSubscriptionLogic` — subscription-based actors
-- `createStepLogic` — lower-level building block
+- `createStepLogic` for defining each step of an actor
 
 **Write code a human would write.** Mechanically converted v4/v5 code is rejected. In particular:
 
