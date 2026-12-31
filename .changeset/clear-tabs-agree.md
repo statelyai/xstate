@@ -11,5 +11,6 @@ const store = createStore({
 }).with(persist({ name: 'filters' }));
 
 store.trigger.clear();
-// After a reload, `filter` is `undefined` instead of `'all'`
+// Before the fix, reloading reset filter to 'all'.
+// Now, filter stays undefined after a reload.
 ```

@@ -254,7 +254,7 @@ function writeSnapshotToStorage<TContext>(
   const undefinedKeys = Object.keys(contextToPersist as object).filter(
     (key) =>
       contextToPersist[key as keyof TContext] === undefined &&
-      key in (context as object) &&
+      Object.hasOwn(context as object, key) &&
       context[key as keyof TContext] === undefined
   );
   if (undefinedKeys.length) {
