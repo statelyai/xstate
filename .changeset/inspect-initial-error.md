@@ -2,4 +2,15 @@
 '@xstate/store': patch
 ---
 
-If an inspector throws during its initial notification, `store.inspect()` now removes the failed registration before rethrowing the error. An earlier registration of the same observer object stays active.
+If the first notification throws, `store.inspect` removes the failed registration. Earlier and nested registrations that succeeded stay active.
+
+```ts
+try {
+  store.inspect(() => {
+    throw new Error('Inspector failed');
+  });
+} catch (error) {
+  console.error(error);
+}
+store.trigger.inc(); // Previously, this called the failed inspector again.
+```
