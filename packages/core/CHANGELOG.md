@@ -1,5 +1,11 @@
 # xstate
 
+## 5.33.6
+
+### Patch Changes
+
+- [#5823](https://github.com/statelyai/xstate/pull/5823) [`d584c2d`](https://github.com/statelyai/xstate/commit/d584c2d0db52cb6ab7db4ecce86edb874b479835) Thanks [@Eotel](https://github.com/Eotel)! - Ignore the result or error of a cancelled promise invocation when React Strict Mode reconnects effects. Loading state now follows the current invocation instead of an aborted request.
+
 ## 5.33.5
 
 ### Patch Changes
