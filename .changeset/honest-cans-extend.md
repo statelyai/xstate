@@ -2,16 +2,15 @@
 "@xstate/store": patch
 ---
 
-`store.can` now returns `false` for events that aren't allowed when the store uses `undoRedo` or `persist`. Before, it returned `true` for every event after either extension was added. `store.can.undo()` and `store.can.redo()` are now also `false` when there's nothing to undo or redo and `persist` comes after `undoRedo`.
+`store.can` now reports when a store with `undoRedo` or `persist` refuses an event. Previously, it could return `true` even when there was nothing to undo.
 
 ```ts
-const store = createStore({
+const counter = createStore({
   context: { count: 0 },
-  on: {
-    inc: (ctx) => (ctx.count < 1 ? { count: ctx.count + 1 } : undefined),
-  },
+  on: { inc: (ctx) => ({ count: ctx.count + 1 }) }
 }).with(undoRedo());
 
-store.trigger.inc();
-store.can.inc(); // false
+counter.can.undo(); // false
+counter.trigger.inc();
+counter.can.undo(); // true
 ```
