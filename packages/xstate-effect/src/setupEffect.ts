@@ -207,6 +207,8 @@ type MergeSetupSchemas<
     | 'events'
     | 'internalEvents'
     | 'emitted'
+    | 'rejections'
+    | 'replies'
     | 'children'
     | 'actions'
     | 'guards'

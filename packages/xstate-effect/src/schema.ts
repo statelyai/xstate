@@ -71,7 +71,7 @@ type ToStandardSchemaShape<TValue> = TValue extends EffectSchemaLike
  * The `schemas` option of `setupEffect`: XState's `SetupSchemas` with every
  * schema position widened to {@link EffectSchemaLike}. Covers `context`,
  * `input`, `output` and the per-key records for `events`, `internalEvents`,
- * `emitted` and `children`.
+ * `emitted`, `rejections`, `replies` and `children`.
  *
  * @experimental
  */
@@ -89,6 +89,7 @@ export type ValidateEffectSetupSchemas<TSchemas> = {
     | 'internalEvents'
     | 'emitted'
     | 'children'
+    | 'replies'
     ? {
         [P in keyof TSchemas[K]]: AssertNonTransformingSchema<TSchemas[K][P]>;
       }

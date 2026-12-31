@@ -11,6 +11,7 @@ import {
   Stream
 } from 'effect';
 import {
+  ActorStoppedError,
   createActor,
   createMachine,
   initialTransition,
@@ -215,6 +216,291 @@ describe('@xstate/effect', () => {
     );
   });
 
+  it('merges replies and rejections schemas through setupEffect.extend', async () => {
+    const extended = setupEffect({
+      schemas: {
+        events: {
+          ping: Schema.Struct({}),
+          status: Schema.Struct({}),
+          version: Schema.Struct({}),
+          attemptDenied: Schema.Struct({}),
+          attemptThrottled: Schema.Struct({}),
+          attemptPolicy: Schema.Struct({})
+        },
+        replies: {
+          ping: Schema.Struct({ pong: Schema.Boolean }),
+          version: Schema.Struct({ major: Schema.Number })
+        },
+        rejections: {
+          denied: Schema.Struct({ reason: Schema.String }),
+          policy: Schema.Struct({ code: Schema.Number })
+        }
+      }
+    }).extend({
+      schemas: {
+        replies: {
+          status: Schema.Struct({ ok: Schema.Boolean }),
+          version: Schema.Struct({ tag: Schema.String })
+        },
+        rejections: {
+          throttled: Schema.Struct({ retryAfter: Schema.Number }),
+          policy: Schema.Struct({ name: Schema.String })
+        }
+      }
+    });
+
+    const machine = extended.createMachine({
+      on: {
+        ping: ({ event }, enq) => {
+          if (false) {
+            // @ts-expect-error -- base reply schema constrains reply payload
+            enq.reply(event.replyTo, { pong: 'no' });
+          }
+          enq.reply(event.replyTo, { pong: true });
+        },
+        status: ({ event }, enq) => {
+          if (false) {
+            // @ts-expect-error -- extended reply schema constrains reply payload
+            enq.reply(event.replyTo, { ok: 1 });
+          }
+          enq.reply(event.replyTo, { ok: true });
+        },
+        version: ({ event }, enq) => {
+          if (false) {
+            // @ts-expect-error -- overridden reply schema uses extension type
+            enq.reply(event.replyTo, { major: 1 });
+          }
+          enq.reply(event.replyTo, { tag: 'v2' });
+        },
+        attemptDenied: ({ reject }) => {
+          if (false) {
+            // @ts-expect-error -- base rejection schema constrains rejection payload
+            return reject([{ type: 'denied', reason: 1 }]);
+          }
+          return reject([{ type: 'denied', reason: 'no' }]);
+        },
+        attemptThrottled: ({ reject }) => {
+          if (false) {
+            // @ts-expect-error -- extended rejection schema constrains rejection payload
+            return reject([{ type: 'throttled', retryAfter: 'soon' }]);
+          }
+          if (false) {
+            // @ts-expect-error -- undeclared rejection types are rejected
+            return reject([{ type: 'unknown' }]);
+          }
+          return reject([{ type: 'throttled', retryAfter: 5 }]);
+        },
+        attemptPolicy: ({ reject }) => {
+          if (false) {
+            // @ts-expect-error -- overridden rejection schema uses extension type
+            return reject([{ type: 'policy', code: 1 }]);
+          }
+          return reject([{ type: 'policy', name: 'strict' }]);
+        }
+      }
+    });
+
+    const actor = createActor(machine).start();
+    const pingReply = await actor.ask({ type: 'ping' });
+    pingReply.pong satisfies boolean;
+    expect(pingReply).toEqual({ pong: true });
+
+    const statusReply = await actor.ask({ type: 'status' });
+    statusReply.ok satisfies boolean;
+    expect(statusReply).toEqual({ ok: true });
+
+    const versionReply = await actor.ask({ type: 'version' });
+    versionReply.tag satisfies string;
+    expect(versionReply).toEqual({ tag: 'v2' });
+
+    expect(actor.getSnapshot().check({ type: 'attemptDenied' })).toEqual({
+      status: 'rejected',
+      rejections: [
+        expect.objectContaining({
+          reasons: [{ type: 'denied', reason: 'no' }]
+        })
+      ]
+    });
+    expect(actor.getSnapshot().check({ type: 'attemptThrottled' })).toEqual({
+      status: 'rejected',
+      rejections: [
+        expect.objectContaining({
+          reasons: [{ type: 'throttled', retryAfter: 5 }]
+        })
+      ]
+    });
+    expect(actor.getSnapshot().check({ type: 'attemptPolicy' })).toEqual({
+      status: 'rejected',
+      rejections: [
+        expect.objectContaining({
+          reasons: [{ type: 'policy', name: 'strict' }]
+        })
+      ]
+    });
+    actor.stop();
+
+    expect(rejects(extended.schemas.replies.ping, { pong: 'no' })).toBe(true);
+    expect(rejects(extended.schemas.replies.ping, { pong: true })).toBe(false);
+    expect(rejects(extended.schemas.replies.status, { ok: 1 })).toBe(true);
+    expect(rejects(extended.schemas.replies.version, { major: 1 })).toBe(true);
+    expect(rejects(extended.schemas.replies.version, { tag: 'v2' })).toBe(
+      false
+    );
+    expect(rejects(extended.schemas.rejections.denied, { reason: 1 })).toBe(
+      true
+    );
+    expect(rejects(extended.schemas.rejections.denied, { reason: 'no' })).toBe(
+      false
+    );
+    expect(
+      rejects(extended.schemas.rejections.throttled, { retryAfter: 'soon' })
+    ).toBe(true);
+    expect(rejects(extended.schemas.rejections.policy, { code: 1 })).toBe(true);
+    expect(
+      rejects(extended.schemas.rejections.policy, { name: 'strict' })
+    ).toBe(false);
+  });
+
+  it('rejects transforming reply schemas and allows transforming rejection schemas with a validator', () => {
+    const validated = setupEffect({
+      validator: standardSchemaValidator()
+    });
+    const transformingReplies = setupEffect({
+      schemas: {
+        replies: { ping: Schema.NumberFromString }
+      }
+    });
+
+    if (false) {
+      setupEffect({
+        validator: standardSchemaValidator(),
+        schemas: {
+          replies: {
+            // @ts-expect-error -- runtime validation rejects transforming reply schemas
+            ping: Schema.NumberFromString
+          }
+        }
+      });
+
+      validated.extend({
+        schemas: {
+          replies: {
+            // @ts-expect-error -- inherited runtime validation rejects transforming reply schemas
+            ping: Schema.NumberFromString
+          }
+        }
+      });
+
+      // @ts-expect-error -- validation cannot be installed over a transforming reply schema
+      transformingReplies.extend({ validator: standardSchemaValidator() });
+    }
+
+    validated.extend({
+      validator: undefined,
+      schemas: { replies: { ping: Schema.NumberFromString } }
+    });
+
+    validated.extend({
+      schemas: {
+        rejections: {
+          blocked: Schema.Struct({ count: Schema.NumberFromString })
+        }
+      }
+    });
+
+    const directRejectionMachine = setupEffect({
+      validator: standardSchemaValidator(),
+      schemas: {
+        rejections: {
+          blocked: Schema.Struct({ count: Schema.NumberFromString })
+        }
+      }
+    }).createMachine({
+      on: {
+        go: ({ reject }) => {
+          if (false) {
+            // @ts-expect-error -- rejection payloads are validated against schema input
+            return reject([{ type: 'blocked', count: 1 }]);
+          }
+          return reject([{ type: 'blocked', count: '1' }]);
+        }
+      }
+    });
+    const directActor = createActor(directRejectionMachine).start();
+    expect(directActor.getSnapshot().check({ type: 'go' }).status).toBe(
+      'rejected'
+    );
+    directActor.stop();
+
+    const extendedRejectionMachine = setupEffect({
+      schemas: {
+        rejections: {
+          blocked: Schema.Struct({ count: Schema.NumberFromString })
+        }
+      }
+    })
+      .extend({ validator: standardSchemaValidator() })
+      .createMachine({
+        on: {
+          go: ({ reject }) => {
+            if (false) {
+              // @ts-expect-error -- extended rejection payloads are validated against schema input
+              return reject([{ type: 'blocked', count: 1 }]);
+            }
+            return reject([{ type: 'blocked', count: '1' }]);
+          }
+        }
+      });
+    const extendedActor = createActor(extendedRejectionMachine).start();
+    expect(extendedActor.getSnapshot().check({ type: 'go' }).status).toBe(
+      'rejected'
+    );
+    extendedActor.stop();
+  });
+
+  it('validates converted Effect reply schemas at runtime', async () => {
+    const machine = setupEffect({
+      validator: standardSchemaValidator(),
+      schemas: {
+        events: {
+          valid: Schema.Struct({}),
+          invalid: Schema.Struct({})
+        },
+        replies: {
+          valid: Schema.Struct({ answer: Schema.Number }),
+          invalid: Schema.Struct({ answer: Schema.Number })
+        }
+      }
+    }).createMachine({
+      on: {
+        valid: ({ event }, enq) => {
+          enq.reply(event.replyTo, { answer: 42 });
+        },
+        invalid: ({ event }, enq) => {
+          enq.reply(event.replyTo, { answer: 'nope' } as any);
+        }
+      }
+    });
+
+    const validActor = createActor(machine).start();
+    expect(await validActor.ask({ type: 'valid' })).toEqual({ answer: 42 });
+    validActor.stop();
+
+    const invalidActor = createActor(machine);
+    invalidActor.subscribe({ error: () => {} });
+    invalidActor.start();
+
+    const error = await invalidActor
+      .ask({ type: 'invalid' })
+      .catch((err) => err);
+
+    expect(error).toBeInstanceOf(ActorStoppedError);
+    expect(error.cause).toMatchObject({
+      name: 'ActorValidationError',
+      boundary: 'reply'
+    });
+  });
+
   it('preserves runtime validation compatibility through setupEffect.extend', () => {
     const validated = setupEffect({
       validator: standardSchemaValidator()
@@ -315,6 +601,12 @@ describe('@xstate/effect', () => {
         emitted: {
           changed: Schema.Struct({ value: Schema.Number })
         },
+        rejections: {
+          denied: Schema.Struct({ reason: Schema.String })
+        },
+        replies: {
+          ping: Schema.Struct({ pong: Schema.Boolean })
+        },
         meta: Schema.Struct({ label: Schema.String }),
         tags: Schema.Literals(['active']),
         children: {
@@ -333,6 +625,12 @@ describe('@xstate/effect', () => {
       rejects(effectSetup.schemas.guards.hasAccess.params, { role: 1 })
     ).toBe(true);
     expect(rejects(effectSetup.schemas.emitted.changed, { value: 'no' })).toBe(
+      true
+    );
+    expect(rejects(effectSetup.schemas.rejections.denied, { reason: 1 })).toBe(
+      true
+    );
+    expect(rejects(effectSetup.schemas.replies.ping, { pong: 'no' })).toBe(
       true
     );
     expect(rejects(effectSetup.schemas.meta, { label: 1 })).toBe(true);
