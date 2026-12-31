@@ -1609,6 +1609,15 @@ describe('revive history states', () => {
     expect(snapshot.historyValue['on.hist'][0]).toBeInstanceOf(StateNode);
   });
 
+  it('keeps a leading hash in a serialized state ID', () => {
+    const model = createMachine({ initial: 'a', states: { a: { id: '#a' } } });
+    const resolved = model.resolveState({
+      value: 'a',
+      historyValue: { hist: [{ id: '#a' }] }
+    });
+    expect(resolved.historyValue.hist[0]).toBe(model.states.a);
+  });
+
   it('resolves serialized history before taking a history transition', () => {
     const restored = machine.resolveState(JSON.parse(JSON.stringify(snapshot)));
     expect(transition(machine, restored, { type: 'POWER' })[0].value).toEqual({

@@ -625,7 +625,7 @@ export class StateMachine<
               entries.map((entry) =>
                 entry instanceof StateNode
                   ? entry
-                  : this.getStateNodeById(entry.id)
+                  : this.getStateNodeById(`#${entry.id}`)
               )
             ])
           )
