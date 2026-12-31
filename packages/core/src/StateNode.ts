@@ -303,7 +303,7 @@ export class StateNode<
           description: this.config.description
         } as AnyTransitionConfig)
       ] as typeof this.always;
-    } else if (this.config.always) {
+    } else if (this.type !== 'final' && this.config.always) {
       this.always = mapTransitionConfigs(
         this,
         'always',
@@ -476,7 +476,7 @@ function validateForkOrJoinConfig(stateNode: AnyStateNode) {
   }
 }
 
-const FINAL_STATE_IGNORED_KEYS = ['invoke', 'on', 'after'] as const;
+const FINAL_STATE_IGNORED_KEYS = ['invoke', 'on', 'after', 'always'] as const;
 
 function warnOnFinalStateBehavior(stateNode: AnyStateNode): void {
   if (stateNode.type !== 'final') {
