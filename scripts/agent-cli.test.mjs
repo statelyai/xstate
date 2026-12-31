@@ -1,20 +1,35 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const cli = fileURLToPath(
   new URL('../packages/core/bin/xstate.js', import.meta.url)
 );
+const corePackagePath = fileURLToPath(
+  new URL('../packages/core/package.json', import.meta.url)
+);
+
+function expectedCodemodSpecFromCorePackage() {
+  const { version } = JSON.parse(readFileSync(corePackagePath, 'utf8'));
+  const prerelease = version.split('+')[0].split('-').slice(1).join('-');
+  const firstIdentifier = prerelease.split('.')[0];
+  return firstIdentifier && /^[a-z][a-z0-9-]*$/i.test(firstIdentifier)
+    ? `@xstate/codemod@${firstIdentifier}`
+    : '@xstate/codemod';
+}
 const machine = {
   id: 'review',
   initial: 'pending',
@@ -391,3 +406,99 @@ test('structural diff explicitly leaves compatibility unchecked', () =>
       changes: [{ op: 'add', path: '/description', after: 'Approval required' }]
     });
   }));
+
+test('delegates migrate, baseline, and verify to @xstate/codemod with the xstate dist-tag', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'xstate-codemod-stub-'));
+  try {
+    if (process.platform === 'win32') {
+      writeFileSync(
+        join(directory, 'npx.cmd'),
+        '@echo off\r\n"%XSTATE_TEST_NODE%" -e "process.stdout.write(JSON.stringify(process.argv.slice(1)))" -- %*\r\n'
+      );
+    } else {
+      const stubPath = join(directory, 'npx');
+      writeFileSync(
+        stubPath,
+        '#!/bin/sh\nexec "$XSTATE_TEST_NODE" -e \'process.stdout.write(JSON.stringify(process.argv.slice(1)))\' -- "$@"\n'
+      );
+      chmodSync(stubPath, 0o755);
+    }
+
+    const expectedSpec = expectedCodemodSpecFromCorePackage();
+    const cases = [
+      ['migrate', 'src/a.ts', '--dry'],
+      ['baseline', 'src/a.ts', '--out', 'baseline.json'],
+      ['verify', '--baseline', 'baseline.json', 'src/a.ts']
+    ];
+
+    const pathKey =
+      Object.keys(process.env).find((key) => key.toLowerCase() === 'path') ??
+      'PATH';
+
+    for (const [command, ...args] of cases) {
+      const result = spawnSync(process.execPath, [cli, command, ...args], {
+        cwd: directory,
+        encoding: 'utf8',
+        timeout: 10000,
+        env: {
+          ...process.env,
+          [pathKey]: `${directory}${delimiter}${process.env[pathKey] ?? ''}`,
+          XSTATE_TEST_NODE: process.execPath
+        }
+      });
+      if (result.error) throw result.error;
+      assert.equal(result.status, 0);
+      assert.equal(result.stderr, '');
+      assert.deepEqual(JSON.parse(result.stdout), [
+        '-y',
+        expectedSpec,
+        command,
+        ...args
+      ]);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('derives @xstate/codemod dist-tag from xstate version', () => {
+  const require = createRequire(import.meta.url);
+  const { getCodemodPackageSpec, getCodemodArgs } = require(cli);
+
+  assert.equal(getCodemodPackageSpec('6.0.0-beta.16'), '@xstate/codemod@beta');
+  assert.equal(getCodemodPackageSpec('6.0.0-rc.1'), '@xstate/codemod@rc');
+  assert.equal(getCodemodPackageSpec('6.0.0-alpha.3'), '@xstate/codemod@alpha');
+  assert.equal(
+    getCodemodPackageSpec('6.0.0-beta.16+build.1'),
+    '@xstate/codemod@beta'
+  );
+  assert.equal(
+    getCodemodPackageSpec('6.0.0-beta+build.1'),
+    '@xstate/codemod@beta'
+  );
+  assert.equal(getCodemodPackageSpec('6.0.0-beta'), '@xstate/codemod@beta');
+  assert.equal(getCodemodPackageSpec('6.0.0'), '@xstate/codemod');
+  assert.equal(getCodemodPackageSpec('6.0.0+meta'), '@xstate/codemod');
+  assert.equal(getCodemodPackageSpec('6.0.0+build-beta.1'), '@xstate/codemod');
+  assert.equal(getCodemodPackageSpec('6.0.0-0'), '@xstate/codemod');
+  assert.equal(getCodemodPackageSpec(), expectedCodemodSpecFromCorePackage());
+
+  assert.deepEqual(
+    getCodemodArgs('migrate', ['src/**/*.ts', '--dry'], '6.0.0-beta.16'),
+    ['-y', '@xstate/codemod@beta', 'migrate', 'src/**/*.ts', '--dry']
+  );
+  assert.deepEqual(getCodemodArgs('baseline', ['src/a.ts'], '6.0.0'), [
+    '-y',
+    '@xstate/codemod',
+    'baseline',
+    'src/a.ts'
+  ]);
+  assert.deepEqual(
+    getCodemodArgs(
+      'verify',
+      ['--baseline', 'out.json', 'src/a.ts'],
+      '6.0.0-rc.1'
+    ),
+    ['-y', '@xstate/codemod@rc', 'verify', '--baseline', 'out.json', 'src/a.ts']
+  );
+});
