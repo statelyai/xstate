@@ -1009,4 +1009,74 @@ describe('enq.subscribeTo()', () => {
     ).not.toThrow();
     expect(startSpy).not.toHaveBeenCalled();
   });
+
+  it('throws E84 when persisting a pure transition() snapshot with newly pending attached helpers without executing effects', () => {
+    const startSpy = vi.fn();
+    const ticker = createCallbackLogic(() => {
+      startSpy();
+    });
+
+    const machine = createMachine({
+      actors: { ticker },
+      initial: 'idle',
+      states: {
+        idle: {
+          on: {
+            LISTEN: { target: 'listening' },
+            SUBSCRIBE: { target: 'subscribing' },
+            LISTEN_AND_STOP: { target: 'stoppedListener' }
+          }
+        },
+        listening: {
+          entry: (_, enq) => {
+            const ref = enq.spawn(ticker, { id: 'ticker' });
+            enq.listen(ref, 'tick', () => ({ type: 'TICK' }));
+          },
+          on: { TICK: {}, LEAVE: { target: 'idle' } }
+        },
+        subscribing: {
+          entry: (_, enq) => {
+            const ref = enq.spawn(ticker, { id: 'ticker' });
+            enq.subscribeTo(ref, () => ({ type: 'TICK' }));
+          },
+          on: { TICK: {} }
+        },
+        stoppedListener: {
+          entry: (_, enq) => {
+            const ref = enq.spawn(ticker, { id: 'ticker' });
+            const helper = enq.listen(ref, 'tick', () => ({ type: 'TICK' }));
+            enq.stop(helper);
+          }
+        }
+      }
+    });
+
+    const [idleSnap] = initialTransition(machine);
+    expect(() => machine.getPersistedSnapshot(idleSnap)).not.toThrow();
+
+    const [listenSnap, listenEffects] = transition(machine, idleSnap, {
+      type: 'LISTEN'
+    });
+    expect(() => machine.getPersistedSnapshot(listenSnap)).toThrow(
+      /enq\.listen\(\)/
+    );
+    expect(listenEffects.length).toBeGreaterThan(0);
+
+    const [afterListenSnap] = transition(machine, listenSnap, {
+      type: 'TICK'
+    });
+    expect(afterListenSnap).not.toBe(listenSnap);
+    expect(() => machine.getPersistedSnapshot(afterListenSnap)).not.toThrow();
+
+    const [subSnap] = transition(machine, idleSnap, { type: 'SUBSCRIBE' });
+    expect(() => machine.getPersistedSnapshot(subSnap)).toThrow(
+      /enq\.subscribeTo\(\)/
+    );
+
+    const [stoppedSnap] = transition(machine, idleSnap, {
+      type: 'LISTEN_AND_STOP'
+    });
+    expect(() => machine.getPersistedSnapshot(stoppedSnap)).not.toThrow();
+    expect(startSpy).not.toHaveBeenCalled();
+  });
 });

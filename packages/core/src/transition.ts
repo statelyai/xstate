@@ -94,6 +94,9 @@ export function transition<T extends AnyActorLogic>(
     nextSnapshot,
     snapshot
   );
+  if (returnedSnapshot !== snapshot) {
+    setPendingInitialActors(returnedSnapshot, effects);
+  }
   inspectPureTransition(actorScope, returnedSnapshot, event);
   return [returnedSnapshot, effects as ExecutableEffectFrom<T>[]];
 }

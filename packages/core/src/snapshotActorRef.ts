@@ -89,7 +89,7 @@ export function collectPendingSpawnedActors(
   return pending?.size ? Array.from(pending) : undefined;
 }
 
-/** Records unexecuted initial spawns for a pure initialTransition snapshot. @internal */
+/** Records unexecuted spawns for a pure initialTransition() or transition() snapshot. @internal */
 export function setPendingInitialActors(
   snapshot: Snapshot<unknown>,
   effects: readonly any[]
@@ -100,7 +100,7 @@ export function setPendingInitialActors(
   }
 }
 
-/** Reads unexecuted initial spawns for a pure initialTransition snapshot. @internal */
+/** Reads unexecuted spawns for a pure initialTransition() or transition() snapshot. @internal */
 export function getPendingInitialActors(
   snapshot: Snapshot<unknown>
 ): readonly any[] | undefined {
