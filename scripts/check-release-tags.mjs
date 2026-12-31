@@ -14,7 +14,8 @@ const packages = [
   'xstate-test',
   'xstate-effect',
   'xstate-scxml',
-  'xstate-codemod'
+  'xstate-codemod',
+  'xstate-webmcp'
 ];
 
 export function releaseTagMismatches(expected, observed) {
