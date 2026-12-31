@@ -18,6 +18,7 @@ import {
 import type { HomomorphicOmit } from './typeUtils.ts';
 import { XSTATE_TIMER } from './constants.ts';
 import {
+  getBuiltInTimerIdentity,
   getScheduledTimerKey,
   matchesScheduledTimerKey,
   matchesTimerOccurrence
@@ -880,6 +881,23 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
 
   public cancel(source: AnyActor, key: TimerKey): void {
     if ('event' in key) {
+      const identity = getBuiltInTimerIdentity(key.event);
+      // A complete built-in identity addresses one slot. Check the original
+      // event as well, since an invocation session may have changed.
+      if (
+        identity &&
+        Object.keys(identity).every((field) => Object.hasOwn(key.event, field))
+      ) {
+        const id = createScheduledTimerId(source, key);
+        const timer = this._snapshot._scheduledTimers[id];
+        if (
+          timer &&
+          matchesScheduledTimerKey(timer.key, key, this._timerEvents?.[id])
+        ) {
+          this.cancelScheduledTimer(id);
+        }
+        return;
+      }
       if (this._snapshot._scheduledTimers !== emptyScheduledTimers) {
         for (const id in this._snapshot._scheduledTimers) {
           const timerId = id as ScheduledTimerId;

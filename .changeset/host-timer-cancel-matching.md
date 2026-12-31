@@ -3,9 +3,11 @@
 '@xstate/effect': patch
 ---
 
-Cancelling a timer with a partial, reordered, or full `{ event }` key now clears the scheduled host timer across live actors, `systemTransition`, durable hosts, and `@xstate/effect` while respecting invocation `sessionId` scoping.
+Canceling a timer by event now clears the matching host timer in core and Effect. Previously, a partial event could remove the logical timer but leave the host waiting.
 
 ```ts
-// Cancels all pending `after` timers on `m.waiting`, including host timers and Effect sleep fibers
+// Cancel all after timers for this state.
 enq.cancel({ event: { type: 'xstate.after', stateId: 'm.waiting' } });
 ```
+
+An invocation timeout with a different session ID stays scheduled.
