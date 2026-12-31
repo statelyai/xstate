@@ -121,15 +121,56 @@ reporting up), and only when none are queued defers to the adapter's durable
 wait.
 
 Checkpoint with `durable.checkpoint(state)` after `executeEffects` resolves,
-and persist the whole result atomically. A checkpoint holds three things:
+and persist the whole result atomically. A checkpoint contains:
 
 - `snapshot`: the persisted snapshot. `checkpoint(state, options)` passes
   `options` to the logic's `getPersistedSnapshot`.
 - `nextTransitionIndex`: the index the next transition gets.
+- `nextSessionId`: the next session number, included only when the adapter
+  pins `executionId`.
+- `childSessions`: the session number at each embedded child's logical
+  address, including descendants. Pinned executions keep entries for
+  finished children while the snapshot still holds them. Their replies
+  may still be waiting in the host's mailbox.
 - `inbox`: root-addressed events that settled batches captured and
   `waitForEvent()` has not handed out yet, such as a child's
   `xstate.done.actor` or an event a child sent to its parent. Each entry's
   `source` is the sender's address, `{ '@actor': address }`.
+
+Restore with the same `executionId` and root `machineId`. Adding an id to a
+previously anonymous root changes its children's addresses. The session
+counter keeps future numbers in sync with full replay. If a second job
+replaces the first in the same slot, its saved session ID lets it accept
+its own result and ignore a late reply from the first job.
+
+When replaying journaled effects or reusing memoized results, reject a
+worker whose `machineId` or `machineVersion` differs from the recorded
+values. A version upgrade can resume from a checkpoint if the host does
+not replay earlier effects or reuse those results across versions. Use
+the [`migrate` option](./machine-versions.md) on each machine that changes
+version, including embedded machines.
+
+For a pinned checkpoint, add, remove, rename or reset children inside
+`migrate` so `restore()` can compare the saved children with the migrated
+ones. Keep the original child record's `address` when moving it onto an
+occupied id. A missing address at that id means the same child continues.
+Only children restored at the same logical address keep their sessions
+and queued completions. Renamed, new and reset children and actors created
+by restore hooks get fresh sessions. Removing a child does not free its
+number for reuse. Resetting a child by omitting its `snapshot` works only
+at runtime. TypeScript requires `snapshot` on embedded child records.
+
+You can use `machineVersions().migrateSnapshot()` before
+`restore({ ...checkpoint, snapshot })` for state or context changes that
+leave embedded children unchanged. That helper migrates only the snapshot,
+so changing children can leave `childSessions` inconsistent and cause
+`restore()` to throw. You can also pre-migrate a bare snapshot, but
+restoring it alone loses the checkpoint's inbox and session numbers.
+
+Older checkpoints and bare snapshots still load. To recover exact session
+IDs, replay the full journal if the counter is missing or a child whose
+reply you need lacks a saved session number. Older checkpoints that saved
+only active children cannot identify a finished child's external reply.
 
 Without the inbox, an event captured in the last batch exists only in memory.
 A child that completed during that batch is not restarted on restore, so its
@@ -188,10 +229,9 @@ timer and effect descriptor retain the declared delay, keeping restoration
 effect IDs and descriptors stable across retries. Host-owned deadlines remain
 the host's responsibility.
 
-Persist `durable.machineId` and
-`durable.machineVersion` with the execution and reject a worker whose values
-differ: a changed machine reorders effect ids, and memoized results silently
-misalign.
+Persist `durable.machineId` and `durable.machineVersion` with the execution.
+Check both before replaying effects or reusing memoized results. A changed
+machine can reorder effect IDs and associate a result with the wrong effect.
 
 ## Identity
 
@@ -203,9 +243,8 @@ child ids are per-parent counters keyed by their actor source, such as
 percent-encoded (`%2F`) in the address and the path stays unambiguous.
 Addresses are stable across persistence and restore.
 
-`sessionId` identifies one incarnation of an address. A restored actor is a
-new incarnation: completion events carry the producing incarnation's
-`sessionId`, and `transition()` drops completions from a previous incarnation
+`sessionId` identifies one incarnation of an address. Completion events carry
+the producing incarnation's `sessionId`, and `transition()` drops completions from a previous incarnation
 of a local child. Session ids embed a random per-process system id, so a
 host that journals the execution's own events (rather than only external
 ones) must pin `executionId` on the adapter: session ids become
@@ -346,8 +385,8 @@ pending is ignored, and a child completion that carries a different
 incarnation (`sessionId`) than the child currently at that id is dropped. Do
 not construct completion events yourself: they lack the incarnation and
 bypass that check. `transition()` delivers completions for co-located
-children. Incarnations of local children do not survive persist and restore
-unless `executionId` is pinned.
+children. A pinned checkpoint preserves the incarnations of retained
+embedded children through `childSessions`. A bare snapshot does not.
 
 Because every handoff queues, a runtime operation must never await another
 runtime operation of the same execution through the actor system, because it would

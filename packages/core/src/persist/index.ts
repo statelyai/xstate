@@ -2,7 +2,10 @@ import {
   assertMachineInvariants,
   ContractViolationError
 } from '../contracts.ts';
-import { upgradeLegacyPersistedSnapshot } from '../legacySnapshot.ts';
+import {
+  prepareMachineSnapshot,
+  type CheckpointRestore
+} from './prepareMachineSnapshot.ts';
 import isDevelopment from '#is-development';
 import { Actor } from '../createActor.ts';
 import { diagnoseActorOptions } from '../devDiagnostics.ts';
@@ -13,12 +16,9 @@ import {
   isInertActorScope
 } from '../inertActorScope.ts';
 import { setSnapshotActorRef } from '../snapshotActorRef.ts';
-import { defineOwnProperty, describeMachine } from '../utils.ts';
+import { defineOwnProperty } from '../utils.ts';
 import { xstateError } from '../xstateError.ts';
-import {
-  InvalidSnapshotError,
-  validatePersistedSnapshot
-} from '../persistedSnapshotValidation.ts';
+import { InvalidSnapshotError } from '../persistedSnapshotValidation.ts';
 import {
   createRemoteActorRef,
   isSerializedActorRef
@@ -26,7 +26,7 @@ import {
 import { cloneMachineSnapshot, createMachineSnapshot } from '../State.ts';
 import { StateMachine } from '../StateMachine.ts';
 import { StateNode } from '../StateNode.ts';
-import { parseGeneratedActorId } from '../system.ts';
+import { encodeAddressSegment, parseGeneratedActorId } from '../system.ts';
 import type {
   ActorOptions,
   ActorRestoreHook,
@@ -106,13 +106,15 @@ export function restoreActor<TLogic extends AnyActorLogic>(
 export function restoreLogicSnapshot<TLogic extends AnyActorLogic>(
   logic: TLogic,
   persisted: unknown,
-  actorScope?: AnyActorScope
+  actorScope?: AnyActorScope,
+  checkpoint?: CheckpointRestore
 ): SnapshotFrom<TLogic> {
   if (logic instanceof StateMachine) {
     return restoreMachineSnapshot(
       logic,
       persisted as Snapshot<unknown>,
-      actorScope
+      actorScope,
+      checkpoint
     ) as SnapshotFrom<TLogic>;
   }
   // Only `undefined` means "no snapshot": an explicit `null` (or another
@@ -130,10 +132,12 @@ export function restoreLogicSnapshot<TLogic extends AnyActorLogic>(
 function createRestoreHook(
   logic: AnyActorLogic,
   persisted: unknown,
-  onContractViolation?: (error: ContractViolationError) => void
+  onContractViolation?: (error: ContractViolationError) => void,
+  checkpoint?: CheckpointRestore
 ): ActorRestoreHook {
   return {
-    restore: (actorScope) => restoreLogicSnapshot(logic, persisted, actorScope),
+    restore: (actorScope) =>
+      restoreLogicSnapshot(logic, persisted, actorScope, checkpoint),
     error: (error) => {
       if (error instanceof ContractViolationError) {
         onContractViolation?.(error);
@@ -177,98 +181,21 @@ function createRestoreErrorSnapshot(
  * in context.
  */
 export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
-  machine: TMachine,
-  snapshot: Snapshot<unknown>,
-  actorScope?: AnyActorScope
+  source: TMachine,
+  persisted: Snapshot<unknown>,
+  actorScope?: AnyActorScope,
+  checkpoint?: CheckpointRestore
 ): SnapshotFrom<TMachine> {
-  // A reactive Proxy wraps state nodes but bound transitions use raw nodes.
-  // Normalize here for both restoreActor and direct callers.
-  if (machine instanceof StateMachine) {
-    machine = machine._raw() as TMachine;
-  }
-  // TODO(v7): remove with legacySnapshot.ts.
-  snapshot = upgradeLegacyPersistedSnapshot(snapshot);
+  const prepared =
+    actorScope && checkpoint?.machines.get(actorScope.self.address);
+  if (prepared && 'error' in prepared) throw prepared.error;
+  const { machine, snapshot, snapshotChildren, nodes, childLogics } =
+    prepared ?? prepareMachineSnapshot(source, persisted);
+  const snapshotData = snapshot as any;
   const usesInertScope = !actorScope;
   const resolvedActorScope = (actorScope ??
     createInertActorScope(machine)) as AnyActorScope;
-  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
-    throw new InvalidSnapshotError(
-      isDevelopment
-        ? `Persisted snapshot for ${describeMachine(machine.id)} must be an object.`
-        : xstateError(24, machine.id)
-    );
-  }
-  const snapshotMachine = (snapshot as any).machine;
-  // A live machine snapshot carries its producing machine so helpers such as
-  // `matches()` can resolve state nodes. That runtime association is not the
-  // persisted `{ id, version }` identity written by getPersistedSnapshot().
-  const persistedMachine =
-    snapshotMachine &&
-    typeof snapshotMachine === 'object' &&
-    typeof snapshotMachine.transition === 'function' &&
-    'root' in snapshotMachine
-      ? undefined
-      : snapshotMachine;
-  const legacyPersistedVersion: string | undefined = (snapshot as any).version;
-  const persistedVersion: string | undefined =
-    typeof persistedMachine?.version === 'string'
-      ? persistedMachine.version
-      : legacyPersistedVersion;
-  if (
-    legacyPersistedVersion !== undefined &&
-    persistedMachine?.version !== undefined &&
-    persistedMachine.version !== legacyPersistedVersion
-  ) {
-    throw new Error(
-      isDevelopment
-        ? `Persisted snapshot version '${legacyPersistedVersion}' conflicts with machine version '${persistedMachine.version}'.`
-        : xstateError(34, legacyPersistedVersion, persistedMachine.version)
-    );
-  }
-  if (
-    persistedMachine &&
-    typeof persistedMachine.id === 'string' &&
-    persistedMachine.id !== machine.id
-  ) {
-    throw new Error(
-      isDevelopment
-        ? `Machine ID mismatch: persisted snapshot was created by machine '${persistedMachine.id}', but machine '${machine.id}' was provided.`
-        : xstateError(35, persistedMachine.id, machine.id)
-    );
-  }
-  if (persistedVersion !== machine.version) {
-    const migrate = (machine.config as any).migrate;
-    if (typeof migrate !== 'function') {
-      throw new Error(
-        isDevelopment
-          ? `Persisted snapshot version '${persistedVersion}' does not match machine version '${machine.version}' for machine '${machine.id}'. Provide a \`migrate(persistedSnapshot, fromVersion)\` function in the machine config to migrate old snapshots.`
-          : xstateError(36, persistedVersion, machine.version)
-      );
-    }
-    snapshot = migrate(snapshot, persistedVersion);
-  }
-
-  const snapshotData = snapshot as any;
-  const { nodes, childLogics } = validatePersistedSnapshot(
-    machine,
-    snapshotData
-  );
   const children: Record<string, AnyActor> = {};
-  const snapshotChildren: Record<
-    string,
-    {
-      src?: string | AnyActorLogic;
-      snapshot?: Snapshot<unknown>;
-      address?: string;
-      remote?: boolean;
-      incarnation?: string;
-      invoked?: true;
-      syncSnapshot?: boolean;
-      relayRejections?: true;
-      registryKey?: string;
-    }
-  > = snapshotData.children;
-
   const discardChildren = () => {
     for (const child of Object.values(children)) {
       if (child instanceof Actor) {
@@ -322,12 +249,20 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     const actor = resolvedActorScope.system.createActorRef(logic, {
       id: actorId,
       parent: resolvedActorScope.self,
+      _sessionId: checkpoint?.sessions.get(
+        resolvedActorScope.self.address + '/' + encodeAddressSegment(actorId)
+      ),
       syncSnapshot: actorData.syncSnapshot,
       ...(childState !== undefined
         ? {
-            _restore: createRestoreHook(logic, childState, (error) => {
-              contractViolation = error;
-            })
+            _restore: createRestoreHook(
+              logic,
+              childState,
+              (error) => {
+                contractViolation = error;
+              },
+              checkpoint
+            )
           }
         : {}),
       src,
