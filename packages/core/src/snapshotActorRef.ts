@@ -97,7 +97,7 @@ const snapshotSystemViews = new WeakMap<
 // reads and writes them on the execution system, so timers, listeners and the
 // runtime installed through any snapshot are visible through every other.
 const executionFacilities =
-  'runtime _timerMap _rejectionListeners _inspectionObservers _emissionListeners'.split(
+  'runtime _timerMap _timerEvents _rejectionListeners _inspectionObservers _emissionListeners'.split(
     ' '
   );
 // The durable execution that owns each execution system.
@@ -369,9 +369,11 @@ function forkFacilities(
       value:
         key === 'runtime'
           ? owner.runtime
-          : key === '_timerMap' && timers
-            ? { ...timers }
-            : undefined
+          : key === '_timerEvents' && (from as any)._timerEvents
+            ? { ...(from as any)._timerEvents }
+            : key === '_timerMap' && timers
+              ? { ...timers }
+              : undefined
     });
   }
   executionOwners.set(system, owner);
