@@ -161,6 +161,41 @@ def cases():
         },
         ["go", "skip"],
     )
+    for target in ["#app.signedOut", "#app.session.form.filled"]:
+        yield (
+            {
+                "id": "app",
+                "initial": "session",
+                "states": {
+                    "session": {
+                        "type": "parallel",
+                        "states": {
+                            "form": {
+                                "initial": "empty",
+                                "states": {
+                                    "empty": {
+                                        "tags": ["editing"],
+                                        "on": {"logout": {"target": "empty"}},
+                                    },
+                                    "filled": {},
+                                },
+                            },
+                            "auth": {
+                                "initial": "signedIn",
+                                "states": {
+                                    "signedIn": {
+                                        "tags": ["authenticated"],
+                                        "on": {"logout": {"target": target}},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                    "signedOut": {"tags": ["anonymous"], "on": {"login": {"target": "session"}}},
+                },
+            },
+            ["logout", "login"],
+        )
 
 
 def bundles():
