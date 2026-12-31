@@ -459,8 +459,21 @@ impl<C, E: EventType> StateBuilder<C, E> {
             for target in &raw.declared_targets.all {
                 resolve_one(target)?;
             }
+            let drawn = raw
+                .declared_targets
+                .drawn
+                .iter()
+                .map(|(label, targets)| {
+                    let targets = targets
+                        .iter()
+                        .map(|t| resolve_one(t))
+                        .collect::<Result<_, _>>()?;
+                    Ok((label.clone(), targets))
+                })
+                .collect::<Result<_, BuildError>>()?;
 
             let node = &mut nodes[index];
+            node.drawn = drawn;
             node.initial = initial;
             node.on = on;
             node.always = always;
@@ -553,6 +566,9 @@ pub(crate) struct Declared {
     pub together: Vec<String>,
     /// Those of the branches of a choice state.
     pub choice: Vec<String>,
+    /// What a diagram draws for the transitions that are functions: a
+    /// label and the targets of one branch.
+    pub drawn: Vec<(String, Vec<String>)>,
 }
 
 /// The ancestor of `source`, or `source` itself, that is a region of a
@@ -773,6 +789,7 @@ fn add_waiting_states<C, E>(
                 history_default: Vec::new(),
                 // Set to the join once every state has its final place.
                 waiting_for: Some(usize::MAX),
+                drawn: Vec::new(),
             },
         );
         nodes[region].children.insert(0, at);
@@ -898,6 +915,7 @@ fn flatten<C, E>(
         tags: state.tags,
         history_default: Vec::new(),
         waiting_for: None,
+        drawn: Vec::new(),
     });
     raw.push(Raw {
         initial: state.initial,

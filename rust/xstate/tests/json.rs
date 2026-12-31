@@ -402,3 +402,44 @@ fn text_that_is_not_json_is_an_error() {
     let error = JsonMachine::from_json_str("{", Sources::new()).unwrap_err();
     assert!(matches!(error, JsonError::Parse(_)));
 }
+
+#[test]
+fn a_machine_from_json_draws_every_transition() {
+    let mut definition = joined(|_| {});
+    definition["states"]["end"] = json!({ "type": "final" });
+    definition["states"]["p"]["after"] = json!({ "500": { "target": "end" } });
+    definition["states"]["p"]["states"]["l"]["states"]["h"] =
+        json!({ "type": "history", "target": "a" });
+    let machine = load(definition).unwrap();
+    // The states where regions wait at the join are not drawn, and a
+    // transition to the join points at the join.
+    assert_eq!(
+        machine.to_mermaid(),
+        r#"stateDiagram-v2
+    state "p" as s1 {
+        state "l" as s2 {
+            state "a" as s4
+            state "H" as s5
+            [*] --> s4
+        }
+        --
+        state "r" as s6 {
+            state "a" as s8
+            state "b" as s9
+            [*] --> s8
+        }
+    }
+    state s10 <<join>>
+    state "end" as s11
+    [*] --> s1
+    s11 --> [*]
+    s1 --> s11: after 500ms
+    s4 --> s10: L
+    s5 --> s4
+    s8 --> s9: R
+    s9 --> s8: R
+    s9 --> s10
+    s10 --> s11
+"#
+    );
+}

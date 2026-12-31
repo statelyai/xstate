@@ -399,6 +399,21 @@ Loading checks the whole definition and fails with the path of the first problem
 | `invoke` with `src`, `id`, `input`, `onDone`, `onError` | Yes |
 | `@expr` and `@code` expressions, route states, state `input`, `onSnapshot` and `timeout` on an invoke | No. Loading fails and names the path |
 
+## Diagrams
+
+`machine.to_mermaid()` returns the machine as a [Mermaid state diagram](https://mermaid.js.org/syntax/stateDiagram.html), which GitHub and most documentation tools render:
+
+```text
+stateDiagram-v2
+    state "off" as s1
+    state "on" as s2
+    [*] --> s1
+    s1 --> s2: Toggle
+    s2 --> s1: Toggle
+```
+
+Nested and parallel states, history states, joins, final states and delayed transitions are drawn. A machine loaded from JSON draws every transition. In a machine written in Rust, a transition given as a target is an arrow, and a transition function, which picks its target when it runs, is a note on its state that names the event.
+
 ## Features
 
 | Feature | Default | Adds |
@@ -426,7 +441,7 @@ The semantics follow XState v6: transition functions with an effect queue, no `g
 
 When several parallel regions handle the same event, each transition function sees the context returned by the ones before it.
 
-Not in this version: exporting a machine to JSON, expressions in JSON definitions, route states, state input, the ask pattern, inspection, persisting child actors, and an SCXML import. Choice, fork and join states, `timeout` and `onTimeout` exist for machines loaded from JSON; in Rust code, write an `always` or `after` transition, and target several regions in one transition.
+Not in this version: exporting a machine to JSON (a diagram can be exported, see [Diagrams](#diagrams)), expressions in JSON definitions, route states, state input, the ask pattern, inspection, persisting child actors, and an SCXML import. Choice, fork and join states, `timeout` and `onTimeout` exist for machines loaded from JSON; in Rust code, write an `always` or `after` transition, and target several regions in one transition.
 
 ## Conformance and speed
 
@@ -450,6 +465,41 @@ What the compiler checks, and what `build()` checks:
 | That a target is reachable from the transition, paths and ids written as strings, initial states | `build()` |
 | A target returned from a transition function | The first time that function runs; it panics |
 | The event type of `enq.send_to(child, event)` | Nothing: an event of the wrong type is dropped |
+
+## Other Rust state machine libraries
+
+Rust has several well-used state machine crates, and they make a different trade from this one. [statig](https://crates.io/crates/statig), [smlang](https://crates.io/crates/smlang) and [rust-fsm](https://crates.io/crates/rust-fsm) generate the machine with a macro, so the compiler sees every state and transition. This crate builds the machine when the program runs, so the same machine can come from Rust code or from a JSON file shared with JavaScript, Python and C#.
+
+The table reads each crate's own documentation, at the versions named, in December 2026. It lists what a crate provides itself: anything can be written by hand around a small machine.
+
+| | `xstate` 1.0.0-alpha | `statig` 0.4 | `smlang` 0.8 | `rust-fsm` 0.8 |
+| --- | --- | --- | --- | --- |
+| A machine is written as | A builder, or XState JSON | Functions in an `impl` block, with attributes | A transition table in a macro | A transition table in a macro, or a trait |
+| Invalid transitions are found | By `build()`, when the program starts | By the compiler | By the compiler | By the compiler |
+| Nested states | Yes | Yes, as superstates | No | No |
+| Parallel states, history states | Yes | No | No | No |
+| Entry and exit actions | Yes | Yes | Yes | No |
+| Guards | A transition function returns `None` | In the handler's code | Yes, with `&&`, `\|\|` and `!` | No |
+| Data | One context value | Shared storage, and storage local to a state | A context, and data on states and events | Outputs. States carry no data in the macro |
+| Delayed transitions | Yes, on a clock that tests can drive | No | No | No |
+| Async work | Child actors: futures, callbacks and other machines | Async handlers and actions | Async guards and actions | No |
+| Machines loaded at run time | Yes, XState JSON | No | No | No |
+| Diagrams | Mermaid, from a built machine | No | Graphviz, from the macro | Mermaid, in the generated docs |
+| `no_std` | No. It needs `std` and the heap | Yes, without the heap | Yes | Yes |
+| A transition between two states costs | About 0.3 µs | About a nanosecond | About a nanosecond | About a nanosecond |
+
+The last row was measured on one cloud Linux machine with each crate's two-state toggle. The three macro crates compile a transition into a `match`, which is as fast as a state machine gets. This crate walks a statechart that exists only at run time, and that is what lets it load JSON.
+
+A different crate is the better fit in these cases:
+
+- **Firmware, or any target without a heap.** statig, smlang and rust-fsm run under `no_std`. This crate does not.
+- **A transition on a hot path, millions of times a second.** A generated `match` costs a small fraction of what this crate does.
+- **Every transition checked by the compiler.** The macro crates refuse an unknown state or event when the program is compiled. Here `build()` refuses it when the program starts, see the table under [Conformance and speed](#conformance-and-speed).
+- **Data that exists only in one state.** statig gives a state its own fields. Here the context is one value for the whole machine.
+- **An API where a wrong call does not compile.** That is the typestate pattern, with crates such as [statum](https://crates.io/crates/statum) and [typestate](https://crates.io/crates/typestate). It suits a builder or a protocol whose order is known when the code is written. statig's README explains the difference well.
+- **Checking a model of a distributed system.** [stateright](https://crates.io/crates/stateright) explores every interleaving of a system of actors. This crate runs one machine.
+
+This crate fits when the machine is a statechart: parallel regions, history, timers and child actors. It also fits when the definition is shared with another language, edited in a visual tool, or stored as data, because every implementation in this repository runs the same JSON through the same tests.
 
 ## Develop
 

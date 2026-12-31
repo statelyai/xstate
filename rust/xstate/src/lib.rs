@@ -6,6 +6,7 @@ mod actor;
 mod builder;
 mod child;
 mod clock;
+mod diagram;
 mod effect;
 mod engine;
 mod event;

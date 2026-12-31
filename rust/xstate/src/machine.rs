@@ -270,6 +270,9 @@ pub(crate) struct Node<C, E> {
     pub history_default: Vec<usize>,
     /// On the state where a region waits at a join: that join.
     pub waiting_for: Option<usize>,
+    /// What a diagram draws for this state's transition functions: a label
+    /// and the targets of one branch.
+    pub drawn: Vec<(String, Vec<usize>)>,
 }
 
 pub(crate) struct Inner<C, E, O> {

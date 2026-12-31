@@ -457,6 +457,15 @@ struct Branch {
     reenter: bool,
 }
 
+/// Notes what a diagram draws for these branches under `label`.
+fn drawn(declared: &mut crate::builder::Declared, label: &str, branches: &[Branch]) {
+    for branch in branches.iter().filter(|b| b.reject.is_none()) {
+        declared
+            .drawn
+            .push((label.to_owned(), branch.targets.clone()));
+    }
+}
+
 impl Branch {
     /// The context after this branch: its `context`, then its assign
     /// actions, on top of what the exit actions left.
@@ -1123,6 +1132,7 @@ impl<'a> Loader<'a> {
                 let added = builder.declared_targets.all[before..].to_vec();
                 builder.declared_targets.choice.extend(added);
             }
+            drawn(&mut builder.declared_targets, "", &branches);
             builder.always.push(RawHandler::Dynamic(handler(branches)));
         }
 
@@ -1185,6 +1195,7 @@ impl<'a> Loader<'a> {
                     &format!("{path}.on.{descriptor}"),
                     &mut builder.declared_targets,
                 )?;
+                drawn(&mut builder.declared_targets, descriptor, &branches);
                 builder
                     .on
                     .push((descriptor.clone(), RawHandler::Dynamic(handler(branches))));
@@ -1196,6 +1207,7 @@ impl<'a> Loader<'a> {
                 &format!("{path}.always"),
                 &mut builder.declared_targets,
             )?;
+            drawn(&mut builder.declared_targets, "", &branches);
             if !branches.is_empty() {
                 builder.always.push(RawHandler::Dynamic(handler(branches)));
             }
@@ -1212,6 +1224,11 @@ impl<'a> Loader<'a> {
                 let path = format!("{path}.after.{delay}");
                 let duration = self.duration(&Value::String(delay.clone()), &path)?;
                 let branches = self.branches(transition, &path, &mut builder.declared_targets)?;
+                drawn(
+                    &mut builder.declared_targets,
+                    &format!("after {duration:?}"),
+                    &branches,
+                );
                 builder
                     .after
                     .push((duration, RawHandler::Dynamic(handler(branches))));
@@ -1225,6 +1242,11 @@ impl<'a> Loader<'a> {
                     &format!("{path}.onTimeout"),
                     &mut builder.declared_targets,
                 )?;
+                drawn(
+                    &mut builder.declared_targets,
+                    &format!("after {duration:?}"),
+                    &branches,
+                );
                 builder
                     .after
                     .push((duration, RawHandler::Dynamic(handler(branches))));
@@ -1284,6 +1306,8 @@ impl<'a> Loader<'a> {
                     &format!("{path}.{key}"),
                     &mut builder.declared_targets,
                 )?;
+                let label = format!("{} {id}", if key == "onDone" { "done" } else { "error" });
+                drawn(&mut builder.declared_targets, &label, &branches);
                 let take = handler(branches);
                 let actor_id = Value::String(id.clone());
                 let only_this: HandlerFn<Value, JsonEvent> =

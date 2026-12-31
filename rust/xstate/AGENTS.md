@@ -64,6 +64,9 @@ This file ships in the crate. `README.md` has the full reference and
   actor.snapshot()`. `actor.subscribe(..)`, `actor.on::<T>(..)` for emitted
   values, `actor.wait_for(|s| s.matches("done")).await`.
 - Delays: give the actor a `SimulatedClock` and call `clock.advance(duration)`.
+- To show a machine to a person, print `machine.to_mermaid()`: a Mermaid state
+  diagram. Transition functions appear as notes, since their targets are not
+  known until they run.
 
 ## Mistakes the compiler or `build()` catches
 
