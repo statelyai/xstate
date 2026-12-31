@@ -2,13 +2,14 @@
 'xstate': patch
 ---
 
-`invoke` configs and `spawn(...)` / `enq.spawn(...)` options now throw on the removed `systemId` option, like `createActor(...)` does. Before, the child actor started without being registered. Use `registryKey` instead:
+`invoke`, `spawn` and `enq.spawn` now reject the old `systemId` option. Previously, the child started without registering its name. Use `registryKey` to register it.
 
 ```ts
+// Before
+const oldOptions = { systemId: 'socket' };
+
+// After
 createMachine({
-  invoke: { src: socket, registryKey: 'socket' },
-  entry: (_, enq) => {
-    enq.spawn(logger, { registryKey: 'logger' });
-  }
+  invoke: { src: socket, registryKey: 'socket' }
 });
 ```
