@@ -52,7 +52,7 @@ const { snapshot, send } = useActor(playerMachine);
 
 `snapshot` is a ref, so read `snapshot.value` in script code. Vue unwraps top-level refs in templates, which is why `{{ snapshot.value }}` in a template renders the snapshot's [state value](../states.md), not the ref.
 
-`useActor(...)` accepts any [actor logic](../actor-logic.md): a machine, a promise logic, or a callback logic. It throws in development if it receives an actor reference instead of logic; use `useSelector(actorRef, ...)` for that.
+`useActor(...)` accepts any [actor logic](../actor-logic.md): a machine, an async logic, or a callback logic. It also accepts an already-created `Actor` from `createActor(...)` or `restoreActor(...)`. Create that `Actor` once per component instance. In development, `useActor(...)` throws if it receives a non-`Actor` `ActorRef`. That check matches any object with a `send` function that is not an `Actor` instance. Use `useSelector(actorRef, ...)` to read from an `ActorRef` instead.
 
 ## Options
 
