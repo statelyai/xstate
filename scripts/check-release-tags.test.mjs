@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, posix } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { releaseTagMismatches } from './check-release-tags.mjs';
+import { npmViewCommand, releaseTagMismatches } from './check-release-tags.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const scriptPath = fileURLToPath(
@@ -135,6 +135,7 @@ test('release gate checks all coordinated beta packages including @xstate/webmcp
   const run = spawnSync(process.execPath, [scriptPath, '--tag', 'beta'], {
     cwd: root,
     encoding: 'utf8',
+    timeout: 15000,
     env: {
       ...process.env,
       [pathKey]: `${binDir}${delimiter}${process.env[pathKey] ?? ''}`,
@@ -183,4 +184,45 @@ test('release gate reports stale and missing @xstate/webmcp tags', () => {
       observed: null
     }
   ]);
+});
+
+test('release gate invokes npm.cmd via cmd.exe on Windows and npm elsewhere', () => {
+  const viewArgs = [
+    'view',
+    '@xstate/webmcp@beta',
+    'version',
+    '--json',
+    '--prefer-online'
+  ];
+
+  assert.deepEqual(
+    npmViewCommand(
+      '@xstate/webmcp',
+      'beta',
+      'win32',
+      'C:\\Windows\\System32\\cmd.exe'
+    ),
+    {
+      command: 'C:\\Windows\\System32\\cmd.exe',
+      args: ['/d', '/c', 'npm.cmd', ...viewArgs]
+    }
+  );
+
+  assert.deepEqual(
+    npmViewCommand('@xstate/webmcp', 'beta', 'win32', undefined),
+    {
+      command: 'cmd.exe',
+      args: ['/d', '/c', 'npm.cmd', ...viewArgs]
+    }
+  );
+
+  assert.deepEqual(npmViewCommand('@xstate/webmcp', 'beta', 'win32', ''), {
+    command: 'cmd.exe',
+    args: ['/d', '/c', 'npm.cmd', ...viewArgs]
+  });
+
+  assert.deepEqual(npmViewCommand('@xstate/webmcp', 'beta', 'linux'), {
+    command: 'npm',
+    args: viewArgs
+  });
 });
