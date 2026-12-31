@@ -11,6 +11,7 @@ import type { RejectionFromLogic, TransitionRejection } from './rejections.ts';
 import { Mailbox } from './Mailbox.ts';
 import {
   ask,
+  askErrorObserver,
   notifyAskMacrostep,
   notifyAskUnstartedStop,
   type AskableEventFromLogic,
@@ -166,6 +167,7 @@ export enum ProcessingStatus {
 
 const maxNativeTimeout = 2_147_483_647;
 const longTimers = new WeakMap<object, ReturnType<typeof setTimeout>>();
+const observedErrorActors = new WeakSet<object>();
 
 function createLongTimeout(callback: () => void, delay: number) {
   const handle = {};
@@ -526,9 +528,11 @@ function errorActor(
     reportError ||= !handled;
     a.observers.clear();
   }
-  if (reportError) {
+  // Both startup and error observation use the original actor through a proxy.
+  const actor = a.ref;
+  if (reportError && !observedErrorActors.has(actor)) {
     setTimeout(() => {
-      if (!a._errorObserved) {
+      if (!observedErrorActors.has(actor)) {
         reportUnhandledError(err);
       }
     });
@@ -1066,8 +1070,10 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   private _mailboxStarted = false;
 
   private observers?: Set<Observer<SnapshotFrom<TLogic>>>;
-  /** Whether a consumer subscribed to this actor's error after it errored. */
-  private _errorObserved = false;
+  /** @internal Marks this actor's error as observed without mutating `this`. */
+  public _markErrorObserved(): void {
+    observedErrorActors.add(this.ref);
+  }
   private eventListeners:
     | Map<string, Set<(emittedEvent: EmittedFrom<TLogic>) => void>>
     | undefined;
@@ -1310,6 +1316,13 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     errorListener?: (error: any) => void,
     completeListener?: () => void
   ): Subscription {
+    if (
+      nextListenerOrObserver === askErrorObserver &&
+      (this._snapshot as Snapshot<unknown>)?.status === 'error'
+    ) {
+      this._markErrorObserved();
+      return { unsubscribe: noop };
+    }
     const observer = toObserver(
       nextListenerOrObserver,
       errorListener,
@@ -1334,7 +1347,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       safeCall(observer.complete);
     } else if (observer.error) {
       if (!observer.passive) {
-        this._errorObserved = true;
+        this._markErrorObserved();
       }
       safeCall(observer.error, snap.error);
     }
