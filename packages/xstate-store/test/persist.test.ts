@@ -1,6 +1,7 @@
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createStore } from '../src/index.ts';
 import { z } from 'zod';
+import { undoRedo } from '../src/undo.ts';
 import { StoreValidationError, validateSchemas } from '../src/validate.ts';
 import {
   persist,
@@ -11,7 +12,6 @@ import {
   isHydrated,
   type StateStorage
 } from '../src/persist.ts';
-import { undoRedo } from '../src/undo.ts';
 
 // Mock localStorage
 describe('persistence lifecycle regressions', () => {
@@ -1687,12 +1687,16 @@ describe('persist - strategy: event', () => {
       });
     });
 
-    it('should be migrated', async () => {
+    it('migrates startup edits from count to total without an implicit checkpoint', async () => {
       const storage = createMockStorage();
       const store = createCounter(storage);
       store.trigger.inc();
       await rehydrateStore(store);
       store.trigger.inc();
+
+      const saved = JSON.parse(storage.getItem('test') as string);
+      expect(saved.checkpoint ?? null).toBeNull();
+      expect(saved.events).toEqual([{ type: 'inc' }, { type: 'inc' }]);
 
       const upgradedStore = createStore({
         context: { total: 0 },
