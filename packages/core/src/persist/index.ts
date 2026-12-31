@@ -417,7 +417,7 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
           resolved = item;
         } else {
           try {
-            resolved = machine.getStateNodeById(item.id);
+            resolved = machine.getStateNodeById(`#${item.id}`);
           } catch {
             if (isDevelopment) {
               console.warn(`Could not resolve StateNode for id: ${item.id}`);
