@@ -75,6 +75,8 @@ An actor's address is the `/`-joined path of actor ids from the root, such as `o
 
 With the default actor clock, a timer persisted from a running actor includes its start time (`scheduledAt`). `restoreActor(...).start()` schedules the remaining duration toward the original deadline, including time while the application was offline. A timer past its deadline is scheduled with a zero delay. Its event is delivered asynchronously by the clock, rather than synchronously during restoration. When several timers of the same actor are overdue, XState schedules them earliest deadline first. Overdue timers of the same actor with equal deadlines keep their snapshot order. Ordering across actors, such as a parent and its children, is not guaranteed. Timer delivery can occur later if the event loop is busy.
 
+If you save the actor again before the overdue timers fire, their saved deadlines become the time of the first restore. The next restore can deliver them in snapshot order because the original deadlines are no longer available.
+
 For a 10-second timer started at t=0, saved and stopped at t=4, and restored at t=7:
 
 | Policy | Wait after restore | Completion time | How to implement |
