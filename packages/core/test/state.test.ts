@@ -1,4 +1,4 @@
-import { createMachine, createActor } from '../src/index';
+import { createMachine, createActor, initialTransition } from '../src/index';
 import { createCallbackLogic } from '../src/actors/callback';
 import { z } from 'zod';
 import { restoreActor } from '../src/persist/index.ts';
@@ -490,6 +490,170 @@ describe('State', () => {
       actorRef.send({ type: 'NEXT' });
 
       expect(actorRef.getSnapshot().can({ type: 'NEXT' })).toBeTruthy();
+    });
+
+    it('should evaluate transition functions with self set to the snapshot it was called on', () => {
+      const machine = createMachine({
+        initial: 'open',
+        states: {
+          open: {
+            on: {
+              LOCK: { target: 'locked' },
+              APPROVE: ({ self }) => {
+                if (self.getSnapshot().matches('open')) {
+                  return { target: 'approved' };
+                }
+              }
+            }
+          },
+          locked: {},
+          approved: {}
+        }
+      });
+      const actorRef = createActor(machine).start();
+      const openSnapshot = actorRef.getSnapshot();
+
+      expect(openSnapshot.can({ type: 'APPROVE' })).toBe(true);
+
+      actorRef.send({ type: 'LOCK' });
+
+      expect(openSnapshot.can({ type: 'APPROVE' })).toBe(true);
+      expect(actorRef.getSnapshot().value).toBe('locked');
+    });
+
+    it('checks the live registry for the current snapshot and the captured registry for earlier snapshots', () => {
+      const child = createMachine({
+        initial: 'idle',
+        states: {
+          idle: { on: { ADVANCE: { target: 'waiting' } } },
+          waiting: {},
+          done: {}
+        },
+        on: {
+          WITH: ({ system }) => {
+            if (system.get('sibling')) return { target: '.done' };
+          },
+          WITHOUT: ({ system }) => {
+            if (!system.get('sibling')) return { target: '.done' };
+          }
+        }
+      });
+      const parent = createActor(
+        createMachine({
+          invoke: { id: 'child', src: child },
+          initial: 'together',
+          states: {
+            together: {
+              invoke: { src: createMachine({}), registryKey: 'sibling' },
+              on: { REMOVE: { target: 'alone' } }
+            },
+            alone: {}
+          }
+        })
+      ).start();
+      const ref = parent.getSnapshot().children.child!;
+      const earlier = ref.getSnapshot();
+      const withSibling = { type: 'WITH' } as const;
+      const withoutSibling = { type: 'WITHOUT' } as const;
+      ref.send({ type: 'ADVANCE' });
+      const current = ref.getSnapshot();
+      expect(current.can(withSibling)).toBe(true);
+
+      parent.send({ type: 'REMOVE' });
+      expect(ref.getSnapshot()).toBe(current);
+      expect(earlier.can(withSibling)).toBe(true);
+      expect(earlier.check(withSibling).status).toBe('accepted');
+      expect(current.can(withSibling)).toBe(false);
+      expect(current.check(withSibling).status).toBe('unhandled');
+      expect(current.can(withoutSibling)).toBe(true);
+      expect(current.check(withoutSibling).status).toBe('accepted');
+      ref.send(withSibling);
+      expect(ref.getSnapshot().value).toBe('waiting');
+      ref.send(withoutSibling);
+      expect(ref.getSnapshot().value).toBe('done');
+      parent.stop();
+    });
+
+    it('agrees with send() after system.stopActor() removes a child from the registry', () => {
+      const machine = createMachine({
+        invoke: {
+          id: 'child',
+          src: createMachine({}),
+          registryKey: 'worker'
+        },
+        initial: 'idle',
+        states: {
+          idle: { on: { ADVANCE: { target: 'waiting' } } },
+          waiting: {},
+          done: {}
+        },
+        on: {
+          WITH: ({ system }) => {
+            if (system.get('worker')) return { target: '.done' };
+          },
+          WITHOUT: ({ system }) => {
+            if (!system.get('worker')) return { target: '.done' };
+          }
+        }
+      });
+      const withWorker = { type: 'WITH' } as const;
+      const withoutWorker = { type: 'WITHOUT' } as const;
+      const [pure] = initialTransition(machine);
+      const actor = createActor(machine).start();
+      const earlier = actor.getSnapshot();
+      actor.send({ type: 'ADVANCE' });
+      const current = actor.getSnapshot();
+      expect(current.can(withWorker)).toBe(true);
+      expect(current.can(withoutWorker)).toBe(false);
+
+      actor.system.stopActor(current.children.child!);
+      expect(actor.getSnapshot()).toBe(current);
+      expect(actor.system.get('worker')).toBeUndefined();
+
+      // Pure and earlier snapshots keep the child they captured.
+      for (const snapshot of [pure, earlier]) {
+        expect(snapshot.can(withWorker)).toBe(true);
+        expect(snapshot.check(withWorker).status).toBe('accepted');
+        expect(snapshot.can(withoutWorker)).toBe(false);
+        expect(snapshot.check(withoutWorker).status).toBe('unhandled');
+      }
+
+      // The current snapshot sees what the next event will see.
+      expect(current.can(withWorker)).toBe(false);
+      expect(current.check(withWorker).status).toBe('unhandled');
+      actor.send(withWorker);
+      expect(actor.getSnapshot().value).toBe('waiting');
+
+      expect(current.can(withoutWorker)).toBe(true);
+      expect(current.check(withoutWorker).status).toBe('accepted');
+      actor.send(withoutWorker);
+      expect(actor.getSnapshot().value).toBe('done');
+      actor.stop();
+    });
+
+    it('should evaluate transition functions with the system and parent of the actor', () => {
+      const childMachine = createMachine({
+        on: {
+          GO: ({ system, parent }) => {
+            if (system.get('sibling') && parent) {
+              return { target: '.done' };
+            }
+          }
+        },
+        initial: 'idle',
+        states: { idle: {}, done: {} }
+      });
+      const parentMachine = createMachine({
+        invoke: [
+          { src: createMachine({}), registryKey: 'sibling' },
+          { id: 'child', src: childMachine }
+        ]
+      });
+      const actorRef = createActor(parentMachine).start();
+      const childRef = actorRef.getSnapshot().children.child!;
+
+      expect(childRef.getSnapshot().can({ type: 'GO' })).toBe(true);
+      expect(childRef.getSnapshot().value).toBe('idle');
     });
   });
 

@@ -9,7 +9,6 @@ import {
 } from './rejections.ts';
 import isDevelopment from '#is-development';
 import { xstateError } from './xstateError.ts';
-import { createActor } from './createActor.ts';
 import { createErrorPlatformEvent, createInitEvent } from './eventUtils.ts';
 import { STATE_DELIMITER, XSTATE_TIMER } from './constants.ts';
 
@@ -34,7 +33,11 @@ import {
   getPersistedSnapshot,
   MachineSnapshot
 } from './State.ts';
-import { setSnapshotActorRef } from './snapshotActorRef.ts';
+import {
+  peekSnapshotActorRef,
+  setSnapshotActorRef
+} from './snapshotActorRef.ts';
+import { formatJoins } from './joins.ts';
 import { StateNode } from './StateNode.ts';
 import {
   getAllStateNodes,
@@ -102,7 +105,6 @@ import {
   isFn,
   isStr,
   matchesEventDescriptor,
-  noop,
   toStatePath
 } from './utils.ts';
 import { assertValid } from './validation.ts';
@@ -119,33 +121,6 @@ const SOURCE_KEYS = 'actions guards actors delays'.split(' ') as [
   'actors',
   'delays'
 ];
-
-let emptyCanActorScope: AnyActorScope | undefined;
-
-function getEmptyCanActorScope(): AnyActorScope {
-  if (!emptyCanActorScope) {
-    const snap = { status: 'active', output: undefined, error: undefined };
-    const actor = createActor({
-      transition: (s: any) => [s, []],
-      initialTransition: () => [snap, []],
-      getInitialSnapshot: () => snap,
-      getPersistedSnapshot: (s: any) => s
-    } as any) as AnyActor;
-    emptyCanActorScope = {
-      self: actor,
-      logger: noop,
-      id: '',
-      sessionId: '',
-      defer: noop,
-      system: actor.system,
-      stopChild: noop,
-      emit: noop,
-      actionExecutor: noop
-    };
-    detachedScopes.add(emptyCanActorScope);
-  }
-  return emptyCanActorScope;
-}
 
 const defaultContext = (machine: AnyStateMachine) =>
   !isFn(machine.config.context) && machine.config.context
@@ -413,6 +388,8 @@ export class StateMachine<
   public internalEventDescriptors: ReadonlyArray<string>;
   /** @internal Skips eventless-selection scans for machines without `always`. */
   public _hasEventlessTransitions: boolean;
+  /** @internal */
+  public _hasJoins?: boolean;
 
   /**
    * Adapter hooks for actor-local transition evaluation state. Used by
@@ -484,6 +461,7 @@ export class StateMachine<
     );
 
     this.root._initialize();
+    formatJoins(this.root);
     this._hasEventlessTransitions = [...this.idMap.values()].some(
       (n) => !!n.always?.length
     );
@@ -911,7 +889,19 @@ export class StateMachine<
     event: TEvent
   ): TransitionCheck<EventObject> {
     if (snapshot.status !== 'active') return { status: 'unhandled' };
-    const scope = getEmptyCanActorScope();
+    // Siblings can register or stop without changing this actor's snapshot.
+    // Only the current snapshot of a running actor sees the live registry.
+    const actor = peekSnapshotActorRef(snapshot)?.actor;
+    const scope = createInertActorScope(
+      this,
+      snapshot as SnapshotFrom<this>,
+      actor?._isRunning() && actor.getSnapshot() === snapshot
+        ? actor
+        : undefined
+    ) as AnyActorScope;
+    setInertActorScopeSnapshot(scope, snapshot, false);
+    // Refs spawned while only checking the event get no address.
+    detachedScopes.add(scope);
     const selections: TransitionSelectionResults = new Map();
     const transitions = selectNonConflictingTransitions(
       this.getTransitionData(snapshot as any, event, scope, selections, true),

@@ -328,7 +328,9 @@
             "parallel",
             "final",
             "history",
-            "choice"
+            "choice",
+            "fork",
+            "join"
           ]
         },
         "initial": { "$ref": "#/$defs/initial" },
