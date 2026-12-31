@@ -175,6 +175,16 @@ X.interpret(logic, { systemId: 'a' });`;
     ).toEqual([2]);
   });
 
+  it('follows renamed spawn through parentheses in an aliased machine', () => {
+    const input = `import { createMachine as machine } from 'xstate';
+machine({
+  context: (({spawn: start}) => ({ ref: start(worker, {systemId: 'child'}) }))
+});`;
+    expect(
+      applyTransform(reportRemovedApis, input).sites.map((s) => s.api)
+    ).toEqual(['systemId']);
+  });
+
   it('reports systemId when the context spawn is renamed', () => {
     const input = `import { createMachine } from 'xstate';
 const { spawn: launch } = tools;

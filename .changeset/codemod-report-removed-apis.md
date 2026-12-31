@@ -2,4 +2,11 @@
 '@xstate/codemod': patch
 ---
 
-`xstate-codemod migrate` now lists a manual migration step, and exits with `2`, for `getInitialSnapshot`, `getNextSnapshot`, other removed or renamed `'xstate'` exports, and the `systemId` option (now `registryKey`) in `createActor`, `invoke` and spawn calls.
+The migration command now reports removed APIs and `systemId` options that need manual edits. It exits with code 2 when you need to review a call.
+
+```ts
+// Before
+createActor(machine, { systemId: 'worker' });
+// After
+createActor(machine, { registryKey: 'worker' });
+```

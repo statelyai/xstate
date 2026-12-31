@@ -182,7 +182,10 @@ function invokeObjects(
 function isCallbackParameter(node: Node | undefined): boolean {
   if (!Node.isParameterDeclaration(node)) return false;
   const fn = node.getParent();
-  const owner = fn.getParent();
+  let owner: Node = fn.getParent();
+  while (Node.isParenthesizedExpression(owner)) {
+    owner = owner.getParent();
+  }
   return (
     Node.isMethodDeclaration(fn) ||
     Node.isPropertyAssignment(owner) ||
