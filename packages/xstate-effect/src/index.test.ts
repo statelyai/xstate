@@ -1,3 +1,4 @@
+import { expectTypeOf } from 'vitest';
 import {
   Cause,
   Context,
@@ -18,6 +19,7 @@ import {
   setup,
   transition,
   types,
+  type RejectionFrom,
   type StandardSchemaV1
 } from 'xstate';
 import { standardSchemaValidator } from 'xstate/validation';
@@ -359,6 +361,609 @@ describe('@xstate/effect', () => {
     expect(
       rejects(extended.schemas.rejections.policy, { name: 'strict' })
     ).toBe(false);
+  });
+
+  it('preserves optional replies and rejections maps when extending an empty base', async () => {
+    const blockedRejection = Schema.Struct({ replacement: Schema.String });
+    const quotaRejection = Schema.Struct({ limit: Schema.Number });
+    const pingReply = Schema.Struct({ pong: Schema.Boolean });
+    const statusReply = Schema.Struct({ ok: Schema.Boolean });
+
+    const loadOptional = (
+      present: boolean
+    ): {
+      rejections?: {
+        blocked: typeof blockedRejection;
+        quota: typeof quotaRejection;
+      };
+      replies?: {
+        ping: typeof pingReply;
+        status: typeof statusReply;
+      };
+    } =>
+      present
+        ? {
+            rejections: {
+              blocked: blockedRejection,
+              quota: quotaRejection
+            },
+            replies: {
+              ping: pingReply,
+              status: statusReply
+            }
+          }
+        : {};
+
+    const emptyBaseAbsent = setupEffect({}).extend({
+      schemas: loadOptional(false)
+    });
+    expect(emptyBaseAbsent.schemas.rejections).toBeUndefined();
+    expect(emptyBaseAbsent.schemas.replies).toBeUndefined();
+
+    const absent = setupEffect({
+      schemas: {
+        events: {
+          ping: Schema.Struct({}),
+          status: Schema.Struct({}),
+          go: Schema.Struct({})
+        }
+      }
+    }).extend({ schemas: loadOptional(false) });
+
+    if (false) {
+      // @ts-expect-error -- optional extension rejections map may be undefined
+      absent.schemas.rejections.blocked;
+      // @ts-expect-error -- optional extension replies map may be undefined
+      absent.schemas.replies.ping;
+    }
+
+    expect(absent.schemas.rejections).toBeUndefined();
+    expect(absent.schemas.replies).toBeUndefined();
+    expect(absent.schemas.rejections?.blocked).toBeUndefined();
+    expect(absent.schemas.replies?.ping).toBeUndefined();
+
+    const optionalMachine = absent.createMachine({
+      on: {
+        ping: ({ event }, enq) => {
+          enq.reply(event.replyTo, { pong: true });
+        },
+        status: ({ event }, enq) => {
+          enq.reply(event.replyTo, { ok: true });
+        },
+        go: ({ reject }) =>
+          reject([
+            { type: 'blocked', replacement: 'wait' },
+            { type: 'quota', limit: 2 }
+          ])
+      }
+    });
+    expectTypeOf<RejectionFrom<typeof optionalMachine>>().toMatchTypeOf<
+      | { type: 'blocked'; replacement: string }
+      | { type: 'quota'; limit: number }
+    >();
+
+    const present = setupEffect({
+      schemas: {
+        events: {
+          ping: Schema.Struct({}),
+          status: Schema.Struct({}),
+          go: Schema.Struct({})
+        }
+      }
+    }).extend({ schemas: loadOptional(true) });
+
+    expect(present.schemas.rejections).toBeDefined();
+    expect(present.schemas.replies).toBeDefined();
+    if (present.schemas.rejections) {
+      expect(
+        rejects(present.schemas.rejections.blocked, { replacement: 1 })
+      ).toBe(true);
+      expect(
+        rejects(present.schemas.rejections.blocked, { replacement: 'wait' })
+      ).toBe(false);
+      expect(rejects(present.schemas.rejections.quota, { limit: '2' })).toBe(
+        true
+      );
+      expect(rejects(present.schemas.rejections.quota, { limit: 2 })).toBe(
+        false
+      );
+    }
+    if (present.schemas.replies) {
+      expect(rejects(present.schemas.replies.ping, { pong: 'no' })).toBe(true);
+      expect(rejects(present.schemas.replies.ping, { pong: true })).toBe(false);
+      expect(rejects(present.schemas.replies.status, { ok: 1 })).toBe(true);
+      expect(rejects(present.schemas.replies.status, { ok: true })).toBe(false);
+    }
+
+    const presentActor = createActor(
+      present.createMachine({
+        on: {
+          ping: ({ event }, enq) => {
+            enq.reply(event.replyTo, { pong: true });
+          }
+        }
+      })
+    ).start();
+    expect(await presentActor.ask({ type: 'ping' })).toEqual({ pong: true });
+    presentActor.stop();
+  });
+
+  it('preserves optional base replies and rejections maps when the extension omits them', () => {
+    const blockedRejection = Schema.Struct({ reason: Schema.String });
+    const pingReply = Schema.Struct({ pong: Schema.Boolean });
+
+    const loadOptional = (
+      present: boolean
+    ): {
+      rejections?: { blocked: typeof blockedRejection };
+      replies?: { ping: typeof pingReply };
+    } =>
+      present
+        ? {
+            rejections: { blocked: blockedRejection },
+            replies: { ping: pingReply }
+          }
+        : {};
+
+    const absent = setupEffect({ schemas: loadOptional(false) }).extend({});
+    if (false) {
+      // @ts-expect-error -- optional base rejections map remains optional when extension omits it
+      absent.schemas.rejections.blocked;
+      // @ts-expect-error -- optional base replies map remains optional when extension omits it
+      absent.schemas.replies.ping;
+    }
+    expect(absent.schemas.rejections).toBeUndefined();
+    expect(absent.schemas.replies).toBeUndefined();
+
+    const present = setupEffect({ schemas: loadOptional(true) }).extend({});
+    expect(present.schemas.rejections).toBeDefined();
+    expect(present.schemas.replies).toBeDefined();
+    if (present.schemas.rejections) {
+      expect(rejects(present.schemas.rejections.blocked, { reason: 1 })).toBe(
+        true
+      );
+      expect(
+        rejects(present.schemas.rejections.blocked, { reason: 'no' })
+      ).toBe(false);
+    }
+    if (present.schemas.replies) {
+      expect(rejects(present.schemas.replies.ping, { pong: 'no' })).toBe(true);
+      expect(rejects(present.schemas.replies.ping, { pong: true })).toBe(false);
+    }
+  });
+
+  it('preserves optional base entries when merging with required extension replies and rejections', () => {
+    const deniedRejection = Schema.Struct({ reason: Schema.String });
+    const blockedRejection = Schema.Struct({ retryAfter: Schema.Number });
+    const pingReply = Schema.Struct({ pong: Schema.Boolean });
+    const statusReply = Schema.Struct({ ok: Schema.Boolean });
+
+    const loadOptionalBase = (
+      present: boolean
+    ): {
+      rejections?: { denied: typeof deniedRejection };
+      replies?: { ping: typeof pingReply };
+    } =>
+      present
+        ? {
+            rejections: { denied: deniedRejection },
+            replies: { ping: pingReply }
+          }
+        : {};
+
+    const absentBase = setupEffect({
+      schemas: loadOptionalBase(false)
+    }).extend({
+      schemas: {
+        rejections: { blocked: blockedRejection },
+        replies: { status: statusReply }
+      }
+    });
+
+    if (false) {
+      // @ts-expect-error -- optional base rejection key requires narrowing before access
+      absentBase.schemas.rejections.denied;
+      // @ts-expect-error -- optional base reply key requires narrowing before access
+      absentBase.schemas.replies.ping;
+    }
+
+    expect(
+      rejects(absentBase.schemas.rejections.blocked, { retryAfter: 'soon' })
+    ).toBe(true);
+    expect(
+      rejects(absentBase.schemas.rejections.blocked, { retryAfter: 5 })
+    ).toBe(false);
+    expect(rejects(absentBase.schemas.replies.status, { ok: 1 })).toBe(true);
+    expect(rejects(absentBase.schemas.replies.status, { ok: true })).toBe(
+      false
+    );
+    expect('denied' in absentBase.schemas.rejections).toBe(false);
+    expect('ping' in absentBase.schemas.replies).toBe(false);
+
+    const presentBase = setupEffect({
+      schemas: loadOptionalBase(true)
+    }).extend({
+      schemas: {
+        rejections: { blocked: blockedRejection },
+        replies: { status: statusReply }
+      }
+    });
+
+    expect('denied' in presentBase.schemas.rejections).toBe(true);
+    if ('denied' in presentBase.schemas.rejections) {
+      expect(
+        rejects(presentBase.schemas.rejections.denied, { reason: 1 })
+      ).toBe(true);
+      expect(
+        rejects(presentBase.schemas.rejections.denied, { reason: 'no' })
+      ).toBe(false);
+    }
+    expect('ping' in presentBase.schemas.replies).toBe(true);
+    if ('ping' in presentBase.schemas.replies) {
+      expect(rejects(presentBase.schemas.replies.ping, { pong: 'no' })).toBe(
+        true
+      );
+      expect(rejects(presentBase.schemas.replies.ping, { pong: true })).toBe(
+        false
+      );
+    }
+  });
+
+  it('preserves base schemas and union types when an optional extension overrides replies and rejections', () => {
+    const baseRejection = Schema.Struct({ old: Schema.Number });
+    const overrideRejection = Schema.Struct({ replacement: Schema.String });
+    const quotaRejection = Schema.Struct({ limit: Schema.Number });
+    const extraRejection = Schema.Struct({ note: Schema.String });
+    const baseReply = Schema.Struct({ pong: Schema.Boolean });
+    const overrideReply = Schema.Struct({ tag: Schema.String });
+    const statusReply = Schema.Struct({ ok: Schema.Boolean });
+    const healthReply = Schema.Struct({ healthy: Schema.Boolean });
+
+    const baseOnly = setupEffect({
+      schemas: {
+        rejections: { blocked: baseRejection },
+        replies: { ping: baseReply }
+      }
+    });
+    const overrideOnly = setupEffect({
+      schemas: {
+        rejections: { blocked: overrideRejection },
+        replies: { ping: overrideReply }
+      }
+    });
+
+    const loadOptionalOverride = (
+      present: boolean
+    ): {
+      rejections?: {
+        blocked: typeof overrideRejection;
+        quota: typeof quotaRejection;
+      };
+      replies?: {
+        ping: typeof overrideReply;
+        status: typeof statusReply;
+      };
+    } =>
+      present
+        ? {
+            rejections: {
+              blocked: overrideRejection,
+              quota: quotaRejection
+            },
+            replies: {
+              ping: overrideReply,
+              status: statusReply
+            }
+          }
+        : {};
+
+    const absentOverride = setupEffect({
+      schemas: {
+        rejections: { blocked: baseRejection },
+        replies: { ping: baseReply }
+      }
+    }).extend({ schemas: loadOptionalOverride(false) });
+
+    expectTypeOf(absentOverride.schemas.rejections.blocked).toEqualTypeOf<
+      | typeof baseOnly.schemas.rejections.blocked
+      | typeof overrideOnly.schemas.rejections.blocked
+    >();
+    expectTypeOf(absentOverride.schemas.replies.ping).toEqualTypeOf<
+      | typeof baseOnly.schemas.replies.ping
+      | typeof overrideOnly.schemas.replies.ping
+    >();
+
+    const acceptOverrideRejection = (
+      _schema: typeof overrideOnly.schemas.rejections.blocked
+    ) => {};
+    const acceptOverrideReply = (
+      _schema: typeof overrideOnly.schemas.replies.ping
+    ) => {};
+    if (false) {
+      // @ts-expect-error -- optional extension override preserves base rejection schema in union
+      acceptOverrideRejection(absentOverride.schemas.rejections.blocked);
+      // @ts-expect-error -- optional extension override preserves base reply schema in union
+      acceptOverrideReply(absentOverride.schemas.replies.ping);
+      // @ts-expect-error -- optional extension-only rejection key requires narrowing
+      absentOverride.schemas.rejections.quota;
+      // @ts-expect-error -- optional extension-only reply key requires narrowing
+      absentOverride.schemas.replies.status;
+    }
+
+    expect(rejects(absentOverride.schemas.rejections.blocked, { old: 1 })).toBe(
+      false
+    );
+    expect(
+      rejects(absentOverride.schemas.rejections.blocked, {
+        replacement: 'wait'
+      })
+    ).toBe(true);
+    expect(rejects(absentOverride.schemas.replies.ping, { pong: true })).toBe(
+      false
+    );
+    expect(rejects(absentOverride.schemas.replies.ping, { tag: 'v2' })).toBe(
+      true
+    );
+    expect('quota' in absentOverride.schemas.rejections).toBe(false);
+    expect('status' in absentOverride.schemas.replies).toBe(false);
+
+    const mergedMachine = absentOverride.createMachine({
+      on: {
+        go: ({ reject }) =>
+          reject([
+            { type: 'blocked', old: 1 },
+            { type: 'blocked', replacement: 'wait' },
+            { type: 'quota', limit: 2 }
+          ])
+      }
+    });
+    expectTypeOf<RejectionFrom<typeof mergedMachine>>().toMatchTypeOf<
+      | { type: 'blocked'; old: number }
+      | { type: 'blocked'; replacement: string }
+      | { type: 'quota'; limit: number }
+    >();
+
+    const presentOverride = setupEffect({
+      schemas: {
+        rejections: { blocked: baseRejection },
+        replies: { ping: baseReply }
+      }
+    }).extend({ schemas: loadOptionalOverride(true) });
+
+    expect(
+      rejects(presentOverride.schemas.rejections.blocked, {
+        replacement: 'wait'
+      })
+    ).toBe(false);
+    expect(
+      rejects(presentOverride.schemas.rejections.blocked, { old: 1 })
+    ).toBe(true);
+    expect(rejects(presentOverride.schemas.replies.ping, { tag: 'v2' })).toBe(
+      false
+    );
+    expect(rejects(presentOverride.schemas.replies.ping, { pong: true })).toBe(
+      true
+    );
+    expect('quota' in presentOverride.schemas.rejections).toBe(true);
+    if ('quota' in presentOverride.schemas.rejections) {
+      expect(
+        rejects(presentOverride.schemas.rejections.quota, { limit: '2' })
+      ).toBe(true);
+      expect(
+        rejects(presentOverride.schemas.rejections.quota, { limit: 2 })
+      ).toBe(false);
+    }
+    expect('status' in presentOverride.schemas.replies).toBe(true);
+    if ('status' in presentOverride.schemas.replies) {
+      expect(rejects(presentOverride.schemas.replies.status, { ok: 1 })).toBe(
+        true
+      );
+      expect(
+        rejects(presentOverride.schemas.replies.status, { ok: true })
+      ).toBe(false);
+    }
+
+    const chained = presentOverride.extend({
+      schemas: {
+        rejections: { extra: extraRejection },
+        replies: { health: healthReply }
+      }
+    });
+    if (false) {
+      // @ts-expect-error -- chained extend preserves optional extension-only rejection key
+      chained.schemas.rejections.quota;
+      // @ts-expect-error -- chained extend preserves optional extension-only reply key
+      chained.schemas.replies.status;
+    }
+    expect(rejects(chained.schemas.rejections.extra, { note: 1 })).toBe(true);
+    expect(rejects(chained.schemas.rejections.extra, { note: 'ok' })).toBe(
+      false
+    );
+    expect(rejects(chained.schemas.replies.health, { healthy: 'yes' })).toBe(
+      true
+    );
+    expect(rejects(chained.schemas.replies.health, { healthy: true })).toBe(
+      false
+    );
+    expect('quota' in chained.schemas.rejections).toBe(true);
+    if ('quota' in chained.schemas.rejections) {
+      expect(rejects(chained.schemas.rejections.quota, { limit: 2 })).toBe(
+        false
+      );
+    }
+    expect('status' in chained.schemas.replies).toBe(true);
+    if ('status' in chained.schemas.replies) {
+      expect(rejects(chained.schemas.replies.status, { ok: true })).toBe(false);
+    }
+  });
+
+  it('preserves optionality when both base and extension replies and rejections maps are optional', () => {
+    const deniedRejection = Schema.Struct({ reason: Schema.String });
+    const basePolicy = Schema.Struct({ code: Schema.Number });
+    const overridePolicy = Schema.Struct({ name: Schema.String });
+    const blockedRejection = Schema.Struct({ retryAfter: Schema.Number });
+    const pingReply = Schema.Struct({ pong: Schema.Boolean });
+    const baseVersion = Schema.Struct({ major: Schema.Number });
+    const overrideVersion = Schema.Struct({ tag: Schema.String });
+    const statusReply = Schema.Struct({ ok: Schema.Boolean });
+
+    const loadOptionalBase = (
+      present: boolean
+    ): {
+      rejections?: {
+        denied: typeof deniedRejection;
+        policy: typeof basePolicy;
+      };
+      replies?: {
+        ping: typeof pingReply;
+        version: typeof baseVersion;
+      };
+    } =>
+      present
+        ? {
+            rejections: { denied: deniedRejection, policy: basePolicy },
+            replies: { ping: pingReply, version: baseVersion }
+          }
+        : {};
+
+    const loadOptionalExt = (
+      present: boolean
+    ): {
+      rejections?: {
+        blocked: typeof blockedRejection;
+        policy: typeof overridePolicy;
+      };
+      replies?: {
+        status: typeof statusReply;
+        version: typeof overrideVersion;
+      };
+    } =>
+      present
+        ? {
+            rejections: { blocked: blockedRejection, policy: overridePolicy },
+            replies: { status: statusReply, version: overrideVersion }
+          }
+        : {};
+
+    const bothAbsent = setupEffect({
+      schemas: loadOptionalBase(false)
+    }).extend({ schemas: loadOptionalExt(false) });
+
+    if (false) {
+      // @ts-expect-error -- both optional base and extension keep rejections optional
+      bothAbsent.schemas.rejections.denied;
+      // @ts-expect-error -- both optional base and extension keep replies optional
+      bothAbsent.schemas.replies.ping;
+    }
+
+    expect(bothAbsent.schemas.rejections).toBeUndefined();
+    expect(bothAbsent.schemas.replies).toBeUndefined();
+
+    const baseOnlyPresent = setupEffect({
+      schemas: loadOptionalBase(true)
+    }).extend({ schemas: loadOptionalExt(false) });
+    expect(baseOnlyPresent.schemas.rejections).toBeDefined();
+    if (baseOnlyPresent.schemas.rejections) {
+      expect('denied' in baseOnlyPresent.schemas.rejections).toBe(true);
+      expect('blocked' in baseOnlyPresent.schemas.rejections).toBe(false);
+      if ('denied' in baseOnlyPresent.schemas.rejections) {
+        expect(
+          rejects(baseOnlyPresent.schemas.rejections.denied, { reason: 'no' })
+        ).toBe(false);
+      }
+      expect(
+        rejects(baseOnlyPresent.schemas.rejections.policy, { code: 1 })
+      ).toBe(false);
+    }
+    expect(baseOnlyPresent.schemas.replies).toBeDefined();
+    if (baseOnlyPresent.schemas.replies) {
+      expect('ping' in baseOnlyPresent.schemas.replies).toBe(true);
+      expect('status' in baseOnlyPresent.schemas.replies).toBe(false);
+      if ('ping' in baseOnlyPresent.schemas.replies) {
+        expect(
+          rejects(baseOnlyPresent.schemas.replies.ping, { pong: true })
+        ).toBe(false);
+      }
+      expect(
+        rejects(baseOnlyPresent.schemas.replies.version, { major: 1 })
+      ).toBe(false);
+    }
+
+    const extOnlyPresent = setupEffect({
+      schemas: loadOptionalBase(false)
+    }).extend({ schemas: loadOptionalExt(true) });
+    expect(extOnlyPresent.schemas.rejections).toBeDefined();
+    if (extOnlyPresent.schemas.rejections) {
+      expect('denied' in extOnlyPresent.schemas.rejections).toBe(false);
+      expect('blocked' in extOnlyPresent.schemas.rejections).toBe(true);
+      if ('blocked' in extOnlyPresent.schemas.rejections) {
+        expect(
+          rejects(extOnlyPresent.schemas.rejections.blocked, { retryAfter: 5 })
+        ).toBe(false);
+      }
+      expect(
+        rejects(extOnlyPresent.schemas.rejections.policy, { name: 'strict' })
+      ).toBe(false);
+    }
+    expect(extOnlyPresent.schemas.replies).toBeDefined();
+    if (extOnlyPresent.schemas.replies) {
+      expect('ping' in extOnlyPresent.schemas.replies).toBe(false);
+      expect('status' in extOnlyPresent.schemas.replies).toBe(true);
+      if ('status' in extOnlyPresent.schemas.replies) {
+        expect(
+          rejects(extOnlyPresent.schemas.replies.status, { ok: true })
+        ).toBe(false);
+      }
+      expect(
+        rejects(extOnlyPresent.schemas.replies.version, { tag: 'v2' })
+      ).toBe(false);
+    }
+
+    const bothPresent = setupEffect({
+      schemas: loadOptionalBase(true)
+    }).extend({ schemas: loadOptionalExt(true) });
+    expect(bothPresent.schemas.rejections).toBeDefined();
+    if (bothPresent.schemas.rejections) {
+      expect('denied' in bothPresent.schemas.rejections).toBe(true);
+      expect('blocked' in bothPresent.schemas.rejections).toBe(true);
+      if ('denied' in bothPresent.schemas.rejections) {
+        expect(
+          rejects(bothPresent.schemas.rejections.denied, { reason: 'no' })
+        ).toBe(false);
+      }
+      if ('blocked' in bothPresent.schemas.rejections) {
+        expect(
+          rejects(bothPresent.schemas.rejections.blocked, { retryAfter: 5 })
+        ).toBe(false);
+      }
+      expect(
+        rejects(bothPresent.schemas.rejections.policy, { name: 'strict' })
+      ).toBe(false);
+      expect(rejects(bothPresent.schemas.rejections.policy, { code: 1 })).toBe(
+        true
+      );
+    }
+    expect(bothPresent.schemas.replies).toBeDefined();
+    if (bothPresent.schemas.replies) {
+      expect('ping' in bothPresent.schemas.replies).toBe(true);
+      expect('status' in bothPresent.schemas.replies).toBe(true);
+      if ('ping' in bothPresent.schemas.replies) {
+        expect(rejects(bothPresent.schemas.replies.ping, { pong: true })).toBe(
+          false
+        );
+      }
+      if ('status' in bothPresent.schemas.replies) {
+        expect(rejects(bothPresent.schemas.replies.status, { ok: true })).toBe(
+          false
+        );
+      }
+      expect(rejects(bothPresent.schemas.replies.version, { tag: 'v2' })).toBe(
+        false
+      );
+      expect(rejects(bothPresent.schemas.replies.version, { major: 1 })).toBe(
+        true
+      );
+    }
   });
 
   it('rejects transforming reply schemas and allows transforming rejection schemas with a validator', () => {

@@ -196,19 +196,81 @@ type EffectSetupConfig<
       : unknown);
 };
 
-type MergeRecord<TBase, TExtension> = Omit<TBase, keyof TExtension> &
-  TExtension;
+type MergeRecord<TBase, TExtension> = TBase extends unknown
+  ? TExtension extends unknown
+    ? Omit<TBase, keyof TExtension> & TExtension
+    : never
+  : never;
+
+type IsOptionalSchemaMap<
+  TSchemas,
+  TKey extends keyof TSchemas
+> = undefined extends TSchemas[TKey]
+  ? true
+  : {} extends Pick<TSchemas, TKey>
+    ? true
+    : false;
+
+type MergeOptionalSchemaMap<
+  TBaseSchemas extends SetupSchemas,
+  TExtensionSchemas extends SetupSchemas,
+  TKey extends 'rejections' | 'replies'
+> = TKey extends keyof TExtensionSchemas
+  ? IsOptionalSchemaMap<TExtensionSchemas, TKey> extends true
+    ? TKey extends keyof TBaseSchemas
+      ? IsOptionalSchemaMap<TBaseSchemas, TKey> extends true
+        ? {
+            [P in TKey]?:
+              | NonNullable<TBaseSchemas[TKey]>
+              | NonNullable<TExtensionSchemas[TKey]>
+              | MergeRecord<
+                  NonNullable<TBaseSchemas[TKey]>,
+                  NonNullable<TExtensionSchemas[TKey]>
+                >;
+          }
+        : {
+            [P in TKey]:
+              | NonNullable<TBaseSchemas[TKey]>
+              | MergeRecord<
+                  NonNullable<TBaseSchemas[TKey]>,
+                  NonNullable<TExtensionSchemas[TKey]>
+                >;
+          }
+      : { [P in TKey]?: NonNullable<TExtensionSchemas[TKey]> }
+    : TKey extends keyof TBaseSchemas
+      ? IsOptionalSchemaMap<TBaseSchemas, TKey> extends true
+        ? {
+            [P in TKey]:
+              | NonNullable<TExtensionSchemas[TKey]>
+              | MergeRecord<
+                  NonNullable<TBaseSchemas[TKey]>,
+                  NonNullable<TExtensionSchemas[TKey]>
+                >;
+          }
+        : {
+            [P in TKey]: MergeRecord<
+              NonNullable<TBaseSchemas[TKey]>,
+              NonNullable<TExtensionSchemas[TKey]>
+            >;
+          }
+      : { [P in TKey]: NonNullable<TExtensionSchemas[TKey]> }
+  : TKey extends keyof TBaseSchemas
+    ? IsOptionalSchemaMap<TBaseSchemas, TKey> extends true
+      ? { [P in TKey]?: NonNullable<TBaseSchemas[TKey]> }
+      : { [P in TKey]: NonNullable<TBaseSchemas[TKey]> }
+    : {};
 
 type MergeSetupSchemas<
   TBaseSchemas extends SetupSchemas,
   TExtensionSchemas extends SetupSchemas
 > = {
-  [K in keyof TBaseSchemas | keyof TExtensionSchemas]: K extends
+  [K in Exclude<
+    keyof TBaseSchemas | keyof TExtensionSchemas,
+    'rejections' | 'replies'
+  >]: K extends
     | 'events'
     | 'internalEvents'
     | 'emitted'
-    | 'rejections'
-    | 'replies'
     | 'children'
     | 'actions'
     | 'guards'
@@ -223,7 +285,12 @@ type MergeSetupSchemas<
       : K extends keyof TBaseSchemas
         ? TBaseSchemas[K]
         : never;
-} extends infer TMergedSchemas extends SetupSchemas
+} & MergeOptionalSchemaMap<TBaseSchemas, TExtensionSchemas, 'rejections'> &
+  MergeOptionalSchemaMap<
+    TBaseSchemas,
+    TExtensionSchemas,
+    'replies'
+  > extends infer TMergedSchemas extends SetupSchemas
   ? TMergedSchemas
   : never;
 
