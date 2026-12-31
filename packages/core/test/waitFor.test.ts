@@ -403,4 +403,78 @@ describe('waitFor', () => {
       expect(spy).toHaveBeenCalledTimes(1);
     }
   });
+
+  it('should reject when the actor was already stopped', async () => {
+    const machine = createMachine({
+      initial: 'a',
+      states: { a: {}, b: {} }
+    });
+    const actor = createActor(machine).start();
+    actor.stop();
+
+    await expect(
+      waitFor(actor, (state) => state.matches('b'), { timeout: 100 })
+    ).rejects.toMatchInlineSnapshot(
+      `[Error: Actor terminated without satisfying predicate]`
+    );
+  });
+
+  it('should reject when an actor that never started is stopped', async () => {
+    const machine = createMachine({
+      initial: 'a',
+      states: { a: {}, b: {} }
+    });
+    const actor = createActor(machine);
+    const waiting = waitFor(actor, (state) => state.matches('b'), {
+      timeout: 100
+    });
+    actor.stop();
+
+    await expect(waiting).rejects.toMatchInlineSnapshot(
+      `[Error: Actor terminated without satisfying predicate]`
+    );
+    await expect(
+      waitFor(actor, (state) => state.matches('b'), { timeout: 100 })
+    ).rejects.toMatchInlineSnapshot(
+      `[Error: Actor terminated without satisfying predicate]`
+    );
+  });
+
+  it('should reject with the stored error when an actor that failed to initialize is stopped before starting', async () => {
+    const machine = createMachine({
+      context: () => {
+        throw new Error('init failed');
+      },
+      initial: 'a',
+      states: { a: {}, b: {} }
+    });
+    const actor = createActor(machine);
+    const waiting = waitFor(actor, (state) => state.matches('b'), {
+      timeout: 100
+    });
+    actor.stop();
+
+    await expect(waiting).rejects.toEqual(new Error('init failed'));
+  });
+
+  it('should wait for a timeout longer than the native timer limit', async () => {
+    vi.useFakeTimers();
+    try {
+      const day = 86_400_000;
+      const actor = createActor(createMachine({})).start();
+      const onReject = vi.fn();
+      const waiting = waitFor(actor, () => false, { timeout: 30 * day }).catch(
+        onReject
+      );
+
+      await vi.advanceTimersByTimeAsync(29 * day);
+      expect(onReject).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(day);
+      await waiting;
+      expect(onReject).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

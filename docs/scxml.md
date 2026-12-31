@@ -55,6 +55,8 @@ Both use XState's macrostep bound, which is unbounded unless the machine sets `o
 
 Imported machines finish all state exits before running selected transition content in document order, then enter states. Transition content sees context changes from exit handlers. The `In(...)` condition during transition content reflects the active states after exits and before entry. Initial and history-default transition content runs during entry, after the parent state's entry content.
 
+A parallel state’s `done.state.<id>` event has no data payload. A compound state’s completion event carries its final state’s `<donedata>` in `_event.data`.
+
 ECMAScript `<script>` elements can mutate declared arrays and plain objects. Those mutations preserve earlier XState snapshots, including shared references and cycles within the data model.
 
 Both process enabled eventless transitions before queued internal events and finish the macrostep before the next external event. Leaving a state stops its invoked actors. Restoring history recreates those actors rather than resuming the stopped instances.

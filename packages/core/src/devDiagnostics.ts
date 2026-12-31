@@ -249,6 +249,16 @@ const ACTOR_OPTIONS = new Set(
   )
 );
 
+export function diagnoseRemovedSystemId(options: any): void {
+  if (options?.systemId !== undefined) {
+    fail(
+      isDevelopment
+        ? REMOVED_ACTOR_OPTIONS.systemId
+        : xstateError(8, 'systemId')
+    );
+  }
+}
+
 /**
  * Throws when `createActor(...)` options contain a key that v6 does not read,
  * so a misspelled or v5-era option fails instead of being ignored.

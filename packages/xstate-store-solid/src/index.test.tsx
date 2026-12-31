@@ -1,6 +1,7 @@
 /* @jsxRuntime automatic */
 /* @jsxImportSource solid-js */
 import { fireEvent, render, screen } from '@solidjs/testing-library';
+import { createEffect } from 'solid-js';
 import {
   createStore,
   createStoreLogic,
@@ -221,6 +222,72 @@ describe('@xstate/store-solid', () => {
 
       const countDiv = await screen.findByTestId('count');
       expect(countDiv.textContent).toBe('10');
+    });
+
+    it('should support a selector and custom compare callback', async () => {
+      const atom = createAtom({
+        profile: { id: 1, name: 'Alice' }
+      });
+      const compareCalls: Array<{
+        a: unknown;
+        b: unknown;
+        equal: boolean;
+      }> = [];
+      let effectRuns = 0;
+
+      const Profile = () => {
+        const profile = useAtom(
+          atom,
+          (u) => u.profile,
+          (a, b) => {
+            const equal = a.id === b.id;
+            compareCalls.push({ a, b, equal });
+            return equal;
+          }
+        );
+
+        createEffect(() => {
+          profile();
+          effectRuns += 1;
+        });
+
+        return <div data-testid="profile">{profile().name}</div>;
+      };
+
+      render(() => <Profile />);
+
+      const profileDiv = await screen.findByTestId('profile');
+      expect(profileDiv.textContent).toBe('Alice');
+      expect(effectRuns).toBe(1);
+      expect(compareCalls.every((call) => call.a !== undefined)).toBe(true);
+
+      const callsBeforeSameId = compareCalls.length;
+      atom.set({ profile: { id: 1, name: 'Alice Updated' } });
+
+      const sameIdCalls = compareCalls.slice(callsBeforeSameId);
+      expect(sameIdCalls.length).toBeGreaterThan(0);
+      expect(sameIdCalls.every((call) => call.a !== undefined)).toBe(true);
+      expect(sameIdCalls.at(-1)).toEqual({
+        a: { id: 1, name: 'Alice' },
+        b: { id: 1, name: 'Alice Updated' },
+        equal: true
+      });
+      expect(profileDiv.textContent).toBe('Alice');
+      expect(effectRuns).toBe(1);
+
+      const callsBeforeNewId = compareCalls.length;
+      atom.set({ profile: { id: 2, name: 'Bob' } });
+
+      const newIdCalls = compareCalls.slice(callsBeforeNewId);
+      expect(newIdCalls.length).toBeGreaterThan(0);
+      expect(newIdCalls.every((call) => call.a !== undefined)).toBe(true);
+      expect(newIdCalls.at(-1)).toEqual({
+        a: { id: 1, name: 'Alice' },
+        b: { id: 2, name: 'Bob' },
+        equal: false
+      });
+      expect(profileDiv.textContent).toBe('Bob');
+      expect(effectRuns).toBe(2);
     });
   });
 

@@ -3,6 +3,7 @@ import {
   createActor,
   createMachine,
   machineFromJSON,
+  StateMachine,
   setup
 } from '../src/index.ts';
 
@@ -212,6 +213,27 @@ describe('v5 config diagnostics', () => {
     ).toThrowError("Child state 'nonexistent' does not exist");
   });
 
+  it.each(['toString', 'constructor', 'hasOwnProperty'])(
+    'throws on a sibling target named after the inherited property %s',
+    (name) => {
+      expect(() =>
+        createMachine({
+          initial: 'a',
+          states: { a: { on: { go: { target: name } } } }
+        } as any)
+      ).toThrowError(`Child state '${name}' does not exist`);
+    }
+  );
+
+  it('throws on a child target named after an inherited property', () => {
+    expect(() =>
+      createMachine({
+        initial: 'a',
+        states: { a: { on: { go: { target: '.toString' } } } }
+      } as any)
+    ).toThrowError("Child state 'toString' does not exist");
+  });
+
   it('throws on suffixed lifecycle event keys', () => {
     expect(() =>
       createMachine({
@@ -341,6 +363,9 @@ describe('v5 config diagnostics', () => {
       ).toThrowError('XState error E71.');
       expect(() =>
         prodCreateActor(prodCreateMachine({}), { systemId: 'a' } as any)
+      ).toThrowError('XState error E8 ("systemId")');
+      expect(() =>
+        prodCreateMachine({ invoke: { systemId: 'a' } } as any)
       ).toThrowError('XState error E8 ("systemId")');
       expect(() =>
         prodCreateMachine({
@@ -523,6 +548,113 @@ describe('v5 config diagnostics', () => {
 
     it('accepts an explicit undefined second argument', () => {
       expect(() => (createMachine as any)({}, undefined)).not.toThrow();
+    });
+  });
+
+  describe('removed `systemId` on child actors', () => {
+    const logic = createMachine({});
+
+    const startErrorMessage = (machine: any) => {
+      const actor = createActor(machine);
+      actor.subscribe({ error: () => {} });
+      actor.start();
+      return (actor.getSnapshot() as any).error?.message;
+    };
+
+    it('throws on invoke `systemId`', () => {
+      expect(() =>
+        createMachine({
+          initial: 'a',
+          states: {
+            a: { invoke: [{ src: logic }, { src: logic, systemId: 'x' }] }
+          }
+        } as any)
+      ).toThrowError('Use "registryKey"');
+    });
+
+    it('throws on invoke `systemId` through setup().createMachine', () => {
+      expect(() =>
+        setup({ actors: { logic } }).createMachine({
+          invoke: { src: 'logic', systemId: 'x' }
+        } as any)
+      ).toThrowError('Use "registryKey"');
+    });
+
+    it('rejects nested invoke systemId in the StateMachine constructor', () => {
+      expect(
+        () =>
+          new StateMachine({
+            initial: 'active',
+            states: { active: { invoke: { src: logic, systemId: 'worker' } } }
+          } as any)
+      ).toThrowError('Use "registryKey"');
+    });
+
+    it('rejects systemId before converting JSON invoke definitions', () => {
+      expect(() =>
+        machineFromJSON(
+          {
+            id: 'parent',
+            invoke: [{ src: 'worker', systemId: 'worker' }]
+          } as any,
+          { actors: { worker: logic } }
+        )
+      ).toThrowError('Use "registryKey"');
+    });
+
+    it('discards earlier context spawns if a later spawn uses systemId', () => {
+      const machine = createMachine({
+        context: ({ spawn }) => {
+          const first = spawn(logic, { registryKey: 'first' });
+          const second = spawn(logic, { systemId: 'second' } as any);
+          return { first, second };
+        }
+      });
+      const actor = createActor(machine);
+      expect(actor.getSnapshot()).toMatchObject({
+        status: 'error',
+        error: expect.objectContaining({
+          message: expect.stringContaining('Use "registryKey"')
+        })
+      });
+      expect(actor.system.get('first')).toBeUndefined();
+    });
+
+    it('throws on enq.spawn `systemId`', () => {
+      const machine = createMachine({
+        entry: (_, enq) => {
+          enq.spawn(logic, { systemId: 'x' } as any);
+        }
+      });
+
+      expect(startErrorMessage(machine)).toContain('Use "registryKey"');
+    });
+
+    it('throws on context spawn `systemId`', () => {
+      const machine = createMachine({
+        context: ({ spawn }) => ({
+          ref: spawn(logic, { systemId: 'x' } as any)
+        })
+      });
+
+      expect(startErrorMessage(machine)).toContain('Use "registryKey"');
+    });
+
+    it('accepts an undefined `systemId` and a `registryKey`', () => {
+      const machine = createMachine({
+        invoke: { src: logic, registryKey: 'invoked', systemId: undefined },
+        entry: (_: any, enq: any) => {
+          enq.spawn(logic, {
+            registryKey: 'spawned',
+            systemId: undefined
+          } as any);
+        }
+      } as any);
+      const actor = createActor(machine).start();
+
+      expect(actor.getSnapshot().status).toBe('active');
+      expect(actor.system.get('invoked')).toBeDefined();
+      expect(actor.system.get('spawned')).toBeDefined();
     });
   });
 

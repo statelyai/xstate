@@ -6,6 +6,34 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const packagesDir = join(root, 'packages');
 const errors = [];
 
+function collectExportTargets(value) {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(collectExportTargets);
+  if (value && typeof value === 'object') {
+    return Object.values(value).flatMap(collectExportTargets);
+  }
+  return [];
+}
+
+function collectManifestTargets(pkg) {
+  const candidates = [
+    pkg.main,
+    pkg.module,
+    pkg.types,
+    ...collectExportTargets(pkg.exports)
+  ];
+  const seen = new Set();
+  const targets = [];
+  for (const target of candidates) {
+    if (typeof target !== 'string' || !target || target.includes('*')) continue;
+    const key = normalize(target);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    targets.push(target);
+  }
+  return targets;
+}
+
 for (const dir of readdirSync(packagesDir)) {
   const pkgPath = join(packagesDir, dir, 'package.json');
   if (!existsSync(pkgPath)) continue;
@@ -58,6 +86,14 @@ for (const dir of readdirSync(packagesDir)) {
       errors.push(
         `${pkg.name}: "files" includes "${name}/" but "exports" has no "./${name}" entry`
       );
+    }
+  }
+
+  if (existsSync(join(packagesDir, dir, 'dist', 'declarations'))) {
+    for (const target of collectManifestTargets(pkg)) {
+      if (!existsSync(join(packagesDir, dir, target))) {
+        errors.push(`${pkg.name}: missing built target "${target}"`);
+      }
     }
   }
 }

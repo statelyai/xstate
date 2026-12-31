@@ -181,6 +181,27 @@ describe('@xstate/store-preact', () => {
       expect(countDiv.textContent).toBe('11');
       expect(atomRefs.every((ref) => ref === atomRefs[0])).toBe(true);
     });
+
+    it('should follow the atom when a different one is passed', () => {
+      const atoms = { a: createAtom(1), b: createAtom(2) };
+
+      const TestComponent = ({ id }: { id: 'a' | 'b' }) => {
+        const [count, countAtom] = useAtomState(atoms[id]);
+        return (
+          <button data-testid="count" onClick={() => countAtom.set(10)}>
+            {count}
+          </button>
+        );
+      };
+
+      const { rerender } = render(<TestComponent id="a" />);
+      rerender(<TestComponent id="b" />);
+      expect(screen.getByTestId('count').textContent).toBe('2');
+
+      fireEvent.click(screen.getByTestId('count'));
+      expect(atoms.a.get()).toBe(1);
+      expect(atoms.b.get()).toBe(10);
+    });
   });
 
   describe('useAtom', () => {

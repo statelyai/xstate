@@ -7,7 +7,7 @@ export default defineProject({
   resolve: { conditions: ['module', 'development', 'browser'] },
   plugins: [vue()],
   test: {
-    name: 'xstate-store-vue',
+    name: '@xstate/store:vue',
     include,
     globals: true,
     environment: 'happy-dom'

@@ -1,6 +1,6 @@
 # @xstate/store-svelte
 
-Svelte adapter for [@xstate/store](https://stately.ai/docs/xstate-store).
+Svelte adapter for [@xstate/store](https://stately.ai/docs/xstate/v6/store/quick-start).
 
 ## Installation
 
@@ -66,8 +66,41 @@ const snapshot = useSelector(store);
 
 ---
 
+### `useStore(definition)` or `useStore(logic, input?)`
+
+Creates a store instance for Svelte usage.
+
+```svelte
+<script>
+import { useSelector, useStore } from '@xstate/store-svelte';
+
+const store = useStore({
+  context: { count: 0 },
+  on: {
+    inc: (ctx) => ({ ...ctx, count: ctx.count + 1 })
+  }
+});
+
+const count = useSelector(store, (s) => s.context.count);
+</script>
+
+<button on:click={() => store.send({ type: 'inc' })}>
+  Count: {$count}
+</button>
+```
+
+**Arguments:**
+
+- `definition` - Store configuration object
+- `logic` - Store logic created with `createStoreLogic()`
+- `input?` - Initial input for `logic`, required when `logic` expects input
+
+**Returns:** Store instance
+
+---
+
 ## Re-exports
 
 All exports from `@xstate/store` are re-exported, including `createStore`, `createAtom`, and more.
 
-See the [XState Store docs](https://stately.ai/docs/xstate-store) for the full API, and the [Svelte-specific docs](https://stately.ai/docs/xstate-store#svelte) for more Svelte examples.
+See the [XState Store docs](https://stately.ai/docs/xstate/v6/store/quick-start) for the full API, and the [framework bindings docs](https://stately.ai/docs/xstate/v6/store/frameworks) for adapter usage.

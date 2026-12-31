@@ -11,6 +11,44 @@ import { trackEntries } from './utils.ts';
 import { restoreActor } from '../src/persist/index.ts';
 
 describe('final states', () => {
+  it('a parallel state with atomic final regions completes only after every region is entered', () => {
+    const machine = createMachine({
+      context: { yEntered: false, log: '' },
+      initial: 'p',
+      on: {
+        RY: ({ context }) => ({
+          context: { ...context, log: `${context.log}|ry` }
+        })
+      },
+      states: {
+        p: {
+          type: 'parallel',
+          states: {
+            x: { type: 'final' },
+            y: {
+              type: 'final',
+              entry: ({ context }, enq) => {
+                enq.raise({ type: 'RY' });
+                return { context: { ...context, yEntered: true } };
+              },
+              output: ({ context }) => context.yEntered
+            }
+          },
+          onDone: ({ context, event }) => ({
+            context: {
+              ...context,
+              log: `${context.log}|done:${(event.output as { y: boolean }).y}`
+            }
+          })
+        }
+      }
+    });
+
+    expect(initialTransition(machine)[0].context).toEqual({
+      yEntered: true,
+      log: '|ry|done:true'
+    });
+  });
   it('status of a machine with a root state being final should be done', () => {
     const machine = createMachine({ type: 'final' });
     const actorRef = createActor(machine).start();

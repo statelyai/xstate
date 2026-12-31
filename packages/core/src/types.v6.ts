@@ -22,6 +22,7 @@ import {
   ActorRefFrom,
   ActorFromLogic,
   ActorSelf,
+  AnyActor,
   AnyActorLogic,
   AnyActorRef,
   DoneActorEvent,
@@ -295,9 +296,11 @@ type NormalizeActorRef<TActorRef> =
     ? ActorRef<TSnapshot, TEvent, TEmitted, TSendEvent>
     : never;
 
-type DistributiveOmit<T, K extends keyof any> = T extends any
-  ? Omit<T, K>
-  : never;
+// Forks and joins require a parent. Exclude them before expanding the root
+// configuration so they do not multiply the machine's schema combinations.
+type RootStateConfig<T> = T extends { type: 'fork' | 'join' }
+  ? never
+  : Omit<T, 'output' | 'schemas'>;
 
 /**
  * Runtime options for state machine execution.
@@ -424,7 +427,7 @@ export type Next_MachineConfig<
     string,
     StandardSchemaV1
   >
-> = (DistributiveOmit<
+> = (RootStateConfig<
   Next_StateNodeConfig<
     TContext,
     DoNotInfer<TEvent>,
@@ -452,8 +455,7 @@ export type Next_MachineConfig<
         schemas: { rejections: TRejectionSchemaMap };
       }>
     >
-  >,
-  'output' | 'schemas'
+  >
 > & {
   /**
    * Declared only so that a leftover v5 `types` key is rejected instead of
@@ -1197,8 +1199,11 @@ type StateAction<
         never
       >
     >[0],
-    'params'
+    'params' | 'children'
   > & {
+    children: HasExplicitChildren<TChildren> extends true
+      ? TChildren
+      : Record<string, AnyActor | undefined>;
     input: TInput;
     /** The state node being entered (`entry`) or exited (`exit`). */
     stateNode: AnyStateNode;
@@ -1210,18 +1215,14 @@ type StateAction<
     TActorMap,
     TChildren
   >
-) => ReturnType<
-  Action<
-    TContext,
-    TEvent,
-    TEmittedEvent,
-    TActionMap,
-    TActorMap,
-    TGuardMap,
-    TDelayMap,
-    never
-  >
->;
+) => {
+  context?: Partial<[TContext] extends [never] ? any : TContext>;
+  children?: HasExplicitChildren<TChildren> extends true
+    ? Record<string, AnyActor | TChildren[keyof TChildren] | undefined> & {
+        [K in keyof TChildren]?: TChildren[K] | AnyActor | undefined;
+      }
+    : Record<string, AnyActor | undefined>;
+} | void;
 
 type Next_ChoiceTarget<
   TContext extends MachineContext,
@@ -1393,7 +1394,61 @@ export type Next_StateNodeConfig<
       TGuardMap,
       TDelayMap,
       TEmitted
-    >;
+    >
+  | ForkStateNodeConfig<TStateMeta>
+  | JoinStateNodeConfig<TStateMeta>;
+
+interface PassThroughStateNodeConfig<TStateMeta extends MetaObject> {
+  schemas?: SetupStateSchemas;
+  id?: string | undefined;
+  order?: number;
+  description?: string;
+  meta?: TStateMeta;
+  invoke?: never;
+  after?: never;
+  on?: never;
+  entry?: never;
+  exit?: never;
+  always?: never;
+  states?: never;
+  initial?: never;
+  onDone?: never;
+  onError?: never;
+  timeout?: never;
+  onTimeout?: never;
+  history?: never;
+  output?: never;
+  choice?: never;
+  route?: never;
+  tags?: never;
+}
+
+/**
+ * A pass-through state that enters several regions of a parallel state.
+ *
+ * @public
+ */
+export interface ForkStateNodeConfig<
+  TStateMeta extends MetaObject = MetaObject
+> extends PassThroughStateNodeConfig<TStateMeta> {
+  type: 'fork';
+  /** One target in each region to enter. Other regions start by default. */
+  target: readonly [string, string, ...string[]];
+}
+
+/**
+ * A pass-through state that leaves a parallel state once every participating
+ * region is ready.
+ *
+ * @public
+ */
+export interface JoinStateNodeConfig<
+  TStateMeta extends MetaObject = MetaObject
+> extends PassThroughStateNodeConfig<TStateMeta> {
+  type: 'join';
+  /** The state to enter once every participating region is ready. */
+  target: string;
+}
 
 /** @public Referenced by emitted declarations of `Next_StateNodeConfig`. */
 export interface Next_ChoiceStateNodeConfig<

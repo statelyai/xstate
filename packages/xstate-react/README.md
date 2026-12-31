@@ -1,9 +1,9 @@
 # @xstate/react
 
-This package contains utilities for using [XState](https://github.com/statelyai/xstate) with [React](https://github.com/facebook/react/).
+This package contains utilities for using [XState](https://github.com/statelyai/xstate) with [React](https://github.com/react/react).
 
-- [Read the full documentation in the XState docs](https://stately.ai/docs/xstate-react).
-- [Read our contribution guidelines](https://github.com/statelyai/xstate/blob/main/CONTRIBUTING.md).
+- [Read the full documentation in the XState docs](https://stately.ai/docs/xstate/v6/react/use-machine).
+- [Read our contribution guidelines](https://github.com/statelyai/xstate/blob/next/CONTRIBUTING.md).
 
 ## Quick start
 

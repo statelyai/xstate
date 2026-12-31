@@ -2,6 +2,8 @@ import { eventSchema } from '../src/index.ts';
 import {
   createActor,
   createMachine,
+  machineFromJSON,
+  machineToJSON,
   setup,
   types,
   type ActorRefFrom,
@@ -118,6 +120,40 @@ describe('internalEvents', () => {
       'Internal event "tick" cannot be sent to actor'
     );
   });
+
+  it.each(['tick', 'change.value'])(
+    'keeps %s private after a JSON round trip',
+    async (type) => {
+      const machine = createMachine({
+        schemas: {
+          internalEvents: { tick: z.object({}), 'change.*': z.object({}) }
+        }
+      });
+      const json = JSON.parse(JSON.stringify(machineToJSON(machine)));
+      const events = { '*': z.object({ value: z.number() }) };
+
+      for (const restored of [
+        machineFromJSON(json),
+        machineFromJSON(json, { schemas: { events } })
+      ]) {
+        const rejections: EventRejection[] = [];
+        const actor = createActor(restored, {
+          onRejectedEvent: (rejection) => rejections.push(rejection)
+        }).start();
+        const event = { type, value: 1 };
+        actor.send(event);
+        actor.stop();
+        expect(rejections).toMatchObject([{ reason: 'internalEvent' }]);
+
+        const schema = eventSchema(restored)['~standard'];
+        await expect(schema.validate(event)).resolves.toHaveProperty('issues');
+        const publicEvent = { type: 'changed.value', value: 1 };
+        await expect(schema.validate(publicEvent)).resolves.toEqual({
+          value: publicEvent
+        });
+      }
+    }
+  );
 
   it('allows raising internal events', () => {
     const machine = createMachine({

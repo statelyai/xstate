@@ -7,14 +7,12 @@ body:
     attributes:
       value: |
         Report an issue with XState or XState tooling within this repo.
-  - type: dropdown
+  - type: input
     id: version
     attributes:
-      label: XState version
-      description: Which version of the core XState library are you using?
-      options:
-        - XState version 5
-        - XState version 4
+      label: Affected packages and versions
+      description: List each affected package and its exact version. For a source checkout, give the branch and commit instead.
+      placeholder: xstate@6.0.0-beta.16, @xstate/react@7.0.0-beta.1
     validations:
       required: true
   - type: textarea
@@ -62,6 +60,6 @@ body:
     id: additional
     attributes:
       label: Additional context
-      description: Add any other context about the problem here (e.g. specific XState version)
+      description: Add any other context about the problem here.
     validations:
       required: false

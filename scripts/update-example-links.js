@@ -41,9 +41,9 @@ exampleDirs.forEach((x) => {
   }
 
   // Insert the Stackblitz link right after the comment, which should look like:
-  // [![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/statelyai/xstate/tree/main/examples/${dirName})
+  // [![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/statelyai/xstate/tree/next/examples/${dirName})
 
-  const stackblitzLink = `[![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/statelyai/xstate/tree/main/examples/${exampleDir})`;
+  const stackblitzLink = `[![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/statelyai/xstate/tree/next/examples/${x})`;
 
   // Replace the stackblitz comment with a link
   const updatedReadmeContents = readmeContents.replace(

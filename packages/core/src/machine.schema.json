@@ -321,7 +321,9 @@
             "parallel",
             "final",
             "history",
-            "choice"
+            "choice",
+            "fork",
+            "join"
           ]
         },
         "initial": { "$ref": "#/$defs/initial" },
@@ -332,6 +334,7 @@
           "additionalProperties": { "$ref": "#/$defs/stateNode" }
         },
         "on": { "$ref": "#/$defs/transitionMap" },
+        "onDone": { "$ref": "#/$defs/transitionOrArray" },
         "onError": { "$ref": "#/$defs/transitionOrArray" },
         "after": { "$ref": "#/$defs/transitionMap" },
         "always": { "$ref": "#/$defs/transitionOrArray" },
@@ -390,6 +393,10 @@
         },
         "context": { "type": "object" },
         "version": { "type": "string" },
+        "options": {
+          "type": "object",
+          "properties": { "maxIterations": { "type": ["number", "null"] } }
+        },
         "internalEvents": {
           "type": "array",
           "items": { "type": "string" }

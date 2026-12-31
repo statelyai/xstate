@@ -318,7 +318,9 @@ it('serves @statelyai/test through its existing async SUT session', async () => 
       done: { type: 'final' }
     }
   });
-  const result = await testPaths(machine, {
+  // `@statelyai/test` is typed against the published `xstate`, which can differ
+  // from this repo's version.
+  const result = await testPaths(machine as any, {
     sut: {
       create: async () => {
         const scope = await Effect.runPromise(Scope.make());

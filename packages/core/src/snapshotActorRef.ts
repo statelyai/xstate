@@ -23,6 +23,51 @@ export function assertRegistryKeyAvailable(
   }
 }
 
+// Only keys actually claimed during replacement allocation are transferred.
+const stoppedRegistryActors = new WeakMap<
+  AnyActor['system'],
+  (actor: AnyActor) => boolean
+>();
+
+/** @internal */
+export function withStoppedRegistryActors<T>(
+  system: AnyActor['system'],
+  stopped: (actor: AnyActor) => boolean,
+  allocate: () => T
+): T {
+  const previous = stoppedRegistryActors.get(system);
+  stoppedRegistryActors.set(
+    system,
+    previous ? (actor) => stopped(actor) || previous(actor) : stopped
+  );
+  try {
+    return allocate();
+  } finally {
+    if (previous) stoppedRegistryActors.set(system, previous);
+    else stoppedRegistryActors.delete(system);
+  }
+}
+
+/** @internal */
+export function isStoppedRegistryActor(
+  system: AnyActor['system'],
+  existing: AnyActor
+): boolean {
+  const stopped = stoppedRegistryActors.get(system);
+  if (stopped) {
+    for (
+      let ancestor: AnyActor | undefined = existing;
+      ancestor;
+      ancestor = ancestor._parent
+    ) {
+      if (stopped(ancestor)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Snapshot-scoped actor identity and system view. @internal */
 export interface SnapshotActorRef {
   actor: AnyActor;
@@ -201,9 +246,14 @@ export function createSnapshotSystem(
       },
       _set: (registryKey: PropertyKey, actor: AnyActor) => {
         const existing = keyedActors.get(registryKey);
-        assertRegistryKeyAvailable(registryKey, existing, actor);
+        if (existing && !isStoppedRegistryActor(system, existing)) {
+          assertRegistryKeyAvailable(registryKey, existing, actor);
+        }
         if (existing !== actor) {
           committedKeys ??= new Map(keyedActors);
+          if (existing && reverseKeyedActors.get(existing) === registryKey) {
+            reverseKeyedActors.delete(existing);
+          }
         }
         keyedActors.set(registryKey, actor);
         reverseKeyedActors.set(actor, registryKey);

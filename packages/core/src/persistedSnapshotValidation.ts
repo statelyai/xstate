@@ -52,7 +52,10 @@ function validatePersistedStateValue(
   path: string[]
 ): void {
   if (typeof stateValue === 'string') {
-    if (!Object.hasOwn(node.states, stateValue)) {
+    if (
+      !Object.hasOwn(node.states, stateValue) ||
+      node.states[stateValue].type === 'join'
+    ) {
       throw new InvalidSnapshotError(
         isDevelopment
           ? `Persisted snapshot references state '${path.concat(stateValue).join('.')}' which does not exist on ${describeMachine(machine.id)}.`
@@ -85,8 +88,10 @@ function validatePersistedStateValue(
     throw invalidValue(23);
   }
   for (const key of keys) {
-    const childNode = node.states[key];
-    if (!childNode) {
+    const childNode = Object.hasOwn(node.states, key)
+      ? node.states[key]
+      : undefined;
+    if (!childNode || childNode.type === 'join') {
       throw new InvalidSnapshotError(
         isDevelopment
           ? `Persisted snapshot references state '${path.concat(key).join('.')}' which does not exist on ${describeMachine(machine.id)}.`

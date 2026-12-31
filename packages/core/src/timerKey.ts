@@ -83,6 +83,20 @@ export function matchesTimerKey(timer: TimerIdentity, key: TimerKey): boolean {
   return true;
 }
 
+/**
+ * @internal Whether a logical timer matches `key`, including `occurrence` when
+ * the key specifies one.
+ */
+export function matchesTimerOccurrence(
+  timer: TimerIdentity & { occurrence?: number },
+  key: TimerKey
+): boolean {
+  return (
+    matchesTimerKey(timer, key) &&
+    (key.occurrence === undefined || timer.occurrence === key.occurrence)
+  );
+}
+
 /** @internal A private string form of a timer key, for in-memory maps. */
 export function serializeTimerKey(key: TimerKey): string {
   if ('id' in key) {

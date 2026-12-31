@@ -1,6 +1,6 @@
 {
   "name": "@xstate/effect",
-  "version": "1.0.0-beta.6",
+  "version": "1.0.0-beta.7",
   "type": "module",
   "description": "Effect integration for XState",
   "keywords": [
@@ -10,7 +10,7 @@
     "statechart"
   ],
   "author": "David Khourshid <davidkpiano@gmail.com>",
-  "homepage": "https://github.com/statelyai/xstate/tree/main/packages/xstate-effect#readme",
+  "homepage": "https://github.com/statelyai/xstate/tree/next/packages/xstate-effect#readme",
   "license": "MIT",
   "exports": {
     "./atom": "./dist/xstate-effect-atom.js",

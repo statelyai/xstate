@@ -29,6 +29,24 @@ import z from 'zod';
 import { restoreActor } from '../src/persist/index.ts';
 
 describe('logic (createStepLogic)', () => {
+  it('should set context to null when run returns a null context', () => {
+    const logic = createStepLogic<string | null, undefined>({
+      context: 'user',
+      run: ({ event }) => {
+        if (event.type === 'logout') {
+          return { context: null };
+        }
+      }
+    });
+    const actor = createActor(logic).start();
+
+    actor.send({ type: 'other' });
+    expect(actor.getSnapshot().context).toBe('user');
+
+    actor.send({ type: 'logout' });
+    expect(actor.getSnapshot().context).toBe(null);
+  });
+
   it('returns actor termination as an ordered transition effect', () => {
     const logic = createStepLogic({
       context: undefined,
@@ -966,6 +984,14 @@ describe('logic as reducer', () => {
   });
 });
 describe('observable logic (createObservableLogic)', () => {
+  it('should replace the previous value when the observable emits null', () => {
+    const actor = createActor(createObservableLogic(() => of('user', null)));
+
+    actor.start();
+
+    expect(actor.getSnapshot().context).toBe(null);
+  });
+
   it('should interpret an observable', async () => {
     const observableLogic = createObservableLogic(() =>
       interval(10).pipe(take(4))

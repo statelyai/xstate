@@ -1,21 +1,15 @@
 import { Clock } from './system.ts';
 import { IndexedHeap } from './IndexedHeap.ts';
 
-/** @public */
-// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
-export interface SimulatedClock extends Clock {
-  start(speed: number): void;
-  increment(ms: number): void;
-  set(ms: number): void;
-}
-
 interface SimulatedTimeout {
   id: number;
   start: number;
   timeout: number;
   fn: (...args: any[]) => void;
 }
-export class SimulatedClock implements SimulatedClock {
+
+/** @public */
+export class SimulatedClock implements Clock {
   private timeouts: Map<number, SimulatedTimeout> = new Map();
   private readonly deadlines = new IndexedHeap<SimulatedTimeout>((a, b) => {
     const aTime = a.start + a.timeout;
