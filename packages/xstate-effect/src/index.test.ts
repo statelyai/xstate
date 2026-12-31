@@ -988,6 +988,15 @@ describe('@xstate/effect', () => {
         schemas: loadOptionalTransformingReplies()
       });
 
+      const overlapping = (): {
+        replies: {} | { ping?: typeof Schema.NumberFromString };
+      } => ({ replies: {} });
+      setupEffect({
+        validator: standardSchemaValidator(),
+        // @ts-expect-error An optional transforming reply can occur in the second branch.
+        schemas: overlapping()
+      });
+
       const optionalTransformingBase = setupEffect({
         schemas: loadOptionalTransformingReplies()
       });
@@ -1366,8 +1375,8 @@ describe('@xstate/effect', () => {
       setupEffect({
         validator: standardSchemaValidator(),
         schemas: {
+          // @ts-expect-error -- runtime validation rejects transforming reply schemas
           replies: {
-            // @ts-expect-error -- runtime validation rejects transforming reply schemas
             ping: Schema.NumberFromString
           }
         }
@@ -1375,8 +1384,8 @@ describe('@xstate/effect', () => {
 
       validated.extend({
         schemas: {
+          // @ts-expect-error -- inherited runtime validation rejects transforming reply schemas
           replies: {
-            // @ts-expect-error -- inherited runtime validation rejects transforming reply schemas
             ping: Schema.NumberFromString
           }
         }

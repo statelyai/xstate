@@ -106,19 +106,11 @@ type HasTransformingSchemaInMap<TMap> = [
   ? false
   : true;
 
-type IsUnion<T, U = T> = (
-  T extends unknown ? ([U] extends [T] ? false : true) : never
-) extends false
-  ? false
-  : true;
-
 type ValidateEffectSchemaMap<TMap> =
   IsAny<NonNullable<TMap>> extends true
     ? ValidatedEffectSchemaMap<TMap>
-    : IsUnion<NonNullable<TMap>> extends true
-      ? HasTransformingSchemaInMap<NonNullable<TMap>> extends true
-        ? RuntimeValidationDoesNotSupportTransformingSchemas
-        : ValidatedEffectSchemaMap<TMap>
+    : HasTransformingSchemaInMap<NonNullable<TMap>> extends true
+      ? RuntimeValidationDoesNotSupportTransformingSchemas
       : ValidatedEffectSchemaMap<TMap>;
 
 export type ValidateEffectSetupSchemas<TSchemas> = {
