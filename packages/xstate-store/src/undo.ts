@@ -10,7 +10,11 @@ import {
   StoreLogic,
   StoreSnapshot
 } from './types.ts';
-import { appendInternalEventTypes, createEnqueueObject } from './store.ts';
+import {
+  appendInternalEventTypes,
+  createEnqueueObject,
+  createTransitionResult
+} from './store.ts';
 
 interface UndoRedoEventOptions<
   TContext extends StoreContext,
@@ -181,7 +185,9 @@ function undoRedoFromLogic<
         if (event.type === 'undo' || event.type === 'redo') {
           const undo = event.type === 'undo';
           const source = undo ? snapshot.past : snapshot.future;
-          if (!source.length) return [snapshot, []];
+          if (!source.length) {
+            return createTransitionResult(snapshot, [], false);
+          }
 
           // Restore the far end of the transaction and save the current
           // snapshot on the opposite stack. Only undefined means ungrouped.
@@ -212,14 +218,16 @@ function undoRedoFromLogic<
           );
         }
 
-        const [state, effects] = logic.transition(snapshot, event);
+        const result = logic.transition(snapshot, event);
+        const [state, effects] = result;
         const isEventSkipped = options?.skipEvent?.(event as TEvent, snapshot);
 
         if (isEventSkipped) {
-          return [
+          return createTransitionResult(
             { ...state, past: snapshot.past, future: snapshot.future },
-            effects
-          ];
+            effects,
+            result._allowed
+          );
         }
 
         const currentSnapshot = pickSnapshot(snapshot);
@@ -231,7 +239,11 @@ function undoRedoFromLogic<
           options?.compare?.(lastPastSnapshot, currentSnapshot);
 
         if (isEqual) {
-          return [{ ...state, past: snapshot.past, future: [] }, effects];
+          return createTransitionResult(
+            { ...state, past: snapshot.past, future: [] },
+            effects,
+            result._allowed
+          );
         }
 
         const past = snapshot.past.slice();
@@ -242,7 +254,11 @@ function undoRedoFromLogic<
         });
 
         trimHistory(past);
-        return [{ ...state, past, future: [] }, effects];
+        return createTransitionResult(
+          { ...state, past, future: [] },
+          effects,
+          result._allowed
+        );
       }
     };
     return enhancedLogic;
@@ -261,7 +277,7 @@ function undoRedoFromLogic<
     transition: (snapshot, event) => {
       if (event.type === 'undo') {
         if (!snapshot.events.length) {
-          return [snapshot, []];
+          return createTransitionResult(snapshot, [], false);
         }
 
         const events = snapshot.events.slice();
@@ -285,7 +301,7 @@ function undoRedoFromLogic<
 
       if (event.type === 'redo') {
         if (!snapshot.undoStack.length) {
-          return [snapshot, []];
+          return createTransitionResult(snapshot, [], false);
         }
 
         const events = snapshot.events.slice();
@@ -308,7 +324,8 @@ function undoRedoFromLogic<
         return [{ ...state, events, undoStack }, allEffects];
       }
 
-      const [state, effects] = logic.transition(snapshot, event);
+      const result = logic.transition(snapshot, event);
+      const [state, effects] = result;
       const isEventSkipped = options?.skipEvent?.(event as TEvent, snapshot);
       const events = isEventSkipped
         ? snapshot.events
@@ -320,7 +337,11 @@ function undoRedoFromLogic<
           });
 
       const undoStack = isEventSkipped ? snapshot.undoStack : [];
-      return [{ ...state, events, undoStack }, effects];
+      return createTransitionResult(
+        { ...state, events, undoStack },
+        effects,
+        result._allowed
+      );
     }
   };
   return enhancedLogic;
