@@ -12,6 +12,7 @@ const playerMachine = createMachine({
       played: z.object({ trackId: z.string() })
     }
   },
+  context: { trackId: 'track-1' },
   initial: 'paused',
   states: {
     paused: {
@@ -154,7 +155,7 @@ Without `schemas.emitted`, any event type is allowed and handler payloads are no
 ```ts
 // emit from a machine
 on: {
-  submit: (_, enq) => enq.emit({ type: 'order.placed', id: '1' });
+  submit: (_, enq) => enq.emit({ type: 'order.placed', id: '1' })
 }
 
 // emit from other logic
