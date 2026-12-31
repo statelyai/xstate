@@ -7,7 +7,6 @@
     "machine",
     "statechart",
     "scxml",
-    "state",
     "graph",
     "solidjs",
     "store"
