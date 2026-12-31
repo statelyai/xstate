@@ -64,7 +64,7 @@ type AtomConfigInput<TInput> = undefined extends TInput
 
 /**
  * A Vue composable that subscribes to a store and selects a value from the
- * store's snapshot via a selector function.
+ * store's snapshot via an optional selector function.
  *
  * @example
  *
@@ -82,17 +82,64 @@ type AtomConfigInput<TInput> = undefined extends TInput
  * ```
  *
  * @param store The store, created from `createStore(…)`
- * @param selector A function which takes in the snapshot and returns a selected
- *   value
+ * @param selector An optional function which takes in the snapshot and returns
+ *   a selected value
  * @param compare An optional function which compares the selected value to the
  *   previous value
  * @returns A readonly ref of the selected value
  */
 export function useSelector<TStore extends Readable<any>, TSelected>(
   store: TStore,
+  selector: (state: TStore extends Readable<infer T> ? T : never) => TSelected,
+  compare?: (a: TSelected, b: TSelected) => boolean
+): Readonly<Ref<TSelected>>;
+export function useSelector<TStore extends Readable<any>>(
+  store: TStore,
+  selector?: undefined,
+  compare?: (
+    a: TStore extends Readable<infer T> ? T : never,
+    b: TStore extends Readable<infer T> ? T : never
+  ) => boolean
+): Readonly<Ref<TStore extends Readable<infer T> ? T : never>>;
+export function useSelector<TStore extends Readable<TSelected>, TSelected>(
+  store: TStore,
+  selector?: (state: TStore extends Readable<infer T> ? T : never) => TSelected,
+  compare?: (a: TSelected, b: TSelected) => boolean
+): Readonly<Ref<TSelected>>;
+export function useSelector<
+  TStore extends Readable<any>,
+  TSelector extends
+    | ((state: TStore extends Readable<infer T> ? T : never) => unknown)
+    | undefined
+>(
+  store: TStore,
+  selector: TSelector,
+  compare?: (
+    a: TSelector extends (...args: never[]) => infer R
+      ? R
+      : TStore extends Readable<infer T>
+        ? T
+        : never,
+    b: TSelector extends (...args: never[]) => infer R
+      ? R
+      : TStore extends Readable<infer T>
+        ? T
+        : never
+  ) => boolean
+): Readonly<
+  Ref<
+    TSelector extends (...args: never[]) => infer R
+      ? R
+      : TStore extends Readable<infer T>
+        ? T
+        : never
+  >
+>;
+export function useSelector<TStore extends Readable<any>, TSelected>(
+  store: TStore,
   selector: (
     state: TStore extends Readable<infer T> ? T : never
-  ) => TSelected = (d) => d as any,
+  ) => TSelected = (d) => d,
   compare: (a: TSelected, b: TSelected) => boolean = defaultCompare
 ): Readonly<Ref<TSelected>> {
   const slice = ref(selector(store.get())) as Ref<TSelected>;
