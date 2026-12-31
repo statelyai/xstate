@@ -108,7 +108,7 @@ const machine = setup({
 on: {
   submit: ({ context, guards }) => ({
     target: guards.hasSession(context.user) ? 'dashboard' : 'login'
-  });
+  })
 }
 ```
 
@@ -117,7 +117,7 @@ on: {
   addItem: ({ context, guards }) => {
     if (!guards.hasStock(context.quantity)) return;
     return { target: 'adding' };
-  };
+  }
 }
 ```
 
@@ -133,7 +133,7 @@ Note: guards referenced declaratively from serialized JSON or SCXML machines (`g
 
 ```ts
 delays: {
-  backoff: ({ context }) => 100 * 2 ** (context.attempt - 1);
+  backoff: ({ context }) => 100 * 2 ** (context.attempt - 1)
 }
 ```
 
@@ -144,7 +144,7 @@ delays: {
 - `createObservableLogic` and `createEventObservableLogic` — observable actors
 - `createListenerLogic` — event listener actors
 - `createSubscriptionLogic` — subscription-based actors
-- `createStepLogic`, `createDefaultLogic`, `createAttachedLogic` — lower-level building blocks
+- `createStepLogic` — lower-level building block
 
 **Write code a human would write.** Mechanically converted v4/v5 code is rejected. In particular:
 
