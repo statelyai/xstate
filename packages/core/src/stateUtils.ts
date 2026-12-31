@@ -3123,9 +3123,14 @@ function cleanupResources(
   snapshot: AnyMachineSnapshot,
   actorScope: AnyActorScope
 ): [AnyMachineSnapshot, ExecutableEffect[]] {
-  const children = snapshot.children
-    ? (Object.values(snapshot.children).filter(Boolean) as AnyActor[])
-    : [];
+  const children: AnyActor[] = [];
+  const emptySlots: AnyMachineSnapshot['children'] = {};
+  if (snapshot.children) {
+    for (const [key, child] of Object.entries(snapshot.children)) {
+      if (child) children.push(child as AnyActor);
+      else defineOwnProperty(emptySlots, key, child);
+    }
+  }
   if (!children.length && !snapshot.timers.length) {
     return [snapshot, []];
   }
@@ -3137,7 +3142,7 @@ function cleanupResources(
   for (const timer of snapshot.timers) {
     (enqueue.cancel as unknown as (key: TimerKey) => void)(getTimerKey(timer));
   }
-  return resolveActionsWithContext(snapshot, actorScope, actions, true);
+  return resolveActionsWithContext(snapshot, actorScope, actions, emptySlots);
 }
 
 /** The join that an eventless transition leads to. Its source waits in place. */

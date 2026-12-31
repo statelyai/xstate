@@ -320,16 +320,21 @@ describe('spawnChild action', () => {
       const ids = Array.from({ length: 64 }, (_, i) => `worker-${i}`);
       const machine = createMachine({
         actors: { child: createCallbackLogic(() => cleanup) },
-        entry: (_, enq) => {
-          for (const id of ids) enq.spawn('child', { id, registryKey: id });
-        },
-        initial: 'running',
+        initial: 'idle',
         states: {
-          running: { on: { finish: { target: 'done' } } },
+          idle: { on: { begin: { target: 'running' } } },
+          running: {
+            entry: (_, enq) => {
+              for (const id of ids) enq.spawn('child', { id, registryKey: id });
+              return { children: { slot: undefined } };
+            },
+            on: { finish: { target: 'done' } }
+          },
           done: { type: 'final' }
         }
       });
       const actor = createActor(machine).start();
+      actor.send({ type: 'begin' });
       const before = actor.getSnapshot();
       expect(actor.system.get(ids[0])).toBe(before.children[ids[0]]);
       const keys = vi.spyOn(Object, 'keys');
@@ -338,15 +343,15 @@ describe('spawnChild action', () => {
         if (end === 'stop') actor.stop();
         else actor.send({ type: 'finish' });
         scans = keys.mock.results.filter(
-          ({ value }) => Array.isArray(value) && value[0]?.startsWith('worker-')
+          ({ value }) => Array.isArray(value) && value.includes('worker-63')
         ).length;
       } finally {
         keys.mockRestore();
       }
       expect(scans).toBeLessThanOrEqual(1);
       expect(cleanup).toHaveBeenCalledTimes(ids.length);
-      expect(Object.keys(before.children)).toEqual(ids);
-      expect(actor.getSnapshot().children).toEqual({});
+      expect(Object.keys(before.children)).toEqual(['slot', ...ids]);
+      expect(actor.getSnapshot().children).toStrictEqual({ slot: undefined });
       for (const id of ids) expect(actor.system.get(id)).toBeUndefined();
     }
   );
