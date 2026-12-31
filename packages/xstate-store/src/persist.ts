@@ -25,6 +25,11 @@ export interface StateStorage {
 /** The envelope persisted to storage for snapshot strategy. @public */
 export interface PersistStorageValue<TContext> {
   context: Partial<TContext>;
+  /**
+   * Context keys whose value is `undefined`. JSON omits these keys from
+   * `context`, so they are listed here to be restored on hydration.
+   */
+  undefinedKeys?: string[];
   version: string | number;
 }
 
@@ -244,15 +249,22 @@ function writeSnapshotToStorage<TContext>(
 ): void | Promise<void> {
   const options = internals.options as PersistSnapshotOptions<TContext, any>;
   const contextToPersist = options.pick ? options.pick(context) : context;
-
-  return writeToStorage(
-    internals,
-    {
-      context: contextToPersist,
-      version: options.version ?? 0
-    },
-    contextToPersist
+  const value: PersistStorageValue<TContext> = {
+    context: contextToPersist,
+    version: options.version ?? 0
+  };
+  // A key that only `pick` sets to `undefined` is not listed.
+  const undefinedKeys = Object.keys(contextToPersist as object).filter(
+    (key) =>
+      contextToPersist[key as keyof TContext] === undefined &&
+      Object.hasOwn(context as object, key) &&
+      context[key as keyof TContext] === undefined
   );
+  if (undefinedKeys.length) {
+    value.undefinedKeys = undefinedKeys;
+  }
+
+  return writeToStorage(internals, value, contextToPersist);
 }
 
 function writeEventsToStorage<TEvent extends EventObject>(
@@ -352,9 +364,19 @@ function persistSnapshotFromLogic<
   function restoreContext(raw: string, snapshot: StoreSnapshot<TContext>) {
     try {
       const parsed = deserializeValue(options, raw);
+      let persistedContext = parsed.context;
+      if (parsed.undefinedKeys?.length) {
+        // A custom serializer can store these keys itself, so `context` wins.
+        persistedContext = {
+          ...Object.fromEntries(
+            parsed.undefinedKeys.map((key) => [key, undefined])
+          ),
+          ...persistedContext
+        };
+      }
       const persisted = migrateIfNeeded(
         options,
-        parsed.context,
+        persistedContext,
         parsed.version
       );
       return { context: mergeContext(options, persisted, snapshot.context) };
