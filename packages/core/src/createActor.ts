@@ -152,7 +152,7 @@ export interface ActorSimulation<TLogic extends AnyActorLogic> {
 const emptyInspectionRecords = Object.freeze([]) as unknown as never[];
 
 const reservedMachineEventTypes = new Set(
-  'xstate.done.actor xstate.error.actor xstate.error.execution xstate.snapshot.actor xstate.rejection.actor xstate.done.state xstate.after xstate.timeout.state xstate.timeout.actor'.split(
+  'xstate.done.actor xstate.error.actor xstate.error.execution xstate.snapshot.actor xstate.emit.actor xstate.rejection.actor xstate.done.state xstate.after xstate.timeout.state xstate.timeout.actor'.split(
     ' '
   )
 );
@@ -763,6 +763,23 @@ function startActorImpl(a: any): any {
         : xstateError(48, a.id)
     );
   }
+  if (a._parent && a.options._relayEmissions) {
+    a.on('*', (emitted: EventObject) => {
+      if (
+        Object.prototype.hasOwnProperty.call(
+          a.options._relayEmissions,
+          emitted.type
+        )
+      ) {
+        relayChildLifecycleEvent(a, a._parent, {
+          type: 'xstate.emit.actor',
+          actorId: a.id,
+          sessionId: a.sessionId,
+          emitted
+        });
+      }
+    });
+  }
   if (a._syncSnapshot) {
     a.subscribe({
       next: (snapshot: Snapshot<unknown>) => {
@@ -1011,6 +1028,7 @@ export interface InternalActorOptions<
   /** Reserve an invoke reference before its parent entry computes input. */
   _deferInitialization?: boolean;
   /** Relay this child's rejections to its parent's invoke `onRejection`. */
+  _relayEmissions?: Record<string, unknown>;
   _relayRejections?: boolean;
 }
 

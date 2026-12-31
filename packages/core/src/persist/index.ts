@@ -246,7 +246,19 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     const logic = childLogics.get(actorId)!;
 
     let contractViolation: ContractViolationError | undefined;
+    const invoked = src === undefined || actorData.invoked === true;
+    let onEmit;
+    if (invoked) {
+      for (const node of nodes) {
+        const definition = node.invoke.find((def) => def.id === actorId);
+        if (definition) {
+          onEmit = definition.onEmit;
+          break;
+        }
+      }
+    }
     const actor = resolvedActorScope.system.createActorRef(logic, {
+      _relayEmissions: onEmit,
       id: actorId,
       parent: resolvedActorScope.self,
       _sessionId: checkpoint?.sessions.get(
@@ -273,7 +285,7 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     // Mark so `start()` knows to start this child (freshly invoked/spawned
     // children are started via deferred `@xstate.start` actions instead).
     (actor as any)._rehydrated = true;
-    if (src === undefined || actorData.invoked === true) {
+    if (invoked) {
       (actor as any)._invoked = true;
     }
 

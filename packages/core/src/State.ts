@@ -898,7 +898,10 @@ export function getPersistedSnapshot<
             incarnation: isRemoteActorRef(child) ? child.sessionId : undefined
           }),
       ...(invoked ? {} : { src: child.src }),
-      ...(persistInvocation && embed && !invoked && child._invoked === true
+      ...((persistInvocation || child.options?._relayEmissions) &&
+      embed &&
+      !invoked &&
+      child._invoked === true
         ? { invoked: true }
         : {}),
       registryKey: child.registryKey,

@@ -2185,6 +2185,7 @@ function microstep(
               // The invoke's `onRejection` is a parent transition, not the
               // child's own callback option.
               onRejection: undefined,
+              _relayEmissions: invokeDef.onEmit,
               _relayRejections: !!invokeDef.onRejection
             });
             getInvokeOwners(nextState.machine).set(

@@ -494,6 +494,7 @@ export interface InvokeDefinition<
         >
       >;
 
+  onEmit?: Record<string, AnyTransitionConfigFunction>;
   onSnapshot?:
     | string
     | SingleOrArray<

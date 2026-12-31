@@ -700,6 +700,18 @@ function formatTransitions<
     };
     addInvoke('onDone', 'xstate.done.actor', true);
     addInvoke('onError', 'xstate.error.actor', true);
+    for (const [type, handler] of Object.entries(invokeDef.onEmit ?? {})) {
+      const descriptor = 'xstate.emit.actor';
+      addTransitions(descriptor, [
+        formatTransition(stateNode, descriptor, {
+          matches: { actorId },
+          _eventMatcher: (event: any, snapshot: AnyMachineSnapshot) =>
+            event.emitted?.type === type && matchActor(event, snapshot),
+          to: (args, enq) =>
+            handler({ ...args, event: args.event.emitted }, enq)
+        } as AnyTransitionConfig)
+      ]);
+    }
     addInvoke('onSnapshot', 'xstate.snapshot.actor', false);
     addInvoke('onRejection', 'xstate.rejection.actor', false);
   }

@@ -40,7 +40,7 @@ Invoking and [spawning](spawn.md) both create a child actor. They differ in who 
 | Lifetime | The invoking state: started on entry, stopped on exit | Until it completes, `enq.stop(ref)`, or the parent stops |
 | Declared in | `invoke` on a state node or the machine root | `enq.spawn(...)` in a transition function, or `spawn` in a context initializer |
 | How many | Fixed by the config | Any number, decided at runtime |
-| Completion handling | `onDone`, `onError`, `onSnapshot`, `onRejection` transitions | `enq.subscribeTo(...)`, `enq.listen(...)` |
+| Completion handling | `onDone`, `onError`, `onSnapshot`, `onEmit`, `onRejection` transitions | `enq.subscribeTo(...)`, `enq.listen(...)` |
 | Persistence | Restored with the parent, including inline logic | Restored with the parent when the source is registered in `actors`; inline logic cannot be persisted |
 
 Invoke a payment actor for the `authorizing` state. Spawn one upload actor per selected file, one participant actor per person in a call, or one track actor per queued item in a media player.
@@ -57,6 +57,7 @@ Invoke a payment actor for the `authorizing` state. Spawn one upload actor per s
 | `onTimeout` | Transition taken when `timeout` elapses. Required when `timeout` is set. |
 | `onDone` | Transition taken when the child completes. `event.output` holds its output. |
 | `onError` | Transition taken when the child errors. `event.error` holds the error. |
+| `onEmit` | Transition functions keyed by the exact event type emitted by a local child. |
 | `onSnapshot` | Transition taken on each child snapshot. `event.snapshot` holds the snapshot. |
 | `onRejection` | Transition taken when the child rejects an event with `reject(...)`. `event.rejections` holds the child's [rejection](rejections.md) groups and `event.event` the rejected event. |
 
@@ -213,6 +214,22 @@ playing: {
   on: { tick: ({ context }) => ({ context: { time: context.time + 1 } }) }
 }
 ```
+
+## Listening to emitted events
+
+Use `onEmit` to handle events emitted by a local invoked actor. Each handler receives the original event. For example, a registered `ticker` actor emits `{ type: 'tick', count: 1 }`.
+
+```ts
+invoke: {
+  id: 'ticker',
+  src: 'ticker',
+  onEmit: {
+    tick: ({ event }) => ({ context: { count: event.count } })
+  }
+}
+```
+
+Save the parent with `actor.getPersistedSnapshot()`. When you call `restoreActor(machine, saved).start()`, the parent reconnects the handlers before the child starts. Parent entry actions do not run again. Events emitted while the actor was offline are not replayed.
 
 ## Reacting to the child
 
