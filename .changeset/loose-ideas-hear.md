@@ -2,14 +2,18 @@
 "xstate": patch
 ---
 
-Include internal runtime events in general machine callback types. Entry, exit, eventless and wildcard transitions, choice functions, invoke resolvers, delays, timeouts, initial input mappers, and final-state output mappers now require narrowing before reading public event payloads:
+TypeScript now checks for runtime events in callbacks such as `entry`, `exit` and `always`. For example, a machine that accepts only `PING` can still enter a state when an invoked actor completes.
 
 ```ts
+// Before, TypeScript allowed this even when the event had no n.
+entry: ({ event }) => console.log(event.n);
+
+// Now, check the event type before reading n.
 entry: ({ event }) => {
   if (event.type === 'PING') {
     console.log(event.n);
   }
-}
+};
 ```
 
-Public events accepted by `actor.send(...)` are unchanged. Specific transitions, including `onDone` and `onError`, retain their payload types.
+A handler for `PING` still knows the type of `event.n`. The events accepted by `actor.send` and `actor.trigger` stay the same.

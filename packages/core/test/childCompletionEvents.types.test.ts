@@ -174,6 +174,16 @@ describe('child completion events in resolver event unions', () => {
           // @ts-expect-error - `go` handlers never see completion events
           event.output;
         },
+        'xstate.*': ({ event }) => {
+          if (event.type === 'xstate.done.actor') {
+            expectType<string>(event.output.name);
+          }
+          if (event.type === 'xstate.done.state') {
+            expectType<string>(event.stateId);
+          }
+          // @ts-expect-error An internal wildcard cannot receive go.
+          event.to;
+        },
         'xstate.done.actor': ({ event }) => {
           expectType<string>(event.output.name);
         }

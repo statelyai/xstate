@@ -79,6 +79,7 @@ import {
 } from './actors/promise.ts';
 import {
   MachineCallbackEvent,
+  TransitionEvent,
   ActionSchemas,
   DelayMapFromNames,
   DelaySourceMap,
@@ -3429,10 +3430,7 @@ type StateTransitions<
     TStateSchemas,
     TContext,
     TContextShape,
-    ExtractEvent<
-      MachineCallbackEvent<TEvent>,
-      K & EventDescriptor<MachineCallbackEvent<TEvent>>
-    >,
+    TransitionEvent<TEvent, K, ExtractEvent<TEvent, K>>,
     TEvent,
     TEmitted,
     TChildren,

@@ -77,6 +77,9 @@ it('types entry and exit events independently of the public send contract', asyn
   ]);
   if (false) {
     actor.send({ type: 'PING', n: 1 });
+    actor.trigger.PING({ n: 1 });
+    // @ts-expect-error Runtime events have no public trigger.
+    actor.trigger['xstate.init']();
     // @ts-expect-error Public payload remains required.
     actor.send({ type: 'PING' });
     // @ts-expect-error Runtime event union does not widen actor.send.

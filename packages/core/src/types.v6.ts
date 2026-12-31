@@ -61,7 +61,7 @@ import type { LowInfer } from './typeUtils.ts';
 import { DoneStateEvent } from './types';
 
 /**
- * @public Events seen by callbacks that are not tied to an event descriptor.
+ * Events seen by callbacks that are not tied to an event descriptor.
  * Keep declared child completion payloads when they are available. Other
  * runtime event payloads remain unknown until narrowed by a lifecycle handler.
  */
@@ -79,6 +79,21 @@ export type MachineCallbackEvent<TEvent extends EventObject> =
             : never)
         | { type: 'xstate.init'; input: unknown }
         | { type: 'xstate.route'; to: string };
+
+// Specific handlers only need to examine the declared events. Expand the
+// runtime union for wildcards that can also match machine-generated events.
+export type TransitionEvent<
+  TEvent extends EventObject,
+  K extends EventDescriptor<TEvent>,
+  TDeclared extends EventObject
+> = K extends '*'
+  ? MachineCallbackEvent<TEvent>
+  : K extends `xstate.${string}*`
+    ? ExtractEvent<
+        MachineCallbackEvent<TEvent>,
+        K & EventDescriptor<MachineCallbackEvent<TEvent>>
+      >
+    : TDeclared;
 
 export type InferOutput<T extends StandardSchemaV1, U> = Compute<
   StandardSchemaV1.InferOutput<T> extends U
@@ -1053,6 +1068,13 @@ type LookupInput<
   K extends string
 > = K extends keyof TInputMap ? TInputMap[K] : undefined;
 
+// Entry and exit can receive runtime events. Keep self.send and enqueue
+// parameterized by the events declared on the machine.
+type StateActionArgs<
+  T extends { event: EventObject },
+  K extends keyof T
+> = Omit<T, K | 'event'> & { event: MachineCallbackEvent<T['event']> };
+
 type StateAction<
   TContext extends MachineContext,
   TEvent extends EventObject,
@@ -1064,7 +1086,7 @@ type StateAction<
   TInput = Record<string, unknown> | undefined,
   TChildren extends Record<string, AnyActorRef | undefined> = {}
 > = (
-  _: Omit<
+  _: StateActionArgs<
     Parameters<
       Action<
         TContext,
@@ -1077,9 +1099,8 @@ type StateAction<
         never
       >
     >[0],
-    'params' | 'event'
+    'params'
   > & {
-    event: MachineCallbackEvent<TEvent>;
     input: TInput;
     /** The state node being entered (`entry`) or exited (`exit`). */
     stateNode: AnyStateNode;
@@ -1427,10 +1448,7 @@ export interface Next_RegularStateNodeConfig<
   on?: {
     [K in EventDescriptor<TEvent>]?: Next_TransitionConfigOrTarget<
       TContext,
-      ExtractEvent<
-        MachineCallbackEvent<TEvent>,
-        K & EventDescriptor<MachineCallbackEvent<TEvent>>
-      >,
+      TransitionEvent<TEvent, K, ExtractEvent<TEvent, K>>,
       TEvent,
       TEmitted,
       TActionMap,
