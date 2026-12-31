@@ -150,7 +150,15 @@ type TransitionConfigJSON = TransitionJSON | ResolvableJSON;
 export interface StateNodeJSON {
   id?: string;
   key?: string;
-  type?: 'atomic' | 'compound' | 'parallel' | 'final' | 'history' | 'choice';
+  type?:
+    | 'atomic'
+    | 'compound'
+    | 'parallel'
+    | 'final'
+    | 'history'
+    | 'choice'
+    | 'fork'
+    | 'join';
   initial?: string;
   states?: Record<string, StateNodeJSON>;
   on?: Record<string, TransitionConfigJSON | TransitionConfigJSON[]>;
@@ -1159,7 +1167,9 @@ export function machineFromJSON(
       const dynamic = !!context || !!item.actions?.length;
       return {
         matches: item.matches,
-        target: dynamic ? undefined : item.target,
+        // Kept beside `to`, which takes precedence, so that a join can find
+        // the regions that lead to it.
+        target: item.target,
         to: dynamic
           ? (x: any, enq: any) => {
               const resolvedContext = context?.(x);

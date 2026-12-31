@@ -2017,7 +2017,7 @@ type ActiveStateContextShape<
 > = StateContextShape<TStateSchema, TAncestorContext> & TAncestorContext;
 
 type WithNestedStates<TConfig, TNestedStates> = TConfig extends {
-  type: 'choice';
+  type: 'choice' | 'fork' | 'join';
 }
   ? TConfig
   : Omit<TConfig, 'states'> & { states?: TNestedStates };
@@ -3164,10 +3164,14 @@ type SetupMachineStateSchema<
   TStateSchemas extends Record<string, SetupStateSchema>
 > =
   HasExplicitSetupStateContracts<TStateSchemas> extends true
-    ? MergeStateSchema<
+    ? // `infer` keeps the constraint of the deferred type at `StateSchema`. Without
+      // it, TypeScript expands the merge over the whole union of state configs.
+      MergeStateSchema<
         Cast<TConfig, StateSchema>,
         SetupStatesToStateSchema<TStateSchemas>
-      >
+      > extends infer TMerged extends StateSchema
+      ? TMerged
+      : never
     : Cast<TConfig, StateSchema>;
 
 // Keep inline invoke logic visible to consumers such as @xstate/effect while

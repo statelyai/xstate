@@ -24,6 +24,7 @@ const machine = createMachine({
 - [Final states](final-states.md) complete their parent and can produce [output](input-output.md).
 - [History states](history-states.md) remember the previously active child.
 - [Choice states](choice-states.md) resolve to a target instead of resting.
+- [Forks and joins](forks-and-joins.md) enter and leave several parallel regions together.
 
 See [machine configuration](configuration.md) for every property a state node accepts.
 
@@ -88,6 +89,8 @@ snapshot.can({ type: 'submit' });
 Because v6 conditions live inside transition functions, `can(...)` calls those functions to see whether they return a transition or call `enq`. It does not execute their effects: enqueued actions, raised events and sent events are discarded. Keep transition functions free of side effects outside `enq(...)` so that `can(...)` stays safe to call during rendering.
 
 `enq.spawn(...)` resolves registered actor names during `can(...)` and returns an inert reference. Sending the event creates the child.
+
+Inside a transition function called by `can(...)` or `check(...)`, `self.getSnapshot()` returns the snapshot you checked, and `parent` refers to the actor's parent. For a running actor's current snapshot, `system.get(...)` uses the current registry, even if a sibling or child stopped without changing the snapshot. Earlier snapshots use the registry captured with them.
 
 `can(...)` returns `false` on a `done`, `error`, or `stopped` snapshot without evaluating transitions. On an active snapshot it propagates errors thrown by guards, transition functions, or context mappers. This dry run does not execute state `onError` recovery or change the actor; sending the event runs the normal error-handling path. Handle a thrown error at the call site when using incomplete or fallible guards during rendering.
 
