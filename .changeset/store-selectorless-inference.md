@@ -3,4 +3,9 @@
 '@xstate/store-vue': patch
 ---
 
-Selectorless `injectStore(store)` and `useSelector(store)` calls now infer the store snapshot type instead of `unknown`.
+Angular and Vue now infer the full store snapshot when you omit the selector. Previously the result was `unknown`.
+
+```ts
+injectStore(store)().context.count; // Angular
+useSelector(store).value.context.count; // Vue
+```

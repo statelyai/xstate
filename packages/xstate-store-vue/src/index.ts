@@ -101,9 +101,38 @@ export function useSelector<TStore extends Readable<any>>(
     b: TStore extends Readable<infer T> ? T : never
   ) => boolean
 ): Readonly<Ref<TStore extends Readable<infer T> ? T : never>>;
+export function useSelector<
+  TStore extends Readable<any>,
+  TSelector extends
+    | ((state: TStore extends Readable<infer T> ? T : never) => unknown)
+    | undefined
+>(
+  store: TStore,
+  selector: TSelector,
+  compare?: (
+    a: TSelector extends (...args: never[]) => infer R
+      ? R
+      : TStore extends Readable<infer T>
+        ? T
+        : never,
+    b: TSelector extends (...args: never[]) => infer R
+      ? R
+      : TStore extends Readable<infer T>
+        ? T
+        : never
+  ) => boolean
+): Readonly<
+  Ref<
+    TSelector extends (...args: never[]) => infer R
+      ? R
+      : TStore extends Readable<infer T>
+        ? T
+        : never
+  >
+>;
 export function useSelector<TStore extends Readable<TSelected>, TSelected>(
   store: TStore,
-  selector?: undefined,
+  selector?: (state: TStore extends Readable<infer T> ? T : never) => TSelected,
   compare?: (a: TSelected, b: TSelected) => boolean
 ): Readonly<Ref<TSelected>>;
 export function useSelector<TStore extends Readable<any>, TSelected>(

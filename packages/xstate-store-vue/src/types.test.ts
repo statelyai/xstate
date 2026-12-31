@@ -152,7 +152,6 @@ describe('@xstate/store-vue types', () => {
       const checkUnionSelector = (
         maybeSelector: ((s: ReturnType<typeof store.get>) => number) | undefined
       ) => {
-        // @ts-expect-error selector cannot be a union of function and undefined
         useSelector(store, maybeSelector);
       };
       checkUnionSelector(undefined);
@@ -273,7 +272,6 @@ describe('@xstate/store-vue types', () => {
       const checkExplicitUnionSelector = (
         maybeIdentity: ((s: Snapshot) => Snapshot) | undefined
       ) => {
-        // @ts-expect-error selector cannot be a union of function and undefined
         useSelector<typeof store, Snapshot>(store, maybeIdentity);
       };
       checkExplicitUnionSelector(undefined);
@@ -283,4 +281,17 @@ describe('@xstate/store-vue types', () => {
 
     Component;
   });
+});
+
+it('includes the full snapshot when the selector can be undefined', () => {
+  const store = createStore({ context: { count: 0 }, on: {} });
+  const check = (
+    selector: ((snapshot: ReturnType<typeof store.get>) => number) | undefined
+  ) => {
+    const result = useSelector(store, selector).value;
+    result satisfies number | ReturnType<typeof store.get>;
+    // @ts-expect-error The result can also be the full snapshot.
+    result satisfies number;
+  };
+  void check;
 });
