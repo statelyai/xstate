@@ -98,13 +98,28 @@ type TransformingSchemaError<TSchema> =
         RuntimeValidationDoesNotSupportTransformingSchemas
       >;
 
-type HasTransformingSchemaInMap<TMap> = [
+type HasTransformingSchemaInMap<TMap> = true extends (
   TMap extends Record<string, unknown>
-    ? { [K in keyof TMap]-?: TransformingSchemaError<TMap[K]> }[keyof TMap]
-    : never
-] extends [never]
-  ? false
-  : true;
+    ? { [K in keyof TMap]-?: TransformingSchemaError<TMap[K]> } extends Record<
+        keyof TMap,
+        never
+      >
+      ? {
+          [K in keyof TMap as string extends K
+            ? never
+            : number extends K
+              ? never
+              : K]-?: TransformingSchemaError<TMap[K]>;
+        } extends infer Named
+        ? [Named[keyof Named]] extends [never]
+          ? false
+          : true
+        : false
+      : true
+    : false
+)
+  ? true
+  : false;
 
 type ValidateEffectSchemaMap<TMap> =
   IsAny<NonNullable<TMap>> extends true

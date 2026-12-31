@@ -198,7 +198,22 @@ type EffectSetupConfig<
 
 type MergeRecord<TBase, TExtension> = TBase extends unknown
   ? TExtension extends unknown
-    ? Omit<TBase, keyof TExtension> & TExtension
+    ? Omit<TBase, keyof TExtension> &
+        Omit<TExtension, keyof TBase> & {
+          [K in keyof TBase as K extends keyof TExtension
+            ? {} extends Pick<TExtension, K>
+              ? K
+              : never
+            : never]:
+            | TBase[K]
+            | Exclude<TExtension[K & keyof TExtension], undefined>;
+        } & {
+          [K in keyof TExtension as K extends keyof TBase
+            ? {} extends Pick<TExtension, K>
+              ? never
+              : K
+            : never]: TExtension[K];
+        }
     : never
   : never;
 

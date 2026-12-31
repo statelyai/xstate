@@ -625,6 +625,18 @@ describe('@xstate/effect', () => {
         replies: { ping: baseReply }
       }
     });
+    const optionalEntry: { ping?: typeof overrideReply } = {};
+    const withOptional = baseOnly.extend({
+      schemas: { replies: optionalEntry }
+    });
+    const merged = withOptional.createMachine({});
+    if (!merged.schemas) throw new Error('Expected machine schemas');
+    expect(merged.schemas.replies.ping).toBeDefined();
+    if (false) {
+      // @ts-expect-error The base reply remains possible when ping is omitted.
+      const onlyOverride: typeof overrideReply = merged.schemas.replies.ping;
+      void onlyOverride;
+    }
     const overrideOnly = setupEffect({
       schemas: {
         rejections: { blocked: overrideRejection },
@@ -1013,6 +1025,16 @@ describe('@xstate/effect', () => {
       // @ts-expect-error Late validation also checks each entry.
       mixedBase.extend({ validator: standardSchemaValidator() });
 
+      const indexed = (): {
+        replies:
+          | {}
+          | { [key: string]: unknown; ping: typeof Schema.NumberFromString };
+      } => ({ replies: {} });
+      setupEffect({
+        validator: standardSchemaValidator(),
+        // @ts-expect-error Named entries still require validation.
+        schemas: indexed()
+      });
       const optionalTransformingBase = setupEffect({
         schemas: loadOptionalTransformingReplies()
       });
