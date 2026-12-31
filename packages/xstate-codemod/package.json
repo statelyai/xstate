@@ -9,7 +9,7 @@
     "ts-morph"
   ],
   "author": "David Khourshid <davidkpiano@gmail.com>",
-  "homepage": "https://github.com/statelyai/xstate/tree/main/packages/xstate-codemod#readme",
+  "homepage": "https://github.com/statelyai/xstate/tree/next/packages/xstate-codemod#readme",
   "license": "MIT",
   "type": "module",
   "bin": {
