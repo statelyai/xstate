@@ -832,7 +832,18 @@ function startActorImpl(a: any): any {
     const timers: readonly LogicalTimer[] = a._snapshot.timers ?? [];
     const wall = !a.system._clock.now;
     const now = Date.now();
-    for (const t of timers) {
+    // Overdue wall-clock timers share a zero delay. Sort only those slots
+    // so future and restarted timers keep their snapshot order.
+    const deadline = (t: LogicalTimer) => (t.scheduledAt ?? Infinity) + t.delay;
+    const overdue =
+      wall && timers.length > 1
+        ? timers
+            .filter((t) => deadline(t) <= now)
+            .sort((x, y) => deadline(x) - deadline(y))
+        : undefined;
+    let index = 0;
+    for (const timer of timers) {
+      const t = overdue && deadline(timer) <= now ? overdue[index++] : timer;
       a.system.scheduleTimer(
         a,
         { ...getTimerKey(t), occurrence: t.occurrence },
