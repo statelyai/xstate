@@ -44,8 +44,6 @@ class SignalNode implements ReactiveNode {
   _compare: any;
   /** Error of the last evaluation (computed atoms). */
   _failure: { error: unknown; operationId: number } | undefined;
-  /** A read recovered from an error and subscribers were not told. */
-  _recoveredByRead: boolean;
 
   constructor(flags: ReactiveFlags, value: any, fn: any, compare: any) {
     this.deps = undefined;
@@ -57,7 +55,6 @@ class SignalNode implements ReactiveNode {
     this._fn = fn;
     this._compare = compare;
     this._failure = undefined;
-    this._recoveredByRead = false;
   }
 }
 
@@ -225,9 +222,8 @@ function updateComputed(atom: SignalNode): boolean {
   atom.depsTail = undefined;
   atom.flags = ReactiveFlags.Mutable | ReactiveFlags.RecursedCheck;
   // Recovering from an error is a change even if the value is the same
-  let changed = atom._failure !== undefined || atom._recoveredByRead;
+  let changed = atom._failure !== undefined;
   atom._failure = undefined;
-  atom._recoveredByRead = false;
   try {
     const oldValue = atom._value;
     // Call user callbacks through locals so `this` stays undefined.
@@ -280,7 +276,7 @@ function reconcileComputedInner(atom: SignalNode): void {
     if (updateComputed(atom)) {
       const subs = atom.subs;
       if (subs !== undefined) {
-        shallowPropagate(subs);
+        shallowPropagate(subs, atom._failure === undefined);
       }
     }
   } else {
@@ -489,20 +485,14 @@ function createComputedAtomInternal<T>(
   );
   const get = (): T => {
     // The cause may be outside the graph so retry once per operation
-    const retry =
-      node._failure !== undefined &&
-      node._failure.operationId !== operationId &&
-      !(node.flags & (ReactiveFlags.Dirty | ReactiveFlags.Pending));
-    if (retry) {
+    const failure = node._failure;
+    if (failure !== undefined && failure.operationId !== operationId) {
       node.flags |= ReactiveFlags.Dirty;
     }
     if (activeSub !== undefined) {
       link(node, activeSub, cycle);
     }
     const snapshot = readComputed(node);
-    if (retry && node.subs !== undefined) {
-      node._recoveredByRead = true;
-    }
     if (hasPendingSources && !operationDepth) {
       settleObservedGraph!();
     }

@@ -276,6 +276,28 @@ it('notifies subscribers after a read has already seen the recovery', () => {
   expect(log.mock.calls).toEqual([['BOB']]);
 });
 
+it('recovers on the first read when only the cause outside the atoms changed', () => {
+  const names: Record<string, string> = {};
+  const store = createStore({
+    context: { id: 'a', count: 0 },
+    on: {
+      tick: (context) => ({ ...context, count: context.count + 1 })
+    }
+  });
+  const id = store.select((context) => context.id);
+  const name = createAtom(() => names[id.get()].toUpperCase());
+
+  expect(() => name.get()).toThrow(TypeError);
+  store.trigger.tick();
+  names.a = 'Ann';
+  expect(name.get()).toBe('ANN');
+
+  const log = vi.fn();
+  name.subscribe(log);
+  store.trigger.tick();
+  expect(log).not.toHaveBeenCalled();
+});
+
 it('runs a failing getter once per change', () => {
   const source = createAtom(1);
   const getter = vi.fn(() => {
