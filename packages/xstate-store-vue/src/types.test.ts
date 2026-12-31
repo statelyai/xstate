@@ -1,8 +1,10 @@
 import {
   createAtom,
   createAtomConfig,
+  createStore,
   useAtom,
   useAtomState,
+  useSelector,
   useStore
 } from './index.ts';
 import { z } from 'zod';
@@ -109,6 +111,51 @@ describe('@xstate/store-vue types', () => {
         'unknown',
         () => {}
       );
+
+      return null;
+    };
+
+    Component;
+  });
+
+  it('infers snapshot type for selectorless useSelector calls', () => {
+    const store = createStore({
+      context: { count: 0, label: 'ready' },
+      on: {}
+    });
+
+    const Component = () => {
+      const snapshot = useSelector(store);
+      snapshot.value.context.count satisfies number;
+      // @ts-expect-error count is number, not string
+      snapshot.value.context.count satisfies string;
+
+      const count = useSelector(store, (s) => s.context.count);
+      count.value satisfies number;
+
+      const comparedSnapshot = useSelector(store, undefined, (a, b) => {
+        a.context.count satisfies number;
+        b.context.count satisfies number;
+        return a.context.count === b.context.count;
+      });
+      comparedSnapshot.value.context.count satisfies number;
+
+      const explicitCount = useSelector<typeof store, number>(
+        store,
+        (s) => s.context.count
+      );
+      explicitCount.value satisfies number;
+
+      const explicitSnapshot = useSelector<typeof store>(store);
+      explicitSnapshot.value.context.count satisfies number;
+
+      const checkUnionSelector = (
+        maybeSelector: ((s: ReturnType<typeof store.get>) => number) | undefined
+      ) => {
+        // @ts-expect-error selector cannot be a union of function and undefined
+        useSelector(store, maybeSelector);
+      };
+      checkUnionSelector(undefined);
 
       return null;
     };

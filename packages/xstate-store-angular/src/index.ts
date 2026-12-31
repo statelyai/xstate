@@ -36,22 +36,30 @@ function defaultCompare<T>(a: T, b: T) {
  * ```
  *
  * @param store The store, created from `createStore(…)`
- * @param selector A function which takes in the snapshot and returns a selected
- *   value
+ * @param selector An optional function which takes in the snapshot and returns
+ *   a selected value
  * @param compare An optional function which compares the selected value to the
  *   previous value
  * @returns A readonly Signal of the selected value
  */
 export function injectStore<TStore extends Readable<any>, TSelected>(
   store: TStore,
-  selector?: (state: TStore extends Readable<infer T> ? T : never) => TSelected,
+  selector: (state: TStore extends Readable<infer T> ? T : never) => TSelected,
   compare?: (a: TSelected, b: TSelected) => boolean
 ): Signal<TSelected>;
+export function injectStore<TStore extends Readable<any>>(
+  store: TStore,
+  selector?: undefined,
+  compare?: (
+    a: TStore extends Readable<infer T> ? T : never,
+    b: TStore extends Readable<infer T> ? T : never
+  ) => boolean
+): Signal<TStore extends Readable<infer T> ? T : never>;
 export function injectStore<TStore extends Readable<any>, TSelected>(
   store: TStore,
   selector: (
     state: TStore extends Readable<infer T> ? T : never
-  ) => TSelected = (d) => d as TSelected,
+  ) => TSelected = (d) => d,
   compare: (a: TSelected, b: TSelected) => boolean = defaultCompare
 ): Signal<TSelected> {
   assertInInjectionContext(injectStore);

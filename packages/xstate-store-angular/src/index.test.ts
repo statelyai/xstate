@@ -194,6 +194,126 @@ describe('@xstate/store-angular', () => {
       fixture.detectChanges();
       expect(effectCount).toBe(2); // Different content
     });
+
+    it('should select the full snapshot when no selector is provided', () => {
+      const store = createStore({
+        context: { count: 0 },
+        on: {
+          inc: (ctx) => ({ ...ctx, count: ctx.count + 1 })
+        }
+      });
+
+      @Component({
+        template: `<p id="count">{{ snapshot().context.count }}</p>`,
+        standalone: true
+      })
+      class TestComponent {
+        snapshot = injectStore(store);
+      }
+
+      const fixture = TestBed.createComponent(TestComponent);
+      fixture.detectChanges();
+
+      const snapshot = fixture.componentInstance.snapshot;
+      snapshot().context.count satisfies number;
+      // @ts-expect-error count is number, not string
+      snapshot().context.count satisfies string;
+
+      expect(
+        fixture.debugElement.query(By.css('#count')).nativeElement.textContent
+      ).toBe('0');
+
+      store.send({ type: 'inc' });
+      fixture.detectChanges();
+
+      expect(
+        fixture.debugElement.query(By.css('#count')).nativeElement.textContent
+      ).toBe('1');
+    });
+
+    it('should support a custom comparison function without a selector', () => {
+      const store = createStore({
+        context: { count: 0, ignored: 0 },
+        on: {
+          updateIgnored: (ctx) => ({ ...ctx, ignored: ctx.ignored + 1 }),
+          inc: (ctx) => ({ ...ctx, count: ctx.count + 1 })
+        }
+      });
+
+      let effectCount = 0;
+
+      @Component({
+        template: `<p id="count">{{ snapshot().context.count }}</p>`,
+        standalone: true
+      })
+      class TestComponent {
+        snapshot = injectStore(store, undefined, (a, b) => {
+          a.context.count satisfies number;
+          b.context.count satisfies number;
+          return a.context.count === b.context.count;
+        });
+
+        constructor() {
+          effect(() => {
+            this.snapshot();
+            effectCount++;
+          });
+        }
+      }
+
+      const fixture = TestBed.createComponent(TestComponent);
+      fixture.detectChanges();
+
+      expect(effectCount).toBe(1);
+      expect(
+        fixture.debugElement.query(By.css('#count')).nativeElement.textContent
+      ).toBe('0');
+
+      store.send({ type: 'updateIgnored' });
+      fixture.detectChanges();
+      expect(effectCount).toBe(1);
+
+      store.send({ type: 'inc' });
+      fixture.detectChanges();
+      expect(effectCount).toBe(2);
+      expect(
+        fixture.debugElement.query(By.css('#count')).nativeElement.textContent
+      ).toBe('1');
+    });
+
+    it('should infer 2-arg selector, explicit generics, and reject union selectors', () => {
+      const store = createStore({
+        context: { count: 0 },
+        on: {}
+      });
+
+      TestBed.runInInjectionContext(() => {
+        const count = injectStore(store, (s) => s.context.count);
+        count() satisfies number;
+        expect(count()).toBe(0);
+
+        const explicitCount = injectStore<typeof store, number>(
+          store,
+          (s) => s.context.count
+        );
+        explicitCount() satisfies number;
+        expect(explicitCount()).toBe(0);
+
+        const explicitSnapshot = injectStore<typeof store>(store);
+        explicitSnapshot().context.count satisfies number;
+        expect(explicitSnapshot().context.count).toBe(0);
+
+        const checkUnionSelector = (
+          maybeSelector:
+            | ((s: ReturnType<typeof store.get>) => number)
+            | undefined
+        ) => {
+          // @ts-expect-error selector cannot be a union of function and undefined
+          injectStore(store, maybeSelector);
+        };
+        checkUnionSelector(undefined);
+      });
+    });
   });
 
   describe('re-exports', () => {
