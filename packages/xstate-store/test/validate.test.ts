@@ -361,6 +361,24 @@ describe('with persist', () => {
     });
     expect(store.getSnapshot().context).toEqual({ count: 0 });
   });
+
+  it('checks a declared event that shares the rehydration event name', () => {
+    const store = createStore({
+      schemas: {
+        events: { '__persist.rehydrate': z.object({ count: z.number() }) }
+      },
+      context: { count: 0 },
+      on: {
+        '__persist.rehydrate': (_, event) => ({ count: event.count })
+      }
+    }).with(validateSchemas());
+
+    expect(
+      getThrown(() =>
+        store.send({ type: '__persist.rehydrate', count: 'nope' } as any)
+      )
+    ).toMatchObject({ reason: 'invalidEvent' });
+  });
 });
 
 it('can opt out of individual validation areas', () => {

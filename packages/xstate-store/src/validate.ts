@@ -125,7 +125,11 @@ function validateEvent(
     : undefined;
 
   if (!schema) {
-    if (eventTypesSet?.has(event.type) || unknownEvents !== 'throw') {
+    if (
+      eventTypesSet?.has(event.type) ||
+      event.type === PERSIST_REHYDRATE_EVENT_TYPE ||
+      unknownEvents !== 'throw'
+    ) {
       return;
     }
 
@@ -238,10 +242,7 @@ export function validateSchemas<
         return snapshot;
       },
       transition(snapshot: StoreSnapshot<TContext>, event) {
-        if (
-          validateEventsEnabled &&
-          event.type !== PERSIST_REHYDRATE_EVENT_TYPE
-        ) {
+        if (validateEventsEnabled) {
           validateEvent(event, schemas, eventTypesSet, unknownEvents);
         }
 
