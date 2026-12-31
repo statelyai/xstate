@@ -1603,6 +1603,21 @@ describe('persist - strategy: event', () => {
           });
         });
 
+        it('keeps a serializable checkpoint after clearStorage and a rejected redo', () => {
+          const storage = createMockStorage();
+          const onError = vi.fn();
+          const store = createLetters(storage, { onError });
+          clearStorage(store);
+          store.trigger.setBig();
+          store.trigger.redo();
+          store.trigger.add({ letter: 'a' });
+          expect(onError).not.toHaveBeenCalled();
+          expect(createLetters(storage, {}).getSnapshot().context).toEqual({
+            letters: 'a',
+            big: 1n
+          });
+        });
+
         it('does not extend a checkpoint through a rejected redo', () => {
           const storage = createMockStorage();
           const onError = vi.fn();
