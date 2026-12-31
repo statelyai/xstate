@@ -2762,4 +2762,15 @@ describe('parallel onDone output aggregation', () => {
       }
     });
   });
+  it('should enter thousands of regions without cubic time', () => {
+    const states: Record<string, any> = {};
+    for (let i = 0; i < 2000; i++) {
+      states[`region${i}`] = { initial: 'idle', states: { idle: {} } };
+    }
+
+    const actor = createActor(createMachine({ type: 'parallel', states }));
+    actor.start();
+
+    expect(Object.keys(actor.getSnapshot().value)).toHaveLength(2000);
+  });
 });
