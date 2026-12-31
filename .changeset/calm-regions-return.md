@@ -2,9 +2,7 @@
 'xstate': patch
 ---
 
-Transitions to a history state no longer enter states that are already active. For example, when a history state of a parallel state defaults to one region, that region now stays active and its invoked actors keep running, just as when the region is targeted directly. Previously its entry actions ran again, and a region with an invoked actor stopped the machine with an error.
-
-A history state whose default is another history state now resolves the same way. That other history state no longer shows up in the snapshot value.
+When a history target resolves to an active region, the region keeps its invoked actors and its siblings keep their current states. This also works when one history state defaults to another.
 
 ```ts
 const machine = createMachine({
@@ -20,4 +18,9 @@ const machine = createMachine({
     hist: { type: 'history', target: 'player' }
   }
 });
+
+const actor = createActor(machine).start();
+actor.send({ type: 'RESET' });
+// Before, entering player again could cause a duplicate actor ID error.
+// Now player returns to paused and the same player actor keeps running.
 ```
