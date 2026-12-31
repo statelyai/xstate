@@ -107,6 +107,18 @@ export function createEnqueueObject<TEmitted extends EventObject>(
     }
   };
 }
+
+// Sent by `persist` to load stored state; `undoRedo` must not record it
+export const PERSIST_INTERNALS: unique symbol = Symbol.for(
+  'xstate-store-persist'
+);
+export const PERSIST_REVISION: unique symbol = Symbol(
+  'xstate-store-persist-revision'
+);
+export const PERSIST_REDO = Symbol('xstate-store-persist-redo');
+export const PERSIST_REHYDRATE_EVENT_TYPE = '__persist.rehydrate';
+export const START_SNAPSHOT: unique symbol = Symbol('xstate-store-undo-start');
+
 function getDistinctEventTypes(eventTypes: readonly string[]): string[] {
   return [...new Set(eventTypes)];
 }

@@ -1,6 +1,7 @@
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createStore } from '../src/index.ts';
 import { z } from 'zod';
+import { undoRedo } from '../src/undo.ts';
 import { StoreValidationError, validateSchemas } from '../src/validate.ts';
 import {
   persist,
@@ -11,6 +12,7 @@ import {
   isHydrated,
   type StateStorage
 } from '../src/persist.ts';
+import { reset } from '../src/reset.ts';
 
 // Mock localStorage
 describe('persistence lifecycle regressions', () => {
@@ -1852,3 +1854,614 @@ describe.each(['snapshot', 'event'] as const)(
     );
   }
 );
+
+describe.each(['snapshot', 'event'] as const)(
+  'undo and reset applied after persist (%s strategy)',
+  (strategy) => {
+    function createPersistedStore(storage: StateStorage) {
+      return createStore({
+        context: { count: 0 },
+        on: { inc: (ctx) => ({ count: ctx.count + 1 }) }
+      }).with(persist({ name: 'wrapped', strategy, storage }));
+    }
+
+    // Storage left behind by an earlier session
+    function createFilledStorage() {
+      const storage = createMockStorage();
+      const earlier = createPersistedStore(storage);
+      for (let i = 0; i < 5; i++) {
+        earlier.trigger.inc();
+      }
+      return storage;
+    }
+
+    it.each([
+      ['empty', createMockStorage, 0],
+      ['filled', createFilledStorage, 5]
+    ])(
+      'undoes and redoes from the loaded state (%s storage)',
+      (_, createStorage, loaded) => {
+        const store = createPersistedStore(createStorage()).with(undoRedo());
+        store.trigger.inc();
+        store.trigger.inc();
+
+        store.trigger.undo();
+        expect(store.getSnapshot().context.count).toBe(loaded + 1);
+        store.trigger.undo();
+        expect(store.getSnapshot().context.count).toBe(loaded);
+        store.trigger.redo();
+        expect(store.getSnapshot().context.count).toBe(loaded + 1);
+      }
+    );
+
+    it('reloads only edits made after reset', () => {
+      const storage = createFilledStorage();
+      const store = createPersistedStore(storage).with(reset());
+      store.trigger.reset();
+      store.trigger.inc();
+      expect(createPersistedStore(storage).getSnapshot().context.count).toBe(1);
+    });
+
+    it.each(['event', 'snapshot'] as const)(
+      'undo stops at reset with %s undo',
+      (undoStrategy) => {
+        const store = createPersistedStore(createFilledStorage())
+          .with(undoRedo({ strategy: undoStrategy }))
+          .with(reset());
+        store.trigger.inc();
+        store.trigger.reset();
+        store.trigger.inc();
+        store.trigger.undo();
+        expect(store.getSnapshot().context.count).toBe(0);
+      }
+    );
+
+    it('keeps the loaded state when reset is applied on top of undo', () => {
+      const store = createPersistedStore(createFilledStorage())
+        .with(undoRedo())
+        .with(reset());
+      store.trigger.inc();
+      store.trigger.inc();
+
+      store.trigger.undo();
+      expect(store.getSnapshot().context.count).toBe(6);
+    });
+
+    it('undoes to the state each store started from', () => {
+      const first = createPersistedStore(createMockStorage()).with(undoRedo());
+      first.trigger.inc();
+      first.trigger.inc();
+
+      const second = first.with(reset());
+      second.trigger.inc();
+      second.trigger.undo();
+      expect(second.getSnapshot().context.count).toBe(2);
+      first.trigger.undo();
+      expect(first.getSnapshot().context.count).toBe(1);
+    });
+
+    it('resets to the initial context with two persist extensions', () => {
+      const store = createPersistedStore(createFilledStorage())
+        .with(
+          persist({ name: 'second', strategy, storage: createMockStorage() })
+        )
+        .with(reset());
+      store.trigger.inc();
+
+      store.trigger.reset();
+      expect(store.getSnapshot().context.count).toBe(0);
+    });
+
+    it.each([
+      ['empty', createMockStorage],
+      ['filled', createFilledStorage]
+    ])('resets to the initial context (%s storage)', (_, createStorage) => {
+      const store = createPersistedStore(createStorage()).with(reset());
+      store.trigger.inc();
+      store.trigger.inc();
+
+      store.trigger.reset();
+      expect(store.getSnapshot().context.count).toBe(0);
+    });
+  }
+);
+
+describe.each(['snapshot', 'event'] as const)(
+  'undo after rehydration (%s persist strategy)',
+  (strategy) => {
+    describe.each([
+      ['event undo', undefined],
+      [
+        'event undo skipping rehydration',
+        {
+          skipEvent: (event: { type: string }) =>
+            event.type === '__persist.rehydrate'
+        }
+      ],
+      ['snapshot undo', { strategy: 'snapshot' as const }]
+    ])('%s', (_, undoOptions) => {
+      function createListStore(storage: StateStorage, onError?: () => void) {
+        return createStore({
+          context: { items: [] as string[] },
+          on: {
+            add: (ctx, event: { item: string }) => ({
+              items: [...ctx.items, event.item]
+            })
+          }
+        })
+          .with(persist({ name: 'list', strategy, storage, onError }))
+          .with(undoRedo(undoOptions));
+      }
+
+      it('keeps state synced from another tab', async () => {
+        const storage = createMockStorage();
+        const store = createListStore(storage);
+        createListStore(storage).trigger.add({ item: 'Milk' });
+        await rehydrateStore(store);
+
+        store.trigger.undo();
+        expect(store.getSnapshot().context.items).toEqual(['Milk']);
+
+        store.trigger.add({ item: 'Bread' });
+        expect(createListStore(storage).getSnapshot().context.items).toEqual([
+          'Milk',
+          'Bread'
+        ]);
+      });
+
+      it('undoes and redoes local edits on top of the synced state', async () => {
+        const storage = createMockStorage();
+        const store = createListStore(storage);
+        store.trigger.add({ item: 'Eggs' });
+        createListStore(storage).trigger.add({ item: 'Milk' });
+        await rehydrateStore(store);
+        store.trigger.add({ item: 'Bread' });
+
+        store.trigger.undo();
+        expect(store.getSnapshot().context.items).toEqual(['Eggs', 'Milk']);
+        store.trigger.undo();
+        expect(store.getSnapshot().context.items).toEqual(['Eggs', 'Milk']);
+        store.trigger.redo();
+        expect(store.getSnapshot().context.items).toEqual([
+          'Eggs',
+          'Milk',
+          'Bread'
+        ]);
+      });
+
+      it('undoes to the state loaded from async storage', async () => {
+        const storage = createAsyncMockStorage();
+        const earlier = createListStore(storage);
+        await rehydrateStore(earlier);
+        earlier.trigger.add({ item: 'Milk' });
+        await flushStorage(earlier);
+
+        const store = createListStore(storage);
+        expect(isHydrated(store)).toBe(false);
+        await rehydrateStore(store);
+        store.trigger.add({ item: 'Bread' });
+
+        store.trigger.undo();
+        store.trigger.undo();
+        expect(store.getSnapshot().context.items).toEqual(['Milk']);
+        expect(isHydrated(store)).toBe(true);
+      });
+
+      it.each([
+        ['empty', null],
+        ['unreadable', '{']
+      ])(
+        'keeps undo history when rehydration finds %s storage',
+        async (_, stored) => {
+          const onError = vi.fn();
+          const storage: StateStorage = {
+            getItem: async () => stored,
+            setItem: () => {},
+            removeItem: () => {}
+          };
+          const store = createListStore(storage, onError);
+          store.trigger.add({ item: 'Milk' });
+          await rehydrateStore(store);
+          store.trigger.add({ item: 'Bread' });
+
+          store.trigger.undo();
+          expect(store.getSnapshot().context.items).toEqual(['Milk']);
+          store.trigger.undo();
+          expect(store.getSnapshot().context.items).toEqual([]);
+          expect(isHydrated(store)).toBe(true);
+          expect(onError).toHaveBeenCalledTimes(stored ? 1 : 0);
+        }
+      );
+
+      it('keeps undo history when rehydration finds the same data', async () => {
+        const store = createListStore(createMockStorage());
+        store.trigger.add({ item: 'Milk' });
+        store.trigger.add({ item: 'Bread' });
+        await rehydrateStore(store);
+
+        store.trigger.undo();
+        expect(store.getSnapshot().context.items).toEqual(['Milk']);
+        store.trigger.undo();
+        expect(store.getSnapshot().context.items).toEqual([]);
+        store.trigger.redo();
+        expect(store.getSnapshot().context.items).toEqual(['Milk']);
+      });
+
+      it('keeps undo history when nested object keys change order', async () => {
+        const storage = createMockStorage();
+        type Item = { name: string; quantity: number };
+        const createCart = () =>
+          createStore({
+            context: { items: [] as Item[] },
+            on: {
+              replace: (_, event: { items: Item[] }) => ({ items: event.items })
+            }
+          })
+            .with(persist({ name: 'cart', strategy, storage }))
+            .with(undoRedo(undoOptions));
+
+        const store = createCart();
+        const items = [{ name: 'Milk', quantity: 2 }];
+        store.trigger.replace({ items });
+        createCart().trigger.replace({
+          items: [{ quantity: 2, name: 'Milk' }]
+        });
+        await rehydrateStore(store);
+
+        store.trigger.undo();
+        expect(store.getSnapshot().context.items).toEqual([]);
+        store.trigger.redo();
+        expect(store.getSnapshot().context.items).toEqual(items);
+      });
+
+      it('keeps undo history when JSON drops an undefined property', async () => {
+        type Item = { name: string; note: string | undefined };
+        const store = createStore({
+          context: { items: [] as Item[] },
+          on: {
+            replace: (_, event: { items: Item[] }) => ({ items: event.items })
+          }
+        })
+          .with(
+            persist({ name: 'cart', strategy, storage: createMockStorage() })
+          )
+          .with(undoRedo(undoOptions));
+
+        store.trigger.replace({ items: [{ name: 'Milk', note: undefined }] });
+        await rehydrateStore(store);
+        expect(store.getSnapshot().context.items).toStrictEqual([
+          { name: 'Milk' }
+        ]);
+
+        store.trigger.undo();
+        expect(store.getSnapshot().context.items).toEqual([]);
+        store.trigger.redo();
+        expect(store.getSnapshot().context.items).toEqual([{ name: 'Milk' }]);
+      });
+
+      it('clears undo history when array items change order', async () => {
+        const storage = createMockStorage();
+        const store = createListStore(storage);
+        const other = createListStore(storage);
+        store.trigger.add({ item: 'Milk' });
+        store.trigger.add({ item: 'Bread' });
+        other.trigger.add({ item: 'Bread' });
+        other.trigger.add({ item: 'Milk' });
+        await rehydrateStore(store);
+
+        store.trigger.undo();
+        expect(store.getSnapshot().context.items).toEqual(['Bread', 'Milk']);
+      });
+
+      it('resets to the initial context after syncing', async () => {
+        const storage = createMockStorage();
+        const store = createListStore(storage).with(reset());
+        createListStore(storage).trigger.add({ item: 'Milk' });
+        await rehydrateStore(store);
+
+        store.trigger.reset();
+        expect(store.getSnapshot().context.items).toEqual([]);
+      });
+    });
+  }
+);
+
+describe.each(['event', 'snapshot'] as const)(
+  'undo after rehydrating data that is not plain JSON (%s undo)',
+  (undoStrategy) => {
+    it.each<[string, (size: number) => unknown]>([
+      ['a sparse array', (size) => new Array(size)],
+      ['a Map', (size) => new Map([['size', size]])],
+      [
+        'a cycle',
+        (size) => {
+          const node: Record<string, unknown> = { self: null, size };
+          node.self = node;
+          return node;
+        }
+      ]
+    ])('stops at the loaded state with %s', async (_, create) => {
+      const storage = createMockStorage();
+      const createSizeStore = () =>
+        createStore({
+          context: { value: null as unknown },
+          on: {
+            resize: (_, event: { size: number }) => ({
+              value: create(event.size)
+            })
+          }
+        })
+          .with(persist({ name: 'size', strategy: 'event', storage }))
+          .with(undoRedo({ strategy: undoStrategy }));
+
+      const store = createSizeStore();
+      store.trigger.resize({ size: 1 });
+      createSizeStore().trigger.resize({ size: 2 });
+      await rehydrateStore(store);
+
+      store.trigger.undo();
+      expect(store.getSnapshot().context.value).toStrictEqual(create(2));
+    });
+  }
+);
+
+describe.each(['event', 'snapshot'] as const)(
+  'undo history after rehydrating a value (%s undo)',
+  (undoStrategy) => {
+    // Sets `current`, then rehydrates `loaded` in its place
+    async function keepsHistory(current: unknown, loaded: unknown) {
+      const store = createStore({
+        context: { value: null as unknown },
+        on: { set: (_, event: { value: unknown }) => ({ value: event.value }) }
+      })
+        .with(
+          persist({
+            name: 'value',
+            storage: createMockStorage(),
+            serialize: () => '{"context":{}}',
+            merge: () => ({ value: loaded })
+          })
+        )
+        .with(undoRedo({ strategy: undoStrategy }));
+      store.trigger.set({ value: current });
+      await rehydrateStore(store);
+      expect(store.getSnapshot().context.value).toBe(loaded);
+
+      store.trigger.undo();
+      const { value } = store.getSnapshot().context;
+      if (value !== null) expect(value).toBe(loaded);
+      return value === null;
+    }
+
+    it.each<[string, unknown, unknown, boolean]>([
+      ['[undefined] and []', [undefined], [], false],
+      ['[undefined] and [null]', [undefined], [null], false],
+      ['[undefined] and a sparse array', [undefined], new Array(1), false],
+      ['two [undefined] arrays', [undefined], [undefined], true],
+      ['two sparse arrays', new Array(1), new Array(1), true],
+      [
+        'objects with different undefined properties',
+        { a: undefined, c: 1 },
+        { b: undefined, c: 1 },
+        true
+      ],
+      ['undefined and defined properties', { a: undefined }, { a: 1 }, false],
+      [
+        'objects with different defined properties',
+        { a: 1, b: undefined },
+        { a: undefined, b: 1 },
+        false
+      ]
+    ])('compares %s', async (_, a, b, same) => {
+      expect(await keepsHistory(a, b)).toBe(same);
+      expect(await keepsHistory(b, a)).toBe(same);
+    });
+
+    it('compares shared objects once', async () => {
+      let reads = 0;
+      const createShared = () => {
+        let node: object = {
+          get value() {
+            reads++;
+            return 1;
+          }
+        };
+        for (let depth = 0; depth < 10; depth++) {
+          node = { left: node, right: node };
+        }
+        return node;
+      };
+
+      expect(await keepsHistory(createShared(), createShared())).toBe(true);
+      // Comparing every path would read the value over a thousand times
+      expect(reads).toBeLessThan(10);
+    });
+
+    it('compares a shared object with each of its counterparts', async () => {
+      const child = { value: 1 };
+      const current = { left: child, right: child };
+
+      expect(
+        await keepsHistory(current, { left: { value: 1 }, right: { value: 1 } })
+      ).toBe(true);
+      expect(
+        await keepsHistory(current, { left: { value: 1 }, right: { value: 2 } })
+      ).toBe(false);
+    });
+
+    it('treats a cycle through shared objects as different', async () => {
+      const createCycle = () => {
+        const child = { value: 1 };
+        const node: Record<string, unknown> = { left: child, right: child };
+        node.self = node;
+        return node;
+      };
+
+      expect(await keepsHistory(createCycle(), createCycle())).toBe(false);
+    });
+  }
+);
+
+it('keeps the synced event sequence when equivalent context came from different events', async () => {
+  const storage = createMockStorage();
+  const store = createStore({
+    context: { count: 0 },
+    on: { inc: (ctx) => ({ count: ctx.count + 1 }), set: () => ({ count: 1 }) }
+  })
+    .with(persist({ name: 'equivalent', strategy: 'event', storage }))
+    .with(undoRedo());
+  store.trigger.inc();
+  storage.setItem(
+    'equivalent',
+    JSON.stringify({ version: 0, events: [{ type: 'set' }] })
+  );
+  await rehydrateStore(store);
+  store.trigger.undo();
+  store.trigger.redo();
+  expect(JSON.parse(storage.getItem('equivalent') as string).events).toEqual([
+    { type: 'set' }
+  ]);
+  store.trigger.inc();
+  store.trigger.undo();
+  store.trigger.inc();
+  expect(JSON.parse(storage.getItem('equivalent') as string).events).toEqual([
+    { type: 'set' },
+    { type: 'inc' }
+  ]);
+  store.trigger.undo();
+  store.trigger.undo();
+  await clearStorage(store);
+  store.trigger.redo();
+  expect(JSON.parse(storage.getItem('equivalent') as string).events).toEqual([
+    { type: 'inc' }
+  ]);
+});
+
+for (const strategy of ['snapshot', 'event'] as const) {
+  it(`records application rehydrate events without persist (${strategy})`, () => {
+    const store = createStore({
+      context: { count: 0 },
+      on: {
+        inc: (ctx) => ({ count: ctx.count + 1 }),
+        '__persist.rehydrate': (ctx) => ({ count: ctx.count + 10 })
+      }
+    }).with(undoRedo({ strategy }));
+    store.trigger.inc();
+    store.trigger['__persist.rehydrate']();
+    store.trigger.undo();
+    expect(store.getSnapshot().context.count).toBe(1);
+  });
+
+  it(`saves the first edit after an undo with ${strategy} persistence`, () => {
+    const storage = createMockStorage();
+    const open = () =>
+      createStore({
+        context: { count: 0 },
+        on: {
+          inc: (ctx) => ({ count: ctx.count + 1 }),
+          addTen: (ctx) => ({ count: ctx.count + 10 })
+        }
+      })
+        .with(persist({ name: 'after-undo', storage, strategy }))
+        .with(undoRedo());
+    const store = open();
+    store.trigger.inc();
+    store.trigger.inc();
+    store.trigger.undo();
+    store.trigger.addTen();
+    expect(open().getSnapshot().context.count).toBe(11);
+  });
+}
+
+it('truncates synced redo events from the loaded checkpoint', async () => {
+  const storage = createMockStorage();
+  const open = () =>
+    createStore({
+      context: { count: 0 },
+      on: { inc: (ctx) => ({ count: ctx.count + 1 }) }
+    })
+      .with(
+        persist({ name: 'bounded', storage, strategy: 'event', maxEvents: 1 })
+      )
+      .with(undoRedo());
+  const store = open();
+  store.trigger.inc();
+  storage.setItem(
+    'bounded',
+    JSON.stringify({
+      version: 0,
+      checkpoint: { count: -1 },
+      events: [{ type: 'inc' }, { type: 'inc' }]
+    })
+  );
+  await rehydrateStore(store);
+  store.trigger.undo();
+  expect(store.getSnapshot().context.count).toBe(0);
+  store.trigger.redo();
+  expect(store.getSnapshot().context.count).toBe(1);
+  expect(open().getSnapshot().context.count).toBe(1);
+  expect(JSON.parse(storage.getItem('bounded') as string)).toMatchObject({
+    checkpoint: { count: 0 },
+    events: [{ type: 'inc' }]
+  });
+});
+
+it('keeps a skipped edit when redo no longer matches the synced context', async () => {
+  const storage = createMockStorage();
+  const open = () =>
+    createStore({
+      context: { count: 0 },
+      on: {
+        inc: (ctx) => ({ count: ctx.count + 1 }),
+        addTen: (ctx) => ({ count: ctx.count + 10 }),
+        setTwo: () => ({ count: 2 })
+      }
+    })
+      .with(persist({ name: 'skipped', storage, strategy: 'event' }))
+      .with(undoRedo({ skipEvent: (event) => event.type === 'addTen' }));
+  const store = open();
+  store.trigger.inc();
+  store.trigger.inc();
+  storage.setItem(
+    'skipped',
+    JSON.stringify({ version: 0, events: [{ type: 'setTwo' }] })
+  );
+  await rehydrateStore(store);
+  store.trigger.undo();
+  store.trigger.undo();
+  store.trigger.addTen();
+  store.trigger.redo();
+  store.trigger.redo();
+  expect(store.getSnapshot().context.count).toBe(12);
+  expect(open().getSnapshot().context.count).toBe(12);
+});
+
+it('does not attach synced history to an earlier baseline after a skipped edit', async () => {
+  const storage = createMockStorage();
+  const open = () =>
+    createStore({
+      context: { count: 0 },
+      on: {
+        inc: (ctx) => ({ count: ctx.count + 1 }),
+        addTen: (ctx) => ({ count: ctx.count + 10 }),
+        addFive: (ctx) => ({ count: ctx.count + 5 })
+      }
+    })
+      .with(persist({ name: 'baseline', storage, strategy: 'event' }))
+      .with(undoRedo({ skipEvent: (event) => event.type === 'addTen' }));
+  const store = open();
+  store.trigger.addTen();
+  storage.setItem(
+    'baseline',
+    JSON.stringify({
+      version: 0,
+      events: [{ type: 'addFive' }, { type: 'addFive' }]
+    })
+  );
+  await rehydrateStore(store);
+  store.trigger.inc();
+  store.trigger.undo();
+  store.trigger.inc();
+  expect(store.getSnapshot().context.count).toBe(1);
+  expect(open().getSnapshot().context.count).toBe(1);
+});

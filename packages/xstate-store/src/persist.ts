@@ -9,7 +9,11 @@ import {
 } from './types.ts';
 import {
   assertNoInternalEventTypeCollisions,
-  createTransitionResult
+  createTransitionResult,
+  PERSIST_INTERNALS,
+  PERSIST_REVISION,
+  PERSIST_REDO,
+  PERSIST_REHYDRATE_EVENT_TYPE
 } from './store.ts';
 
 /**
@@ -125,8 +129,6 @@ export type PersistOptions<
   | PersistEventOptions<TContext, TEvent>;
 
 // Internal helpers
-const PERSIST_INTERNALS: unique symbol = Symbol.for('xstate-store-persist');
-const PERSIST_REVISION: unique symbol = Symbol('xstate-store-persist-revision');
 const PERSIST_HISTORY_VERSION: unique symbol = Symbol(
   'xstate-store-persist-history-version'
 );
@@ -156,7 +158,8 @@ interface PersistInternals<TContext, TEvent extends EventObject = EventObject> {
   flush: () => void | Promise<void>;
 }
 
-const PERSIST_REHYDRATE_EVENT_TYPE = '__persist.rehydrate';
+// Context before stored data is applied, read by `reset`
+const PERSIST_DEFAULT_CONTEXT = Symbol.for('xstate-store-default-context');
 const noopStorage: StateStorage = {
   getItem: () => null,
   setItem: () => {},
@@ -506,6 +509,7 @@ function persistSnapshotFromLogic<
       const raw = readInitialState(internals);
       const restored = raw == null ? undefined : restoreContext(raw, base);
       return {
+        [PERSIST_DEFAULT_CONTEXT]: base.context,
         ...base,
         context: restored ?? base.context,
         _persist: { hydrated: raw !== undefined },
@@ -652,6 +656,7 @@ function persistEventFromLogic<
       const raw = readInitialState(internals);
       const restored = raw == null ? undefined : restoreEvents(raw, base);
       return {
+        [PERSIST_DEFAULT_CONTEXT]: base.context,
         ...(restored ?? base),
         _persistEvents: restored?._persistEvents ?? [],
         _persistCheckpoint: restored?._persistCheckpoint ?? null,
@@ -696,9 +701,18 @@ function persistEventFromLogic<
         ];
       }
 
+      const redo = snapshot[PERSIST_REDO];
+      if (redo) {
+        snapshot = { ...snapshot };
+        delete snapshot[PERSIST_REDO];
+      }
       // Delegate to wrapped logic
       const result = logic.transition(snapshot, event);
       const [nextSnapshot, effects] = result;
+      // Skipped edits can change the result without clearing the redo stack.
+      let synced = redo?.compare(nextSnapshot.context, redo.expected)
+        ? redo.history
+        : undefined;
       let prevEvents: TEvent[] = snapshot._persistEvents ?? [];
       let prevCheckpoint: unknown = snapshot._persistCheckpoint ?? null;
       const historyVersion = internals.historyVersion;
@@ -708,6 +722,7 @@ function persistEventFromLogic<
         // Only a committed, hydrated snapshot adopts the new history. Pure
         // evaluations leave the live snapshot unchanged; pre-hydration events
         // become part of the checkpoint when hydration finishes.
+        synced = undefined;
         prevEvents = [];
         prevCheckpoint = snapshot.context;
       }
@@ -733,15 +748,17 @@ function persistEventFromLogic<
       }
 
       // Append event to persisted list
-      let nextEvents = [...prevEvents, event as TEvent];
-      let nextCheckpoint = prevCheckpoint;
+      let nextEvents = synced
+        ? synced._persistEvents
+        : [...prevEvents, event as TEvent];
+      let nextCheckpoint = synced ? synced._persistCheckpoint : prevCheckpoint;
 
       if (nextEvents.length > maxEvents) {
         // Compute checkpoint by replaying dropped events from previous checkpoint
         const droppedEvents = nextEvents.slice(0, -maxEvents);
         nextCheckpoint = replayEvents(
           logic.getInitialSnapshot(),
-          prevCheckpoint,
+          nextCheckpoint,
           droppedEvents
         ).context;
         nextEvents = nextEvents.slice(-maxEvents);
