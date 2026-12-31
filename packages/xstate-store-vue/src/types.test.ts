@@ -295,3 +295,15 @@ it('includes the full snapshot when the selector can be undefined', () => {
   };
   void check;
 });
+
+it('keeps an explicitly selected function type without a selector', () => {
+  type Fn = () => number;
+  const check = (store: import('@xstate/store').Readable<Fn>) => {
+    const value = useSelector<typeof store, Fn | undefined>(
+      store,
+      undefined
+    ).value;
+    value satisfies Fn | undefined;
+  };
+  void check;
+});

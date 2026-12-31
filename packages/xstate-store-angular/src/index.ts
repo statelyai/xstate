@@ -55,6 +55,11 @@ export function injectStore<TStore extends Readable<any>>(
     b: TStore extends Readable<infer T> ? T : never
   ) => boolean
 ): Signal<TStore extends Readable<infer T> ? T : never>;
+export function injectStore<TStore extends Readable<TSelected>, TSelected>(
+  store: TStore,
+  selector?: (state: TStore extends Readable<infer T> ? T : never) => TSelected,
+  compare?: (a: TSelected, b: TSelected) => boolean
+): Signal<TSelected>;
 export function injectStore<
   TStore extends Readable<any>,
   TSelector extends
@@ -82,11 +87,6 @@ export function injectStore<
       ? T
       : never
 >;
-export function injectStore<TStore extends Readable<TSelected>, TSelected>(
-  store: TStore,
-  selector?: (state: TStore extends Readable<infer T> ? T : never) => TSelected,
-  compare?: (a: TSelected, b: TSelected) => boolean
-): Signal<TSelected>;
 export function injectStore<TStore extends Readable<any>, TSelected>(
   store: TStore,
   selector: (
