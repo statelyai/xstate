@@ -568,7 +568,12 @@ interface RuntimeSystem<T extends ActorSystemInfo> extends ActorSystemRuntime {
   _reverseKeyedActors?: WeakMap<AnyActor, keyof T['actors']>;
   _inspectionObservers?: Set<Observer<InspectionEvent>>;
   _timerMap?: { [id: ScheduledTimerId]: number };
-  _timerEvents?: { [id: ScheduledTimerId]: EventObject };
+  _timerEvents?: {
+    [id: ScheduledTimerId]: {
+      event: EventObject;
+      sessionId: string | undefined;
+    };
+  };
   _rejectionListeners?: Set<(rejection: EventRejection) => void>;
   _emissionListeners?: Set<(emission: ActorEmission) => void>;
 }
@@ -844,8 +849,10 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
       dueAt: scheduledAt + delay
     };
     if ('event' in key) {
-      (this._timerEvents ??= {})[scheduledTimerId] =
-        logicalTimer?.event ?? key.event;
+      (this._timerEvents ??= {})[scheduledTimerId] = {
+        event: logicalTimer?.event ?? key.event,
+        sessionId: source.sessionId
+      };
     }
     markSystemSnapshotDirty(this);
 
@@ -889,29 +896,20 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
         Object.keys(identity).every((field) => Object.hasOwn(key.event, field))
       ) {
         const id = createScheduledTimerId(source, key);
-        const timer = this._snapshot._scheduledTimers[id];
-        if (
-          timer &&
-          matchesScheduledTimerKey(timer.key, key, this._timerEvents?.[id])
-        ) {
+        const timer = this._timerEvents?.[id];
+        if (timer && matchesScheduledTimerKey({ event: timer.event }, key)) {
           this.cancelScheduledTimer(id);
         }
         return;
       }
-      if (this._snapshot._scheduledTimers !== emptyScheduledTimers) {
-        for (const id in this._snapshot._scheduledTimers) {
-          const timerId = id as ScheduledTimerId;
-          const timer = this._snapshot._scheduledTimers[timerId];
-          if (
-            timer.source.sessionId === source.sessionId &&
-            matchesScheduledTimerKey(
-              timer.key,
-              key,
-              this._timerEvents?.[timerId]
-            )
-          ) {
-            this.cancelScheduledTimer(timerId);
-          }
+      for (const id in this._timerEvents) {
+        const timerId = id as ScheduledTimerId;
+        const timer = this._timerEvents[timerId];
+        if (
+          timer.sessionId === source.sessionId &&
+          matchesScheduledTimerKey({ event: timer.event }, key)
+        ) {
+          this.cancelScheduledTimer(timerId);
         }
       }
       return;

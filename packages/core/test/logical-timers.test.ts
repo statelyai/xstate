@@ -859,3 +859,30 @@ it('distinguishes JSON-colliding values while matching reconstructed nested payl
   expect(received).toEqual([]);
   actor.stop();
 });
+
+it('cancels a timer when both transitions are computed before executing effects', () => {
+  vi.useFakeTimers();
+  try {
+    const machine = createMachine({
+      initial: 'idle',
+      states: {
+        idle: { on: { START: { target: 'waiting' } } },
+        waiting: {
+          after: { 1000: { target: 'done' } },
+          on: { CANCEL: { target: 'done' } }
+        },
+        done: {}
+      }
+    });
+    const [idle] = initialTransition(machine);
+    const [waiting, schedule] = transition(machine, idle, { type: 'START' });
+    const [, cancel] = transition(machine, waiting, { type: 'CANCEL' });
+    const count = vi.getTimerCount();
+    schedule.forEach((effect) => void effect.exec());
+    expect(vi.getTimerCount()).toBe(count + 1);
+    cancel.forEach((effect) => void effect.exec());
+    expect(vi.getTimerCount()).toBe(count);
+  } finally {
+    vi.useRealTimers();
+  }
+});
