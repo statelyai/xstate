@@ -24,7 +24,8 @@ const DIRECT_TRANSITION_KEYS = new Set([
  * Wraps a bare string transition value into `{ target: '<str>' }`.
  * Returns true if a change was made.
  */
-function wrapValue(node: Node): boolean {
+function wrapValue(input: Node): boolean {
+  const node = unwrapParentheses(input);
   if (
     Node.isStringLiteral(node) ||
     Node.isNoSubstitutionTemplateLiteral(node)
@@ -37,7 +38,8 @@ function wrapValue(node: Node): boolean {
     let changed = false;
     // Iterate over a snapshot; replacing elements is index-stable here since
     // we replace text in place without adding/removing elements.
-    for (const el of node.getElements()) {
+    for (const element of node.getElements()) {
+      const el = unwrapParentheses(element);
       if (
         Node.isStringLiteral(el) ||
         Node.isNoSubstitutionTemplateLiteral(el)

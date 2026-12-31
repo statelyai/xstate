@@ -78,6 +78,9 @@ someOtherFn({ on: { EVT: 'b' } });`;
   });
 
   it.each([
+    "{ src: 'loader', onSnapshot: ('progress') }",
+    "{ src: 'loader', onSnapshot: [('progress')] }",
+    "{ src: 'loader', onSnapshot: (['progress']) }",
     "({ src: 'loader', onSnapshot: 'progress' })",
     "[(({ src: 'loader', onSnapshot: 'progress' }))]",
     "([{ src: 'loader', onSnapshot: 'progress' }])"
