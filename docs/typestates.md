@@ -8,6 +8,9 @@ a request can have `user: null` while idle and `user: string` after loading.
 XState v6 derives these types from state-level `schemas.context` declarations,
 instead of the manually declared `Typestate` generic used in v4.
 
+Typestates narrow shared context; they do not remove data when a state exits. For
+data that belongs to one state, see [Choose where data lives](state-data.md).
+
 ## Declare context per state
 
 <!-- state context refinements and target patches from packages/core/test/stateInput.test.ts -->

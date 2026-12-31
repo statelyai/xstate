@@ -179,7 +179,7 @@ Children are started after the parent snapshot is committed, so a child that imm
 
 ## Choosing logic
 
-Invoke a machine when the child has states of its own:
+Invoke a machine when the child has states of its own, or when a state needs [its own changing data](state-data.md#invoked-child-machine):
 
 ```ts
 checkout: {

@@ -148,8 +148,9 @@ playerSetup.createMachine({
 History defaults have no `input` field. A setup history target therefore cannot
 be a state with required input. Target a compound or parallel state instead;
 its normal initial transitions must provide input for any newly entered child
-states. When history has a remembered configuration, the existing state inputs
-are restored with that configuration.
+states. History remembers which states were active, not their
+[inputs](state-input.md#input-lifetime). A state restored from history has no
+input.
 
 ## History states cheatsheet
 

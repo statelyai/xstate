@@ -48,6 +48,10 @@ Context is inferred from its initial value or the return value of a context init
 
 With `schemas.context`, TypeScript rejects reads of undeclared context keys and patches that contain only undeclared keys. Callbacks and actor snapshots retain the schema's field types, including after `snapshot.matches(...)` narrows a state. To accept arbitrary keys, declare an index signature in the context schema.
 
+## Data that belongs to one state
+
+Context fields stay until a transition changes them. For data that only one state needs, see [Choose where data lives](state-data.md).
+
 ## Typestates
 
 Declare a state-level `schemas.context` to narrow context in that state.
