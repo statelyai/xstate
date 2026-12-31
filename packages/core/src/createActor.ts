@@ -428,6 +428,9 @@ function flushInitialEffects(a: any): boolean {
   }
 }
 
+// Track only local lifecycle events, without exposing metadata to the parent.
+const delegatedErrors = new WeakSet<object>();
+
 function errorActor(
   a: any,
   err: unknown,
@@ -461,27 +464,24 @@ function errorActor(
       reportUnhandledError(error);
     }
   }
+  const parent = a._parent;
+  const canDelegate =
+    parent &&
+    parent._processingStatus !== ProcessingStatus.Stopped &&
+    (parent._snapshot == null || parent._snapshot.status === 'active');
   let hasActiveObserver = false;
-  let reportError = false;
+  let reportError = !canDelegate;
   if (a.observers?.size) {
     for (const observer of a.observers) {
       const errorListener = observer.error;
       if (!observer.passive) {
+        if (!hasActiveObserver) reportError = false;
         hasActiveObserver = true;
         reportError ||= !errorListener;
       }
       safeCall(errorListener, err);
     }
     a.observers.clear();
-  }
-  if (!hasActiveObserver) {
-    const parent = a._parent;
-    reportError =
-      !parent ||
-      parent._processingStatus === ProcessingStatus.Stopped ||
-      (parent._snapshot != null && parent._snapshot.status !== 'active') ||
-      (parent._snapshot?.children?.[a.id] != null &&
-        parent._snapshot.children[a.id].sessionId !== a.sessionId);
   }
   if (reportError) {
     setTimeout(() => {
@@ -492,11 +492,9 @@ function errorActor(
   }
   a.eventListeners?.clear();
   if (a._parent) {
-    relayChildLifecycleEvent(
-      a,
-      a._parent,
-      createErrorActorEvent(a.id, err, a.sessionId)
-    );
+    const failure = createErrorActorEvent(a.id, err, a.sessionId);
+    if (canDelegate && !hasActiveObserver) delegatedErrors.add(failure);
+    relayChildLifecycleEvent(a, a._parent, failure);
   }
 }
 
@@ -636,6 +634,15 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
       return;
     }
     const [next, effects] = res;
+    if (
+      event.type === 'xstate.error.actor' &&
+      next === prev &&
+      !effects.length &&
+      'machine' in prev &&
+      delegatedErrors.delete(event)
+    ) {
+      reportUnhandledError(event.error);
+    }
     if (
       next === prev &&
       !effects.length &&

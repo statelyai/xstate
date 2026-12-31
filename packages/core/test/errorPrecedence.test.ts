@@ -629,29 +629,37 @@ describe('error precedence', () => {
   });
 });
 
-it('reports cleanup failure when reentry replaces a child with the same ID', async () => {
-  const failed = new Error('cleanup');
-  const parent = createActor(
-    createMachine({
-      initial: 'active',
-      states: {
-        active: {
-          invoke: {
-            id: 'child',
-            src: createCallbackLogic(() => () => {
-              throw failed;
-            })
-          },
-          on: { AGAIN: { target: 'active', reenter: true } }
+it.each([true, false])(
+  'delegates cleanup failure after same-ID reentry (handled: %s)',
+  async (handled) => {
+    const failed = new Error('cleanup');
+    const parent = createActor(
+      createMachine({
+        initial: 'active',
+        ...(handled && { onError: { target: '.recovered' } }),
+        states: {
+          recovered: {},
+          active: {
+            invoke: {
+              id: 'child',
+              src: createCallbackLogic(() => () => {
+                throw failed;
+              })
+            },
+            on: { AGAIN: { target: 'active', reenter: true } }
+          }
         }
-      }
-    })
-  ).start();
-  const first = parent.getSnapshot().children.child!;
-  parent.send({ type: 'AGAIN' });
-  await sleep(10);
-  expect(parent.getSnapshot().children.child).not.toBe(first);
-  expect(reported).toHaveBeenCalledExactlyOnceWith(failed);
-  parent.getSnapshot().children.child!.subscribe({ error: () => {} });
-  parent.stop();
-});
+      })
+    ).start();
+    const first = parent.getSnapshot().children.child!;
+    parent.send({ type: 'AGAIN' });
+    await sleep(10);
+    expect(parent.getSnapshot().children.child).not.toBe(first);
+    if (handled) {
+      expect(parent.getSnapshot().value).toBe('recovered');
+      expect(reported).not.toHaveBeenCalled();
+    } else expect(reported).toHaveBeenCalledExactlyOnceWith(failed);
+    parent.getSnapshot().children.child?.subscribe({ error: () => {} });
+    parent.stop();
+  }
+);
