@@ -4,6 +4,8 @@ import {
   createMachine,
   createCallbackLogic,
   createAsyncLogic,
+  getInitialMicrosteps,
+  getMicrosteps,
   initialTransition,
   transition,
   types
@@ -967,8 +969,17 @@ describe('enq.subscribeTo()', () => {
         const ref = enq.spawn(ticker, { id: 'ticker' });
         enq.listen(ref, 'tick', () => ({ type: 'TICK' }));
       },
-      on: { TICK: {} }
+      on: { TICK: {} },
+      initial: 'starting',
+      states: { starting: { always: { target: 'ready' } }, ready: {} }
     });
+    const steps = getInitialMicrosteps(withListener);
+    expect(steps).toHaveLength(2);
+    for (const [step] of steps) {
+      expect(() => withListener.getPersistedSnapshot(step)).toThrow(
+        /enq\.listen/
+      );
+    }
     const [listenSnap, listenEffects] = initialTransition(withListener);
     expect(() => withListener.getPersistedSnapshot(listenSnap)).toThrow(
       /enq\.listen\(\)/
@@ -1054,6 +1065,14 @@ describe('enq.subscribeTo()', () => {
     const [idleSnap] = initialTransition(machine);
     expect(() => machine.getPersistedSnapshot(idleSnap)).not.toThrow();
 
+    const [[listening]] = getMicrosteps(machine, idleSnap, { type: 'LISTEN' });
+    expect(() => machine.getPersistedSnapshot(listening)).toThrow(
+      /enq\.listen/
+    );
+    const [[stopped]] = getMicrosteps(machine, idleSnap, {
+      type: 'LISTEN_AND_STOP'
+    });
+    expect(() => machine.getPersistedSnapshot(stopped)).not.toThrow();
     const [listenSnap, listenEffects] = transition(machine, idleSnap, {
       type: 'LISTEN'
     });

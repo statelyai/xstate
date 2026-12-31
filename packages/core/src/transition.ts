@@ -54,7 +54,11 @@ function attachMicrostepActorRefs(
   }
   const finalSnapshot = result.at(-1)![0];
   attachSnapshotActorRef(actorScope, finalSnapshot, inputSnapshot);
-  for (const [snapshot] of result) {
+  let pending: readonly any[] | undefined;
+  for (const [snapshot, actions] of result) {
+    if (snapshot !== inputSnapshot) {
+      pending = setPendingInitialActors(snapshot, actions, pending);
+    }
     if (snapshot !== inputSnapshot && snapshot !== finalSnapshot) {
       const snapshotScope = createInertActorScope(
         snapshot.machine,
