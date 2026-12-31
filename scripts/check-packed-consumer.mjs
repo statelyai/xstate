@@ -800,17 +800,7 @@ try {
       }
     }
   );
-  step('README quick start runs with the packed package', () => {
-    const source = `${readmeExample}
-if (toggleActor.getSnapshot().value !== 'inactive' || toggleActor.getSnapshot().context.count !== 1) {
-  throw new Error('README quick start produced an unexpected snapshot');
-}
-toggleActor.send({ type: 'TOGGLE' });
-if (toggleActor.getSnapshot().value !== 'active' || toggleActor.getSnapshot().context.count !== 2) {
-  throw new Error('README quick start did not update context on re-entry');
-}
-toggleActor.stop();
-`;
+  function runReadmeExample(source) {
     writeFileSync(
       join(consumer, 'readme.mjs'),
       ts.transpileModule(source, {
@@ -821,6 +811,56 @@ toggleActor.stop();
       }).outputText
     );
     run(process.execPath, ['readme.mjs'], consumer);
+  }
+
+  step('README examples match their Stately Studio simulations', () => {
+    const rootReadme = readFileSync(join(root, 'README.md'), 'utf8');
+    const links = new Map(
+      [
+        ...readme.matchAll(
+          /^\[(\w+)\]: (https:\/\/editor\.stately\.ai\/viz#\S+)$/gm
+        )
+      ].map(([, id, url]) => [id, url])
+    );
+    assert.ok(links.size, 'Missing Studio links');
+    for (const [, code] of readme.matchAll(/```ts\n([\s\S]*?)\n```/g)) {
+      const id = code.match(/const (\w+)Machine = createMachine\(/)?.[1];
+      if (!id) continue;
+      const url = links.get(id);
+      assert.ok(url, `Missing Studio link for ${id}`);
+      assert.ok(rootReadme.includes(code), `Different example for ${id}`);
+      assert.ok(
+        rootReadme.includes(`[${id}]: ${url}`),
+        `Different link for ${id}`
+      );
+      const params = new URLSearchParams(new URL(url).hash.slice(1));
+      assert.equal(params.get('mode'), 'Simulate');
+      const config = JSON.parse(
+        Buffer.from(params.get('machine'), 'base64url').toString()
+      );
+      assert.equal(config.id, id);
+      runReadmeExample(`${code}
+import assert from 'node:assert/strict';
+assert.deepEqual(${id}Machine.config, ${JSON.stringify(config)});
+`);
+      links.delete(id);
+    }
+    assert.deepEqual([...links.keys()], [], 'Studio links without examples');
+  });
+
+  step('README quick start runs with the packed package', () => {
+    const source = `${readmeExample}
+import assert from 'node:assert/strict';
+assert.equal(player.getSnapshot().value, 'paused');
+assert.equal(player.getSnapshot().can({ type: 'pause' }), false);
+player.send({ type: 'play' });
+assert.equal(player.getSnapshot().value, 'playing');
+assert.equal(player.getSnapshot().can({ type: 'pause' }), true);
+player.send({ type: 'stop' });
+assert.equal(player.getSnapshot().value, 'stopped');
+player.stop();
+`;
+    runReadmeExample(source);
   });
 } finally {
   // Set PACKED_CONSUMER_KEEP=1 to inspect the consumer project afterwards.
