@@ -2,4 +2,11 @@
 'xstate': patch
 ---
 
-In a running actor, exiting a state no longer stops a spawned actor or another state's invocation that reused the original invocation's ID. Stop the replacement before reentering the state or use a different ID to avoid a duplicate ID error. Restored snapshots retain their previous behavior.
+Exiting a state no longer stops another state's actor when it reuses an invocation ID. Stop the replacement before reentering a state that needs the same ID.
+
+```ts
+const replacement = actor.getSnapshot().children.slot;
+actor.send({ type: 'leave' }); // Exit the original owner.
+// Previously this stopped the replacement. It now stays active.
+replacement.getSnapshot().status; // 'active'
+```

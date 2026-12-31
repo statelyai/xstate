@@ -162,7 +162,17 @@ export function hotSwapActorLogic(
   const restarting = new Set<unknown>(restarts.map(([, child]) => child));
   if (
     restarting.size &&
-    ((snapshot.timers ?? []).some((timer) => restarting.has(timer.target)) ||
+    ((snapshot.timers ?? []).some((timer) => {
+      if (restarting.has(timer.target)) return true;
+      if (timer.event.type !== 'xstate.timeout.actor') return false;
+      const { actorId, sessionId } = timer.event as {
+        actorId?: string;
+        sessionId?: string;
+      };
+      return restarts.some(
+        ([id, child]) => id === actorId && child.sessionId === sessionId
+      );
+    }) ||
       holdsActorRef(snapshot.context, restarting))
   ) {
     return false;

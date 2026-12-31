@@ -606,3 +606,22 @@ it.each([false, true])(
     actor.stop();
   }
 );
+
+it('keeps the original deadline if hot swap would restart a timed invocation', () => {
+  const clock = new SimulatedClock();
+  const fired = vi.fn();
+  const actor = startSecond(clock, fired);
+  clock.increment(40);
+  const before = actor.getSnapshot();
+  expect(_hotSwapActorLogic(actor, parallelParent('same', true, fired))).toBe(
+    false
+  );
+  expect(actor.getSnapshot()).toBe(before);
+  // Exit the first region so only the second listens for the timeout.
+  actor.send({ type: 'leave' });
+  clock.increment(59);
+  expect(fired).not.toHaveBeenCalled();
+  clock.increment(1);
+  expect(fired).toHaveBeenCalledExactlyOnceWith('second');
+  actor.stop();
+});
