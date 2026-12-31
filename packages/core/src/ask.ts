@@ -359,7 +359,7 @@ function observeActorError(
     ._markErrorObserved;
   if (typeof markErrorObserved === 'function') {
     try {
-      markErrorObserved();
+      markErrorObserved.call(actor);
     } catch {
       // Ignore throwing custom actor hooks.
     }
@@ -376,7 +376,7 @@ function observeActorError(
 
 /**
  * Returns an {@link ActorStoppedError} when `actor` is missing, stopped,
- * finished, or failed — preserving `snapshot.error` as `cause` and marking a
+ * finished, or failed, preserving `snapshot.error` as `cause` and marking a
  * failed actor's error as observed so it does not also escape globally.
  *
  * @internal

@@ -476,7 +476,7 @@ function errorActor(
     reportError ||= !handled;
     a.observers.clear();
   }
-  // A forwarding proxy can call start(), but _markErrorObserved captures the original actor.
+  // Both startup and error observation use the original actor through a proxy.
   const actor = a.ref;
   if (reportError && !observedErrorActors.has(actor)) {
     setTimeout(() => {
@@ -1004,9 +1004,9 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
 
   private observers?: Set<Observer<SnapshotFrom<TLogic>>>;
   /** @internal Marks this actor's error as observed without mutating `this`. */
-  public readonly _markErrorObserved: () => void = () => {
-    observedErrorActors.add(this);
-  };
+  public _markErrorObserved(): void {
+    observedErrorActors.add(this.ref);
+  }
   private eventListeners:
     | Map<string, Set<(emittedEvent: EmittedFrom<TLogic>) => void>>
     | undefined;
