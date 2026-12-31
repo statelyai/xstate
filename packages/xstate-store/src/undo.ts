@@ -17,6 +17,7 @@ import {
   START_SNAPSHOT,
   PERSIST_INTERNALS,
   PERSIST_REVISION,
+  PERSIST_REDO,
   PERSIST_REHYDRATE_EVENT_TYPE
 } from './store.ts';
 
@@ -404,8 +405,12 @@ function undoRedoFromLogic<
         do {
           const item = undoStack.pop()!;
           events.push(item);
-          const [next, effects] = logic.transition(state, item.event);
-          state = item.synced ? { ...next, ...item.synced } : next;
+          // Persist must choose the synced history before it creates the write effect.
+          const [next, effects] = logic.transition(
+            item.synced ? { ...state, [PERSIST_REDO]: item.synced } : state,
+            item.event
+          );
+          state = next;
           allEffects.push(...effects);
         } while (
           transactionId !== undefined &&

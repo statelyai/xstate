@@ -2316,11 +2316,23 @@ it('keeps the synced event sequence when equivalent context came from different 
     JSON.stringify({ version: 0, events: [{ type: 'set' }] })
   );
   await rehydrateStore(store);
+  store.trigger.undo();
+  store.trigger.redo();
+  expect(JSON.parse(storage.getItem('equivalent') as string).events).toEqual([
+    { type: 'set' }
+  ]);
   store.trigger.inc();
   store.trigger.undo();
   store.trigger.inc();
   expect(JSON.parse(storage.getItem('equivalent') as string).events).toEqual([
     { type: 'set' },
+    { type: 'inc' }
+  ]);
+  store.trigger.undo();
+  store.trigger.undo();
+  await clearStorage(store);
+  store.trigger.redo();
+  expect(JSON.parse(storage.getItem('equivalent') as string).events).toEqual([
     { type: 'inc' }
   ]);
 });

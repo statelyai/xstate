@@ -12,6 +12,7 @@ import {
   createTransitionResult,
   PERSIST_INTERNALS,
   PERSIST_REVISION,
+  PERSIST_REDO,
   PERSIST_REHYDRATE_EVENT_TYPE
 } from './store.ts';
 
@@ -563,6 +564,11 @@ function persistEventFromLogic<
         ];
       }
 
+      let synced = snapshot[PERSIST_REDO];
+      if (synced) {
+        snapshot = { ...snapshot };
+        delete snapshot[PERSIST_REDO];
+      }
       // Delegate to wrapped logic
       const result = logic.transition(snapshot, event);
       const [nextSnapshot, effects] = result;
@@ -575,6 +581,7 @@ function persistEventFromLogic<
         // Only a committed, hydrated snapshot adopts the new history. Pure
         // evaluations leave the live snapshot unchanged; pre-hydration events
         // become part of the checkpoint when hydration finishes.
+        synced = undefined;
         prevEvents = [];
         prevCheckpoint = snapshot.context;
       }
@@ -600,8 +607,10 @@ function persistEventFromLogic<
       }
 
       // Append event to persisted list
-      let nextEvents = [...prevEvents, event as TEvent];
-      let nextCheckpoint = prevCheckpoint;
+      let nextEvents = synced
+        ? synced._persistEvents
+        : [...prevEvents, event as TEvent];
+      let nextCheckpoint = synced ? synced._persistCheckpoint : prevCheckpoint;
 
       if (nextEvents.length > maxEvents) {
         // Compute checkpoint by replaying dropped events from previous checkpoint
