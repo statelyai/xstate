@@ -2,20 +2,13 @@
 '@xstate/react': patch
 ---
 
-`useActor` and `useActorRef` now create a fresh actor when a component inside `<Activity>` becomes visible again and the actor runs `fromStore` or `createFSM` logic. Before, the component threw `Actor x:0 was stopped and cannot be restarted`.
+When React shows a hidden `Activity` again, `useActor` and `useActorRef` now replace stopped actors even if their snapshots still say `active`. Previously, restarting an actor created with `createFSM` or `fromStore` could throw.
 
 ```tsx
-const counterLogic = fromStore({
-  context: { count: 0 },
-  on: { inc: (context) => ({ count: context.count + 1 }) }
-});
+const logic = createFSM({ initial: 'idle', states: { idle: {} } });
 
-function Counter() {
-  const [snapshot, send] = useActor(counterLogic);
-  return (
-    <button onClick={() => send({ type: 'inc' })}>
-      {snapshot.context.count}
-    </button>
-  );
+function Panel() {
+  const [snapshot] = useActor(logic);
+  return <span>{snapshot.value}</span>;
 }
 ```
