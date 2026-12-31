@@ -617,7 +617,7 @@ function persistEventFromLogic<
         const droppedEvents = nextEvents.slice(0, -maxEvents);
         nextCheckpoint = replayEvents(
           logic.getInitialSnapshot(),
-          prevCheckpoint,
+          nextCheckpoint,
           droppedEvents
         ).context;
         nextEvents = nextEvents.slice(-maxEvents);

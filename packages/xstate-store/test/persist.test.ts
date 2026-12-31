@@ -2372,3 +2372,36 @@ for (const strategy of ['snapshot', 'event'] as const) {
     expect(open().getSnapshot().context.count).toBe(11);
   });
 }
+
+it('truncates synced redo events from the loaded checkpoint', async () => {
+  const storage = createMockStorage();
+  const open = () =>
+    createStore({
+      context: { count: 0 },
+      on: { inc: (ctx) => ({ count: ctx.count + 1 }) }
+    })
+      .with(
+        persist({ name: 'bounded', storage, strategy: 'event', maxEvents: 1 })
+      )
+      .with(undoRedo());
+  const store = open();
+  store.trigger.inc();
+  storage.setItem(
+    'bounded',
+    JSON.stringify({
+      version: 0,
+      checkpoint: { count: -1 },
+      events: [{ type: 'inc' }, { type: 'inc' }]
+    })
+  );
+  await rehydrateStore(store);
+  store.trigger.undo();
+  expect(store.getSnapshot().context.count).toBe(0);
+  store.trigger.redo();
+  expect(store.getSnapshot().context.count).toBe(1);
+  expect(open().getSnapshot().context.count).toBe(1);
+  expect(JSON.parse(storage.getItem('bounded') as string)).toMatchObject({
+    checkpoint: { count: 0 },
+    events: [{ type: 'inc' }]
+  });
+});
