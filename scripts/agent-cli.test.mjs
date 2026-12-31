@@ -495,3 +495,16 @@ test('derives @xstate/codemod dist-tag from xstate version', () => {
     ['-y', '@xstate/codemod@rc', 'verify', '--baseline', 'out.json', 'src/a.ts']
   );
 });
+
+test('Windows delegates to npx through Node without a command shell', () => {
+  const { getLauncher } = createRequire(import.meta.url)(cli);
+  const node = String.raw`C:\Program Files\nodejs\node.exe`;
+  const args = ['-y', '@xstate/codemod@beta', 'migrate', 'src/a & b.ts'];
+  assert.deepEqual(getLauncher('win32', node, args), [
+    node,
+    [
+      String.raw`C:\Program Files\nodejs\node_modules\npm\bin\npx-cli.js`,
+      ...args
+    ]
+  ]);
+});

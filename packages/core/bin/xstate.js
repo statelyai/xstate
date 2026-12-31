@@ -16,6 +16,20 @@ function getCodemodArgs(command, rest = [], xstateVersion = version) {
   return ['-y', getCodemodPackageSpec(xstateVersion), command, ...rest];
 }
 
+function getLauncher(platform, executable, args) {
+  if (platform !== 'win32') return ['npx', args];
+  // Run the npm script bundled with Node without passing user paths to cmd.exe.
+  const path = require('node:path').win32;
+  const script = path.join(
+    path.dirname(executable),
+    'node_modules',
+    'npm',
+    'bin',
+    'npx-cli.js'
+  );
+  return [executable, [script, ...args]];
+}
+
 function main(argv = process.argv.slice(2)) {
   const [command, ...rest] = argv;
 
@@ -34,11 +48,13 @@ function main(argv = process.argv.slice(2)) {
     case 'verify': {
       // Delegates to @xstate/codemod (ts-morph based v5 → v6 codemods plus the
       // baseline/verify trace-equivalence loop).
-      const result = spawnSync(
-        process.platform === 'win32' ? 'npx.cmd' : 'npx',
-        getCodemodArgs(command, rest),
-        { stdio: 'inherit' }
+      const [program, args] = getLauncher(
+        process.platform,
+        process.execPath,
+        getCodemodArgs(command, rest)
       );
+      const result = spawnSync(program, args, { stdio: 'inherit' });
+      if (result.error) console.error(result.error.message);
       process.exit(result.status ?? 1);
       break;
     }
@@ -76,4 +92,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { getCodemodPackageSpec, getCodemodArgs };
+module.exports = { getLauncher, getCodemodPackageSpec, getCodemodArgs };

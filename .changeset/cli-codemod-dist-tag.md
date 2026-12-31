@@ -2,4 +2,10 @@
 'xstate': patch
 ---
 
-`xstate migrate`, `xstate baseline`, and `xstate verify` now resolve the matching `@xstate/codemod` prerelease dist-tag from the installed `xstate` version instead of always fetching `@xstate/codemod@latest`.
+The migration tools use the same prerelease tag as the installed XState CLI.
+
+```sh
+# With XState 6 beta, this used to run @xstate/codemod@latest.
+# It now runs @xstate/codemod@beta.
+xstate migrate src --dry
+```
