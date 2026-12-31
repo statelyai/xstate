@@ -1664,3 +1664,35 @@ it('supports spreading the enqueue object in transitions', () => {
   expect(emitted).toEqual([{ type: 'notified', value: 1 }]);
   expect(effectSpy).toHaveBeenCalledTimes(1);
 });
+
+it('ignores unhandled events named after Object.prototype members', () => {
+  const store = createStore({
+    context: { count: 0 },
+    on: {
+      inc: (context) => ({ count: context.count + 1 })
+    }
+  });
+
+  for (const type of [
+    'toString',
+    'constructor',
+    'hasOwnProperty',
+    'valueOf',
+    '__proto__'
+  ]) {
+    store.send({ type } as any);
+    expect(store.getSnapshot().context).toEqual({ count: 0 });
+  }
+});
+
+it('handles an event explicitly named after an Object.prototype member', () => {
+  const store = createStore({
+    context: { count: 0 },
+    on: {
+      toString: () => ({ count: 99 })
+    }
+  });
+
+  store.send({ type: 'toString' } as any);
+  expect(store.getSnapshot().context).toEqual({ count: 99 });
+});
