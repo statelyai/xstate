@@ -21,7 +21,7 @@ If a value determines which events are allowed, [model it as a state](modeling.m
 This profile page loads a profile, shows it and lets the user edit it:
 
 ```ts
-import { setup, types } from 'xstate';
+import { createActor, setup, types, waitFor } from 'xstate';
 
 type Profile = { name: string; bio: string };
 
@@ -134,6 +134,13 @@ const profileMachine = s.createMachine({
 - `message` only matters in `failed` and never changes there, so it is state input.
 - `draft` only matters in `editing` and changes with every edit, so it is the context of an invoked child machine.
 
+Start the actor and wait for the profile to load. The snippets below use this `actor`:
+
+```ts
+const actor = createActor(profileMachine, { input: { userId: '1' } }).start();
+await waitFor(actor, (snapshot) => snapshot.matches('viewing'));
+```
+
 ## Context
 
 Use [context](context.md) for data that outlives any one state. Every state can read it, and any transition can update it.
@@ -165,7 +172,7 @@ Use [state input](state-input.md) for data that one state receives on entry. The
 actor.getSnapshot().getInputs().failed?.message; // string | undefined
 ```
 
-XState removes the input when the state exits. After `retry`, there is no old `message` to reset. This also means that entering the state again needs new input, and a [history state](history-states.md) does not bring the old input back.
+XState removes the input when the state exits. After `retry`, there is no old `message` to reset. This also means that entering the state again needs new input, and a [history state](history-states.md) does not bring the old input back. Avoid required input in a state that history can restore, because its functions then receive `undefined`.
 
 State input is fixed while its state is active. To replace it, you must exit and enter the state again with `reenter: true`, which also restarts the state's invoked actors and timers. If the data changes often, use a child machine or context.
 
@@ -175,9 +182,10 @@ Only the state's own functions receive its input. Child states do not inherit it
 
 [Invoke](invoke.md) a machine when a state needs data of its own that changes. The child starts with the state, keeps the data in its own context, and stops when the state exits.
 
-Send updates to the child, and read the data from its snapshot:
+The child exists only while `editing` is active. Send updates to it, and read the data from its snapshot:
 
 ```ts
+actor.send({ type: 'edit' });
 const draft = actor.getSnapshot().children.draft;
 
 draft?.send({ type: 'changeBio', bio: 'Mathematician' });

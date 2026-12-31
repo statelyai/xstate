@@ -152,6 +152,10 @@ states. History remembers which states were active, not their
 [inputs](state-input.md#input-lifetime). A state restored from history has no
 input.
 
+> **Warning:** TypeScript does not catch this. If history restores a state with a
+> required `schemas.input`, its functions receive `undefined`, and reading a field
+> such as `input.id` throws. Keep that data in context instead.
+
 ## History states cheatsheet
 
 ```ts
