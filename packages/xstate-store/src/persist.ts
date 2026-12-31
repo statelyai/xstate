@@ -564,14 +564,18 @@ function persistEventFromLogic<
         ];
       }
 
-      let synced = snapshot[PERSIST_REDO];
-      if (synced) {
+      const redo = snapshot[PERSIST_REDO];
+      if (redo) {
         snapshot = { ...snapshot };
         delete snapshot[PERSIST_REDO];
       }
       // Delegate to wrapped logic
       const result = logic.transition(snapshot, event);
       const [nextSnapshot, effects] = result;
+      // Skipped edits can change the result without clearing the redo stack.
+      let synced = redo?.compare(nextSnapshot.context, redo.expected)
+        ? redo.history
+        : undefined;
       let prevEvents: TEvent[] = snapshot._persistEvents ?? [];
       let prevCheckpoint: unknown = snapshot._persistCheckpoint ?? null;
       const historyVersion = internals.historyVersion;

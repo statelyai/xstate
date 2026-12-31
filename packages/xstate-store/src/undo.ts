@@ -378,7 +378,9 @@ function undoRedoFromLogic<
         let state = startSnapshot ?? logic.getInitialSnapshot();
         for (let i = 0; i < events.length; i++) {
           state = logic.transition(state, events[i].event)[0];
-          if (events[i].synced) state = { ...state, ...events[i].synced };
+          const synced = events[i].synced;
+          if (synced && isSameData(state.context, synced.expected))
+            state = { ...state, ...synced.history };
         }
 
         // Replay reconstructs the data. The next write follows the live revision.
@@ -407,7 +409,12 @@ function undoRedoFromLogic<
           events.push(item);
           // Persist must choose the synced history before it creates the write effect.
           const [next, effects] = logic.transition(
-            item.synced ? { ...state, [PERSIST_REDO]: item.synced } : state,
+            item.synced
+              ? {
+                  ...state,
+                  [PERSIST_REDO]: { ...item.synced, compare: isSameData }
+                }
+              : state,
             item.event
           );
           state = next;
@@ -453,7 +460,7 @@ function undoRedoFromLogic<
               events = events.slice();
               events[events.length - 1] = {
                 ...events[events.length - 1],
-                synced
+                synced: { history: synced, expected: state.context }
               };
             } else baseline = { ...startSnapshot, ...synced };
           }

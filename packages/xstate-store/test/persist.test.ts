@@ -2405,3 +2405,33 @@ it('truncates synced redo events from the loaded checkpoint', async () => {
     events: [{ type: 'inc' }]
   });
 });
+
+it('keeps a skipped edit when redo no longer matches the synced context', async () => {
+  const storage = createMockStorage();
+  const open = () =>
+    createStore({
+      context: { count: 0 },
+      on: {
+        inc: (ctx) => ({ count: ctx.count + 1 }),
+        addTen: (ctx) => ({ count: ctx.count + 10 }),
+        setTwo: () => ({ count: 2 })
+      }
+    })
+      .with(persist({ name: 'skipped', storage, strategy: 'event' }))
+      .with(undoRedo({ skipEvent: (event) => event.type === 'addTen' }));
+  const store = open();
+  store.trigger.inc();
+  store.trigger.inc();
+  storage.setItem(
+    'skipped',
+    JSON.stringify({ version: 0, events: [{ type: 'setTwo' }] })
+  );
+  await rehydrateStore(store);
+  store.trigger.undo();
+  store.trigger.undo();
+  store.trigger.addTen();
+  store.trigger.redo();
+  store.trigger.redo();
+  expect(store.getSnapshot().context.count).toBe(12);
+  expect(open().getSnapshot().context.count).toBe(12);
+});
