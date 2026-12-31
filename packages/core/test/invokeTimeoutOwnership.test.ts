@@ -455,7 +455,7 @@ it.each([
 );
 
 it.each(['alias', 'unrelated inline'] as const)(
-  'drops a registered deadline when the current source is an %s',
+  'compares registered logic when the current source is an %s',
   (mode) => {
     const clock = new SimulatedClock();
     const fired = vi.fn();
@@ -479,6 +479,11 @@ it.each(['alias', 'unrelated inline'] as const)(
       clock,
       simulate: true
     }).start();
+    if (mode === 'alias') {
+      const child = original.getSnapshot().children.slot;
+      expect(_hotSwapActorLogic(original, parent(false))).toBe(true);
+      expect(original.getSnapshot().children.slot).toBe(child);
+    }
     const data = JSON.parse(JSON.stringify(original.getPersistedSnapshot()));
     original.stop();
     expect(data.children.slot).toMatchObject({ src: 'worker', invoked: true });
@@ -489,9 +494,9 @@ it.each(['alias', 'unrelated inline'] as const)(
     expect(actor.getSnapshot().children.slot!.getSnapshot().status).toBe(
       'active'
     );
-    expect(actor.getSnapshot().timers).toHaveLength(0);
+    expect(actor.getSnapshot().timers).toHaveLength(mode === 'alias' ? 1 : 0);
     clock.increment(51);
-    expect(fired).not.toHaveBeenCalled();
+    expect(fired).toHaveBeenCalledTimes(mode === 'alias' ? 1 : 0);
     actor.stop();
   }
 );

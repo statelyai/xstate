@@ -410,9 +410,11 @@ export function isStaleInvokeTimeout(
       const actors = node.machine.sources.actors;
       if (isStr(child.src)) {
         return (
-          !isStr(logic) &&
           Object.hasOwn(actors, child.src) &&
-          actors[child.src] === logic
+          (isStr(logic)
+            ? Object.hasOwn(actors, logic) &&
+              actors[child.src] === actors[logic]
+            : actors[child.src] === logic)
         );
       }
       return (
