@@ -751,10 +751,14 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
     });
     if (
       event.type === 'xstate.error.actor' &&
+      (a._snapshot.status !== 'error' ||
+        Object.is(a._snapshot.error, event.error)) &&
       (effects.some(
         (effect) =>
           !effect ||
           typeof effect !== 'object' ||
+          !('kind' in effect) ||
+          effect.kind !== 'builtin' ||
           !('type' in effect) ||
           effect.type !== '@xstate.deadLetter'
       ) ||

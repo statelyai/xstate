@@ -930,3 +930,73 @@ it('reports the child failure as well as a different runtime termination error',
   expect(reported).toHaveBeenCalledWith(boom);
   expect(reported).toHaveBeenCalledTimes(2);
 });
+
+it('counts an emitted event named @xstate.deadLetter as a user effect', async () => {
+  const parent = createActor(
+    createStepLogic({
+      context: 0,
+      run: ({ event }, enq) => {
+        if (event.type === 'xstate.error.actor')
+          enq.emit({ type: '@xstate.deadLetter' });
+      }
+    })
+  ).start();
+  const emitted = vi.fn();
+  parent.on('@xstate.deadLetter', emitted);
+  const child = (parent as AnyActor).system.createActorRef(
+    createMachine({
+      on: {
+        FAIL: () => {
+          throw boom;
+        }
+      }
+    }),
+    { parent: parent as AnyActor }
+  );
+  child.subscribe({ passive: true, error: () => {} });
+  child.start();
+  child.send({ type: 'FAIL' });
+  await sleep(10);
+  expect(emitted).toHaveBeenCalledTimes(1);
+  expect(reported).not.toHaveBeenCalled();
+  parent.stop();
+});
+
+it('retains the child failure when deferred parent work fails with another error', async () => {
+  const cause = new Error('deferred failure');
+  const snapshot = {
+    status: 'active' as const,
+    context: 0,
+    output: undefined,
+    error: undefined
+  };
+  const parent = createActor({
+    getInitialSnapshot: () => snapshot,
+    initialTransition: () => [snapshot, []],
+    transition: (state, event, scope) => {
+      if (event.type !== 'xstate.error.actor') return [state, []];
+      scope.defer(() => {
+        throw cause;
+      });
+      return [{ ...state, context: 1 }, []];
+    },
+    getPersistedSnapshot: (value: typeof snapshot) => value
+  }).start();
+  const child = (parent as AnyActor).system.createActorRef(
+    createMachine({
+      on: {
+        FAIL: () => {
+          throw boom;
+        }
+      }
+    }),
+    { parent: parent as AnyActor }
+  );
+  child.subscribe({ passive: true, error: () => {} });
+  child.start();
+  child.send({ type: 'FAIL' });
+  await sleep(10);
+  expect(reported).toHaveBeenCalledWith(cause);
+  expect(reported).toHaveBeenCalledWith(boom);
+  expect(reported).toHaveBeenCalledTimes(2);
+});
