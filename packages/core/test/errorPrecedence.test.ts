@@ -331,4 +331,189 @@ describe('error precedence', () => {
 
     expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
   });
+
+  it('(k) invoked child with only a passive observer delegates error to parent onError without global report', async () => {
+    const childMachine = createMachine({
+      on: {
+        FAIL: () => {
+          throw boom;
+        }
+      }
+    });
+    const parent = createActor(
+      createMachine({
+        initial: 'working',
+        states: {
+          working: {
+            invoke: {
+              id: 'child',
+              src: childMachine,
+              onError: { target: 'recovered' }
+            }
+          },
+          recovered: {}
+        }
+      })
+    ).start();
+    const child = parent.getSnapshot().children.child as any;
+    const passiveError = vi.fn();
+    child.subscribe({ next: () => {}, error: passiveError, passive: true });
+
+    child.send({ type: 'FAIL' });
+    await sleep(10);
+
+    expect(parent.getSnapshot().status).toBe('active');
+    expect(parent.getSnapshot().value).toBe('recovered');
+    expect(child.getSnapshot().status).toBe('error');
+    expect(passiveError).toHaveBeenCalledExactlyOnceWith(boom);
+    expect(reported).not.toHaveBeenCalled();
+  });
+
+  it('(l) invoked child with only a passive observer reports once via parent when parent lacks onError', async () => {
+    const childMachine = createMachine({
+      on: {
+        FAIL: () => {
+          throw boom;
+        }
+      }
+    });
+    const parent = createActor(
+      createMachine({
+        invoke: {
+          id: 'child',
+          src: childMachine
+        }
+      })
+    ).start();
+    const child = parent.getSnapshot().children.child as any;
+    const passiveError = vi.fn();
+    child.subscribe({ next: () => {}, error: passiveError, passive: true });
+
+    child.send({ type: 'FAIL' });
+    await sleep(10);
+
+    expect(parent.getSnapshot().status).toBe('error');
+    expect(child.getSnapshot().status).toBe('error');
+    expect(passiveError).toHaveBeenCalledExactlyOnceWith(boom);
+    expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
+  });
+
+  it('(m) root actor with only a passive observer still reports unhandled error once', async () => {
+    const failingMachine = createMachine({
+      on: {
+        FAIL: () => {
+          throw boom;
+        }
+      }
+    });
+
+    const actorWithErrorObserver = createActor(failingMachine);
+    const passiveError = vi.fn();
+    actorWithErrorObserver.subscribe({ error: passiveError, passive: true });
+    actorWithErrorObserver.start();
+    actorWithErrorObserver.send({ type: 'FAIL' });
+    await sleep(10);
+
+    expect(actorWithErrorObserver.getSnapshot().status).toBe('error');
+    expect(passiveError).toHaveBeenCalledExactlyOnceWith(boom);
+    expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
+
+    reported.mockClear();
+
+    const actorWithNextObserver = createActor(failingMachine);
+    actorWithNextObserver.subscribe({ next: () => {}, passive: true });
+    actorWithNextObserver.start();
+    actorWithNextObserver.send({ type: 'FAIL' });
+    await sleep(10);
+
+    expect(actorWithNextObserver.getSnapshot().status).toBe('error');
+    expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
+  });
+
+  it('(n) mixed active and passive observers preserve active error-reporting semantics on root and child', async () => {
+    const failingMachine = createMachine({
+      on: {
+        FAIL: () => {
+          throw boom;
+        }
+      }
+    });
+
+    const rootHandled = createActor(failingMachine);
+    const rootActiveError = vi.fn();
+    const rootPassiveError = vi.fn();
+    rootHandled.subscribe({ error: rootActiveError });
+    rootHandled.subscribe({ error: rootPassiveError, passive: true });
+    rootHandled.start();
+    rootHandled.send({ type: 'FAIL' });
+    await sleep(10);
+
+    expect(rootActiveError).toHaveBeenCalledExactlyOnceWith(boom);
+    expect(rootPassiveError).toHaveBeenCalledExactlyOnceWith(boom);
+    expect(reported).not.toHaveBeenCalled();
+
+    const rootUnhandled = createActor(failingMachine);
+    const rootUnhandledPassiveError = vi.fn();
+    rootUnhandled.subscribe({ next: () => {} });
+    rootUnhandled.subscribe({
+      error: rootUnhandledPassiveError,
+      passive: true
+    });
+    rootUnhandled.start();
+    rootUnhandled.send({ type: 'FAIL' });
+    await sleep(10);
+
+    expect(rootUnhandledPassiveError).toHaveBeenCalledExactlyOnceWith(boom);
+    expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
+
+    reported.mockClear();
+
+    const makeParent = () =>
+      createActor(
+        createMachine({
+          initial: 'working',
+          states: {
+            working: {
+              invoke: {
+                id: 'child',
+                src: failingMachine,
+                onError: { target: 'recovered' }
+              }
+            },
+            recovered: {}
+          }
+        })
+      ).start();
+
+    const parentWithActiveError = makeParent();
+    const childWithActiveError = parentWithActiveError.getSnapshot().children
+      .child as any;
+    const childActiveError = vi.fn();
+    const childPassiveError = vi.fn();
+    childWithActiveError.subscribe({ error: childActiveError });
+    childWithActiveError.subscribe({ error: childPassiveError, passive: true });
+    childWithActiveError.send({ type: 'FAIL' });
+    await sleep(10);
+
+    expect(parentWithActiveError.getSnapshot().value).toBe('recovered');
+    expect(childActiveError).toHaveBeenCalledExactlyOnceWith(boom);
+    expect(childPassiveError).toHaveBeenCalledExactlyOnceWith(boom);
+    expect(reported).not.toHaveBeenCalled();
+
+    const parentWithActiveNext = makeParent();
+    const childWithActiveNext = parentWithActiveNext.getSnapshot().children
+      .child as any;
+    const childUnhandledPassiveError = vi.fn();
+    childWithActiveNext.subscribe({ next: () => {} });
+    childWithActiveNext.subscribe({
+      error: childUnhandledPassiveError,
+      passive: true
+    });
+    childWithActiveNext.send({ type: 'FAIL' });
+    await sleep(10);
+
+    expect(parentWithActiveNext.getSnapshot().value).toBe('recovered');
+    expect(childUnhandledPassiveError).toHaveBeenCalledExactlyOnceWith(boom);
+    expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
+  });
 });

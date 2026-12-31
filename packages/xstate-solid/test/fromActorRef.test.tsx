@@ -1809,6 +1809,66 @@ it('updates useActor on actor error without swallowing unhandled errors', () => 
   }
 });
 
+it('preserves parent onError recovery without scheduling unhandled errors when observing an invoked child', () => {
+  vi.useFakeTimers();
+  try {
+    const childMachine = createMachine({
+      id: 'failingChild',
+      on: {
+        FAIL: () => {
+          throw new Error('failed');
+        }
+      }
+    });
+    const parentMachine = createMachine({
+      initial: 'working',
+      states: {
+        working: {
+          invoke: {
+            id: 'child',
+            src: childMachine,
+            onError: { target: 'recovered' }
+          }
+        },
+        recovered: {}
+      }
+    });
+    const parent = createActor(parentMachine).start();
+    const childRef = parent.getSnapshot().children.child as ActorRefFrom<
+      typeof childMachine
+    >;
+
+    render(() => {
+      const parentSnapshot = fromActorRef(parent);
+      const childSnapshot = fromActorRef(() => childRef);
+      return (
+        <div>
+          <div data-testid="parent-state">{String(parentSnapshot().value)}</div>
+          <div data-testid="child-status">{childSnapshot().status}</div>
+        </div>
+      );
+    });
+    flush();
+
+    expect(screen.getByTestId('parent-state').textContent).toBe('working');
+    expect(screen.getByTestId('child-status').textContent).toBe('active');
+
+    const priorTimerCount = vi.getTimerCount();
+    childRef.send({ type: 'FAIL' });
+    flush();
+
+    expect(parent.getSnapshot().status).toBe('active');
+    expect(parent.getSnapshot().value).toBe('recovered');
+    expect(screen.getByTestId('parent-state').textContent).toBe('recovered');
+    expect(childRef.getSnapshot().status).toBe('error');
+    expect(screen.getByTestId('child-status').textContent).toBe('error');
+    expect(vi.getTimerCount()).toBe(priorTimerCount);
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
+});
+
 it('replaces array and object context values without changing source data', () => {
   const actor = createActor(
     createMachine({

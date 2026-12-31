@@ -461,19 +461,21 @@ function errorActor(
       reportUnhandledError(error);
     }
   }
-  let reportError = !a._parent && !a.observers?.size;
+  let hasActiveObserver = false;
+  let reportError = false;
   if (a.observers?.size) {
-    let handled = false;
     for (const observer of a.observers) {
       const errorListener = observer.error;
       if (!observer.passive) {
+        hasActiveObserver = true;
         reportError ||= !errorListener;
-        handled ||= !!errorListener;
       }
       safeCall(errorListener, err);
     }
-    reportError ||= !handled;
     a.observers.clear();
+  }
+  if (!hasActiveObserver) {
+    reportError = !a._parent;
   }
   if (reportError) {
     setTimeout(() => {
