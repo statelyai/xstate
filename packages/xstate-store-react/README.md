@@ -93,7 +93,9 @@ Pass a stable `inspect` callback or observer in `options.inspect` to observe sto
 
 Changes to `inspect` take effect after a render commits. Suspended or discarded renders keep the previously committed callback active.
 
-Stores emit `@xstate.transition` events with `event`, `snapshot`, `actorRef`, and `rootId`. They omit `microsteps`, `actions`, and `sent`. With `@statelyai/sdk/inspect`, forward store events through `inspector.snapshot(event.rootId, event.snapshot, event.event)` in a stable top-level callback. Direct `inspector.inspect` drops store events because it expects the full XState transition fields. `createInspector()` does not open a browser window automatically. Wait for `inspector.ready` and expose `inspector.inspectorUrl` as a link.
+The store sends an `@xstate.transition` event when the inspector subscribes and after each transition. Pass the snapshot and event to `inspector.snapshot`. The SDK's `inspector.inspect` expects fields that store events omit (`microsteps`, `actions`, and `sent`).
+
+Keep the callback outside the component so it stays stable across renders. Wait for `inspector.ready` before displaying a link to the inspector.
 
 ```bash
 npm install @statelyai/sdk
