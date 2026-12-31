@@ -8,11 +8,13 @@ import { getAdjacencyMap } from './adjacency.ts';
 import { alterPath } from './alterPath.ts';
 import { resolveTraversalOptions } from './graph.ts';
 import {
+  AdjacencyMap,
   SerializedEvent,
   SerializedSnapshot,
   StatePath,
   StatePlanMap,
   EventCaseOptionsArgs,
+  EventFromTraversal,
   EventListOptions,
   TraversalEvent,
   TraversalOptions
@@ -20,10 +22,7 @@ import {
 import { createMockActorScope } from './actorScope.ts';
 
 /** @public */
-export function getShortestPaths<TLogic extends AnyActorLogic>(
-  logic: TLogic,
-  ...[options]: EventCaseOptionsArgs<NoInfer<TLogic>>
-): Array<StatePath<SnapshotFrom<TLogic>, EventFromLogic<TLogic>>>;
+// Event lists come first: a case map with only optional keys accepts them too.
 export function getShortestPaths<
   TLogic extends AnyActorLogic,
   const TEvents extends readonly TraversalEvent<
@@ -33,7 +32,32 @@ export function getShortestPaths<
 >(
   logic: TLogic,
   options: EventListOptions<NoInfer<TLogic>, TEvents>
+): Array<
+  StatePath<
+    SnapshotFrom<TLogic>,
+    EventFromTraversal<SnapshotFrom<TLogic>, EventFromLogic<TLogic>, TEvents>
+  >
+>;
+export function getShortestPaths<TLogic extends AnyActorLogic>(
+  logic: TLogic,
+  ...[options]: EventCaseOptionsArgs<NoInfer<TLogic>>
 ): Array<StatePath<SnapshotFrom<TLogic>, EventFromLogic<TLogic>>>;
+// Repeated last so that TypeScript reports event errors against this overload.
+export function getShortestPaths<
+  TLogic extends AnyActorLogic,
+  const TEvents extends readonly TraversalEvent<
+    SnapshotFrom<NoInfer<TLogic>>,
+    EventFromLogic<NoInfer<TLogic>>
+  >[]
+>(
+  logic: TLogic,
+  options: EventListOptions<NoInfer<TLogic>, TEvents>
+): Array<
+  StatePath<
+    SnapshotFrom<TLogic>,
+    EventFromTraversal<SnapshotFrom<TLogic>, EventFromLogic<TLogic>, TEvents>
+  >
+>;
 export function getShortestPaths<TLogic extends AnyActorLogic>(
   logic: TLogic,
   options?: TraversalOptions<
@@ -52,7 +76,10 @@ export function getShortestPaths<TLogic extends AnyActorLogic>(
   const fromState =
     resolvedOptions.fromState ??
     logic.getInitialSnapshot(createMockActorScope(), options?.input);
-  const adjacency = getAdjacencyMap(logic, { ...resolvedOptions, fromState });
+  const adjacency = getAdjacencyMap(logic, {
+    ...resolvedOptions,
+    fromState
+  }) as AdjacencyMap<TInternalState, TEvent>;
 
   // weight, state, event
   const weightMap = new Map<

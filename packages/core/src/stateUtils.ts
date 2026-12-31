@@ -26,6 +26,7 @@ import {
   STATE_DELIMITER,
   STATE_IDENTIFIER,
   XSTATE_REJECTION,
+  XSTATE_SPAWN,
   XSTATE_STOP,
   XSTATE_TIMER
 } from './constants.ts';
@@ -50,6 +51,7 @@ import {
 import {
   AnyEventObject,
   AnyMachineSnapshot,
+  AnyStateMachine,
   AnyStateNode,
   AnyTransitionDefinition,
   DelayedTransitionDefinition,
@@ -60,6 +62,7 @@ import {
   StateValue,
   TransitionDefinition,
   TimerKey,
+  LogicalTimer,
   AnyAction,
   AnyTransitionConfig,
   AnyActor,
@@ -84,6 +87,9 @@ import {
   createEmitEffect,
   createSendToEffect,
   deriveDeferredStarts,
+  getInvokeTimeout,
+  getTimeoutChild,
+  retireInvokeTimeouts,
   mergeContextPatch,
   resolveActionsWithContext
 } from './transitionActions.ts';
@@ -98,6 +104,33 @@ import {
   withActorSelfAndParent,
   withActorScope
 } from './actorScope.ts';
+
+// A retained child can belong to different states in different machine versions.
+const ownersByMachine = new WeakMap<
+  AnyStateMachine,
+  WeakMap<AnyActor, readonly string[] | null>
+>();
+
+/** @internal A null owner marks a spawn. Restored refs can lack ownership information. */
+export function getInvokeOwners(machine: AnyStateMachine) {
+  let owners = ownersByMachine.get(machine);
+  if (!owners) {
+    owners = new WeakMap();
+    ownersByMachine.set(machine, owners);
+  }
+  return owners;
+}
+
+function getExitingInvocation(
+  snapshot: AnyMachineSnapshot,
+  exiting: AnyStateNode,
+  id: string
+) {
+  const child = snapshot.children[id];
+  if (!child) return;
+  const owner = getInvokeOwners(snapshot.machine).get(child);
+  return owner === undefined || owner === exiting.path ? child : undefined;
+}
 
 type AnyStateNodeIterable = Iterable<AnyStateNode>;
 
@@ -341,6 +374,9 @@ export function isInFinalState(
   stateNodeSet: Set<AnyStateNode>,
   stateNode: AnyStateNode
 ): boolean {
+  if (!stateNodeSet.has(stateNode)) {
+    return false;
+  }
   if (stateNode.type === 'compound') {
     return getChildren(stateNode).some(
       (s) => s.type === 'final' && stateNodeSet.has(s)
@@ -356,6 +392,41 @@ export function isInFinalState(
 }
 
 export const isStateId = (str: string) => str[0] === STATE_IDENTIFIER;
+
+export function isStaleInvokeTimeout(
+  timer: LogicalTimer,
+  children: AnyMachineSnapshot['children'],
+  restoredNodes?: AnyStateNode[]
+): boolean {
+  const timeout = getInvokeTimeout(timer);
+  if (!timeout) return false;
+  const child = getTimeoutChild(children, timeout.actorId);
+  if (!child || child.sessionId !== timeout.sessionId) return true;
+  if (!restoredNodes) return false;
+  return !restoredNodes.some((node) =>
+    node.invoke.some(({ id, timeout: delay, logic }) => {
+      if (id !== timeout.actorId || delay === undefined) return false;
+      if (isFn(logic) || child.src === logic) return true;
+      const actors = node.machine.sources.actors;
+      if (isStr(child.src)) {
+        return (
+          Object.hasOwn(actors, child.src) &&
+          (isStr(logic)
+            ? Object.hasOwn(actors, logic) &&
+              actors[child.src] === actors[logic]
+            : actors[child.src] === logic)
+        );
+      }
+      return (
+        isStr(logic) &&
+        '_invoked' in child &&
+        child._invoked === true &&
+        Object.hasOwn(actors, logic) &&
+        child.src === actors[logic]
+      );
+    })
+  );
+}
 
 export function matchesActorSession(
   event: EventObject,
@@ -424,11 +495,41 @@ function scheduleDelayedEvent(
     });
     return result;
   };
+  if (timerEvent.type === 'xstate.timeout.actor') return;
   const oldExit = stateNode.exit;
-  stateNode.exit = (_: any, enq: any) => {
+  stateNode.exit = (args: any, enq: any) => {
     enq.cancel({ event: getBuiltInTimerIdentity(timerEvent)! });
-    return isFn(oldExit) ? oldExit(_, enq) : undefined;
+    return isFn(oldExit) ? oldExit(args, enq) : undefined;
   };
+}
+
+function cancelInvokeTimeouts(
+  snapshot: AnyMachineSnapshot,
+  node: AnyStateNode,
+  enqueue: EnqueueObject<any, any>
+) {
+  for (let i = node.invoke.length - 1; i >= 0; i--) {
+    const { id, timeout } = node.invoke[i];
+    if (timeout === undefined) continue;
+    const key = {
+      event: getBuiltInTimerIdentity(createInvokeTimeoutEvent(id))!
+    };
+    const child = snapshot.children[id];
+    const owner = child && getInvokeOwners(snapshot.machine).get(child);
+    if (owner && owner !== node.path) {
+      const timer = snapshot.timers.find((t) => matchesTimerKey(t, key));
+      // A restored timer can lack a session if its child stopped before persistence.
+      // Only a positive match identifies the other invocation's deadline.
+      if (
+        timer &&
+        'sessionId' in timer.event &&
+        timer.event.sessionId === child.sessionId &&
+        child.sessionId !== undefined
+      )
+        continue;
+    }
+    enqueue.cancel(key);
+  }
 }
 
 /** All delayed transitions from the config. */
@@ -1372,8 +1473,11 @@ export type Microstep = readonly [
 /** @internal */
 export function getContextSpawnEffects(snapshot: AnyMachineSnapshot) {
   return Object.values(snapshot.children)
-    .filter(Boolean)
-    .map((actor) => createSpawnEffect(actor as AnyActor));
+    .filter((actor): actor is AnyActor => !!actor)
+    .map((actor) => {
+      getInvokeOwners(snapshot.machine).set(actor, null);
+      return createSpawnEffect(actor);
+    });
 }
 
 /** @internal */
@@ -1516,7 +1620,9 @@ function computeEntrySet(
 
     if (stateNode.type === 'compound') {
       addTargetsToEnter(
-        resolveTransition(stateNode.initial).targets ?? [],
+        // As on startup, follow the declared initial target. Run initial
+        // content at entry, after the transition has updated context.
+        stateNode.initial.target ?? [],
         stateNode,
         stateNode
       );
@@ -1556,22 +1662,20 @@ function computeEntrySet(
     }
 
     for (const targetNode of targets ?? []) {
-      if (
+      if (targetNode === domain && isActive(targetNode)) {
+        // The domain is not exited, so an active target that is the domain
+        // (the source itself, the machine root or a parallel region) stays
+        // active. Only its descendants are reset.
+        retainedTargets.add(targetNode);
+      } else if (
         !isHistoryNode(targetNode) &&
         (transition.source !== targetNode ||
           transition.source !== domain ||
           reenter)
       ) {
-        if (targetNode === domain && isActive(targetNode)) {
-          // The domain is not exited, so an active target that is the domain
-          // (the machine root or a parallel region) stays active. Only its
-          // descendants are reset.
-          retainedTargets.add(targetNode);
-        } else {
-          enteredTargets.add(targetNode);
-          statesToEnter.add(targetNode);
-          statesForDefaultEntry.add(targetNode);
-        }
+        enteredTargets.add(targetNode);
+        statesToEnter.add(targetNode);
+        statesForDefaultEntry.add(targetNode);
       }
       addDescendantStatesToEnter(targetNode);
     }
@@ -1751,8 +1855,38 @@ function microstep(
         actorScope,
         actions
       );
+      if (resolvedState.children !== nextState.children) {
+        const owners = getInvokeOwners(nextState.machine);
+        for (const effect of resolvedActions) {
+          if (
+            effect.kind === 'builtin' &&
+            effect.type === XSTATE_SPAWN &&
+            !owners.has(effect.actor)
+          ) {
+            owners.set(effect.actor, null);
+          }
+        }
+      }
       nextState = resolvedState;
       executableActions.push(...resolvedActions);
+    };
+    const runExit = (node: AnyStateNode, snapshot: AnyMachineSnapshot) => {
+      const actions: AnyAction[] = [];
+      if (node.invoke.some((invoke) => invoke.timeout !== undefined)) {
+        const enqueue = createTransitionEnqueue(actorScope, actions, []);
+        cancelInvokeTimeouts(nextState, node, enqueue);
+      }
+      if (node.exit) {
+        actions.push(
+          ...runStateFn(
+            node.exit,
+            node,
+            getStateInput(snapshot, node.id),
+            'exit'
+          )
+        );
+      }
+      return actions;
     };
     const exitStates = () => {
       const statesToExit = computeExitSet(
@@ -1800,22 +1934,17 @@ function microstep(
       }
 
       for (const exitStateNode of statesToExit) {
-        if (exitStateNode.exit) {
-          resolveEffects(
-            runStateFn(
-              exitStateNode.exit,
-              exitStateNode,
-              getStateInput(currentSnapshot, exitStateNode.id),
-              'exit'
-            )
-          );
-        }
+        resolveEffects(runExit(exitStateNode, currentSnapshot));
 
         if (exitStateNode.invoke.length) {
           const stopActions: AnyAction[] = [];
           const enqueue = createTransitionEnqueue(actorScope, stopActions, []);
           for (const invokeDef of exitStateNode.invoke) {
-            const child = nextState.children[invokeDef.id];
+            const child = getExitingInvocation(
+              nextState,
+              exitStateNode,
+              invokeDef.id
+            );
             if (child) enqueue.stop(child);
           }
           resolveEffects(stopActions);
@@ -1947,6 +2076,28 @@ function microstep(
         }
       }
 
+      const previousRegionOutputs = currentSnapshot._parallelRegionOutputs;
+      let changedRegionOutputs:
+        | NonNullable<typeof previousRegionOutputs>
+        | undefined;
+      const mutableRegionOutputs = (): NonNullable<
+        typeof previousRegionOutputs
+      > =>
+        (changedRegionOutputs ??= Object.assign(
+          Object.create(null),
+          previousRegionOutputs
+        ));
+      if (previousRegionOutputs) {
+        for (const node of currentSnapshot.nodes) {
+          if (
+            Object.hasOwn(previousRegionOutputs, node.id) &&
+            !isInFinalState(mutStateNodeSet, node)
+          ) {
+            delete mutableRegionOutputs()[node.id];
+          }
+        }
+      }
+
       // Keep only the inputs of states still active after exiting, so exited
       // (and re-entered) states never see a stale input.
       const stateInputMap: Record<string, Record<string, unknown>> = {};
@@ -2036,6 +2187,10 @@ function microstep(
               onRejection: undefined,
               _relayRejections: !!invokeDef.onRejection
             });
+            getInvokeOwners(nextState.machine).set(
+              actor,
+              stateNodeToEnter.path
+            );
             (actor as { _invoked?: boolean })._invoked = true;
 
             const spawnEffect = createSpawnEffect(actor);
@@ -2134,9 +2289,12 @@ function microstep(
         let rootCompletionNode = ancestorMarker || stateNodeToEnter;
 
         if (parent?.type === 'compound') {
-          internalQueue.push(
-            createDoneStateEvent(parent.id, resolveNodeOutput(stateNodeToEnter))
-          );
+          const output = resolveNodeOutput(stateNodeToEnter);
+          if (parent.parent?.type === 'parallel') {
+            mutableRegionOutputs()[parent.id] =
+              output === undefined ? {} : { output };
+          }
+          internalQueue.push(createDoneStateEvent(parent.id, output));
         }
 
         while (
@@ -2146,7 +2304,13 @@ function microstep(
         ) {
           completedNodes.add(ancestorMarker);
           const regionOutput: Record<string, unknown> = {};
+          const cachedOutputs = changedRegionOutputs ?? previousRegionOutputs;
           for (const region of getChildren(ancestorMarker)) {
+            if (cachedOutputs && Object.hasOwn(cachedOutputs, region.id)) {
+              regionOutput[region.key] = cachedOutputs[region.id].output;
+              continue;
+            }
+
             if (region.type === 'final') {
               regionOutput[region.key] = resolveNodeOutput(region);
             } else if (region.type === 'parallel') {
@@ -2166,6 +2330,11 @@ function microstep(
           internalQueue.push(
             createDoneStateEvent(ancestorMarker.id, regionOutput)
           );
+          if (ancestorMarker.parent?.type === 'parallel') {
+            mutableRegionOutputs()[ancestorMarker.id] = {
+              output: regionOutput
+            };
+          }
           rootCompletionNode = ancestorMarker;
           ancestorMarker = ancestorMarker.parent;
         }
@@ -2179,9 +2348,14 @@ function microstep(
         });
       }
 
-      if (stateInputsChanged) {
+      if (stateInputsChanged || changedRegionOutputs) {
+        const regionOutputs = changedRegionOutputs ?? previousRegionOutputs;
         nextState = cloneMachineSnapshot(nextState, {
-          _stateInputs: stateInputMap
+          _stateInputs: stateInputMap,
+          _parallelRegionOutputs:
+            regionOutputs && Object.keys(regionOutputs).length
+              ? regionOutputs
+              : undefined
         });
       }
     };
@@ -2221,16 +2395,7 @@ function microstep(
       for (const stateNode of nextStateNodes.sort(
         (a, b) => b.order - a.order
       )) {
-        if (stateNode.exit) {
-          allExitActions.push(
-            ...runStateFn(
-              stateNode.exit,
-              stateNode,
-              getStateInput(nextState, stateNode.id),
-              'exit'
-            )
-          );
-        }
+        allExitActions.push(...runExit(stateNode, nextState));
       }
       resolveEffects(allExitActions);
 
@@ -2567,8 +2732,15 @@ export function macrostep(
     const children = { ...nextSnapshot.children };
     delete children[actorId!];
     actorScope.system._unregister(child);
-    nextSnapshot = cloneMachineSnapshot(nextSnapshot, { children });
+    const effects: ExecutableEffect[] = [];
+    nextSnapshot = retireInvokeTimeouts(
+      nextSnapshot,
+      cloneMachineSnapshot(nextSnapshot, { children }),
+      actorScope,
+      effects
+    );
     patchLastMicrostep(nextSnapshot);
+    if (effects.length) patchLastMicrostep(nextSnapshot, effects);
   }
 
   function completeMacrostep(checkInvariants = true) {
@@ -2654,6 +2826,10 @@ export function macrostep(
     const timer = nextSnapshot.timers[index];
     const timers = nextSnapshot.timers.filter((_, i) => i !== index);
     nextSnapshot = cloneMachineSnapshot(nextSnapshot, { timers });
+    if (isStaleInvokeTimeout(timer, nextSnapshot.children)) {
+      addMicrostep([nextSnapshot, []], []);
+      return completeMacrostep();
+    }
     if (timer.type === '@xstate.raise') {
       delayedEvent = timer.event;
       internalQueue.push(timer.event);

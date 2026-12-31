@@ -1,5 +1,6 @@
 import isDevelopment from '#is-development';
 import type { InternalActorOptions } from './createActor.ts';
+import { withStoppedRegistryActors } from './snapshotActorRef.ts';
 import { xstateError } from './xstateError.ts';
 import { diagnoseRemovedSystemId } from './devDiagnostics.ts';
 import { fail } from './utils.ts';
@@ -105,7 +106,18 @@ export function createChildActorRef(
 ): AnyActor {
   const allocation = getAllocation(actorScope, localAllocation);
   try {
-    const actor = actorScope.system.createActorRef(logic, options);
+    const actor = allocation.stopped.size
+      ? withStoppedRegistryActors(
+          actorScope.system,
+          (candidate) =>
+            allocation.stopped.has(candidate) &&
+            (candidate._parent === actorScope.self ||
+              Object.values(
+                getWorkingSnapshotOf(actorScope)?.children ?? {}
+              ).includes(candidate)),
+          () => actorScope.system.createActorRef(logic, options)
+        )
+      : actorScope.system.createActorRef(logic, options);
     allocation.actors.push(actor);
     if (options.id !== undefined) {
       allocation.claimed.set(options.id, actor);

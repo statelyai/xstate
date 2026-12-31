@@ -1,4 +1,5 @@
 import isDevelopment from '#is-development';
+import { XSTATE_SPAWN, XSTATE_STOP_EFFECT } from './constants.ts';
 import {
   getAmbientInspection,
   type AmbientInspection
@@ -21,6 +22,51 @@ export function assertRegistryKeyAvailable(
         : xstateError(45, String(key))
     );
   }
+}
+
+// Only keys actually claimed during replacement allocation are transferred.
+const stoppedRegistryActors = new WeakMap<
+  AnyActor['system'],
+  (actor: AnyActor) => boolean
+>();
+
+/** @internal */
+export function withStoppedRegistryActors<T>(
+  system: AnyActor['system'],
+  stopped: (actor: AnyActor) => boolean,
+  allocate: () => T
+): T {
+  const previous = stoppedRegistryActors.get(system);
+  stoppedRegistryActors.set(
+    system,
+    previous ? (actor) => stopped(actor) || previous(actor) : stopped
+  );
+  try {
+    return allocate();
+  } finally {
+    if (previous) stoppedRegistryActors.set(system, previous);
+    else stoppedRegistryActors.delete(system);
+  }
+}
+
+/** @internal */
+export function isStoppedRegistryActor(
+  system: AnyActor['system'],
+  existing: AnyActor
+): boolean {
+  const stopped = stoppedRegistryActors.get(system);
+  if (stopped) {
+    for (
+      let ancestor: AnyActor | undefined = existing;
+      ancestor;
+      ancestor = ancestor._parent
+    ) {
+      if (stopped(ancestor)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** Snapshot-scoped actor identity and system view. @internal */
@@ -52,7 +98,7 @@ const snapshotSystemViews = new WeakMap<
 // reads and writes them on the execution system, so timers, listeners and the
 // runtime installed through any snapshot are visible through every other.
 const executionFacilities =
-  'runtime _timerMap _rejectionListeners _inspectionObservers _emissionListeners'.split(
+  'runtime _timerMap _timerEvents _rejectionListeners _inspectionObservers _emissionListeners'.split(
     ' '
   );
 // The durable execution that owns each execution system.
@@ -67,7 +113,49 @@ const snapshotActorRefs = new WeakMap<
   object,
   SnapshotActorRef | (() => SnapshotActorRef)
 >();
+const pendingInitialActors = new WeakMap<object, readonly any[]>();
 const emptyKeyedActors = new Map<PropertyKey, AnyActor | undefined>();
+
+/** Collects actors spawned and not subsequently stopped in an effect list. @internal */
+export function collectPendingSpawnedActors(
+  effects: readonly any[],
+  previous?: readonly any[]
+): readonly any[] | undefined {
+  let pending: Set<any> | undefined;
+  for (const effect of effects) {
+    if (effect.kind === 'builtin' && effect.type === XSTATE_SPAWN) {
+      (pending ??= new Set(previous)).add(effect.actor);
+    } else if (
+      effect.kind === 'builtin' &&
+      effect.type === XSTATE_STOP_EFFECT
+    ) {
+      if (previous || pending)
+        (pending ??= new Set(previous)).delete(effect.actor);
+    }
+  }
+  if (!pending) return previous;
+  return pending.size ? Array.from(pending) : undefined;
+}
+
+/** Records unexecuted spawns for a pure transition or microstep. @internal */
+export function setPendingInitialActors(
+  snapshot: Snapshot<unknown>,
+  effects: readonly any[],
+  previous?: readonly any[]
+): readonly any[] | undefined {
+  const pending = collectPendingSpawnedActors(effects, previous);
+  if (pending) {
+    pendingInitialActors.set(snapshot, pending);
+  }
+  return pending;
+}
+
+/** Reads unexecuted spawns for a pure initialTransition() or transition() snapshot. @internal */
+export function getPendingInitialActors(
+  snapshot: Snapshot<unknown>
+): readonly any[] | undefined {
+  return pendingInitialActors.get(snapshot);
+}
 
 function copyRegisteredActors(
   system: AnyActor['system'],
@@ -175,6 +263,7 @@ export function createSnapshotSystem(
     Object.create(baseExecutionSystem),
     {
       children: registeredActors,
+      _peekChildren: () => registeredActors,
       keyedActors,
       reverseKeyedActors,
       _snapshot: { ...(baseState?.snapshot ?? baseSystem._snapshot) },
@@ -201,9 +290,14 @@ export function createSnapshotSystem(
       },
       _set: (registryKey: PropertyKey, actor: AnyActor) => {
         const existing = keyedActors.get(registryKey);
-        assertRegistryKeyAvailable(registryKey, existing, actor);
+        if (existing && !isStoppedRegistryActor(system, existing)) {
+          assertRegistryKeyAvailable(registryKey, existing, actor);
+        }
         if (existing !== actor) {
           committedKeys ??= new Map(keyedActors);
+          if (existing && reverseKeyedActors.get(existing) === registryKey) {
+            reverseKeyedActors.delete(existing);
+          }
         }
         keyedActors.set(registryKey, actor);
         reverseKeyedActors.set(actor, registryKey);
@@ -319,9 +413,11 @@ function forkFacilities(
       value:
         key === 'runtime'
           ? owner.runtime
-          : key === '_timerMap' && timers
-            ? { ...timers }
-            : undefined
+          : key === '_timerEvents' && (from as any)._timerEvents
+            ? { ...(from as any)._timerEvents }
+            : key === '_timerMap' && timers
+              ? { ...timers }
+              : undefined
     });
   }
   executionOwners.set(system, owner);

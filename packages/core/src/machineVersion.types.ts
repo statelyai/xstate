@@ -20,6 +20,7 @@ export type PersistedMachineSnapshot = {
   nextTimerId?: number;
   nextTimerOccurrence?: number;
   stateInputs?: Record<string, Record<string, unknown>>;
+  parallelRegionOutputs?: Record<string, { output?: unknown }>;
   machine?: { id: string; version: string };
   [key: string]: unknown;
 };

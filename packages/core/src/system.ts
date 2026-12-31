@@ -17,13 +17,19 @@ import {
 } from './types.ts';
 import type { HomomorphicOmit } from './typeUtils.ts';
 import { XSTATE_TIMER } from './constants.ts';
-import { getScheduledTimerKey, matchesTimerOccurrence } from './timerKey.ts';
+import {
+  getBuiltInTimerIdentity,
+  getScheduledTimerKey,
+  matchesScheduledTimerKey,
+  matchesTimerOccurrence
+} from './timerKey.ts';
 import { addSub, isFn, isStr, noop, toObserver } from './utils.ts';
 import { reportUnhandledError } from './reportUnhandledError.ts';
 import { attachAmbientInspector } from './inspectionAmbient.ts';
 import {
   assertRegistryKeyAvailable,
-  markSystemSnapshotDirty
+  markSystemSnapshotDirty,
+  isStoppedRegistryActor
 } from './snapshotActorRef.ts';
 import {
   createMissingAddressError,
@@ -563,6 +569,12 @@ interface RuntimeSystem<T extends ActorSystemInfo> extends ActorSystemRuntime {
   _reverseKeyedActors?: WeakMap<AnyActor, keyof T['actors']>;
   _inspectionObservers?: Set<Observer<InspectionEvent>>;
   _timerMap?: { [id: ScheduledTimerId]: number };
+  _timerEvents?: {
+    [id: ScheduledTimerId]: {
+      event: EventObject;
+      sessionId: string | undefined;
+    };
+  };
   _rejectionListeners?: Set<(rejection: EventRejection) => void>;
   _emissionListeners?: Set<(emission: ActorEmission) => void>;
 }
@@ -599,9 +611,9 @@ function recordTimerSend(
   sys: any,
   source: AnyActor,
   key: TimerKey,
-  delay: number
+  delay: number,
+  timer = findLogicalTimer(source, key)
 ): void {
-  const timer = findLogicalTimer(source, key);
   if (timer) {
     recordSent(
       sys,
@@ -631,7 +643,7 @@ function notifySet<T>(
 }
 
 type RegistryUpdate<TKey> =
-  | { type: 'set'; key: TKey; actor: AnyActor }
+  | { type: 'set'; key: TKey; actor: AnyActor; replaces?: AnyActor }
   | { type: 'unregister'; key: TKey | undefined; actor: AnyActor };
 
 interface RuntimeSystemOptions<T extends ActorSystemInfo> {
@@ -676,7 +688,7 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
         this.registryUpdates = undefined;
         for (const update of updates) {
           if (update.type === 'set') {
-            this._set(update.key, update.actor);
+            this._set(update.key, update.actor, update.replaces);
           } else {
             this._unregister(update.actor);
           }
@@ -775,12 +787,9 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     const actors = new Map(this._keyedActors);
     for (const update of updates) {
       if (update.type === 'set') {
-        if (checkConflicts) {
-          assertRegistryKeyAvailable(
-            update.key,
-            actors.get(update.key),
-            update.actor
-          );
+        const existing = actors.get(update.key);
+        if (checkConflicts && existing !== update.replaces) {
+          assertRegistryKeyAvailable(update.key, existing, update.actor);
         }
         actors.set(update.key, update.actor);
       } else if (
@@ -821,9 +830,10 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   public schedule(source: AnyActor, key: TimerKey, delay: number): void {
     const scheduledTimerId = createScheduledTimerId(source, key);
     if (this._timerMap?.[scheduledTimerId] !== undefined) {
-      this.cancel(source, key);
+      this.cancelScheduledTimer(scheduledTimerId);
     }
-    recordTimerSend(this, source, key, delay);
+    const logicalTimer = findLogicalTimer(source, key);
+    recordTimerSend(this, source, key, delay, logicalTimer);
 
     const scheduledAt = clockNow(this);
     if (this._snapshot._scheduledTimers === emptyScheduledTimers) {
@@ -836,11 +846,20 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
       scheduledAt,
       dueAt: scheduledAt + delay
     };
+    if ('event' in key) {
+      (this._timerEvents ??= {})[scheduledTimerId] = {
+        event: logicalTimer?.event ?? key.event,
+        sessionId: source.sessionId
+      };
+    }
     markSystemSnapshotDirty(this);
 
     (this._timerMap ??= {})[scheduledTimerId] = this._clock.setTimeout(() => {
       if (this._timerMap) {
         delete this._timerMap[scheduledTimerId];
+      }
+      if (this._timerEvents) {
+        delete this._timerEvents[scheduledTimerId];
       }
       delete this._snapshot._scheduledTimers[scheduledTimerId];
       markSystemSnapshotDirty(this);
@@ -848,11 +867,13 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     }, delay);
   }
 
-  public cancel(source: AnyActor, key: TimerKey): void {
-    const scheduledTimerId = createScheduledTimerId(source, key);
+  private cancelScheduledTimer(scheduledTimerId: ScheduledTimerId): void {
     const timeout = this._timerMap?.[scheduledTimerId];
     if (this._timerMap) {
       delete this._timerMap[scheduledTimerId];
+    }
+    if (this._timerEvents) {
+      delete this._timerEvents[scheduledTimerId];
     }
     if (this._snapshot._scheduledTimers !== emptyScheduledTimers) {
       delete this._snapshot._scheduledTimers[scheduledTimerId];
@@ -863,11 +884,42 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
     }
   }
 
+  public cancel(source: AnyActor, key: TimerKey): void {
+    if ('event' in key) {
+      const identity = getBuiltInTimerIdentity(key.event);
+      // A complete built-in identity addresses one slot. Check the original
+      // event as well, since an invocation session may have changed.
+      if (
+        identity &&
+        Object.keys(identity).every((field) => Object.hasOwn(key.event, field))
+      ) {
+        const id = createScheduledTimerId(source, key);
+        const timer = this._timerEvents?.[id];
+        if (timer && matchesScheduledTimerKey({ event: timer.event }, key)) {
+          this.cancelScheduledTimer(id);
+        }
+        return;
+      }
+      for (const id in this._timerEvents) {
+        const timerId = id as ScheduledTimerId;
+        const timer = this._timerEvents[timerId];
+        if (
+          timer.sessionId === source.sessionId &&
+          matchesScheduledTimerKey({ event: timer.event }, key)
+        ) {
+          this.cancelScheduledTimer(timerId);
+        }
+      }
+      return;
+    }
+    this.cancelScheduledTimer(createScheduledTimerId(source, key));
+  }
+
   public cancelAll(actor: AnyActor): void {
     for (const id in this._snapshot._scheduledTimers) {
       const t = this._snapshot._scheduledTimers[id as ScheduledTimerId];
       if (t.source === actor) {
-        this.cancel(actor, t.key);
+        this.cancelScheduledTimer(id as ScheduledTimerId);
       }
     }
   }
@@ -963,18 +1015,38 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
 
   public _set<K extends keyof T['actors']>(
     registryKey: K,
-    actor: AnyActor
+    actor: AnyActor,
+    replaces?: AnyActor
   ): void {
     const existing = this.getRegistryActor(registryKey);
-    assertRegistryKeyAvailable(registryKey, existing, actor);
+    if (
+      existing &&
+      existing !== replaces &&
+      !isStoppedRegistryActor(this, existing)
+    ) {
+      assertRegistryKeyAvailable(registryKey, existing, actor);
+    }
 
     if (this.registryUpdates) {
       if (existing !== actor) {
-        this.registryUpdates.push({ type: 'set', key: registryKey, actor });
+        this.registryUpdates.push({
+          type: 'set',
+          key: registryKey,
+          actor,
+          replaces: existing
+        });
       }
       return;
     }
 
+    // Replacing a key does not stop or unregister the original live actor.
+    if (
+      existing &&
+      existing !== actor &&
+      this._reverseKeyedActors?.get(existing) === registryKey
+    ) {
+      this._reverseKeyedActors.delete(existing);
+    }
     (this._keyedActors ??= new Map()).set(registryKey, actor);
     (this._reverseKeyedActors ??= new WeakMap()).set(actor, registryKey);
     if (existing !== actor) {

@@ -5,7 +5,13 @@ import {
   EventObject,
   Snapshot
 } from '../index.ts';
-import { StatePath, Steps, TraversalOptions, TraversalEvent } from './types.ts';
+import {
+  EventFromTraversal,
+  StatePath,
+  Steps,
+  TraversalOptions,
+  TraversalEvent
+} from './types.ts';
 import { resolveTraversalOptions } from './graph.ts';
 import { alterPath } from './alterPath.ts';
 import { createMockActorScope } from './actorScope.ts';
@@ -19,7 +25,37 @@ export function getPathsFromEvents<
   TSystem extends ActorSystem<any> = ActorSystem<any>
 >(
   logic: ActorLogic<TSnapshot, TEvent, TInput, TSystem>,
-  events: TEvent[],
+  events: readonly NoInfer<TEvent>[],
+  options?: Omit<TraversalOptions<TSnapshot, TEvent, TInput>, 'events'> & {
+    events?:
+      | readonly TraversalEvent<TSnapshot, TEvent>[]
+      | ((state: TSnapshot) => readonly TraversalEvent<TSnapshot, TEvent>[]);
+  }
+): Array<StatePath<TSnapshot, TEvent>>;
+export function getPathsFromEvents<
+  TSnapshot extends Snapshot<unknown>,
+  TEvent extends EventObject,
+  TInput,
+  TSystem extends ActorSystem<any> = ActorSystem<any>,
+  const TEvents extends readonly TraversalEvent<TSnapshot, TEvent>[] =
+    readonly TEvent[]
+>(
+  logic: ActorLogic<TSnapshot, TEvent, TInput, TSystem>,
+  events: TEvents,
+  options?: Omit<TraversalOptions<TSnapshot, TEvent, TInput>, 'events'> & {
+    events?:
+      | readonly TraversalEvent<TSnapshot, TEvent>[]
+      | ((state: TSnapshot) => readonly TraversalEvent<TSnapshot, TEvent>[]);
+  }
+): Array<StatePath<TSnapshot, EventFromTraversal<TSnapshot, TEvent, TEvents>>>;
+export function getPathsFromEvents<
+  TSnapshot extends Snapshot<unknown>,
+  TEvent extends EventObject,
+  TInput,
+  TSystem extends ActorSystem<any> = ActorSystem<any>
+>(
+  logic: ActorLogic<TSnapshot, TEvent, TInput, TSystem>,
+  events: readonly TEvent[],
   options?: Omit<TraversalOptions<TSnapshot, TEvent, TInput>, 'events'> & {
     events?:
       | readonly TraversalEvent<TSnapshot, TEvent>[]

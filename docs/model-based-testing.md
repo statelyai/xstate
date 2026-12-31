@@ -213,7 +213,7 @@ precomputed paths. Supply event payloads as functions such as
 
 ### Generate paths without running them
 
-`xstate/graph` generates paths and does not run them. `getShortestPaths(logic, options)`, `getSimplePaths(logic, options)`, and `getPathsFromEvents(logic, events, options)` return `{ state, steps, weight }` objects. Pass any of them to `testPaths()` to run them against the implementation:
+`xstate/graph` generates paths and does not run them. `getShortestPaths(logic, options)`, `getSimplePaths(logic, options)`, and `getPathsFromEvents(logic, events, options)` return `{ state, steps, weight }` objects. Pass any of them to `testPaths()` to run them against the implementation. Paths that contain synthetic events need a `@statelyai/test` version later than 2.0.0-beta.9:
 
 ```ts
 import { getShortestPaths } from 'xstate/graph';
@@ -254,13 +254,71 @@ const paths = getShortestPaths(cartMachine, {
 
 An event array or a callback returning events still replaces all defaults. Its element types must include every event type that requires a payload. Include synthetic events explicitly when using this mode, for example with `getAllOwnEvents(snapshot)`. A broadly annotated array can declare event variants it never returns; TypeScript cannot prove its runtime contents.
 
-`getPathsFromEvents()` replays the supplied typed sequence and does not require cases for unrelated events.
+The returned steps are typed with the machine's own events plus the synthetic events in your list, so you can narrow on `event.type` when you replay a path. Each path starts with an `xstate.init` step, which has no event to replay:
+
+```ts
+import { createActor, createAsyncLogic, createMachine, types } from 'xstate';
+import { getShortestPaths } from 'xstate/graph';
+
+const createCheckout = (charge: () => Promise<string>) =>
+  createMachine({
+    id: 'checkout',
+    schemas: { events: { SUBMIT: types<{ total: number }>() } },
+    initial: 'cart',
+    states: {
+      cart: { on: { SUBMIT: { target: 'paying' } } },
+      paying: {
+        invoke: {
+          id: 'payment',
+          src: createAsyncLogic({ run: charge }),
+          onDone: { target: 'paid' }
+        }
+      },
+      paid: {}
+    }
+  });
+
+const paths = getShortestPaths(
+  createCheckout(async () => 'receipt'),
+  {
+    events: [
+      { type: 'SUBMIT', total: 10 },
+      { type: 'xstate.done.actor', actorId: 'payment', output: 'receipt' }
+    ]
+  }
+);
+
+for (const path of paths) {
+  // Let the test decide when the payment finishes.
+  let finishPayment = (_receipt: string) => {};
+  const payment = new Promise<string>((resolve) => {
+    finishPayment = resolve;
+  });
+  const actor = createActor(createCheckout(() => payment)).start();
+
+  for (const { event, state } of path.steps.slice(1)) {
+    if (event.type === 'xstate.done.actor') {
+      console.log(`finishing ${event.actorId}`);
+      finishPayment(String(event.output));
+      await new Promise((resolve) => setTimeout(resolve));
+    } else {
+      actor.send(event);
+    }
+    expect(actor.getSnapshot().value).toEqual(state.value);
+  }
+  actor.stop();
+}
+```
+
+With an `events` map or the default events, steps are typed with the machine's own events only, although they can also contain synthetic events at runtime. Pass a list or a callback to get the synthetic types.
+
+`getPathsFromEvents()` replays the supplied typed sequence, including synthetic events, and does not require cases for unrelated events.
 
 Let discovery functions infer their type arguments when supplying event lists. Custom callbacks annotated as `PathGenerator` use the same required-case checks.
 
 Traversal covers the supplied samples, not every possible payload. TypeScript event types are erased at runtime; JavaScript callers must supply payload cases explicitly. Traversal does not infer required fields from erased types or validate payloads against schemas. Empty case arrays throw when their event type is applicable. Transition exceptions abort path discovery with the failing state, event, and original error as `cause`.
 
-The default traversal key includes state value, nonempty root context, state inputs and remembered history. A custom `serializeState` deliberately identifies snapshots as the same exploration state; preserve every distinction that can change the behavior being checked. Single-machine traversal does not explore child actor execution or timer interleavings.
+The default traversal key includes state value, nonempty root context, state inputs, remembered history, and outputs from completed parallel regions. A custom `serializeState` deliberately identifies snapshots as the same exploration state; preserve every distinction that can change the behavior being checked. Single-machine traversal does not explore child actor execution or timer interleavings.
 
 Static directed graphs omit function transitions whose targets require execution and report them through `analysis.diagnostics`; `analysis.transitionTargetsComplete` is false. Microstep inspection records their resolved targets instead.
 

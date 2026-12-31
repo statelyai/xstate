@@ -11,6 +11,7 @@ import type { RejectionFromLogic, TransitionRejection } from './rejections.ts';
 import { Mailbox } from './Mailbox.ts';
 import {
   ask,
+  askErrorObserver,
   notifyAskMacrostep,
   notifyAskUnstartedStop,
   type AskableEventFromLogic,
@@ -21,7 +22,9 @@ import { isMachineSnapshot } from './State.ts';
 import {
   XSTATE_REJECTION,
   XSTATE_SPAWN,
+  XSTATE_START,
   XSTATE_STOP,
+  XSTATE_STOP_EFFECT,
   XSTATE_TIMER
 } from './constants.ts';
 import {
@@ -29,6 +32,7 @@ import {
   createErrorActorEvent,
   createInitEvent
 } from './eventUtils.ts';
+import { stopActor as stopActorLocally } from './runtimeHelpers.ts';
 import { reportUnhandledError } from './reportUnhandledError.ts';
 import { symbolObservable } from './symbolObservable.ts';
 import {
@@ -163,6 +167,7 @@ export enum ProcessingStatus {
 
 const maxNativeTimeout = 2_147_483_647;
 const longTimers = new WeakMap<object, ReturnType<typeof setTimeout>>();
+const observedErrorActors = new WeakSet<object>();
 
 function createLongTimeout(callback: () => void, delay: number) {
   const handle = {};
@@ -244,6 +249,19 @@ function executeAction(a: any, action: ExecutableEffect): void {
           }
         });
       }
+    } catch (error) {
+      // The committed snapshot no longer owns the removed child. Finish a
+      // failed runtime stop locally before recovery can start its replacement.
+      if (
+        isBuiltInExecutableEffect(action) &&
+        action.type === XSTATE_STOP_EFFECT &&
+        action.actor._parent === a &&
+        action.actor._processingStatus !== ProcessingStatus.Stopped &&
+        a.system.runtime?.stopActor
+      ) {
+        safeCall(stopActorLocally, action.actor);
+      }
+      throw error;
     } finally {
       executingCustomAction = save;
     }
@@ -258,9 +276,18 @@ function executeAction(a: any, action: ExecutableEffect): void {
   }
 }
 
-function runEffects(a: any, effects: readonly ExecutableEffect[]): void {
-  for (const effect of effects) {
-    executeAction(a, effect);
+function runEffects(
+  a: any,
+  effects: readonly ExecutableEffect[],
+  onInterrupted?: (remaining: readonly ExecutableEffect[]) => void
+): void {
+  for (let i = 0; i < effects.length; i++) {
+    try {
+      executeAction(a, effects[i]);
+    } catch (error) {
+      onInterrupted?.(effects.slice(i + 1));
+      throw error;
+    }
   }
 }
 
@@ -294,17 +321,19 @@ function commitTransition(
   a: any,
   snapshot: any,
   effects: readonly any[],
-  event: EventObject
+  event: EventObject,
+  onInterrupted?: (remaining: readonly ExecutableEffect[]) => void
 ): void {
   a._setSnapshot(snapshot);
-  runEffects(a, effects);
+  runEffects(a, effects, onInterrupted);
   updateActor(a, snapshot, event);
 }
 
 function tryRecover(
   a: any,
   err: unknown,
-  snapshot = a._snapshot
+  snapshot = a._snapshot,
+  interruptedEffects: readonly ExecutableEffect[] = []
 ): boolean | ContractViolationError {
   const errorEvent = a.logic.getExecutionErrorEvent?.(snapshot, err);
   if (!errorEvent) {
@@ -321,7 +350,29 @@ function tryRecover(
       )
     );
     const rejection = takeRejection(a, effects);
-    commitTransition(a, nextSnapshot, effects, errorEvent);
+    // The failed effect left a committed snapshot but unfinished child lifecycles.
+    // Stop removed children first. Start retained children after recovery effects.
+    const lifecycle = isMachineSnapshot(nextSnapshot)
+      ? interruptedEffects.filter(
+          (effect) =>
+            isBuiltInExecutableEffect(effect) &&
+            (effect.type === XSTATE_STOP_EFFECT ||
+              ((effect.type === XSTATE_SPAWN || effect.type === XSTATE_START) &&
+                nextSnapshot.children[effect.actor.id] === effect.actor))
+        )
+      : [];
+    commitTransition(
+      a,
+      nextSnapshot,
+      lifecycle.length
+        ? [
+            ...lifecycle.filter((effect) => effect.type === XSTATE_STOP_EFFECT),
+            ...effects,
+            ...lifecycle.filter((effect) => effect.type !== XSTATE_STOP_EFFECT)
+          ]
+        : effects,
+      errorEvent
+    );
     reportRejections(a, rejection);
     return true;
   } catch (error) {
@@ -335,9 +386,10 @@ function recoverOrError(
   a: any,
   err: unknown,
   snapshot = a._snapshot,
-  previousSnapshot?: any
+  previousSnapshot?: any,
+  interruptedEffects?: readonly ExecutableEffect[]
 ): boolean {
-  const recovery = tryRecover(a, err, snapshot);
+  const recovery = tryRecover(a, err, snapshot, interruptedEffects);
   if (recovery === true) {
     return true;
   }
@@ -476,9 +528,11 @@ function errorActor(
     reportError ||= !handled;
     a.observers.clear();
   }
-  if (reportError) {
+  // Both startup and error observation use the original actor through a proxy.
+  const actor = a.ref;
+  if (reportError && !observedErrorActors.has(actor)) {
     setTimeout(() => {
-      if (!a._errorObserved) {
+      if (!observedErrorActors.has(actor)) {
         reportUnhandledError(err);
       }
     });
@@ -613,6 +667,7 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
   const prev = a._snapshot;
   let snap = prev;
   let computed = false;
+  let interruptedEffects: readonly ExecutableEffect[] | undefined;
   let rejection: RejectionEmittedEvent | undefined;
   try {
     const res = finalizeTransitionResult(
@@ -656,7 +711,9 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
     }
     snap = next;
     rejection = takeRejection(a, effects);
-    commitTransition(a, snap, effects, event);
+    commitTransition(a, snap, effects, event, (remaining) => {
+      interruptedEffects = remaining;
+    });
     reportRejections(a, rejection);
   } catch (err) {
     if (!computed) {
@@ -674,7 +731,8 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
         a,
         err,
         computed ? snap : undefined,
-        computed ? prev : undefined
+        computed ? prev : undefined,
+        interruptedEffects
       )
     ) {
       // Recovery failed: the original event's inspection keeps its reasons.
@@ -778,7 +836,18 @@ function startActorImpl(a: any): any {
     const timers: readonly LogicalTimer[] = a._snapshot.timers ?? [];
     const wall = !a.system._clock.now;
     const now = Date.now();
-    for (const t of timers) {
+    // Overdue wall-clock timers share a zero delay. Sort only those slots
+    // so future and restarted timers keep their snapshot order.
+    const deadline = (t: LogicalTimer) => (t.scheduledAt ?? Infinity) + t.delay;
+    const overdue =
+      wall && timers.length > 1
+        ? timers
+            .filter((t) => deadline(t) <= now)
+            .sort((x, y) => deadline(x) - deadline(y))
+        : undefined;
+    let index = 0;
+    for (const timer of timers) {
+      const t = overdue && deadline(timer) <= now ? overdue[index++] : timer;
       a.system.scheduleTimer(
         a,
         { ...getTimerKey(t), occurrence: t.occurrence },
@@ -1001,8 +1070,10 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   private _mailboxStarted = false;
 
   private observers?: Set<Observer<SnapshotFrom<TLogic>>>;
-  /** Whether a consumer subscribed to this actor's error after it errored. */
-  private _errorObserved = false;
+  /** @internal Marks this actor's error as observed without mutating `this`. */
+  public _markErrorObserved(): void {
+    observedErrorActors.add(this.ref);
+  }
   private eventListeners:
     | Map<string, Set<(emittedEvent: EmittedFrom<TLogic>) => void>>
     | undefined;
@@ -1245,6 +1316,13 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     errorListener?: (error: any) => void,
     completeListener?: () => void
   ): Subscription {
+    if (
+      nextListenerOrObserver === askErrorObserver &&
+      (this._snapshot as Snapshot<unknown>)?.status === 'error'
+    ) {
+      this._markErrorObserved();
+      return { unsubscribe: noop };
+    }
     const observer = toObserver(
       nextListenerOrObserver,
       errorListener,
@@ -1269,7 +1347,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       safeCall(observer.complete);
     } else if (observer.error) {
       if (!observer.passive) {
-        this._errorObserved = true;
+        this._markErrorObserved();
       }
       safeCall(observer.error, snap.error);
     }
@@ -1413,30 +1491,14 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       return;
     }
     this._stop();
-    for (const child of Object.values<any>(
-      (this._snapshot as any)?.children ?? {}
-    )) {
-      if (child?._parent === this) {
-        this.system.discardActorRef(child);
-      }
-    }
-    for (const effect of this._initialEffects ?? []) {
-      if (
-        isBuiltInExecutableEffect(effect) &&
-        effect.type === XSTATE_SPAWN &&
-        effect.actor._parent === this
-      ) {
-        this.system.discardActorRef(effect.actor);
-      }
-    }
-    this._initialEffects = this._deferred = undefined;
   }
 
   /** @internal */
   public _stop(): this {
     if (this._processingStatus !== ProcessingStatus.Stopped) {
       this.mailbox?.clear();
-      if (this._processingStatus === ProcessingStatus.NotStarted) {
+      const unstarted = this._processingStatus === ProcessingStatus.NotStarted;
+      if (unstarted) {
         this._processingStatus = ProcessingStatus.Stopped;
         notifyAskUnstartedStop(this);
         for (const observer of this.observers ?? emptyInspectionRecords) {
@@ -1447,6 +1509,25 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
         this._send({ type: XSTATE_STOP } as EventFromLogic<TLogic>);
       }
       this.system._unregister(this);
+      if (unstarted) {
+        for (const child of Object.values<any>(
+          (this._snapshot as any)?.children ?? {}
+        )) {
+          if (child?._parent === this) {
+            this.system.discardActorRef(child);
+          }
+        }
+        for (const effect of this._initialEffects ?? []) {
+          if (
+            isBuiltInExecutableEffect(effect) &&
+            effect.type === XSTATE_SPAWN &&
+            effect.actor._parent === this
+          ) {
+            this.system.discardActorRef(effect.actor);
+          }
+        }
+        this._initialEffects = this._deferred = undefined;
+      }
     }
     return this;
   }
