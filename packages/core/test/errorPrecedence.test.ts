@@ -718,7 +718,7 @@ it.each([true, false])(
   async (handled) => {
     const parent = createActor(
       createStepLogic({
-        context: 0,
+        context: NaN,
         run: ({ event }) => {
           if (handled && event.type === 'xstate.error.actor')
             return { context: 1 };
@@ -740,7 +740,7 @@ it.each([true, false])(
     child.send({ type: 'FAIL' });
     await sleep(10);
     expect(parent.getSnapshot().status).toBe('active');
-    expect(parent.getSnapshot().context).toBe(handled ? 1 : 0);
+    expect(parent.getSnapshot().context).toBe(handled ? 1 : NaN);
     if (handled) expect(reported).not.toHaveBeenCalled();
     else expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
     parent.stop();
@@ -832,6 +832,36 @@ it('reports a passive child failure ignored by a callback parent', async () => {
   child.subscribe({ passive: true, error: () => {} });
   child.start();
   child.send({ type: 'FAIL' });
+  await sleep(10);
+  expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
+  parent.stop();
+});
+
+it('reports the original child error if the runtime throws during delivery', async () => {
+  const deliveryFailure = new Error('delivery failed');
+  const parent = createActor(
+    createMachine({
+      invoke: {
+        id: 'child',
+        src: createMachine({
+          on: {
+            FAIL: () => {
+              throw boom;
+            }
+          }
+        })
+      }
+    })
+  ).start();
+  parent.system.runtime = {
+    sendEvent(source, target, event) {
+      if (event.type === 'xstate.error.actor') throw deliveryFailure;
+      deliverEvent(source, target, event);
+    }
+  };
+  const child = parent.getSnapshot().children.child!;
+  child.subscribe({ passive: true, error: () => {} });
+  expect(() => child.send({ type: 'FAIL' })).toThrow(deliveryFailure);
   await sleep(10);
   expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
   parent.stop();

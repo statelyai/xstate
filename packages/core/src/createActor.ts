@@ -563,7 +563,13 @@ function errorActor(
         a._markErrorObserved();
       });
     }
-    const delivery = relayChildLifecycleEvent(a, a._parent, failure);
+    let delivery: void | PromiseLike<void>;
+    try {
+      delivery = relayChildLifecycleEvent(a, a._parent, failure);
+    } catch (cause) {
+      if (reportError && !Object.is(cause, err)) scheduleReport();
+      throw cause;
+    }
     if (delegated && delivery) {
       // A runtime may deliver the failure after the current turn.
       void Promise.resolve(delivery).then(scheduleReport, (cause) => {
@@ -718,7 +724,8 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
       (effects.length ||
         ('machine' in prev
           ? next !== prev
-          : next.context !== prev.context || next.status !== prev.status))
+          : !Object.is(next.context, prev.context) ||
+            next.status !== prev.status))
     ) {
       delegatedErrors.get(event)?.();
       delegatedErrors.delete(event);
