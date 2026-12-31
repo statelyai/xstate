@@ -584,12 +584,10 @@ function persistSnapshotFromLogic<
       // Commit before wrapped effects can trigger another event. Subscribers can
       // already have committed a newer eligible event before effects begin.
       const persistEffect = () => {
-        if (
-          revision <= internals.lastScheduledRevision ||
-          historyVersion !== internals.historyVersion
-        )
-          return;
+        if (revision <= internals.lastScheduledRevision) return;
         internals.lastScheduledRevision = revision;
+        // A subscriber cleared the storage after this event was handled
+        if (historyVersion !== internals.historyVersion) return;
         if (throttleMs > 0) {
           internals.pendingContext = nextSnapshot.context;
           scheduleFlush(internals, throttleMs);

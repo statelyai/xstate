@@ -197,6 +197,27 @@ describe('persistence lifecycle regressions', () => {
     }
   );
 
+  it('keeps the live state when a subscriber clears storage during a read', async () => {
+    const storage = createMockStorage();
+    storage.setItem(
+      'counter',
+      JSON.stringify({ context: { count: 1 }, version: 0 })
+    );
+    const store = createStore({
+      context: { count: 0 },
+      on: { inc: (context) => ({ count: context.count + 1 }) }
+    }).with(persist({ name: 'counter', storage }));
+
+    const read = rehydrateStore(store);
+    const subscription = store.subscribe(() => clearStorage(store));
+    store.trigger.inc();
+    subscription.unsubscribe();
+    await read;
+
+    expect(store.getSnapshot().context.count).toBe(2);
+    expect(storage.getItem('counter')).toBeNull();
+  });
+
   it.each(['effect', 'subscriber'] as const)(
     'keeps nested events in the new history after clearing (%s)',
     async (nestedFrom) => {
