@@ -369,14 +369,12 @@ it.each([
       actor.stop();
       actor = restoreActor(machine, persisted, { clock }).start();
       expect(actor.getSnapshot().children.slot).toBeUndefined();
-      expect(actor.getSnapshot().timers[0].event).not.toHaveProperty(
-        'sessionId'
-      );
+      expect(actor.getSnapshot().timers).toHaveLength(0);
     }
     actor.send({ type: 'start' });
     const before = actor.getSnapshot();
     const child = before.children.slot!;
-    expect(before.timers).toHaveLength(1);
+    expect(before.timers).toHaveLength(timed ? 1 : 0);
     if (timed) {
       expect(before.timers[0].event).toHaveProperty(
         'sessionId',

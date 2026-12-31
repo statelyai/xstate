@@ -62,6 +62,7 @@ import {
   StateValue,
   TransitionDefinition,
   TimerKey,
+  LogicalTimer,
   AnyAction,
   AnyTransitionConfig,
   AnyActor,
@@ -86,6 +87,9 @@ import {
   createEmitEffect,
   createSendToEffect,
   deriveDeferredStarts,
+  getInvokeTimeout,
+  getTimeoutChild,
+  retireInvokeTimeouts,
   mergeContextPatch,
   resolveActionsWithContext
 } from './transitionActions.ts';
@@ -388,6 +392,39 @@ export function isInFinalState(
 }
 
 export const isStateId = (str: string) => str[0] === STATE_IDENTIFIER;
+
+export function isStaleInvokeTimeout(
+  timer: LogicalTimer,
+  children: AnyMachineSnapshot['children'],
+  restoredNodes?: AnyStateNode[]
+): boolean {
+  const timeout = getInvokeTimeout(timer);
+  if (!timeout) return false;
+  const child = getTimeoutChild(children, timeout.actorId);
+  if (!child || child.sessionId !== timeout.sessionId) return true;
+  if (!restoredNodes) return false;
+  return !restoredNodes.some((node) =>
+    node.invoke.some(({ id, timeout: delay, logic }) => {
+      if (id !== timeout.actorId || delay === undefined) return false;
+      if (isFn(logic) || child.src === logic) return true;
+      const actors = node.machine.sources.actors;
+      if (isStr(child.src)) {
+        return (
+          !isStr(logic) &&
+          Object.hasOwn(actors, child.src) &&
+          actors[child.src] === logic
+        );
+      }
+      return (
+        isStr(logic) &&
+        '_invoked' in child &&
+        child._invoked === true &&
+        Object.hasOwn(actors, logic) &&
+        child.src === actors[logic]
+      );
+    })
+  );
+}
 
 export function matchesActorSession(
   event: EventObject,
@@ -2693,8 +2730,15 @@ export function macrostep(
     const children = { ...nextSnapshot.children };
     delete children[actorId!];
     actorScope.system._unregister(child);
-    nextSnapshot = cloneMachineSnapshot(nextSnapshot, { children });
+    const effects: ExecutableEffect[] = [];
+    nextSnapshot = retireInvokeTimeouts(
+      nextSnapshot,
+      cloneMachineSnapshot(nextSnapshot, { children }),
+      actorScope,
+      effects
+    );
     patchLastMicrostep(nextSnapshot);
+    if (effects.length) patchLastMicrostep(nextSnapshot, effects);
   }
 
   function completeMacrostep(checkInvariants = true) {
@@ -2780,6 +2824,10 @@ export function macrostep(
     const timer = nextSnapshot.timers[index];
     const timers = nextSnapshot.timers.filter((_, i) => i !== index);
     nextSnapshot = cloneMachineSnapshot(nextSnapshot, { timers });
+    if (isStaleInvokeTimeout(timer, nextSnapshot.children)) {
+      addMicrostep([nextSnapshot, []], []);
+      return completeMacrostep();
+    }
     if (timer.type === '@xstate.raise') {
       delayedEvent = timer.event;
       internalQueue.push(timer.event);
