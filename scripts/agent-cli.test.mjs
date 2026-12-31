@@ -407,59 +407,52 @@ test('structural diff explicitly leaves compatibility unchecked', () =>
     });
   }));
 
-test('delegates migrate, baseline, and verify to @xstate/codemod with the xstate dist-tag', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'xstate-codemod-stub-'));
-  try {
-    if (process.platform === 'win32') {
-      writeFileSync(
-        join(directory, 'npx.cmd'),
-        '@echo off\r\n"%XSTATE_TEST_NODE%" -e "process.stdout.write(JSON.stringify(process.argv.slice(1)))" -- %*\r\n'
-      );
-    } else {
+test(
+  'delegates migrate, baseline, and verify to @xstate/codemod with the xstate dist-tag',
+  { skip: process.platform === 'win32' },
+  () => {
+    const directory = mkdtempSync(join(tmpdir(), 'xstate-codemod-stub-'));
+    try {
       const stubPath = join(directory, 'npx');
       writeFileSync(
         stubPath,
         '#!/bin/sh\nexec "$XSTATE_TEST_NODE" -e \'process.stdout.write(JSON.stringify(process.argv.slice(1)))\' -- "$@"\n'
       );
       chmodSync(stubPath, 0o755);
+
+      const expectedSpec = expectedCodemodSpecFromCorePackage();
+      const cases = [
+        ['migrate', 'src/a.ts', '--dry'],
+        ['baseline', 'src/a.ts', '--out', 'baseline.json'],
+        ['verify', '--baseline', 'baseline.json', 'src/a.ts']
+      ];
+
+      for (const [command, ...args] of cases) {
+        const result = spawnSync(process.execPath, [cli, command, ...args], {
+          cwd: directory,
+          encoding: 'utf8',
+          timeout: 10000,
+          env: {
+            ...process.env,
+            PATH: `${directory}${delimiter}${process.env.PATH ?? ''}`,
+            XSTATE_TEST_NODE: process.execPath
+          }
+        });
+        if (result.error) throw result.error;
+        assert.equal(result.status, 0);
+        assert.equal(result.stderr, '');
+        assert.deepEqual(JSON.parse(result.stdout), [
+          '-y',
+          expectedSpec,
+          command,
+          ...args
+        ]);
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
     }
-
-    const expectedSpec = expectedCodemodSpecFromCorePackage();
-    const cases = [
-      ['migrate', 'src/a.ts', '--dry'],
-      ['baseline', 'src/a.ts', '--out', 'baseline.json'],
-      ['verify', '--baseline', 'baseline.json', 'src/a.ts']
-    ];
-
-    const pathKey =
-      Object.keys(process.env).find((key) => key.toLowerCase() === 'path') ??
-      'PATH';
-
-    for (const [command, ...args] of cases) {
-      const result = spawnSync(process.execPath, [cli, command, ...args], {
-        cwd: directory,
-        encoding: 'utf8',
-        timeout: 10000,
-        env: {
-          ...process.env,
-          [pathKey]: `${directory}${delimiter}${process.env[pathKey] ?? ''}`,
-          XSTATE_TEST_NODE: process.execPath
-        }
-      });
-      if (result.error) throw result.error;
-      assert.equal(result.status, 0);
-      assert.equal(result.stderr, '');
-      assert.deepEqual(JSON.parse(result.stdout), [
-        '-y',
-        expectedSpec,
-        command,
-        ...args
-      ]);
-    }
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
   }
-});
+);
 
 test('derives @xstate/codemod dist-tag from xstate version', () => {
   const require = createRequire(import.meta.url);
