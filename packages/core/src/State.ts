@@ -2,6 +2,7 @@ import type { TransitionCheck, RejectionsFromConfig } from './rejections.ts';
 import { getTimerStart } from './timerClock.ts';
 import { getScheduledTimerKey, getTimerKey } from './timerKey.ts';
 import isDevelopment from '#is-development';
+import { systemLogicMetadata } from './systemLogicMetadata.ts';
 import { xstateError } from './xstateError.ts';
 import {
   getStateValue,
@@ -42,7 +43,9 @@ import {
   matchesState
 } from './utils.ts';
 import {
+  collectPendingSpawnedActors,
   copySnapshotActorRef,
+  getPendingInitialActors,
   getSnapshotActorRef,
   setSnapshotActorRef
 } from './snapshotActorRef.ts';
@@ -811,6 +814,54 @@ export function getPersistedSnapshot<
     (options as { embedChildren?: boolean } | undefined)?.embedChildren !==
     false;
 
+  // ProcessingStatus.Stopped === 2 (avoid circular import from createActor.ts).
+  if (
+    snapshot.status === 'active' &&
+    (snapshotActor as any)?._processingStatus !== 2
+  ) {
+    const ownedHelpers = getAttachedHelpersForOwner(snapshotActor);
+    const pendingInitialActors =
+      getPendingInitialActors(snapshot) ??
+      ((snapshotActor as any)?._initialEffects
+        ? collectPendingSpawnedActors((snapshotActor as any)._initialEffects)
+        : undefined);
+    if (ownedHelpers || pendingInitialActors) {
+      const ownerSessionId = snapshotActor?.sessionId;
+      const checkAttachedHelper = (child: any) => {
+        const sameOwner = ownerSessionId
+          ? child?._parent?.sessionId === ownerSessionId
+          : child?._parent === snapshotActor;
+        if (!sameOwner || child._snapshot?.status !== 'active') {
+          return;
+        }
+        const api = getAttachedHelperApi(child);
+        if (api) {
+          const guidance =
+            api === 'enq.listen()'
+              ? 'Stop it with enq.stop(ref) before persisting, or use pure system transitions with systemLogic.mappers.'
+              : api === 'enq.ask()'
+                ? 'Stop it with enq.stop(ref) before persisting, wait for it to settle, or use invoke with onDone/onError/onSnapshot.'
+                : 'Stop it with enq.stop(ref) before persisting, use invoke with onDone/onError/onSnapshot, or use pure system transitions with systemLogic.mappers.';
+          fail(
+            isDevelopment
+              ? `Cannot persist an actor with an active ${api} helper because its mapper functions cannot be serialized. ${guidance}`
+              : xstateError(84, api)
+          );
+        }
+      };
+      if (ownedHelpers) {
+        for (const child of ownedHelpers) {
+          checkAttachedHelper(child);
+        }
+      }
+      if (pendingInitialActors) {
+        for (const child of pendingInitialActors) {
+          checkAttachedHelper(child);
+        }
+      }
+    }
+  }
+
   for (const id in children) {
     const child = children[id] as any;
     const sourceKey = isStr(child.src) ? child.src : undefined;
@@ -858,9 +909,10 @@ export function getPersistedSnapshot<
     });
   }
 
-  const scheduledTimers = snapshotActor?.system?._clock?.now
-    ? undefined
-    : snapshotActor?.system?._snapshot?._scheduledTimers;
+  const scheduledTimers =
+    !timers.length || snapshotActor?.system?._clock?.now
+      ? undefined
+      : snapshotActor?.system?._snapshot?._scheduledTimers;
   for (const timer of timers) {
     if (isStaleInvokeTimeout(timer, children)) continue;
     let event = timer.event;
@@ -932,6 +984,72 @@ export function getPersistedSnapshot<
   } as any;
 }
 
+interface AttachedHelpersCache {
+  version: number;
+  byOwner: Map<string | object, any[]>;
+}
+
+const emptyHelperIndex = /* #__PURE__ */ new Map<string | object, any[]>();
+const attachedHelpersBySystem = /* #__PURE__ */ new WeakMap<
+  object,
+  AttachedHelpersCache
+>();
+
+function getAttachedHelpersForOwner(snapshotActor: any): any[] | undefined {
+  const system = snapshotActor?.system;
+  if (!system) return undefined;
+  const version = system._snapshotVersion;
+  let entry =
+    typeof version === 'number'
+      ? attachedHelpersBySystem.get(system)
+      : undefined;
+  if (!entry || entry.version !== version) {
+    const children = system._peekChildren?.();
+    if (!children?.size) {
+      if (typeof version === 'number') {
+        attachedHelpersBySystem.set(system, {
+          version,
+          byOwner: emptyHelperIndex
+        });
+      }
+      return undefined;
+    }
+    const byOwner = new Map<string | object, any[]>();
+    for (const child of children.values()) {
+      const helper = child as any;
+      if (!getAttachedHelperApi(helper)) continue;
+      const ownerKey: string | object | undefined =
+        helper._parent?.sessionId ?? helper._parent;
+      if (!ownerKey) continue;
+      let list = byOwner.get(ownerKey);
+      if (!list) {
+        list = [];
+        byOwner.set(ownerKey, list);
+      }
+      list.push(helper);
+    }
+    entry = { version, byOwner };
+    if (typeof version === 'number') {
+      attachedHelpersBySystem.set(system, entry);
+    }
+  }
+  if (!entry.byOwner.size) return undefined;
+  const ownerKey: string | object | undefined =
+    snapshotActor.sessionId ?? snapshotActor;
+  return ownerKey ? entry.byOwner.get(ownerKey) : undefined;
+}
+
+function getAttachedHelperApi(helper: any): string | undefined {
+  const kind = helper?.logic?.[systemLogicMetadata]?.kind;
+  return kind === '@xstate.listener'
+    ? 'enq.listen()'
+    : kind === '@xstate.subscription'
+      ? 'enq.subscribeTo()'
+      : kind === '@xstate.asker'
+        ? 'enq.ask()'
+        : undefined;
+}
+
 function warnOnNonJsonPayload(
   persisted: Record<string, unknown>,
   machineId: string
@@ -957,9 +1075,8 @@ function persistContext(
   contextPart: Record<string, unknown>,
   getActorId: () => string,
   path = 'context',
-  ancestors: object[] = []
+  ancestors?: object[]
 ) {
-  ancestors.push(contextPart);
   let copy: typeof contextPart | undefined;
   const clone = () =>
     (copy ??= Array.isArray(contextPart)
@@ -974,25 +1091,26 @@ function persistContext(
         const valuePath = Array.isArray(contextPart)
           ? `${path}[${key}]`
           : `${path}.${key}`;
-        if (ancestors.includes(value)) {
+        if (value === contextPart || ancestors?.includes(value)) {
           fail(
             isDevelopment
               ? `Cannot persist actor "${getActorId()}": circular reference at ${valuePath}`
               : xstateError(44, getActorId(), valuePath)
           );
         }
+        (ancestors ??= []).push(contextPart);
         const result = persistContext(
           value as typeof contextPart,
           getActorId,
           valuePath,
           ancestors
         );
+        ancestors.pop();
         if (result !== value) {
           clone()[key] = result;
         }
       }
     }
   }
-  ancestors.pop();
   return copy ?? contextPart;
 }

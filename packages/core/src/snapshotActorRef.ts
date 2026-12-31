@@ -1,4 +1,5 @@
 import isDevelopment from '#is-development';
+import { XSTATE_SPAWN, XSTATE_STOP_EFFECT } from './constants.ts';
 import {
   getAmbientInspection,
   type AmbientInspection
@@ -112,7 +113,49 @@ const snapshotActorRefs = new WeakMap<
   object,
   SnapshotActorRef | (() => SnapshotActorRef)
 >();
+const pendingInitialActors = new WeakMap<object, readonly any[]>();
 const emptyKeyedActors = new Map<PropertyKey, AnyActor | undefined>();
+
+/** Collects actors spawned and not subsequently stopped in an effect list. @internal */
+export function collectPendingSpawnedActors(
+  effects: readonly any[],
+  previous?: readonly any[]
+): readonly any[] | undefined {
+  let pending: Set<any> | undefined;
+  for (const effect of effects) {
+    if (effect.kind === 'builtin' && effect.type === XSTATE_SPAWN) {
+      (pending ??= new Set(previous)).add(effect.actor);
+    } else if (
+      effect.kind === 'builtin' &&
+      effect.type === XSTATE_STOP_EFFECT
+    ) {
+      if (previous || pending)
+        (pending ??= new Set(previous)).delete(effect.actor);
+    }
+  }
+  if (!pending) return previous;
+  return pending.size ? Array.from(pending) : undefined;
+}
+
+/** Records unexecuted spawns for a pure transition or microstep. @internal */
+export function setPendingInitialActors(
+  snapshot: Snapshot<unknown>,
+  effects: readonly any[],
+  previous?: readonly any[]
+): readonly any[] | undefined {
+  const pending = collectPendingSpawnedActors(effects, previous);
+  if (pending) {
+    pendingInitialActors.set(snapshot, pending);
+  }
+  return pending;
+}
+
+/** Reads unexecuted spawns for a pure initialTransition() or transition() snapshot. @internal */
+export function getPendingInitialActors(
+  snapshot: Snapshot<unknown>
+): readonly any[] | undefined {
+  return pendingInitialActors.get(snapshot);
+}
 
 function copyRegisteredActors(
   system: AnyActor['system'],
@@ -220,6 +263,7 @@ export function createSnapshotSystem(
     Object.create(baseExecutionSystem),
     {
       children: registeredActors,
+      _peekChildren: () => registeredActors,
       keyedActors,
       reverseKeyedActors,
       _snapshot: { ...(baseState?.snapshot ?? baseSystem._snapshot) },

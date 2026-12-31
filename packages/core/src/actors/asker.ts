@@ -9,6 +9,7 @@ import {
   type ReplyEvent
 } from '../ask.ts';
 import { XSTATE_STOP } from '../constants.ts';
+import { systemLogicMetadata } from '../systemLogicMetadata.ts';
 import {
   createSendToEffect,
   createTerminationEffect
@@ -252,5 +253,8 @@ export const askerLogic: any = /* #__PURE__ */ (() => {
     isInternalEventType: (eventType: string) =>
       eventType === SENT || eventType === FAILED
   };
+  Object.defineProperty(logic, systemLogicMetadata, {
+    value: { kind: '@xstate.asker' }
+  });
   return logic;
 })();
