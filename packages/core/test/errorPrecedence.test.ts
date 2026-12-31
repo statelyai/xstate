@@ -658,7 +658,53 @@ it.each([true, false])(
     if (handled) {
       expect(parent.getSnapshot().value).toBe('recovered');
       expect(reported).not.toHaveBeenCalled();
-    } else expect(reported).toHaveBeenCalledExactlyOnceWith(failed);
+    } else {
+      expect(parent.getSnapshot().status).toBe('active');
+      expect(parent.getSnapshot().children.child!.getSnapshot().status).toBe(
+        'active'
+      );
+      expect(reported).toHaveBeenCalledExactlyOnceWith(failed);
+    }
+    parent.getSnapshot().children.child?.subscribe({ error: () => {} });
+    parent.stop();
+  }
+);
+
+it.each(['stop', 'observe'] as const)(
+  'keeps delayed error reporting when a passive callback requests %s',
+  async (mode) => {
+    const cause = new Error('cleanup');
+    const parent = createActor(
+      createMachine({
+        initial: 'active',
+        states: {
+          active: {
+            invoke: {
+              id: 'child',
+              src: createCallbackLogic(() => () => {
+                throw cause;
+              })
+            },
+            on: { AGAIN: { target: 'active', reenter: true } }
+          }
+        }
+      })
+    ).start();
+    const child = parent.getSnapshot().children.child!;
+    const observed = vi.fn();
+    child.subscribe({
+      passive: true,
+      error: () => {
+        if (mode === 'stop') parent.stop();
+        else child.subscribe({ error: observed });
+      }
+    });
+    parent.send({ type: 'AGAIN' });
+    await sleep(10);
+    if (mode === 'observe') {
+      expect(observed).toHaveBeenCalledExactlyOnceWith(cause);
+      expect(reported).not.toHaveBeenCalled();
+    } else expect(reported).toHaveBeenCalledWith(cause);
     parent.getSnapshot().children.child?.subscribe({ error: () => {} });
     parent.stop();
   }

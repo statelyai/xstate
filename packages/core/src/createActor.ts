@@ -429,7 +429,7 @@ function flushInitialEffects(a: any): boolean {
 }
 
 // Track only local lifecycle events, without exposing metadata to the parent.
-const delegatedErrors = new WeakSet<object>();
+const delegatedErrors = new WeakMap<object, () => void>();
 
 function errorActor(
   a: any,
@@ -470,7 +470,14 @@ function errorActor(
     parent._processingStatus !== ProcessingStatus.Stopped &&
     (parent._snapshot == null || parent._snapshot.status === 'active');
   let hasActiveObserver = false;
-  let reportError = !canDelegate;
+  const currentChild = parent?._snapshot?.children?.[a.id];
+  // An ordinary unobserved invocation delegates to its owner. A passive
+  // callback can stop the parent, and a replacement can reject stale events.
+  let reportError =
+    !canDelegate ||
+    (!!parent?._snapshot?.machine &&
+      (!!a.observers?.size ||
+        (currentChild != null && currentChild.sessionId !== a.sessionId)));
   if (a.observers?.size) {
     for (const observer of a.observers) {
       const errorListener = observer.error;
@@ -493,7 +500,12 @@ function errorActor(
   a.eventListeners?.clear();
   if (a._parent) {
     const failure = createErrorActorEvent(a.id, err, a.sessionId);
-    if (canDelegate && !hasActiveObserver) delegatedErrors.add(failure);
+    if (canDelegate && !hasActiveObserver && reportError) {
+      delegatedErrors.set(failure, () => {
+        if (a._markErrorObserved) a._markErrorObserved();
+        else a._errorObserved = true;
+      });
+    }
     relayChildLifecycleEvent(a, a._parent, failure);
   }
 }
@@ -636,12 +648,11 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
     const [next, effects] = res;
     if (
       event.type === 'xstate.error.actor' &&
-      next === prev &&
-      !effects.length &&
-      'machine' in prev &&
-      delegatedErrors.delete(event)
+      (next !== prev || effects.length) &&
+      'machine' in prev
     ) {
-      reportUnhandledError(event.error);
+      delegatedErrors.get(event)?.();
+      delegatedErrors.delete(event);
     }
     if (
       next === prev &&
