@@ -540,6 +540,13 @@ function persistEventFromLogic<
       // Delegate to wrapped logic
       const result = logic.transition(snapshot, event);
       const [nextSnapshot, effects] = result;
+      if (
+        result._allowed === false &&
+        nextSnapshot === snapshot &&
+        (event.type === 'undo' || event.type === 'redo')
+      ) {
+        return result;
+      }
       let prevEvents: TEvent[] = snapshot._persistEvents ?? [];
       let prevCheckpoint: unknown = snapshot._persistCheckpoint ?? null;
       const historyVersion = internals.historyVersion;
@@ -576,10 +583,15 @@ function persistEventFromLogic<
       } else if (nextEvents.length > maxEvents) {
         // Compute checkpoint by replaying dropped events from previous
         // checkpoint. Undo and redo may need a dropped event, so drop them too.
-        const droppedCount = Math.max(
-          nextEvents.slice(0, -maxEvents).length,
-          nextEvents.map(isHistoryEvent).lastIndexOf(true) + 1
-        );
+        let droppedCount = nextEvents.length - maxEvents;
+        if (hasUndoStack) {
+          for (let i = nextEvents.length - 1; i >= droppedCount; i--) {
+            if (isHistoryEvent(nextEvents[i])) {
+              droppedCount = i + 1;
+              break;
+            }
+          }
+        }
         nextCheckpoint = replayEvents(
           logic.getInitialSnapshot(),
           prevCheckpoint,

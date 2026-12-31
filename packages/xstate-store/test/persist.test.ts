@@ -1603,6 +1603,20 @@ describe('persist - strategy: event', () => {
           });
         });
 
+        it('does not extend a checkpoint through a rejected redo', () => {
+          const storage = createMockStorage();
+          const onError = vi.fn();
+          const store = createLetters(storage, { maxEvents: 3, onError });
+          store.trigger.add({ letter: 'a' });
+          store.trigger.setBig();
+          store.trigger.redo();
+          store.trigger.add({ letter: 'b' });
+          expect(onError).not.toHaveBeenCalled();
+          expect(
+            createLetters(storage, { maxEvents: 3 }).getSnapshot().context
+          ).toEqual({ letters: 'ab', big: 1n });
+        });
+
         // a adds a letter, u is undo and r is redo
         it.each([
           ['aaau', 3],
