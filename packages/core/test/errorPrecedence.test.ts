@@ -1,5 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
+  AnyActor,
+  createStepLogic,
   createActor,
   createAsyncLogic,
   createCallbackLogic,
@@ -709,3 +711,63 @@ it.each(['stop', 'observe'] as const)(
     parent.stop();
   }
 );
+
+it.each([true, false])(
+  'observes child errors under a step parent (handled: %s)',
+  async (handled) => {
+    const parent = createActor(
+      createStepLogic({
+        context: 0,
+        run: ({ event }) => {
+          if (handled && event.type === 'xstate.error.actor')
+            return { context: 1 };
+        }
+      })
+    ).start();
+    const child = (parent as AnyActor).system.createActorRef(
+      createMachine({
+        on: {
+          FAIL: () => {
+            throw boom;
+          }
+        }
+      }),
+      { parent: parent as AnyActor }
+    );
+    child.subscribe({ passive: true, error: () => {} });
+    child.start();
+    child.send({ type: 'FAIL' });
+    await sleep(10);
+    expect(parent.getSnapshot().status).toBe('active');
+    expect(parent.getSnapshot().context).toBe(handled ? 1 : 0);
+    if (handled) expect(reported).not.toHaveBeenCalled();
+    else expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
+    parent.stop();
+  }
+);
+
+it('reports a child error only once when the parent rethrows it', async () => {
+  const parent = createActor(
+    createMachine({
+      invoke: {
+        id: 'child',
+        src: createMachine({
+          on: {
+            FAIL: () => {
+              throw boom;
+            }
+          }
+        }),
+        onError: ({ event }) => {
+          throw event.error;
+        }
+      }
+    })
+  ).start();
+  const child = parent.getSnapshot().children.child!;
+  child.subscribe({ passive: true, error: () => {} });
+  child.send({ type: 'FAIL' });
+  await sleep(10);
+  expect(parent.getSnapshot().status).toBe('error');
+  expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
+});

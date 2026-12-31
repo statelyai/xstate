@@ -528,9 +528,10 @@ function errorActor(
   // callback can stop the parent, and a replacement can reject stale events.
   let reportError =
     !canDelegate ||
+    !!a.observers?.size ||
     (!!parent?._snapshot?.machine &&
-      (!!a.observers?.size ||
-        (currentChild != null && currentChild.sessionId !== a.sessionId)));
+      currentChild != null &&
+      currentChild.sessionId !== a.sessionId);
   if (a.observers?.size) {
     for (const observer of a.observers) {
       const errorListener = observer.error;
@@ -705,8 +706,10 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
     const [next, effects] = res;
     if (
       event.type === 'xstate.error.actor' &&
-      (next !== prev || effects.length) &&
-      'machine' in prev
+      (effects.length ||
+        ('machine' in prev
+          ? next !== prev
+          : next.context !== prev.context || next.status !== prev.status))
     ) {
       delegatedErrors.get(event)?.();
       delegatedErrors.delete(event);
@@ -743,6 +746,11 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
     });
     reportRejections(a, rejection);
   } catch (err) {
+    // The parent now owns the same error. Keep the fallback for a different failure.
+    if (event.type === 'xstate.error.actor' && Object.is(err, event.error)) {
+      delegatedErrors.get(event)?.();
+      delegatedErrors.delete(event);
+    }
     if (!computed) {
       clearCollected(a);
       if (simulatedCompletion) {
