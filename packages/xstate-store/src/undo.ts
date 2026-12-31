@@ -14,6 +14,7 @@ import {
   appendInternalEventTypes,
   createEnqueueObject,
   createTransitionResult,
+  START_SNAPSHOT,
   PERSIST_REHYDRATE_EVENT_TYPE
 } from './store.ts';
 
@@ -83,11 +84,6 @@ type UndoRedoStrategyOptions<
   | ({
       strategy: 'snapshot';
     } & UndoRedoSnapshotOptions<TContext, TEvent, TEmitted, TEventPayloadMap>);
-
-// The state a store started from; event-strategy `undo` replays events on it.
-// Calling `getInitialSnapshot()` again would make `persist` read newer data.
-// Rehydrating the store moves it to the loaded state.
-const START_SNAPSHOT: unique symbol = Symbol('xstate-store-undo-start');
 
 // Rehydration recreates plain data. Compare object keys by name and array
 // entries by index. A JSON round trip drops object properties that are
@@ -376,6 +372,7 @@ function undoRedoFromLogic<
         let state = startSnapshot ?? logic.getInitialSnapshot();
         for (let i = 0; i < events.length; i++) {
           state = logic.transition(state, events[i].event)[0];
+          if (events[i].synced) state = { ...state, ...events[i].synced };
         }
 
         return [
@@ -399,7 +396,7 @@ function undoRedoFromLogic<
           const item = undoStack.pop()!;
           events.push(item);
           const [next, effects] = logic.transition(state, item.event);
-          state = next;
+          state = item.synced ? { ...next, ...item.synced } : next;
           allEffects.push(...effects);
         } while (
           transactionId !== undefined &&
@@ -418,13 +415,38 @@ function undoRedoFromLogic<
       if (event.type === PERSIST_REHYDRATE_EVENT_TYPE) {
         // Keep the history unless storage held different data
         if (isSameData(state.context, snapshot.context)) {
+          let events = snapshot.events;
+          let baseline = startSnapshot;
+          // The same context can result from a different event sequence.
+          // Preserve that sequence when replay reaches this undo position.
+          if (
+            '_persistEvents' in state &&
+            '_persistCheckpoint' in state &&
+            (!isSameData(state._persistEvents, snapshot._persistEvents) ||
+              !isSameData(
+                state._persistCheckpoint,
+                snapshot._persistCheckpoint
+              ))
+          ) {
+            const synced = {
+              _persistEvents: state._persistEvents,
+              _persistCheckpoint: state._persistCheckpoint
+            };
+            if (events.length) {
+              events = events.slice();
+              events[events.length - 1] = {
+                ...events[events.length - 1],
+                synced
+              };
+            } else baseline = { ...startSnapshot, ...synced };
+          }
           return [
             {
               ...state,
-              events: snapshot.events,
+              events,
               undoStack: snapshot.undoStack,
-              [START_SNAPSHOT]: startSnapshot && {
-                ...startSnapshot,
+              [START_SNAPSHOT]: baseline && {
+                ...baseline,
                 _persist: (state as any)._persist
               }
             },

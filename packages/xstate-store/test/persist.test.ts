@@ -1,6 +1,7 @@
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createStore } from '../src/index.ts';
 import { z } from 'zod';
+import { undoRedo } from '../src/undo.ts';
 import { StoreValidationError, validateSchemas } from '../src/validate.ts';
 import {
   persist,
@@ -12,7 +13,6 @@ import {
   type StateStorage
 } from '../src/persist.ts';
 import { reset } from '../src/reset.ts';
-import { undoRedo } from '../src/undo.ts';
 
 // Mock localStorage
 describe('persistence lifecycle regressions', () => {
@@ -1894,6 +1894,28 @@ describe.each(['snapshot', 'event'] as const)(
       }
     );
 
+    it('reloads only edits made after reset', () => {
+      const storage = createFilledStorage();
+      const store = createPersistedStore(storage).with(reset());
+      store.trigger.reset();
+      store.trigger.inc();
+      expect(createPersistedStore(storage).getSnapshot().context.count).toBe(1);
+    });
+
+    it.each(['event', 'snapshot'] as const)(
+      'undo stops at reset with %s undo',
+      (undoStrategy) => {
+        const store = createPersistedStore(createFilledStorage())
+          .with(undoRedo({ strategy: undoStrategy }))
+          .with(reset());
+        store.trigger.inc();
+        store.trigger.reset();
+        store.trigger.inc();
+        store.trigger.undo();
+        expect(store.getSnapshot().context.count).toBe(0);
+      }
+    );
+
     it('keeps the loaded state when reset is applied on top of undo', () => {
       const store = createPersistedStore(createFilledStorage())
         .with(undoRedo())
@@ -2279,3 +2301,26 @@ describe.each(['event', 'snapshot'] as const)(
     });
   }
 );
+
+it('keeps the synced event sequence when equivalent context came from different events', async () => {
+  const storage = createMockStorage();
+  const store = createStore({
+    context: { count: 0 },
+    on: { inc: (ctx) => ({ count: ctx.count + 1 }), set: () => ({ count: 1 }) }
+  })
+    .with(persist({ name: 'equivalent', strategy: 'event', storage }))
+    .with(undoRedo());
+  store.trigger.inc();
+  storage.setItem(
+    'equivalent',
+    JSON.stringify({ version: 0, events: [{ type: 'set' }] })
+  );
+  await rehydrateStore(store);
+  store.trigger.inc();
+  store.trigger.undo();
+  store.trigger.inc();
+  expect(JSON.parse(storage.getItem('equivalent') as string).events).toEqual([
+    { type: 'set' },
+    { type: 'inc' }
+  ]);
+});

@@ -7,7 +7,7 @@ import {
   StoreLogic,
   StoreSnapshot
 } from './types.ts';
-import { appendInternalEventTypes } from './store.ts';
+import { appendInternalEventTypes, START_SNAPSHOT } from './store.ts';
 
 interface ResetOptions<TContext extends StoreContext> {
   /**
@@ -42,7 +42,23 @@ function resetFromLogic<
           ? options.to(initialContext, snapshot.context)
           : initialContext;
 
-        return [{ ...snapshot, context: resetContext }, []];
+        const next = { ...snapshot, context: resetContext };
+        if ('_persistEvents' in snapshot) {
+          next._persistEvents = [];
+          next._persistCheckpoint = options?.to ? resetContext : null;
+        }
+        if (!(Symbol.for('xstate-store-default-context') in initialSnapshot)) {
+          return [next, []];
+        }
+        if (START_SNAPSHOT in snapshot) {
+          next.events = [];
+          next.undoStack = [];
+          next[START_SNAPSHOT] = { ...next, [START_SNAPSHOT]: undefined };
+        } else if ('past' in snapshot && 'future' in snapshot) {
+          next.past = [];
+          next.future = [];
+        }
+        return [next, []];
       }
 
       return logic.transition(snapshot, event);

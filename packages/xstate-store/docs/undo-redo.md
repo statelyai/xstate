@@ -54,3 +54,5 @@ The extension adds typed `undo` and `redo` methods to `trigger` and `can`.
 historyStore.trigger.undo();
 historyStore.trigger.redo();
 ```
+
+When `reset()` wraps a persisted store with undo history, resetting clears the undo and redo stacks. Undoing the next edit returns to the reset context. The next persisted edit starts a new event history.
