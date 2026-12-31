@@ -1,6 +1,6 @@
 export * from '@xstate/store';
 
-import { readonly, ref, toRaw, watch } from 'vue-demi';
+import { readonly, ref, watch } from 'vue-demi';
 import type { Ref } from 'vue-demi';
 import {
   createStore,
@@ -95,16 +95,20 @@ export function useSelector<TStore extends Readable<any>, TSelected>(
   ) => TSelected = (d) => d as any,
   compare: (a: TSelected, b: TSelected) => boolean = defaultCompare
 ): Readonly<Ref<TSelected>> {
-  const slice = ref(selector(store.get())) as Ref<TSelected>;
+  let current = selector(store.get());
+  const slice = ref(current) as Ref<TSelected>;
 
   watch(
     () => store,
     (value, _oldValue, onCleanup) => {
       const unsub = value.subscribe((s) => {
         const data = selector(s);
-        if (compare(toRaw(slice.value), data)) {
+        // Does not read `slice.value`: this runs inside `store.send(...)`, so an
+        // effect that sends an event would track the ref and rerun when it changes.
+        if (compare(current, data)) {
           return;
         }
+        current = data;
         slice.value = data;
       }).unsubscribe;
 

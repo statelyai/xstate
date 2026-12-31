@@ -1,5 +1,5 @@
-import { effectScope } from 'vue';
-import { createActor, createMachine } from 'xstate';
+import { effectScope, nextTick, ref, watchEffect } from 'vue';
+import { createActor, createMachine, types } from 'xstate';
 import { useSelector } from '../src/useSelector.ts';
 import { fireEvent, render } from '@testing-library/vue';
 import UseSelector from './UseSelector.vue';
@@ -75,6 +75,46 @@ describe('useSelector', () => {
     await fireEvent.click(getByTestId('changeActor'));
 
     expect(container.textContent).toEqual('foo');
+  });
+
+  it('should not rerun an effect that sends an event when the selected value changes', async () => {
+    const actor = createActor(
+      createMachine({
+        schemas: {
+          context: types<{ query: string; page: number }>(),
+          events: {
+            SEARCH: types<{ query: string }>(),
+            NEXT_PAGE: types<{}>()
+          }
+        },
+        context: { query: '', page: 1 },
+        on: {
+          SEARCH: ({ event }) => ({ context: { query: event.query, page: 1 } }),
+          NEXT_PAGE: ({ context }) => ({
+            context: { ...context, page: context.page + 1 }
+          })
+        }
+      })
+    ).start();
+    const query = ref('a');
+    const scope = effectScope();
+    try {
+      const context = scope.run(() => {
+        const selected = useSelector(actor, (s) => s.context);
+        watchEffect(() => actor.send({ type: 'SEARCH', query: query.value }));
+        return selected;
+      })!;
+
+      actor.send({ type: 'NEXT_PAGE' });
+      await nextTick();
+      expect(context.value).toEqual({ query: 'a', page: 2 });
+
+      query.value = 'b';
+      await nextTick();
+      expect(context.value).toEqual({ query: 'b', page: 1 });
+    } finally {
+      scope.stop();
+    }
   });
 });
 
