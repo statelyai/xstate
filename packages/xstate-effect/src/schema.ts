@@ -100,7 +100,7 @@ type TransformingSchemaError<TSchema> =
 
 type HasTransformingSchemaInMap<TMap> = [
   TMap extends Record<string, unknown>
-    ? TransformingSchemaError<TMap[keyof TMap]>
+    ? { [K in keyof TMap]-?: TransformingSchemaError<TMap[K]> }[keyof TMap]
     : never
 ] extends [never]
   ? false

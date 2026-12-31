@@ -997,6 +997,22 @@ describe('@xstate/effect', () => {
         schemas: overlapping()
       });
 
+      const mixed = (): {
+        replies: {} | { ping?: typeof Schema.NumberFromString; other: any };
+      } => ({ replies: {} });
+      setupEffect({
+        validator: standardSchemaValidator(),
+        // @ts-expect-error An unrelated any must not hide a transforming reply.
+        schemas: mixed()
+      });
+      setupEffect({ validator: standardSchemaValidator() }).extend({
+        // @ts-expect-error Inherited validation checks each entry.
+        schemas: mixed()
+      });
+      const mixedBase = setupEffect({ schemas: mixed() });
+      // @ts-expect-error Late validation also checks each entry.
+      mixedBase.extend({ validator: standardSchemaValidator() });
+
       const optionalTransformingBase = setupEffect({
         schemas: loadOptionalTransformingReplies()
       });
