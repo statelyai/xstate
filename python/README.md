@@ -189,6 +189,8 @@ with Actor.restore(review, json.loads(saved)) as resumed:
 
 Use JSON-compatible values and assign a machine ID and version. Change the version when checkpoints require migration. Pending function calls restart on restore. Use idempotent handlers or [a durable host](https://github.com/statelyai/xstate-python/blob/v1.0.0/docs/durable.md) for external work.
 
+[Recover a lost reply](https://github.com/statelyai/xstate/blob/next/python/examples/lost_reply.py) shows how to use `machine.provide()` to check a saved invoice job by ID when a restored actor would otherwise submit it again. The example uses an optional local SQLite worker.
+
 Restore timers with a clock that uses the same timebase as the clock that created the checkpoint. Timer deadlines are absolute clock values, so changing epochs can make restored timers fire early or late.
 
 ## Test behavior
