@@ -51,6 +51,8 @@ const subscription = store.inspect((event) => {
 subscription.unsubscribe();
 ```
 
+`store.inspect()` immediately sends an `@xstate.transition` event to the observer. Read the current snapshot from `event.snapshot`. If that notification throws, the error propagates to the caller. Successful registrations of the same observer remain active, including registrations made inside the callback.
+
 ## TypeScript
 
 Emitted event payloads are inferred from the store configuration.
