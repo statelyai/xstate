@@ -15,7 +15,6 @@
     ".": "./dist/xstate-store-preact.js",
     "./package.json": "./package.json"
   },
-  "types": "dist/xstate-store-preact.cjs.d.ts",
   "sideEffects": false,
   "files": [
     "dist"
