@@ -1,4 +1,9 @@
-import { createActor, createMachine, createCallbackLogic } from '../src/index';
+import {
+  transition,
+  createActor,
+  createMachine,
+  createCallbackLogic
+} from '../src/index';
 import { trackEntries } from './utils';
 import { StateNode } from '../src/StateNode';
 import { restoreActor } from '../src/persist/index.ts';
@@ -1807,6 +1812,29 @@ describe('revive history states', () => {
     expect(actorRef.getSnapshot().value).toEqual({ on: 'first' });
     expect((actorRef.getPersistedSnapshot() as any).historyValue).toEqual({});
     consoleSpy.mockRestore();
+  });
+
+  it('should stringify a live snapshot with recorded history', () => {
+    expect(JSON.parse(JSON.stringify(snapshot)).historyValue).toEqual({
+      'on.hist': [{ id: 'on.second' }]
+    });
+    expect(snapshot.historyValue['on.hist'][0]).toBeInstanceOf(StateNode);
+  });
+
+  it('keeps a leading hash in a serialized state ID', () => {
+    const model = createMachine({ initial: 'a', states: { a: { id: '#a' } } });
+    const resolved = model.resolveState({
+      value: 'a',
+      historyValue: { hist: [{ id: '#a' }] }
+    });
+    expect(resolved.historyValue.hist[0]).toBe(model.states.a);
+  });
+
+  it('resolves serialized history before taking a history transition', () => {
+    const restored = machine.resolveState(JSON.parse(JSON.stringify(snapshot)));
+    expect(transition(machine, restored, { type: 'POWER' })[0].value).toEqual({
+      on: 'second'
+    });
   });
 
   it('should not re-resolve already-instantiated StateNode', () => {

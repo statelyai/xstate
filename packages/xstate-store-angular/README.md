@@ -1,6 +1,6 @@
 # @xstate/store-angular
 
-Angular adapter for [@xstate/store](https://stately.ai/docs/xstate-store).
+Angular adapter for [@xstate/store](https://stately.ai/docs/xstate/v6/store/quick-start).
 
 ## Installation
 
@@ -77,4 +77,4 @@ export class CounterComponent {
 
 All exports from `@xstate/store` are re-exported, including `createStore`, `createAtom`, and more.
 
-See the [XState Store docs](https://stately.ai/docs/xstate-store) for the full API, and the [Angular-specific docs](https://stately.ai/docs/xstate-store#angular) for more Angular examples.
+See the [XState Store docs](https://stately.ai/docs/xstate/v6/store/quick-start) for the full API, and the [framework bindings docs](https://stately.ai/docs/xstate/v6/store/frameworks) for adapter usage.

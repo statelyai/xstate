@@ -2,12 +2,14 @@ import {
   ActorStoppedError,
   AskTimeoutError,
   EventRejectedError,
+  getInactiveAskTargetError,
   onAskUnstartedStop,
   validateReply,
   type AnyReplyToken,
   type ReplyEvent
 } from '../ask.ts';
 import { XSTATE_STOP } from '../constants.ts';
+import { systemLogicMetadata } from '../systemLogicMetadata.ts';
 import {
   createSendToEffect,
   createTerminationEffect
@@ -101,8 +103,22 @@ export const askerLogic: any = /* #__PURE__ */ (() => {
       const { actor, event, timeout } = state.input;
       const fail = (error: Error) =>
         system._relay(self, self, { type: FAILED, error });
-      if (!actor) {
-        fail(new ActorStoppedError(event));
+      let snapshot:
+        | {
+            status?: string;
+            error?: unknown;
+            check?: (event: AnyEventObject) => any;
+          }
+        | undefined;
+      try {
+        snapshot = actor?.getSnapshot();
+      } catch (error) {
+        fail(error as Error);
+        return;
+      }
+      const inactiveError = getInactiveAskTargetError(actor, event, snapshot);
+      if (inactiveError) {
+        fail(inactiveError);
         return;
       }
       const subs: Subscription[] = [];
@@ -176,7 +192,7 @@ export const askerLogic: any = /* #__PURE__ */ (() => {
       const request = { ...event, replyTo };
       let check: any;
       try {
-        check = actor.getSnapshot()?.check?.(request);
+        check = snapshot?.check?.(request);
       } catch (error) {
         fail(error as Error);
         return;
@@ -237,5 +253,8 @@ export const askerLogic: any = /* #__PURE__ */ (() => {
     isInternalEventType: (eventType: string) =>
       eventType === SENT || eventType === FAILED
   };
+  Object.defineProperty(logic, systemLogicMetadata, {
+    value: { kind: '@xstate.asker' }
+  });
   return logic;
 })();
