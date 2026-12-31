@@ -490,8 +490,9 @@ function errorActor(
     }
     a.observers.clear();
   }
+  let fallback: ReturnType<typeof setTimeout> | undefined;
   if (reportError) {
-    setTimeout(() => {
+    fallback = setTimeout(() => {
       if (!a._errorObserved) {
         reportUnhandledError(err);
       }
@@ -502,6 +503,7 @@ function errorActor(
     const failure = createErrorActorEvent(a.id, err, a.sessionId);
     if (canDelegate && !hasActiveObserver && reportError) {
       delegatedErrors.set(failure, () => {
+        clearTimeout(fallback);
         if (a._markErrorObserved) a._markErrorObserved();
         else a._errorObserved = true;
       });
