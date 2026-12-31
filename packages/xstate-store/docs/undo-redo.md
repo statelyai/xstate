@@ -42,6 +42,8 @@ Use transactions to group several text edits into one undo step. Skip events suc
 
 Undo and redo fit document editors and drawing tools. They usually should not reverse network responses or another user's changes.
 
+When `undoRedo` is applied after [`persist`](./persistence.md), undo goes back to the state loaded from storage and no further. If `persist` later loads different state, for example after another tab writes, that state becomes the new starting point and the earlier history is cleared. Reordering object keys preserves history, and an object property set to `undefined` is the same as a missing one. Changing the order of array items counts as a change.
+
 ## TypeScript
 
 The extension adds typed `undo` and `redo` methods to `trigger` and `can`.

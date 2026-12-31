@@ -9,7 +9,8 @@ import {
 } from './types.ts';
 import {
   assertNoInternalEventTypeCollisions,
-  createTransitionResult
+  createTransitionResult,
+  PERSIST_REHYDRATE_EVENT_TYPE
 } from './store.ts';
 
 /**
@@ -145,7 +146,8 @@ interface PersistInternals<TContext, TEvent extends EventObject = EventObject> {
   flush: () => void | Promise<void>;
 }
 
-const PERSIST_REHYDRATE_EVENT_TYPE = '__persist.rehydrate';
+// Context before stored data is applied, read by `reset`
+const PERSIST_DEFAULT_CONTEXT = Symbol.for('xstate-store-default-context');
 const noopStorage: StateStorage = {
   getItem: () => null,
   setItem: () => {},
@@ -394,6 +396,7 @@ function persistSnapshotFromLogic<
       const raw = readInitialState(internals);
       const restored = raw == null ? undefined : restoreContext(raw, base);
       return {
+        [PERSIST_DEFAULT_CONTEXT]: base.context,
         ...base,
         ...restored,
         _persist: { hydrated: raw !== undefined },
@@ -524,6 +527,7 @@ function persistEventFromLogic<
       const raw = readInitialState(internals);
       const restored = raw == null ? undefined : restoreEvents(raw, base);
       return {
+        [PERSIST_DEFAULT_CONTEXT]: base.context,
         ...(restored ?? base),
         _persistEvents: restored?._persistEvents ?? [],
         _persistCheckpoint: restored?._persistCheckpoint ?? null,

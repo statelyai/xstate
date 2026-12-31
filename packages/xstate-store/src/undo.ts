@@ -13,7 +13,8 @@ import {
 import {
   appendInternalEventTypes,
   createEnqueueObject,
-  createTransitionResult
+  createTransitionResult,
+  PERSIST_REHYDRATE_EVENT_TYPE
 } from './store.ts';
 
 interface UndoRedoEventOptions<
@@ -82,6 +83,68 @@ type UndoRedoStrategyOptions<
   | ({
       strategy: 'snapshot';
     } & UndoRedoSnapshotOptions<TContext, TEvent, TEmitted, TEventPayloadMap>);
+
+// The state a store started from; event-strategy `undo` replays events on it.
+// Calling `getInitialSnapshot()` again would make `persist` read newer data.
+// Rehydrating the store moves it to the loaded state.
+const START_SNAPSHOT: unique symbol = Symbol('xstate-store-undo-start');
+
+// Rehydration recreates plain data. Compare object keys by name and array
+// entries by index. A JSON round trip drops object properties that are
+// `undefined`, so those count as missing. Cycles and non-JSON objects require
+// the same reference.
+function isSameData(a: unknown, b: unknown): boolean {
+  try {
+    return equalData(a, b, new Set(), new Map());
+  } catch {
+    // A custom storage adapter may return an object that cannot be inspected.
+    return false;
+  }
+}
+
+function definedKeys(value: object): string[] {
+  const keys = Object.keys(value);
+  return Array.isArray(value)
+    ? keys
+    : keys.filter((key) => Reflect.get(value, key) !== undefined);
+}
+
+function equalData(
+  a: unknown,
+  b: unknown,
+  ancestors: Set<object>,
+  // Pairs already found equal, so shared objects are compared once
+  equalPairs: Map<object, Set<object>>
+): boolean {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+  } else if (
+    Object.getPrototypeOf(a) !== Object.prototype ||
+    Object.getPrototypeOf(b) !== Object.prototype
+  ) {
+    return false;
+  }
+
+  if (ancestors.has(a)) return false;
+  const equalToA = equalPairs.get(a);
+  if (equalToA?.has(b)) return true;
+  const keys = definedKeys(a);
+  if (keys.length !== definedKeys(b).length) return false;
+  ancestors.add(a);
+  const same = keys.every(
+    (key) =>
+      Object.hasOwn(b, key) &&
+      equalData(Reflect.get(a, key), Reflect.get(b, key), ancestors, equalPairs)
+  );
+  ancestors.delete(a);
+  if (same) {
+    if (equalToA) equalToA.add(b);
+    else equalPairs.set(a, new Set([b]));
+  }
+  return same;
+}
 
 function pickSnapshot(snapshot: any): any {
   return {
@@ -220,6 +283,20 @@ function undoRedoFromLogic<
 
         const result = logic.transition(snapshot, event);
         const [state, effects] = result;
+
+        if (event.type === PERSIST_REHYDRATE_EVENT_TYPE) {
+          // Keep the history unless storage held different data
+          const loaded = !isSameData(state.context, snapshot.context);
+          return [
+            {
+              ...state,
+              past: loaded ? [] : snapshot.past,
+              future: loaded ? [] : snapshot.future
+            },
+            effects
+          ];
+        }
+
         const isEventSkipped = options?.skipEvent?.(event as TEvent, snapshot);
 
         if (isEventSkipped) {
@@ -269,12 +346,17 @@ function undoRedoFromLogic<
   const enhancedLogic: AnyStoreLogic = {
     ...logic,
     eventTypes,
-    getInitialSnapshot: () => ({
-      ...logic.getInitialSnapshot(),
-      events: [] as UndoEventItem[],
-      undoStack: [] as UndoEventItem[]
-    }),
+    getInitialSnapshot: () => {
+      const startSnapshot = logic.getInitialSnapshot();
+      return {
+        ...startSnapshot,
+        events: [] as UndoEventItem[],
+        undoStack: [] as UndoEventItem[],
+        [START_SNAPSHOT]: startSnapshot
+      };
+    },
     transition: (snapshot, event) => {
+      const startSnapshot = snapshot[START_SNAPSHOT];
       if (event.type === 'undo') {
         if (!snapshot.events.length) {
           return createTransitionResult(snapshot, [], false);
@@ -291,12 +373,15 @@ function undoRedoFromLogic<
           events[events.length - 1]?.transactionId === transactionId
         );
 
-        let state = logic.getInitialSnapshot();
+        let state = startSnapshot ?? logic.getInitialSnapshot();
         for (let i = 0; i < events.length; i++) {
           state = logic.transition(state, events[i].event)[0];
         }
 
-        return [{ ...state, events, undoStack }, []];
+        return [
+          { ...state, events, undoStack, [START_SNAPSHOT]: startSnapshot },
+          []
+        ];
       }
 
       if (event.type === 'redo') {
@@ -321,11 +406,45 @@ function undoRedoFromLogic<
           undoStack[undoStack.length - 1]?.transactionId === transactionId
         );
 
-        return [{ ...state, events, undoStack }, allEffects];
+        return [
+          { ...state, events, undoStack, [START_SNAPSHOT]: startSnapshot },
+          allEffects
+        ];
       }
 
       const result = logic.transition(snapshot, event);
       const [state, effects] = result;
+
+      if (event.type === PERSIST_REHYDRATE_EVENT_TYPE) {
+        // Keep the history unless storage held different data
+        if (isSameData(state.context, snapshot.context)) {
+          return [
+            {
+              ...state,
+              events: snapshot.events,
+              undoStack: snapshot.undoStack,
+              [START_SNAPSHOT]: startSnapshot && {
+                ...startSnapshot,
+                _persist: (state as any)._persist
+              }
+            },
+            effects
+          ];
+        }
+
+        const loadedSnapshot = {
+          ...state,
+          events: [],
+          undoStack: [],
+          // Don't keep earlier start snapshots alive
+          [START_SNAPSHOT]: undefined
+        };
+        return [
+          { ...loadedSnapshot, [START_SNAPSHOT]: loadedSnapshot },
+          effects
+        ];
+      }
+
       const isEventSkipped = options?.skipEvent?.(event as TEvent, snapshot);
       const events = isEventSkipped
         ? snapshot.events
@@ -338,7 +457,7 @@ function undoRedoFromLogic<
 
       const undoStack = isEventSkipped ? snapshot.undoStack : [];
       return createTransitionResult(
-        { ...state, events, undoStack },
+        { ...state, events, undoStack, [START_SNAPSHOT]: startSnapshot },
         effects,
         result._allowed
       );

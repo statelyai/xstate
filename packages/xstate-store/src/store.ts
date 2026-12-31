@@ -107,6 +107,10 @@ export function createEnqueueObject<TEmitted extends EventObject>(
     }
   };
 }
+
+// Sent by `persist` to load stored state; `undoRedo` must not record it
+export const PERSIST_REHYDRATE_EVENT_TYPE = '__persist.rehydrate';
+
 function getDistinctEventTypes(eventTypes: readonly string[]): string[] {
   return [...new Set(eventTypes)];
 }
