@@ -562,23 +562,30 @@ function persistEventFromLogic<
 
       // Context checkpoints cannot recreate the undo stack. Fold a history
       // operation into the checkpoint when replay would cross that boundary.
+      const hasUndoStack =
+        'undoStack' in snapshot || ('past' in snapshot && 'future' in snapshot);
+      const isHistoryEvent = ({ type }: EventObject) =>
+        hasUndoStack && (type === 'undo' || type === 'redo');
       if (
         (nextEvents.length > maxEvents || prevCheckpoint != null) &&
-        (event.type === 'undo' || event.type === 'redo') &&
-        ('undoStack' in snapshot ||
-          ('past' in snapshot && 'future' in snapshot))
+        isHistoryEvent(event) &&
+        nextSnapshot !== snapshot
       ) {
         nextCheckpoint = nextSnapshot.context;
         nextEvents = [];
       } else if (nextEvents.length > maxEvents) {
-        // Compute checkpoint by replaying dropped events from previous checkpoint
-        const droppedEvents = nextEvents.slice(0, -maxEvents);
+        // Compute checkpoint by replaying dropped events from previous
+        // checkpoint. Undo and redo may need a dropped event, so drop them too.
+        const droppedCount = Math.max(
+          nextEvents.slice(0, -maxEvents).length,
+          nextEvents.map(isHistoryEvent).lastIndexOf(true) + 1
+        );
         nextCheckpoint = replayEvents(
           logic.getInitialSnapshot(),
           prevCheckpoint,
-          droppedEvents
+          nextEvents.slice(0, droppedCount)
         ).context;
-        nextEvents = nextEvents.slice(-maxEvents);
+        nextEvents = nextEvents.slice(droppedCount);
       }
 
       // Don't write to storage until hydrated. These events are saved with the

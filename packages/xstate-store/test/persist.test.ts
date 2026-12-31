@@ -1562,6 +1562,72 @@ describe('persist - strategy: event', () => {
       }
     );
 
+    describe.each(['event', 'snapshot'] as const)(
+      'with undo and redo next to a checkpoint (undoRedo strategy: %s)',
+      (strategy) => {
+        const createLetters = (
+          storage: StateStorage,
+          options: { maxEvents?: number; onError?: (error: unknown) => void }
+        ) =>
+          createStore({
+            context: { letters: '', big: null as bigint | null },
+            on: {
+              add: (ctx, event: { letter: string }) => ({
+                ...ctx,
+                letters: ctx.letters + event.letter
+              }),
+              setBig: (ctx) => ({ ...ctx, big: 1n })
+            }
+          })
+            .with(undoRedo({ strategy }))
+            .with(
+              persist({ name: 'test', storage, strategy: 'event', ...options })
+            );
+
+        it('should not write the context for a redo without a step', () => {
+          const storage = createMockStorage();
+          const checkpoint = { letters: '', big: null };
+          storage.setItem(
+            'test',
+            JSON.stringify({ events: [], checkpoint, version: 0 })
+          );
+          const onError = vi.fn();
+          const store = createLetters(storage, { onError });
+          store.trigger.setBig();
+          store.trigger.redo();
+          store.trigger.add({ letter: 'a' });
+          expect(onError).not.toHaveBeenCalled();
+          expect(createLetters(storage, {}).getSnapshot().context).toEqual({
+            letters: 'a',
+            big: 1n
+          });
+        });
+
+        // a adds a letter, u is undo and r is redo
+        it.each([
+          ['aaau', 3],
+          ['aauaa', 3],
+          ['aaauaaa', 4],
+          ['aaaura', 4],
+          ['aaauura', 5]
+        ])(
+          'should restore the context after %s (maxEvents: %i)',
+          (steps, maxEvents) => {
+            const storage = createMockStorage();
+            const store = createLetters(storage, { maxEvents });
+            [...steps].forEach((step, i) => {
+              if (step === 'u') store.trigger.undo();
+              else if (step === 'r') store.trigger.redo();
+              else store.trigger.add({ letter: String(i) });
+              expect(
+                createLetters(storage, { maxEvents }).getSnapshot().context
+              ).toEqual(store.getSnapshot().context);
+            });
+          }
+        );
+      }
+    );
+
     it('should be saved when context cannot be serialized', async () => {
       const storage = createMockStorage();
       const onError = vi.fn();
