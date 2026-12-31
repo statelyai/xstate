@@ -479,7 +479,9 @@ function errorActor(
     reportError =
       !parent ||
       parent._processingStatus === ProcessingStatus.Stopped ||
-      (parent._snapshot != null && parent._snapshot.status !== 'active');
+      (parent._snapshot != null && parent._snapshot.status !== 'active') ||
+      (parent._snapshot?.children?.[a.id] != null &&
+        parent._snapshot.children[a.id].sessionId !== a.sessionId);
   }
   if (reportError) {
     setTimeout(() => {

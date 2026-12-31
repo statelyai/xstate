@@ -3,4 +3,11 @@
 '@xstate/solid': patch
 ---
 
-`fromActorRef` and `useActor` in `@xstate/solid` now update reactive snapshots when an actor fails without intercepting unhandled actor errors, and `xstate` preserves parent `onError` delegation when a child actor only has passive observers.
+Solid's `fromActorRef` and `useActor` update when an actor fails. Observing the snapshot leaves error handling to the parent or an explicit error subscriber.
+
+```ts
+const snapshot = fromActorRef(actor);
+actor.send({ type: 'FAIL' });
+// Previously the signal could stay active. It now reflects the failure.
+snapshot().status; // 'error'
+```
