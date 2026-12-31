@@ -1,4 +1,5 @@
 import isDevelopment from '#is-development';
+import { defaultClock } from './createActor.ts';
 import { xstateError } from './xstateError.ts';
 import { AnyActorRef, SnapshotFrom, Subscription } from './types.ts';
 
@@ -66,7 +67,7 @@ export function waitFor<TActorRef extends AnyActorRef>(
     const handle =
       resolvedOptions.timeout === Infinity
         ? undefined
-        : setTimeout(() => {
+        : defaultClock.setTimeout(() => {
             dispose();
             rej(
               new Error(
@@ -78,7 +79,7 @@ export function waitFor<TActorRef extends AnyActorRef>(
           }, resolvedOptions.timeout);
 
     const dispose = () => {
-      clearTimeout(handle);
+      defaultClock.clearTimeout(handle);
       done = true;
       sub?.unsubscribe();
       if (abortListener) {
