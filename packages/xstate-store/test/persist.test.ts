@@ -1532,6 +1532,36 @@ describe('persist - strategy: event', () => {
       }
     );
 
+    it.each(['event', 'snapshot'] as const)(
+      'keeps undo across startup truncation with %s history',
+      async (strategy) => {
+        const storage = createMockStorage();
+        const makeStore = () =>
+          createStore({
+            context: { count: 0 },
+            on: { inc: (ctx) => ({ count: ctx.count + 1 }) }
+          })
+            .with(undoRedo({ strategy }))
+            .with(
+              persist({
+                name: 'test',
+                storage,
+                strategy: 'event',
+                skipHydration: true,
+                maxEvents: 1
+              })
+            );
+        const store = makeStore();
+        store.trigger.inc();
+        store.trigger.undo();
+        await rehydrateStore(store);
+        store.trigger.inc();
+        const restored = makeStore();
+        await rehydrateStore(restored);
+        expect(restored.getSnapshot().context.count).toBe(1);
+      }
+    );
+
     it('should be saved when context cannot be serialized', async () => {
       const storage = createMockStorage();
       const onError = vi.fn();

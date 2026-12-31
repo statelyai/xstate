@@ -13,5 +13,5 @@ const store = createStore({
 store.trigger.inc();
 await rehydrateStore(store); // nothing stored yet
 store.trigger.inc();
-// After a reload, `count` is now 2 instead of 1
+// Before the fix, reloading showed 1. Now it shows 2.
 ```

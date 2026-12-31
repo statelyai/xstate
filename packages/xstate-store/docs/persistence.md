@@ -20,7 +20,7 @@ Choose a stable key. Do not store secrets in browser storage.
 
 The default snapshot strategy stores context. Use `pick` to store only part of it; on hydration the stored part is shallowly merged over the initial context, or combined by your own `merge(persisted, current)`. Use `throttle` for frequent edits such as a draft document, and `filter` to skip transient events such as hover changes.
 
-Use the event strategy when the event history is useful for replay or audit. A positive `maxEvents` caps the stored history: older events are folded into a context checkpoint and replay starts from it.
+Use the event strategy when the event history is useful for replay or audit. A positive `maxEvents` caps the stored history: older events are folded into a context checkpoint and replay starts from it. If an undo or redo depends on history outside that limit, the store saves the resulting context as a new checkpoint.
 
 ```ts
 store.with(persist({ name: 'cart', strategy: 'event', maxEvents: 100 }));

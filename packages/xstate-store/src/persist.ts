@@ -560,7 +560,17 @@ function persistEventFromLogic<
       let nextEvents = [...prevEvents, event as TEvent];
       let nextCheckpoint = prevCheckpoint;
 
-      if (nextEvents.length > maxEvents) {
+      // Context checkpoints cannot recreate the undo stack. Fold a history
+      // operation into the checkpoint when replay would cross that boundary.
+      if (
+        (nextEvents.length > maxEvents || prevCheckpoint != null) &&
+        (event.type === 'undo' || event.type === 'redo') &&
+        ('undoStack' in snapshot ||
+          ('past' in snapshot && 'future' in snapshot))
+      ) {
+        nextCheckpoint = nextSnapshot.context;
+        nextEvents = [];
+      } else if (nextEvents.length > maxEvents) {
         // Compute checkpoint by replaying dropped events from previous checkpoint
         const droppedEvents = nextEvents.slice(0, -maxEvents);
         nextCheckpoint = replayEvents(
