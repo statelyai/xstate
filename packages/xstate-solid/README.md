@@ -60,8 +60,8 @@ A SolidJS hook that interprets the given `logic` and starts an actor that runs f
 **Returns** a tuple of `[snapshot, send, actorRef]`:
 
 - `snapshot` - Represents the current snapshot of the logic. This is a read-only value that is tracked by SolidJS for granular reactivity.
-- `send` - A function that sends events to the running service.
-- `actorRef` - The created service.
+- `send` - A function that sends events to the running actor.
+- `actorRef` - The actor reference.
 
 ### `fromActorRef(actorRef)`
 
@@ -79,7 +79,7 @@ const snapshot = fromActorRef(someSpawnedActor);
 
 A SolidJS hook that returns the `actorRef` created from the `logic` with the `options`, if specified. It starts the actor and runs it for the lifetime of the component. This is similar to `useActor`.
 
-`useActorRef` returns a static reference (to just the interpreted logic) which will not rerender when its snapshot changes.
+The reference stays the same when the snapshot changes. Use `fromActorRef(actorRef)` to track the snapshot.
 
 **Arguments**
 
@@ -115,7 +115,7 @@ const App = () => {
 
 When using [hierarchical](https://stately.ai/docs/xstate/v6/statecharts#parent-states) and [parallel](https://stately.ai/docs/xstate/v6/parallel-states) machines, the state values will be objects, not strings. In this case, it is best to use [`snapshot.matches(...)`](https://stately.ai/docs/xstate/v6/states#matching-state-values).
 
-The SolidJS [Switch and Match Components](https://docs.solidjs.com/reference/solid-js/components-jsx/switch-and-match/) are ideal for this use case:
+The SolidJS [Switch and Match Components](https://docs.solidjs.com/reference/solid-js/components-jsx/switch-and-match/) can render a different view for each state:
 
 ```jsx
 const Loader = () => {
