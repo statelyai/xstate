@@ -1687,6 +1687,39 @@ describe('persist - strategy: event', () => {
       });
     });
 
+    it.each([true, false])(
+      'migrates events over a saved checkpoint when the context is compatible (%s)',
+      (compatible) => {
+        const storage = createMockStorage();
+        const saved = JSON.stringify({
+          checkpoint: compatible ? { total: 2 } : { count: 2 },
+          events: [{ type: 'inc' }],
+          version: compatible ? 1 : 0
+        });
+        storage.setItem('test', saved);
+        const onError = vi.fn();
+        const store = createStore({
+          context: { total: 0 },
+          on: { add: (ctx) => ({ total: ctx.total + 1 }) }
+        }).with(
+          persist({
+            name: 'test',
+            storage,
+            strategy: 'event',
+            version: 2,
+            onError,
+            migrate(events, version) {
+              if (version === 0) throw new Error('Incompatible checkpoint');
+              return events.map(() => ({ type: 'add' }));
+            }
+          })
+        );
+        expect(store.getSnapshot().context.total).toBe(compatible ? 3 : 0);
+        expect(onError).toHaveBeenCalledTimes(compatible ? 0 : 1);
+        expect(storage.getItem('test')).toBe(saved);
+      }
+    );
+
     it('migrates startup edits from count to total without an implicit checkpoint', async () => {
       const storage = createMockStorage();
       const store = createCounter(storage);
