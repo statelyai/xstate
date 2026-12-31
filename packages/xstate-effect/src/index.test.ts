@@ -966,6 +966,392 @@ describe('@xstate/effect', () => {
     }
   });
 
+  it('rejects transforming optional reply schemas across setup and extend validation paths', () => {
+    const loadOptionalTransformingReplies = (): {
+      replies?: { ping: typeof Schema.NumberFromString };
+    } => ({});
+    const loadOptionalValidReplies = (): {
+      replies?: { ping: typeof Schema.Number };
+    } => ({});
+
+    if (false) {
+      setupEffect({
+        validator: standardSchemaValidator(),
+        // @ts-expect-error -- runtime validation rejects transforming schemas inside optional replies
+        schemas: loadOptionalTransformingReplies()
+      });
+
+      setupEffect({
+        validator: standardSchemaValidator()
+      }).extend({
+        // @ts-expect-error -- inherited runtime validation rejects transforming schemas inside optional replies
+        schemas: loadOptionalTransformingReplies()
+      });
+
+      const optionalTransformingBase = setupEffect({
+        schemas: loadOptionalTransformingReplies()
+      });
+      // @ts-expect-error -- late validation installation rejects optional transforming replies on base
+      optionalTransformingBase.extend({ validator: standardSchemaValidator() });
+    }
+
+    const directValid = setupEffect({
+      validator: standardSchemaValidator(),
+      schemas: loadOptionalValidReplies()
+    });
+    const extendedValid = setupEffect({
+      validator: standardSchemaValidator()
+    }).extend({
+      schemas: loadOptionalValidReplies()
+    });
+    const lateValid = setupEffect({
+      schemas: loadOptionalValidReplies()
+    }).extend({
+      validator: standardSchemaValidator()
+    });
+
+    expect(directValid.schemas.replies).toBeUndefined();
+    expect(extendedValid.schemas.replies).toBeUndefined();
+    expect(lateValid.schemas.replies).toBeUndefined();
+  });
+
+  it('rejects transforming branch-only and union reply schemas with runtime validation', () => {
+    const loadUnionTransformingReplies = (): {
+      replies:
+        | { ping: typeof Schema.NumberFromString }
+        | { status: typeof Schema.String };
+    } => ({ replies: { status: Schema.String } });
+    const loadUnionValidReplies = (): {
+      replies:
+        | { ping: typeof Schema.Number }
+        | { status: typeof Schema.String };
+    } => ({ replies: { status: Schema.String } });
+    const loadOptionalTransformingStatus = (): {
+      replies?: { status: typeof Schema.NumberFromString };
+    } => ({});
+    const loadOptionalValidStatus = (): {
+      replies?: { status: typeof Schema.String };
+    } => ({});
+
+    if (false) {
+      setupEffect({
+        validator: standardSchemaValidator(),
+        // @ts-expect-error -- runtime validation rejects transforming schemas in any union reply branch
+        schemas: loadUnionTransformingReplies()
+      });
+
+      setupEffect({
+        validator: standardSchemaValidator(),
+        schemas: { replies: { ping: Schema.Number } }
+      }).extend({
+        // @ts-expect-error -- inherited validation rejects branch-only transforming optional reply schemas
+        schemas: loadOptionalTransformingStatus()
+      });
+
+      const mergedTransforming = setupEffect({
+        schemas: { replies: { ping: Schema.Number } }
+      }).extend({
+        schemas: loadOptionalTransformingStatus()
+      });
+      // @ts-expect-error -- late validation rejects transforming reply schema in merged union branch
+      mergedTransforming.extend({ validator: standardSchemaValidator() });
+    }
+
+    const directUnionValid = setupEffect({
+      validator: standardSchemaValidator(),
+      schemas: loadUnionValidReplies()
+    });
+    const inheritedValid = setupEffect({
+      validator: standardSchemaValidator(),
+      schemas: { replies: { ping: Schema.Number } }
+    }).extend({
+      schemas: loadOptionalValidStatus()
+    });
+    const lateUnionValid = setupEffect({
+      schemas: { replies: { ping: Schema.Number } }
+    })
+      .extend({
+        schemas: loadOptionalValidStatus()
+      })
+      .extend({
+        validator: standardSchemaValidator()
+      });
+
+    expect(directUnionValid.schemas.replies).toBeDefined();
+    expect(inheritedValid.schemas.replies.ping).toBeDefined();
+    expect(lateUnionValid.schemas.replies.ping).toBeDefined();
+  });
+
+  it('preserves extension-only reply inference in createMachine and ask for required base plus optional extension', async () => {
+    const pingReply = Schema.Struct({ pong: Schema.Boolean });
+    const statusReply = Schema.Struct({ ok: Schema.Boolean });
+
+    const loadOptionalStatus = (
+      present: boolean
+    ): {
+      replies?: { status: typeof statusReply };
+    } => (present ? { replies: { status: statusReply } } : {});
+
+    const extended = setupEffect({
+      schemas: {
+        events: {
+          ping: Schema.Struct({}),
+          status: Schema.Struct({})
+        },
+        replies: { ping: pingReply }
+      }
+    }).extend({
+      schemas: loadOptionalStatus(true),
+      guards: {
+        hasStatusReply: ({ event }) =>
+          event.type === 'status' ? Boolean(event.replyTo) : false
+      }
+    });
+
+    if (false) {
+      // @ts-expect-error -- optional extension reply key still requires narrowing on extended.schemas
+      extended.schemas.replies.status;
+    }
+
+    const machine = extended.createMachine({
+      on: {
+        ping: ({ event }, enq) => {
+          enq.reply(event.replyTo, { pong: true });
+        },
+        status: (args, enq) => {
+          if (args.guards.hasStatusReply(args)) {
+            if (false) {
+              // @ts-expect-error -- extension-only reply schema constrains status reply payload
+              enq.reply(args.event.replyTo, { ok: 1 });
+            }
+            enq.reply(args.event.replyTo, { ok: true });
+          }
+        }
+      }
+    });
+
+    const actor = createActor(machine).start();
+    const pingResult = await actor.ask({ type: 'ping' });
+    expectTypeOf(pingResult).toEqualTypeOf<{ readonly pong: boolean }>();
+    expect(pingResult).toEqual({ pong: true });
+
+    const statusResult = await actor.ask({ type: 'status' });
+    expectTypeOf(statusResult).toEqualTypeOf<{ readonly ok: boolean }>();
+    expect(statusResult).toEqual({ ok: true });
+    actor.stop();
+  });
+
+  it('preserves union reply output types and extension-only replies when an optional extension overrides a base reply', async () => {
+    const baseReply = Schema.Struct({ pong: Schema.Boolean });
+    const overrideReply = Schema.Struct({ tag: Schema.String });
+    const statusReply = Schema.Struct({ ok: Schema.Boolean });
+
+    const baseOnly = setupEffect({
+      schemas: { replies: { ping: baseReply } }
+    });
+    const overrideOnly = setupEffect({
+      schemas: { replies: { ping: overrideReply } }
+    });
+
+    const loadOptionalOverride = (
+      present: boolean
+    ): {
+      replies?: {
+        ping: typeof overrideReply;
+        status: typeof statusReply;
+      };
+    } =>
+      present ? { replies: { ping: overrideReply, status: statusReply } } : {};
+
+    const createExtended = (present: boolean) =>
+      setupEffect({
+        schemas: {
+          events: {
+            ping: Schema.Struct({}),
+            status: Schema.Struct({})
+          },
+          replies: { ping: baseReply }
+        }
+      }).extend({ schemas: loadOptionalOverride(present) });
+
+    const presentExtended = createExtended(true);
+    expectTypeOf(presentExtended.schemas.replies.ping).toEqualTypeOf<
+      | typeof baseOnly.schemas.replies.ping
+      | typeof overrideOnly.schemas.replies.ping
+    >();
+    if (false) {
+      // @ts-expect-error -- optional extension reply key still requires narrowing on extended.schemas
+      presentExtended.schemas.replies.status;
+    }
+
+    const presentMachine = presentExtended.createMachine({
+      on: {
+        ping: ({ event }, enq) => {
+          if (false) {
+            enq.reply(event.replyTo, { pong: true });
+            // @ts-expect-error -- union reply schema rejects payloads matching neither base nor override
+            enq.reply(event.replyTo, { wrong: 1 });
+          }
+          enq.reply(event.replyTo, { tag: 'v2' });
+        },
+        status: ({ event }, enq) => {
+          if (false) {
+            // @ts-expect-error -- extension-only reply schema constrains status payload
+            enq.reply(event.replyTo, { ok: 1 });
+          }
+          enq.reply(event.replyTo, { ok: true });
+        }
+      }
+    });
+
+    const presentActor = createActor(presentMachine).start();
+    const presentPing = await presentActor.ask({ type: 'ping' });
+    expectTypeOf(presentPing).toEqualTypeOf<
+      { readonly pong: boolean } | { readonly tag: string }
+    >();
+    expect(presentPing).toEqual({ tag: 'v2' });
+
+    const presentStatus = await presentActor.ask({ type: 'status' });
+    expectTypeOf(presentStatus).toEqualTypeOf<{ readonly ok: boolean }>();
+    expect(presentStatus).toEqual({ ok: true });
+    presentActor.stop();
+
+    const absentMachine = createExtended(false).createMachine({
+      on: {
+        ping: ({ event }, enq) => {
+          enq.reply(event.replyTo, { pong: true });
+        }
+      }
+    });
+    const absentActor = createActor(absentMachine).start();
+    expect(await absentActor.ask({ type: 'ping' })).toEqual({ pong: true });
+    absentActor.stop();
+  });
+
+  it('preserves reply inference for optional base plus required or optional extension', async () => {
+    const pingReply = Schema.Struct({ pong: Schema.Boolean });
+    const statusReply = Schema.Struct({ ok: Schema.Boolean });
+
+    const loadOptionalBase = (
+      present: boolean
+    ): {
+      events: {
+        ping: Schema.Struct<{}>;
+        status: Schema.Struct<{}>;
+      };
+      replies?: { ping: typeof pingReply };
+    } => ({
+      events: { ping: Schema.Struct({}), status: Schema.Struct({}) },
+      ...(present ? { replies: { ping: pingReply } } : undefined)
+    });
+
+    const loadOptionalExt = (
+      present: boolean
+    ): {
+      replies?: { status: typeof statusReply };
+    } => (present ? { replies: { status: statusReply } } : {});
+
+    const optionalBaseRequiredExt = setupEffect({
+      schemas: loadOptionalBase(true)
+    }).extend({
+      schemas: { replies: { status: statusReply } }
+    });
+
+    if (false) {
+      // @ts-expect-error -- optional base reply key still requires narrowing on extended.schemas
+      optionalBaseRequiredExt.schemas.replies.ping;
+    }
+
+    const reqActor = createActor(
+      optionalBaseRequiredExt.createMachine({
+        on: {
+          ping: ({ event }, enq) => {
+            enq.reply(event.replyTo, { pong: true });
+          },
+          status: ({ event }, enq) => {
+            enq.reply(event.replyTo, { ok: true });
+          }
+        }
+      })
+    ).start();
+    expect(await reqActor.ask({ type: 'ping' })).toEqual({ pong: true });
+    expect(await reqActor.ask({ type: 'status' })).toEqual({ ok: true });
+    reqActor.stop();
+
+    const bothOptional = setupEffect({
+      schemas: loadOptionalBase(true)
+    }).extend({
+      schemas: loadOptionalExt(true)
+    });
+
+    if (false) {
+      // @ts-expect-error -- optional replies map still requires narrowing on extended.schemas
+      bothOptional.schemas.replies.ping;
+    }
+
+    const optActor = createActor(
+      bothOptional.createMachine({
+        on: {
+          ping: ({ event }, enq) => {
+            enq.reply(event.replyTo, { pong: true });
+          },
+          status: ({ event }, enq) => {
+            enq.reply(event.replyTo, { ok: true });
+          }
+        }
+      })
+    ).start();
+    expect(await optActor.ask({ type: 'ping' })).toEqual({ pong: true });
+    expect(await optActor.ask({ type: 'status' })).toEqual({ ok: true });
+    optActor.stop();
+  });
+
+  it('does not fabricate replyTo when replies is explicitly undefined', () => {
+    const explicitUndefined = setupEffect({
+      schemas: {
+        events: { ping: Schema.Struct({}) },
+        replies: undefined
+      }
+    }).extend({});
+
+    const loadUndefinedReplies = (): { replies?: undefined } => ({});
+    const optionalUndefined = setupEffect({
+      schemas: {
+        events: { ping: Schema.Struct({}) }
+      }
+    }).extend({
+      schemas: loadUndefinedReplies()
+    });
+
+    const explicitMachine = explicitUndefined.createMachine({
+      on: {
+        ping: ({ event }) => {
+          if (false) {
+            // @ts-expect-error -- explicit undefined replies map does not add replyTo
+            event.replyTo;
+          }
+        }
+      }
+    });
+    const optionalMachine = optionalUndefined.createMachine({
+      on: {
+        ping: ({ event }) => {
+          if (false) {
+            // @ts-expect-error -- optional undefined replies map does not add replyTo
+            event.replyTo;
+          }
+        }
+      }
+    });
+
+    expect(explicitUndefined.schemas.replies).toBeUndefined();
+    expect(optionalUndefined.schemas.replies).toBeUndefined();
+    const a1 = createActor(explicitMachine).start();
+    const a2 = createActor(optionalMachine).start();
+    a1.stop();
+    a2.stop();
+  });
+
   it('rejects transforming reply schemas and allows transforming rejection schemas with a validator', () => {
     const validated = setupEffect({
       validator: standardSchemaValidator()

@@ -83,6 +83,44 @@ export type ValidateEffectActorSchemas<TSchemas> = {
   [K in keyof TSchemas]: AssertNonTransformingSchema<TSchemas[K]>;
 };
 
+type ValidatedEffectSchemaMap<TMap> =
+  TMap extends Record<string, unknown>
+    ? {
+        [P in keyof TMap]: AssertNonTransformingSchema<TMap[P]>;
+      }
+    : TMap;
+
+type TransformingSchemaError<TSchema> =
+  IsAny<TSchema> extends true
+    ? never
+    : Extract<
+        AssertNonTransformingSchema<TSchema>,
+        RuntimeValidationDoesNotSupportTransformingSchemas
+      >;
+
+type HasTransformingSchemaInMap<TMap> = [
+  TMap extends Record<string, unknown>
+    ? TransformingSchemaError<TMap[keyof TMap]>
+    : never
+] extends [never]
+  ? false
+  : true;
+
+type IsUnion<T, U = T> = (
+  T extends unknown ? ([U] extends [T] ? false : true) : never
+) extends false
+  ? false
+  : true;
+
+type ValidateEffectSchemaMap<TMap> =
+  IsAny<NonNullable<TMap>> extends true
+    ? ValidatedEffectSchemaMap<TMap>
+    : IsUnion<NonNullable<TMap>> extends true
+      ? HasTransformingSchemaInMap<NonNullable<TMap>> extends true
+        ? RuntimeValidationDoesNotSupportTransformingSchemas
+        : ValidatedEffectSchemaMap<TMap>
+      : ValidatedEffectSchemaMap<TMap>;
+
 export type ValidateEffectSetupSchemas<TSchemas> = {
   [K in keyof TSchemas]: K extends
     | 'events'
@@ -90,9 +128,7 @@ export type ValidateEffectSetupSchemas<TSchemas> = {
     | 'emitted'
     | 'children'
     | 'replies'
-    ? {
-        [P in keyof TSchemas[K]]: AssertNonTransformingSchema<TSchemas[K][P]>;
-      }
+    ? ValidateEffectSchemaMap<TSchemas[K]>
     : K extends 'context' | 'input' | 'output'
       ? AssertNonTransformingSchema<TSchemas[K]>
       : TSchemas[K];

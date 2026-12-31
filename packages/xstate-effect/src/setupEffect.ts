@@ -166,7 +166,7 @@ type EffectSetupConfig<
   actors?: TActorMap;
   guards?: NonNullable<
     SetupConfig<
-      TSourceSchemas,
+      NormalizeRepliesForSetupReturn<TSourceSchemas>,
       ToStandardSetupStates<TStates>,
       CoreEffectActionMap<TActionMap, TSourceSchemas>,
       TActorMap,
@@ -177,7 +177,7 @@ type EffectSetupConfig<
   >;
   delays?: NonNullable<
     SetupConfig<
-      TSourceSchemas,
+      NormalizeRepliesForSetupReturn<TSourceSchemas>,
       ToStandardSetupStates<TStates>,
       CoreEffectActionMap<TActionMap, TSourceSchemas>,
       TActorMap,
@@ -294,6 +294,32 @@ type MergeSetupSchemas<
   ? TMergedSchemas
   : never;
 
+type FlattenUnionReplyMap<TReplies> = [NonNullable<TReplies>] extends [never]
+  ? never
+  : NonNullable<TReplies> extends infer TMap
+    ? {
+        [K in TMap extends unknown
+          ? keyof TMap & string
+          : never]: TMap extends unknown
+          ? K extends keyof TMap
+            ? TMap[K]
+            : never
+          : never;
+      }
+    : never;
+
+type NormalizeRepliesForSetupReturn<TSchemas extends SetupSchemas> = (
+  'replies' extends keyof TSchemas
+    ? [FlattenUnionReplyMap<TSchemas['replies']>] extends [never]
+      ? Omit<TSchemas, 'replies'>
+      : Omit<TSchemas, 'replies'> & {
+          replies: FlattenUnionReplyMap<TSchemas['replies']>;
+        }
+    : TSchemas
+) extends infer TNormalized extends SetupSchemas
+  ? TNormalized
+  : TSchemas;
+
 interface RuntimeValidationDoesNotSupportTransformingSchemas {
   readonly __xstate_effect_error: 'Runtime validation does not support schemas with different encoded and decoded types';
 }
@@ -379,7 +405,7 @@ export type EffectSetupReturn<
 > = Omit<
   SetupReturn<
     TStates,
-    TSchemas,
+    NormalizeRepliesForSetupReturn<TSchemas>,
     TSetupActionMap,
     TSetupActorMap,
     TSetupGuardMap,
@@ -388,8 +414,9 @@ export type EffectSetupReturn<
     SystemRegistry,
     TValidator
   >,
-  'extend'
+  'extend' | 'schemas'
 > & {
+  schemas: TSchemas;
   extend<
     const TExtensionSchemas extends EffectSetupSchemas = {},
     const TExtensionStates extends Record<string, EffectSetupStateSchema> = {},
