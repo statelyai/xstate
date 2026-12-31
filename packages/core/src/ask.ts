@@ -351,6 +351,9 @@ export function notifyAskUnstartedStop(actor: AnyActor): void {
   for (const stop of stops) stop();
 }
 
+/** @internal Identifies the temporary subscription forwarded by actor wrappers. */
+export const askErrorObserver = { error: noop };
+
 function observeActorError(
   actor: AnyActor,
   processingStatus: ProcessingStatus | undefined
@@ -367,7 +370,7 @@ function observeActorError(
   }
   if (processingStatus !== ProcessingStatus.NotStarted) {
     try {
-      actor.subscribe?.({ error: noop })?.unsubscribe();
+      actor.subscribe?.(askErrorObserver)?.unsubscribe();
     } catch {
       // Ignore throwing custom actor subscribe implementations.
     }

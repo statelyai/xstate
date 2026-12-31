@@ -1655,6 +1655,29 @@ describe('ask: delivery edge cases', () => {
     expect(reportedUnhandledErrors).toEqual([]);
   });
 
+  it('observes initialization errors through a public wrapper before start', async () => {
+    const cause = new Error('initialization failed');
+    const actor = createActor(
+      createMachine({
+        context: () => {
+          throw cause;
+        }
+      })
+    );
+    const wrapper = {
+      getSnapshot: () => actor.getSnapshot(),
+      subscribe: actor.subscribe.bind(actor),
+      send: actor.send.bind(actor)
+    };
+    const failure = await askViaParent(
+      wrapper as unknown as ActorRefFrom<typeof answerMachine>
+    );
+    expect(failure?.cause).toBe(cause);
+    actor.start();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reportedUnhandledErrors).toEqual([]);
+  });
+
   it('observes a startup error handled through a forwarding proxy', async () => {
     const boom = new Error('init boom');
     const failing = createMachine({

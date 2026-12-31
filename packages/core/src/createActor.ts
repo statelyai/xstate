@@ -11,6 +11,7 @@ import type { RejectionFromLogic, TransitionRejection } from './rejections.ts';
 import { Mailbox } from './Mailbox.ts';
 import {
   ask,
+  askErrorObserver,
   notifyAskMacrostep,
   notifyAskUnstartedStop,
   type AskableEventFromLogic,
@@ -1249,6 +1250,13 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     errorListener?: (error: any) => void,
     completeListener?: () => void
   ): Subscription {
+    if (
+      nextListenerOrObserver === askErrorObserver &&
+      (this._snapshot as Snapshot<unknown>)?.status === 'error'
+    ) {
+      this._markErrorObserved();
+      return { unsubscribe: noop };
+    }
     const observer = toObserver(
       nextListenerOrObserver,
       errorListener,
