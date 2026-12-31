@@ -1,6 +1,6 @@
 export * from '@xstate/store';
 
-import { readonly, ref, watch } from 'vue-demi';
+import { readonly, ref, toRaw, watch } from 'vue-demi';
 import type { Ref } from 'vue-demi';
 import {
   createStore,
@@ -105,7 +105,7 @@ export function useSelector<TStore extends Readable<any>, TSelected>(
         const data = selector(s);
         // Does not read `slice.value`: this runs inside `store.send(...)`, so an
         // effect that sends an event would track the ref and rerun when it changes.
-        if (compare(current, data)) {
+        if (compare(toRaw(current), data)) {
           return;
         }
         current = data;

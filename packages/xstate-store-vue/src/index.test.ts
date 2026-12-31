@@ -1,11 +1,19 @@
 import { fireEvent, render } from '@testing-library/vue';
-import { defineComponent, effectScope, nextTick, ref, watchEffect } from 'vue';
+import {
+  defineComponent,
+  effectScope,
+  nextTick,
+  reactive,
+  ref,
+  watchEffect
+} from 'vue';
 import TestCounter from './TestCounter.vue';
 import {
   createStore,
   createStoreLogic,
   createAtom,
   createAtomConfig,
+  shallowEqual,
   useSelector,
   useStore,
   useAtom,
@@ -196,6 +204,25 @@ describe('@xstate/store-vue', () => {
 
       const { getByTestId } = render(Counter);
       expect(getByTestId('count').textContent).toBe('10');
+    });
+  });
+
+  describe('useAtom with a reactive value', () => {
+    it('should replace a reactive value with plain data that looks equal', () => {
+      const quantity = ref(1);
+      const atom = createAtom<{ quantity: number }>(reactive({ quantity }));
+      const scope = effectScope();
+      try {
+        const selected = scope.run(() =>
+          useAtom(atom, (value) => value, shallowEqual)
+        )!;
+
+        atom.set({ quantity: 1 });
+        quantity.value = 2;
+        expect(selected.value.quantity).toBe(1);
+      } finally {
+        scope.stop();
+      }
     });
   });
 
