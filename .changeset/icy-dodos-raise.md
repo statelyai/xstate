@@ -2,4 +2,8 @@
 
 ---
 
-The core documentation tests now accept CRLF and LF checkouts while still checking the example code verbatim.
+Documentation tests now accept both Windows and Unix line endings. The example code must still match.
+
+```ts
+const normalized = example.replaceAll('\r\n', '\n');
+```
