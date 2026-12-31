@@ -481,6 +481,9 @@ function flushInitialEffects(a: any): boolean {
   }
 }
 
+// Track only local lifecycle events, without exposing metadata to the parent.
+const delegatedErrors = new WeakMap<object, () => void>();
+
 function errorActor(
   a: any,
   err: unknown,
@@ -514,24 +517,37 @@ function errorActor(
       reportUnhandledError(error);
     }
   }
-  let reportError = !a._parent && !a.observers?.size;
+  const parent = a._parent;
+  const canDelegate =
+    parent &&
+    parent._processingStatus !== ProcessingStatus.Stopped &&
+    (parent._snapshot == null || parent._snapshot.status === 'active');
+  let hasActiveObserver = false;
+  const currentChild = parent?._snapshot?.children?.[a.id];
+  // An ordinary unobserved invocation delegates to its owner. A passive
+  // callback can stop the parent, and a replacement can reject stale events.
+  let reportError =
+    !canDelegate ||
+    (!!parent?._snapshot?.machine &&
+      (!!a.observers?.size ||
+        (currentChild != null && currentChild.sessionId !== a.sessionId)));
   if (a.observers?.size) {
-    let handled = false;
     for (const observer of a.observers) {
       const errorListener = observer.error;
       if (!observer.passive) {
+        if (!hasActiveObserver) reportError = false;
+        hasActiveObserver = true;
         reportError ||= !errorListener;
-        handled ||= !!errorListener;
       }
       safeCall(errorListener, err);
     }
-    reportError ||= !handled;
     a.observers.clear();
   }
+  let fallback: ReturnType<typeof setTimeout> | undefined;
   // Both startup and error observation use the original actor through a proxy.
   const actor = a.ref;
   if (reportError && !observedErrorActors.has(actor)) {
-    setTimeout(() => {
+    fallback = setTimeout(() => {
       if (!observedErrorActors.has(actor)) {
         reportUnhandledError(err);
       }
@@ -539,11 +555,14 @@ function errorActor(
   }
   a.eventListeners?.clear();
   if (a._parent) {
-    relayChildLifecycleEvent(
-      a,
-      a._parent,
-      createErrorActorEvent(a.id, err, a.sessionId)
-    );
+    const failure = createErrorActorEvent(a.id, err, a.sessionId);
+    if (canDelegate && !hasActiveObserver && reportError) {
+      delegatedErrors.set(failure, () => {
+        clearTimeout(fallback);
+        a._markErrorObserved();
+      });
+    }
+    relayChildLifecycleEvent(a, a._parent, failure);
   }
 }
 
@@ -684,6 +703,14 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
       return;
     }
     const [next, effects] = res;
+    if (
+      event.type === 'xstate.error.actor' &&
+      (next !== prev || effects.length) &&
+      'machine' in prev
+    ) {
+      delegatedErrors.get(event)?.();
+      delegatedErrors.delete(event);
+    }
     if (
       next === prev &&
       !effects.length &&
