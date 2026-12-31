@@ -186,6 +186,14 @@ describe('broadcast storage', () => {
     sender.close();
   });
 
+  it('throws when subscribing a store without broadcast storage', () => {
+    const store = createCounterStore(createMemoryStorage());
+
+    expect(() => subscribeToBroadcastStorage(store)).toThrow(
+      'subscribeToBroadcastStorage: store storage must be wrapped with createBroadcastStorage()'
+    );
+  });
+
   describe('with a throttled write pending', () => {
     type Todos = { items: string[] };
 
@@ -1143,14 +1151,6 @@ describe('broadcast storage', () => {
         ).toEqual({ count: 1 });
       });
     });
-  });
-
-  it('throws when subscribing a store without broadcast storage', () => {
-    const store = createCounterStore(createMemoryStorage());
-
-    expect(() => subscribeToBroadcastStorage(store)).toThrow(
-      'subscribeToBroadcastStorage: store storage must be wrapped with createBroadcastStorage()'
-    );
   });
 });
 
