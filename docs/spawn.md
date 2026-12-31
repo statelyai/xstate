@@ -46,6 +46,8 @@ The name is checked against `actors`; its required input and returned actor refe
 
 Passing the logic value remains convenient: `enq.spawn(actors.upload, options)`. XState recovers its registered name when possible. Inline unregistered logic may run but cannot be durably persisted.
 
+If a spawned actor reuses an invocation's ID, it survives state exit. Reentering immediately or returning later fails while that ID is in use. For example, to free `slot`, call `enq.stop(children.slot)` in the transition that returns to the state. XState reserves invocation IDs before `entry` runs. Use a different ID if both actors need to run together. After a restore, XState falls back to ID-based cleanup for children without ownership information, so exiting the state can stop a replacement with the same ID.
+
 Spawning with an `id` that a live child of the same parent already uses throws: an address names at most one live actor. Stop the existing child first. An id stopped earlier in the same transition is free to reuse, and a child that completed on its own frees its id for the transition handling its completion. Generate ids from something stable, such as a file or participant id.
 
 A child stopped with `enq.stop(ref)` can also be replaced with a child using the same `registryKey` in that transition. The key must otherwise be unique within the actor system.
