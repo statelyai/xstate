@@ -1571,3 +1571,211 @@ it('matches invocation timeout sessionId when cancelling in systemTransition', (
   expect((afterLive.actors.m.snapshot as any).timers).toEqual([]);
   expect(afterLive.timers).toEqual([]);
 });
+
+it('matches original invocation timeout sessionId and nested payloads for raw @xstate.cancel effects in systemTransition', () => {
+  const customTimeoutLogic: any = {
+    id: 'custom',
+    initialTransition: (_input: any, actorScope: any) => {
+      const event = {
+        type: 'xstate.timeout.actor',
+        actorId: 'worker',
+        sessionId: 'child:1'
+      };
+      const snapshot = {
+        status: 'active',
+        context: { fired: 0 },
+        output: undefined,
+        error: undefined,
+        timers: [
+          {
+            occurrence: 0,
+            delay: 1000,
+            type: '@xstate.raise',
+            event,
+            target: 'self'
+          }
+        ]
+      };
+      return [
+        snapshot,
+        [
+          {
+            kind: 'builtin',
+            type: '@xstate.raise',
+            source: actorScope.self,
+            delay: 1000,
+            occurrence: 0,
+            event,
+            args: []
+          }
+        ]
+      ];
+    },
+    transition: (snapshot: any, event: any, actorScope: any) => {
+      if (event.type === 'CANCEL') {
+        return [
+          snapshot,
+          [
+            {
+              kind: 'builtin',
+              type: '@xstate.cancel',
+              source: actorScope.self,
+              event: {
+                type: 'xstate.timeout.actor',
+                actorId: 'worker',
+                sessionId: event.sessionId
+              },
+              args: []
+            }
+          ]
+        ];
+      }
+      if (event.type === 'xstate.timer') {
+        return [
+          {
+            ...snapshot,
+            context: { fired: snapshot.context.fired + 1 },
+            timers: []
+          },
+          []
+        ];
+      }
+      return [snapshot, []];
+    },
+    getInitialSnapshot: () => ({
+      status: 'active',
+      context: { fired: 0 },
+      output: undefined,
+      error: undefined,
+      timers: []
+    }),
+    getPersistedSnapshot: (s: any) => s
+  };
+
+  const [initial] = initialSystemTransition({ root: customTimeoutLogic });
+  expect(initial.timers).toHaveLength(1);
+
+  const [afterWrong] = systemTransition(
+    { root: customTimeoutLogic },
+    initial,
+    'custom',
+    { type: 'CANCEL', sessionId: 'child:2' }
+  );
+  expect(afterWrong.timers).toHaveLength(1);
+
+  const [afterAdvanceWrong] = advanceSystemTime(
+    { root: customTimeoutLogic },
+    afterWrong,
+    { time: 1000 }
+  );
+  expect((afterAdvanceWrong.actors.custom.snapshot as any).context.fired).toBe(
+    1
+  );
+
+  const [afterMatch] = systemTransition(
+    { root: customTimeoutLogic },
+    initial,
+    'custom',
+    { type: 'CANCEL', sessionId: 'child:1' }
+  );
+  expect(afterMatch.timers).toEqual([]);
+
+  const [afterAdvanceMatch] = advanceSystemTime(
+    { root: customTimeoutLogic },
+    afterMatch,
+    { time: 1000 }
+  );
+  expect((afterAdvanceMatch.actors.custom.snapshot as any).context.fired).toBe(
+    0
+  );
+
+  const nestedLogic: any = {
+    id: 'nested',
+    initialTransition: (_input: any, actorScope: any) => {
+      const event = { type: 'DIRECT', meta: { a: 1, b: 2 } };
+      const snapshot = {
+        status: 'active',
+        context: { fired: 0 },
+        output: undefined,
+        error: undefined,
+        timers: [
+          {
+            occurrence: 0,
+            delay: 500,
+            type: '@xstate.raise',
+            event,
+            target: 'self'
+          }
+        ]
+      };
+      return [
+        snapshot,
+        [
+          {
+            kind: 'builtin',
+            type: '@xstate.raise',
+            source: actorScope.self,
+            delay: 500,
+            occurrence: 0,
+            event,
+            args: []
+          }
+        ]
+      ];
+    },
+    transition: (snapshot: any, event: any, actorScope: any) => {
+      if (event.type === 'CANCEL') {
+        return [
+          snapshot,
+          [
+            {
+              kind: 'builtin',
+              type: '@xstate.cancel',
+              source: actorScope.self,
+              event: { type: 'DIRECT', meta: event.meta },
+              args: []
+            }
+          ]
+        ];
+      }
+      if (event.type === 'xstate.timer') {
+        return [
+          {
+            ...snapshot,
+            context: { fired: snapshot.context.fired + 1 },
+            timers: []
+          },
+          []
+        ];
+      }
+      return [snapshot, []];
+    },
+    getInitialSnapshot: () => ({
+      status: 'active',
+      context: { fired: 0 },
+      output: undefined,
+      error: undefined,
+      timers: []
+    }),
+    getPersistedSnapshot: (s: any) => s
+  };
+
+  const [nestedInit] = initialSystemTransition({ root: nestedLogic });
+  expect(nestedInit.timers).toHaveLength(1);
+
+  const [nestedWrong] = systemTransition(
+    { root: nestedLogic },
+    nestedInit,
+    'nested',
+    { type: 'CANCEL', meta: { a: 1, b: 3 } }
+  );
+  expect(nestedWrong.timers).toHaveLength(1);
+
+  const [nestedMatched] = systemTransition(
+    { root: nestedLogic },
+    nestedWrong,
+    'nested',
+    { type: 'CANCEL', meta: { b: 2, a: 1 } }
+  );
+  expect(nestedMatched.timers).toEqual([]);
+});

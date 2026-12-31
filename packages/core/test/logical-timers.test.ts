@@ -712,3 +712,150 @@ it('handles non-JSON event fields without throwing on unmatched cancels and canc
 
   actor.stop();
 });
+
+it('preserves original invocation timeout sessionId for direct core scheduler cancellation', () => {
+  const clock = new SimulatedClock();
+  const worker = createCallbackLogic(() => {});
+  const machine = createMachine({
+    id: 'm',
+    actors: { worker },
+    initial: 'working',
+    states: {
+      working: {
+        invoke: {
+          id: 'worker',
+          src: 'worker',
+          timeout: 1000,
+          onTimeout: { target: 'timedOut' }
+        }
+      },
+      timedOut: {}
+    }
+  });
+
+  const actorA = createActor(machine, { clock }).start();
+  expect(
+    Object.keys(actorA.system.getSnapshot()._scheduledTimers)
+  ).toHaveLength(1);
+  const wrongKey = {
+    event: {
+      type: 'xstate.timeout.actor',
+      actorId: 'worker',
+      sessionId: 'wrong:session'
+    }
+  };
+  actorA.system.cancelTimer(actorA, wrongKey);
+  expect(
+    Object.keys(actorA.system.getSnapshot()._scheduledTimers)
+  ).toHaveLength(1);
+  clock.increment(1000);
+  expect(actorA.getSnapshot().value).toBe('timedOut');
+  actorA.stop();
+
+  const actorB = createActor(machine, { clock }).start();
+  const liveSessionId = actorB.getSnapshot().children.worker!.sessionId;
+  const liveKey = {
+    event: {
+      type: 'xstate.timeout.actor',
+      actorId: 'worker',
+      sessionId: liveSessionId
+    }
+  };
+  actorB.system.cancelTimer(actorB, liveKey);
+  expect(actorB.system.getSnapshot()._scheduledTimers).toEqual({});
+  clock.increment(1000);
+  expect(actorB.getSnapshot().value).toBe('working');
+  actorB.stop();
+});
+
+it('distinguishes JSON-colliding values while matching reconstructed nested payloads in direct core cancellation', () => {
+  const clock = new SimulatedClock();
+  const received: unknown[] = [];
+  const logic = {
+    initialTransition: (): [
+      {
+        status: 'active';
+        context: undefined;
+        output: undefined;
+        error: undefined;
+      },
+      never[]
+    ] => [
+      {
+        status: 'active',
+        context: undefined,
+        output: undefined,
+        error: undefined
+      },
+      []
+    ],
+    transition: (snapshot: any, event: any): [any, never[]] => {
+      received.push(event);
+      return [snapshot, []];
+    },
+    getInitialSnapshot: () => ({
+      status: 'active' as const,
+      context: undefined,
+      output: undefined,
+      error: undefined
+    }),
+    getPersistedSnapshot: (snapshot: any) => snapshot
+  };
+
+  const cases = [
+    {
+      scheduled: { type: 'PING', v: Number.NaN },
+      cancel: { type: 'PING', v: null }
+    },
+    {
+      scheduled: { type: 'PING', v: Number.POSITIVE_INFINITY },
+      cancel: { type: 'PING', v: null }
+    },
+    {
+      scheduled: { type: 'PING', meta: { v: Number.NaN } },
+      cancel: { type: 'PING', meta: { v: null } }
+    },
+    {
+      scheduled: { type: 'PING', meta: { v: Number.POSITIVE_INFINITY } },
+      cancel: { type: 'PING', meta: { v: null } }
+    },
+    {
+      scheduled: { type: 'PING', list: [Number.NaN] },
+      cancel: { type: 'PING', list: [null] }
+    }
+  ];
+
+  for (const { scheduled, cancel } of cases) {
+    received.length = 0;
+    const actor = createActor(logic, { clock }).start();
+    actor.system.scheduleTimer(actor, { event: scheduled as any }, 100);
+    expect(
+      Object.keys(actor.system.getSnapshot()._scheduledTimers)
+    ).toHaveLength(1);
+
+    actor.system.cancelTimer(actor, { event: cancel as any });
+    expect(
+      Object.keys(actor.system.getSnapshot()._scheduledTimers)
+    ).toHaveLength(1);
+
+    clock.increment(100);
+    expect(received).toHaveLength(1);
+    expect((received[0] as any).type).toBe('xstate.timer');
+    actor.stop();
+  }
+
+  received.length = 0;
+  const actor = createActor(logic, { clock }).start();
+  actor.system.scheduleTimer(
+    actor,
+    { event: { type: 'DIRECT', meta: { a: 1, b: [2, 3] } } as any },
+    100
+  );
+  actor.system.cancelTimer(actor, {
+    event: { type: 'DIRECT', meta: { b: [2, 3], a: 1 } } as any
+  });
+  expect(actor.system.getSnapshot()._scheduledTimers).toEqual({});
+  clock.increment(100);
+  expect(received).toEqual([]);
+  actor.stop();
+});

@@ -125,6 +125,7 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
         {
           sessionId: string | undefined;
           key: TimerKey;
+          event?: AnyEventObject;
           fiber: Fiber.Fiber<void>;
         }
       >();
@@ -171,9 +172,114 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
               : { event: normalizeEventTimerIdentity(timer.event) };
         return `${source.sessionId}:${JSON.stringify(key)}`;
       };
+      const isPlainObject = (value: object): boolean => {
+        const proto = Object.getPrototypeOf(value);
+        return proto === Object.prototype || proto === null;
+      };
+      const areTimerValuesEqual = (
+        a: unknown,
+        b: unknown,
+        seen?: WeakMap<object, WeakSet<object>>
+      ): boolean => {
+        if (a === b) {
+          return true;
+        }
+        if (typeof a === 'number' && typeof b === 'number') {
+          return Number.isNaN(a) && Number.isNaN(b);
+        }
+        if (
+          typeof a !== 'object' ||
+          a === null ||
+          typeof b !== 'object' ||
+          b === null
+        ) {
+          return false;
+        }
+        if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) {
+          return false;
+        }
+        if (a instanceof Date) {
+          return (
+            b instanceof Date &&
+            (a.getTime() === b.getTime() ||
+              (Number.isNaN(a.getTime()) && Number.isNaN(b.getTime())))
+          );
+        }
+        if (a instanceof RegExp) {
+          return (
+            b instanceof RegExp && a.source === b.source && a.flags === b.flags
+          );
+        }
+        if (Array.isArray(a)) {
+          if (!Array.isArray(b) || a.length !== b.length) {
+            return false;
+          }
+          const pairs = seen ?? new WeakMap<object, WeakSet<object>>();
+          let paired = pairs.get(a);
+          if (paired?.has(b)) {
+            return true;
+          }
+          if (!paired) {
+            paired = new WeakSet();
+            pairs.set(a, paired);
+          }
+          paired.add(b);
+          for (let i = 0; i < a.length; i++) {
+            if (i in a !== i in b || !areTimerValuesEqual(a[i], b[i], pairs)) {
+              return false;
+            }
+          }
+          return true;
+        }
+        if (!isPlainObject(a) || !isPlainObject(b)) {
+          return false;
+        }
+        const keysA = Object.keys(a);
+        const keysB = Object.keys(b);
+        if (keysA.length !== keysB.length) {
+          return false;
+        }
+        const pairs = seen ?? new WeakMap<object, WeakSet<object>>();
+        let paired = pairs.get(a);
+        if (paired?.has(b)) {
+          return true;
+        }
+        if (!paired) {
+          paired = new WeakSet();
+          pairs.set(a, paired);
+        }
+        paired.add(b);
+        const objA = a as Record<string, unknown>;
+        const objB = b as Record<string, unknown>;
+        for (const key of keysA) {
+          if (
+            !Object.hasOwn(objB, key) ||
+            !areTimerValuesEqual(objA[key], objB[key], pairs)
+          ) {
+            return false;
+          }
+        }
+        return true;
+      };
+      const matchesEffectEventPattern = (
+        scheduledEvent: AnyEventObject,
+        patternEvent: AnyEventObject
+      ) => {
+        const scheduledRecord = scheduledEvent as Record<string, unknown>;
+        const patternRecord = patternEvent as Record<string, unknown>;
+        for (const field of Object.keys(patternRecord)) {
+          if (
+            !areTimerValuesEqual(scheduledRecord[field], patternRecord[field])
+          ) {
+            return false;
+          }
+        }
+        return true;
+      };
       const matchesEffectTimerKey = (
         scheduled: TimerKey,
-        pattern: TimerKey
+        pattern: TimerKey,
+        originalEvent?: AnyEventObject
       ) => {
         if ('id' in pattern) {
           return 'id' in scheduled && scheduled.id === pattern.id;
@@ -184,14 +290,41 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
         if (!('event' in scheduled)) {
           return false;
         }
-        const scheduledEvent = scheduled.event as Record<string, unknown>;
-        const patternEvent = pattern.event as Record<string, unknown>;
-        for (const field in patternEvent) {
-          if (scheduledEvent[field] !== patternEvent[field]) {
-            return false;
-          }
+        return matchesEffectEventPattern(
+          originalEvent ?? scheduled.event,
+          pattern.event
+        );
+      };
+      const findLogicalTimerEvent = (
+        source: AnyActor,
+        timer: TimerKey
+      ): AnyEventObject | undefined => {
+        if (!('event' in timer)) {
+          return undefined;
         }
-        return true;
+        const pendingTimers = (
+          source.getSnapshot() as
+            | {
+                timers?: readonly {
+                  id?: string;
+                  seq?: number;
+                  occurrence?: number;
+                  event: AnyEventObject;
+                }[];
+              }
+            | undefined
+        )?.timers;
+        const matched = Array.isArray(pendingTimers)
+          ? pendingTimers.find(
+              (pending) =>
+                pending.id === undefined &&
+                pending.seq === undefined &&
+                (timer.occurrence === undefined ||
+                  pending.occurrence === timer.occurrence) &&
+                matchesEffectEventPattern(pending.event, timer.event)
+            )
+          : undefined;
+        return matched?.event ?? timer.event;
       };
 
       const clock = Context.get(context, Clock.Clock);
@@ -256,7 +389,12 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
           },
           scheduleTimer: (source, timer, delay) => {
             const key = timerKey(source, timer);
-            timers.get(key)?.fiber.interruptUnsafe();
+            const existing = timers.get(key);
+            if (existing) {
+              timers.delete(key);
+              existing.fiber.interruptUnsafe();
+            }
+            const logicalEvent = findLogicalTimerEvent(source, timer);
             const slot: { fiber?: Fiber.Fiber<void>; finished: boolean } = {
               finished: false
             };
@@ -291,6 +429,7 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
               timers.set(key, {
                 sessionId: source.sessionId,
                 key: timer,
+                event: logicalEvent,
                 fiber
               });
             }
@@ -300,23 +439,10 @@ export function createEffectActor<TLogic extends AnyActorLogic>(
               for (const [key, entry] of timers) {
                 if (
                   entry.sessionId === source.sessionId &&
-                  matchesEffectTimerKey(entry.key, timer)
+                  matchesEffectTimerKey(entry.key, timer, entry.event)
                 ) {
                   entry.fiber.interruptUnsafe();
                   timers.delete(key);
-                }
-              }
-              if (
-                timer.event.type !== 'xstate.after' &&
-                timer.event.type !== 'xstate.timeout.state' &&
-                timer.event.type !== 'xstate.timeout.actor'
-              ) {
-                try {
-                  const key = timerKey(source, timer);
-                  timers.get(key)?.fiber.interruptUnsafe();
-                  timers.delete(key);
-                } catch {
-                  // Non-JSON-serializable event keys rely on the structural scan above.
                 }
               }
               return;

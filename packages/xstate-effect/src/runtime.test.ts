@@ -18,9 +18,11 @@ import {
   createMachine,
   setup,
   types,
+  type ActorLogic,
   type AnyActorRef,
   type EventRejection,
-  type InspectionEvent
+  type InspectionEvent,
+  type Snapshot
 } from 'xstate';
 import {
   EffectActor,
@@ -1390,6 +1392,249 @@ describe('@xstate/effect runtime', () => {
       );
     }
   );
+
+  it('distinguishes JSON-colliding values while matching reconstructed nested payloads in Effect timer cancellation', async () => {
+    type CustomSnapshot = Snapshot<undefined> & { context: { fired: number } };
+    type CustomEvent =
+      | { type: 'CANCEL'; pattern: Record<string, unknown> }
+      | { type: 'xstate.timer' };
+    const createCustomLogic = (
+      scheduled: Record<string, unknown>
+    ): ActorLogic<CustomSnapshot, CustomEvent> => ({
+      initialTransition: (_input, actorScope) => [
+        {
+          status: 'active',
+          context: { fired: 0 },
+          output: undefined,
+          error: undefined
+        },
+        [
+          {
+            kind: 'action',
+            type: 'schedule',
+            action: () => {},
+            params: undefined,
+            args: [],
+            exec: (runtime) =>
+              runtime?.scheduleTimer?.(
+                actorScope.self,
+                { event: scheduled as any },
+                1000
+              )
+          }
+        ]
+      ],
+      transition: (snapshot, event, actorScope) => {
+        if (event.type === 'CANCEL') {
+          return [
+            snapshot,
+            [
+              {
+                kind: 'action',
+                type: 'cancel',
+                action: () => {},
+                params: undefined,
+                args: [],
+                exec: (runtime) =>
+                  runtime?.cancelTimer?.(actorScope.self, {
+                    event: event.pattern as any
+                  })
+              }
+            ]
+          ];
+        }
+        if (event.type === 'xstate.timer') {
+          return [
+            {
+              ...snapshot,
+              context: { fired: snapshot.context.fired + 1 }
+            },
+            []
+          ];
+        }
+        return [snapshot, []];
+      },
+      getInitialSnapshot: () => ({
+        status: 'active',
+        context: { fired: 0 },
+        output: undefined,
+        error: undefined
+      }),
+      getPersistedSnapshot: (snapshot) => snapshot
+    });
+
+    const collisionCases = [
+      {
+        scheduled: { type: 'PING', v: Number.NaN },
+        cancel: { type: 'PING', v: null }
+      },
+      {
+        scheduled: { type: 'PING', v: Number.POSITIVE_INFINITY },
+        cancel: { type: 'PING', v: null }
+      },
+      {
+        scheduled: { type: 'PING', meta: { v: Number.NaN } },
+        cancel: { type: 'PING', meta: { v: null } }
+      },
+      {
+        scheduled: { type: 'PING', meta: { v: Number.POSITIVE_INFINITY } },
+        cancel: { type: 'PING', meta: { v: null } }
+      }
+    ];
+
+    for (const { scheduled, cancel } of collisionCases) {
+      const state = { pending: 0 };
+      let testClock!: TestClock.TestClock;
+      const layer = Layer.effect(
+        Clock.Clock,
+        Effect.map(TestClock.make(), (clock) => {
+          testClock = clock;
+          return {
+            ...clock,
+            sleep: (duration: Duration.Duration) =>
+              Effect.suspend(() => {
+                state.pending++;
+                return clock.sleep(duration);
+              }).pipe(Effect.ensuring(Effect.sync(() => state.pending--)))
+          };
+        })
+      );
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const actor = yield* createEffectActor(createCustomLogic(scheduled));
+          yield* Effect.promise(() => until(() => state.pending === 1));
+          yield* sendAndAwait(actor, { type: 'CANCEL', pattern: cancel });
+          expect(state.pending).toBe(1);
+          yield* testClock.adjust(Duration.millis(1000));
+          yield* Effect.promise(() =>
+            until(() => actor.getSnapshot().context.fired === 1)
+          );
+          expect(actor.getSnapshot().context.fired).toBe(1);
+          expect(state.pending).toBe(0);
+        }).pipe(Effect.scoped, Effect.provide(layer))
+      );
+    }
+
+    const nestedState = { pending: 0 };
+    let nestedClock!: TestClock.TestClock;
+    const nestedLayer = Layer.effect(
+      Clock.Clock,
+      Effect.map(TestClock.make(), (clock) => {
+        nestedClock = clock;
+        return {
+          ...clock,
+          sleep: (duration: Duration.Duration) =>
+            Effect.suspend(() => {
+              nestedState.pending++;
+              return clock.sleep(duration);
+            }).pipe(Effect.ensuring(Effect.sync(() => nestedState.pending--)))
+        };
+      })
+    );
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const actor = yield* createEffectActor(
+          createCustomLogic({ type: 'DIRECT', meta: { a: 1, b: 2 } })
+        );
+        yield* Effect.promise(() => until(() => nestedState.pending === 1));
+        yield* sendAndAwait(actor, {
+          type: 'CANCEL',
+          pattern: { type: 'DIRECT', meta: { b: 2, a: 1 } }
+        });
+        yield* Effect.promise(() => until(() => nestedState.pending === 0));
+        yield* nestedClock.adjust(Duration.millis(1000));
+        expect(actor.getSnapshot().context.fired).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(nestedLayer))
+    );
+  });
+
+  it('matches original invocation timeout sessionId for direct Effect cancelTimer calls', async () => {
+    const worker = createCallbackLogic(() => {});
+    const createTimeoutMachine = () =>
+      setup({
+        schemas: {
+          events: {
+            CANCEL_DIRECT: types<{ sessionId: string }>()
+          }
+        },
+        actors: { worker }
+      }).createMachine({
+        id: 'machine',
+        initial: 'working',
+        states: {
+          working: {
+            invoke: {
+              id: 'worker',
+              src: 'worker',
+              timeout: 1000,
+              onTimeout: { target: 'timedOut' }
+            },
+            on: {
+              CANCEL_DIRECT: ({ self, event }, enq) => {
+                enq(() => {
+                  const key = {
+                    event: {
+                      type: 'xstate.timeout.actor',
+                      actorId: 'worker',
+                      sessionId: event.sessionId
+                    }
+                  };
+                  self.system.cancelTimer(self, key);
+                });
+              }
+            }
+          },
+          timedOut: {}
+        }
+      });
+
+    const state = { pending: 0 };
+    let testClock!: TestClock.TestClock;
+    const layer = Layer.effect(
+      Clock.Clock,
+      Effect.map(TestClock.make(), (clock) => {
+        testClock = clock;
+        return {
+          ...clock,
+          sleep: (duration: Duration.Duration) =>
+            Effect.suspend(() => {
+              state.pending++;
+              return clock.sleep(duration);
+            }).pipe(Effect.ensuring(Effect.sync(() => state.pending--)))
+        };
+      })
+    );
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const actorA = yield* createEffectActor(createTimeoutMachine());
+        yield* Effect.promise(() => until(() => state.pending === 1));
+        yield* sendAndAwait(actorA, {
+          type: 'CANCEL_DIRECT',
+          sessionId: 'wrong:session'
+        });
+        expect(state.pending).toBe(1);
+        yield* testClock.adjust(Duration.millis(1000));
+        yield* Effect.promise(() =>
+          until(() => actorA.getSnapshot().value === 'timedOut')
+        );
+        expect(actorA.getSnapshot().value).toBe('timedOut');
+
+        const actorB = yield* createEffectActor(createTimeoutMachine());
+        yield* Effect.promise(() => until(() => state.pending === 1));
+        const liveSessionId = actorB.getSnapshot().children.worker!.sessionId!;
+        yield* sendAndAwait(actorB, {
+          type: 'CANCEL_DIRECT',
+          sessionId: liveSessionId
+        });
+        yield* Effect.promise(() => until(() => state.pending === 0));
+        yield* testClock.adjust(Duration.millis(1000));
+        expect(actorB.getSnapshot().value).toBe('working');
+      }).pipe(Effect.scoped, Effect.provide(layer))
+    );
+  });
 });
 
 it.each(['task', 'stream', 'action', 'factory'] as const)(
