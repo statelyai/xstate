@@ -89,17 +89,33 @@ const App = () => {
 };
 ```
 
-Pass a stable `inspect` callback or observer in `options.inspect` to observe store events. With `@statelyai/sdk/inspect`, create the inspector outside the component and pass `inspector.inspect`. The inspector subscribes while `inspect` is provided and unsubscribes when `inspect` is removed or the component unmounts.
+Pass a stable `inspect` callback or observer in `options.inspect` to observe store events. The inspector subscribes while `inspect` is provided and unsubscribes when `inspect` is removed or the component unmounts.
 
 Changes to `inspect` take effect after a render commits. Suspended or discarded renders keep the previously committed callback active.
 
+Stores emit `@xstate.transition` events with `event`, `snapshot`, `actorRef`, and `rootId`. They omit `microsteps`, `actions`, and `sent`. With `@statelyai/sdk/inspect`, forward store events through `inspector.snapshot(event.rootId, event.snapshot, event.event)` in a stable top-level callback. Direct `inspector.inspect` drops store events because it expects the full XState transition fields. `createInspector()` does not open a browser window automatically. Wait for `inspector.ready` and expose `inspector.inspectorUrl` as a link.
+
+```bash
+npm install @statelyai/sdk
+```
+
 ```tsx
+import { useEffect, useState } from 'react';
 import { createInspector } from '@statelyai/sdk/inspect';
-import { useSelector, useStore } from '@xstate/store-react';
+import {
+  type StoreInspectionEvent,
+  useSelector,
+  useStore
+} from '@xstate/store-react';
 
 const inspector = createInspector();
 
+const inspectStore = (event: StoreInspectionEvent) => {
+  inspector.snapshot(event.rootId, event.snapshot, event.event);
+};
+
 const Counter = () => {
+  const [inspectorUrl, setInspectorUrl] = useState<string | null>(null);
   const store = useStore(
     {
       context: { count: 0 },
@@ -107,13 +123,37 @@ const Counter = () => {
         inc: (ctx) => ({ ...ctx, count: ctx.count + 1 })
       }
     },
-    { inspect: inspector.inspect }
+    { inspect: inspectStore }
   );
+
+  useEffect(() => {
+    let active = true;
+    inspector.ready
+      .then(() => {
+        if (active) {
+          setInspectorUrl(inspector.inspectorUrl);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const count = useSelector(store, (s) => s.context.count);
 
   return (
-    <button onClick={() => store.send({ type: 'inc' })}>Count: {count}</button>
+    <div>
+      <button onClick={() => store.send({ type: 'inc' })}>
+        Count: {count}
+      </button>
+      {inspectorUrl && (
+        <a href={inspectorUrl} target="_blank" rel="noreferrer">
+          Open inspector
+        </a>
+      )}
+    </div>
   );
 };
 ```
@@ -122,7 +162,7 @@ const Counter = () => {
 
 - `definition` - Store configuration object, or store logic created with `createStoreLogic()` (followed by its `input`)
 - `options?` - Options object:
-  - `inspect?` - Observer or callback that receives [inspection events](https://stately.ai/docs/xstate/v6/inspection) from the store
+  - `inspect?` - Observer or callback that receives [inspection events](https://stately.ai/docs/xstate/v6/inspection) from the store. Store events are `@xstate.transition` events with `event`, `snapshot`, `actorRef`, and `rootId`, and omit `microsteps`, `actions`, and `sent`.
 
 **Returns:** Store instance (stable across re-renders)
 
