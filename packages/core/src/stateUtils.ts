@@ -3137,7 +3137,7 @@ function cleanupResources(
   for (const timer of snapshot.timers) {
     (enqueue.cancel as unknown as (key: TimerKey) => void)(getTimerKey(timer));
   }
-  return resolveActionsWithContext(snapshot, actorScope, actions);
+  return resolveActionsWithContext(snapshot, actorScope, actions, true);
 }
 
 /** The join that an eventless transition leads to. Its source waits in place. */

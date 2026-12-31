@@ -313,6 +313,44 @@ describe('spawnChild action', () => {
     expect(seen).toHaveBeenCalledWith(['autosave', 'loader']);
   });
 
+  it.each(['stop', 'finish'])(
+    'cleans up all children on %s without rescanning their keys',
+    (end) => {
+      const cleanup = vi.fn();
+      const ids = Array.from({ length: 64 }, (_, i) => `worker-${i}`);
+      const machine = createMachine({
+        actors: { child: createCallbackLogic(() => cleanup) },
+        entry: (_, enq) => {
+          for (const id of ids) enq.spawn('child', { id, registryKey: id });
+        },
+        initial: 'running',
+        states: {
+          running: { on: { finish: { target: 'done' } } },
+          done: { type: 'final' }
+        }
+      });
+      const actor = createActor(machine).start();
+      const before = actor.getSnapshot();
+      expect(actor.system.get(ids[0])).toBe(before.children[ids[0]]);
+      const keys = vi.spyOn(Object, 'keys');
+      let scans = 0;
+      try {
+        if (end === 'stop') actor.stop();
+        else actor.send({ type: 'finish' });
+        scans = keys.mock.results.filter(
+          ({ value }) => Array.isArray(value) && value[0]?.startsWith('worker-')
+        ).length;
+      } finally {
+        keys.mockRestore();
+      }
+      expect(scans).toBeLessThanOrEqual(1);
+      expect(cleanup).toHaveBeenCalledTimes(ids.length);
+      expect(Object.keys(before.children)).toEqual(ids);
+      expect(actor.getSnapshot().children).toEqual({});
+      for (const id of ids) expect(actor.system.get(id)).toBeUndefined();
+    }
+  );
+
   it('spawns and stops many children in one transition without touching the previous snapshot', () => {
     const child = createMachine({});
     const machine = createMachine({
