@@ -828,7 +828,9 @@ function collectInitialNodes(
 
 /** Returns the child state node from its relative `stateKey`, or throws. */
 function getStateNode(stateNode: AnyStateNode, stateKey: string): AnyStateNode {
-  const result = stateNode.states?.[stateKey];
+  const states = stateNode.states;
+  const result =
+    states && Object.hasOwn(states, stateKey) ? states[stateKey] : undefined;
   if (!result) {
     fail(
       isDevelopment
@@ -872,7 +874,9 @@ export function getStateNodes(
   stateValue: StateValue
 ): Array<AnyStateNode> {
   if (isStr(stateValue)) {
-    const childStateNode = stateNode.states[stateValue];
+    const childStateNode = Object.hasOwn(stateNode.states, stateValue)
+      ? stateNode.states[stateValue]
+      : undefined;
     if (!childStateNode) {
       fail(
         isDevelopment
