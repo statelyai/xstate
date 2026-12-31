@@ -169,18 +169,16 @@ it('runs retained initial content once with the updated context', () => {
     initial: 'form',
     states: {
       form: {
-        initial: {
-          target: 'step',
-          to: ({ context }: { context: { count: number } }) => {
-            seen.push(context.count);
-            return { target: '.step' };
-          }
-        },
+        initial: 'step',
         states: { step: {} },
         on: { RESET: () => ({ target: 'form', context: { count: 1 } }) }
       }
     }
   });
+  machine.states.form.initial.to = ({ context }) => {
+    seen.push(context.count);
+    return { target: '.step' };
+  };
   const [initial] = initialTransition(machine);
   seen.length = 0;
   const [reset] = transition(machine, initial, { type: 'RESET' });
