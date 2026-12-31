@@ -876,15 +876,6 @@ export function resolveActionsWithContext(
       };
     }
 
-    const childUpdate = childUpdates.get(raw as object);
-    if (childUpdate) {
-      if (!ownsChildren) {
-        snap = { ...snap, children: { ...snap.children } };
-        ownsChildren = true;
-      }
-      applyChildUpdate(snap, childUpdate, actorScope);
-    }
-
     if (ownsChildren && effect.kind === 'builtin') {
       const timeout = getInvokeTimeout(effect);
       if (
@@ -893,6 +884,15 @@ export function resolveActionsWithContext(
           getTimeoutChild(currentSnapshot.children, timeout.actorId)
       )
         continue;
+    }
+
+    const childUpdate = childUpdates.get(raw as object);
+    if (childUpdate) {
+      if (!ownsChildren) {
+        snap = { ...snap, children: { ...snap.children } };
+        ownsChildren = true;
+      }
+      applyChildUpdate(snap, childUpdate, actorScope);
     }
 
     snap = updateLogicalTimers(snap, effect, actorScope);
