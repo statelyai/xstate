@@ -59,7 +59,7 @@ Move the contracts from `types`, `tsTypes`, or `schema` to `schemas`. Use `types
 
 ## Error: Unknown actor option "…"
 
-`createActor` throws on an option it does not support, in every build. Removed options name their replacement: `restoreActor(...)` from `xstate/persist` for `state` and `snapshot`, `registryKey` for `systemId`, and `inspect` for `devTools`. The message for any other key lists the supported options.
+`createActor` throws on an option it does not support, in every build. Removed options name their replacement: `restoreActor(...)` from `xstate/persist` for `state` and `snapshot`, `registryKey` for `systemId`, and `inspect` for `devTools`. The message for any other key lists the supported options. Use `registryKey` in `invoke`, `spawn(...)`, and `enq.spawn(...)` options. The `StateMachine` constructor and `machineFromJSON(...)` also reject `systemId` in invoke configs.
 
 ## Warning: Machine config "…" was removed
 

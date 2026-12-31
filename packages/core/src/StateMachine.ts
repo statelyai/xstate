@@ -15,6 +15,7 @@ import { STATE_DELIMITER, XSTATE_TIMER } from './constants.ts';
 import {
   createSpawner,
   beginSpawnAllocation,
+  discardSpawnedActors,
   ensureSpawnAllocation,
   mergeActorIdCounters,
   takeSpawnAllocationCounters
@@ -1134,6 +1135,7 @@ export class StateMachine<
     try {
       preInitialState = this._getPreInitialState(resolvedActorScope, initEvent);
     } catch (error) {
+      discardSpawnedActors(resolvedActorScope, true);
       return finalizeInitial(
         createMachineSnapshot(
           {
