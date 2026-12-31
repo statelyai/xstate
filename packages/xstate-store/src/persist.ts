@@ -209,8 +209,11 @@ function isEqual(
   if (Array.isArray(a) ? a.length !== b.length : prototype !== Object.prototype)
     return false;
   try {
-    return Object.keys({ ...a, ...b }).every((key) =>
-      isEqual(a[key], b[key], seen)
+    return (
+      Object.keys(a).length === Object.keys(b).length &&
+      Object.keys(a).every(
+        (key) => Object.hasOwn(b, key) && isEqual(a[key], b[key], seen)
+      )
     );
   } catch {
     return false;
@@ -409,24 +412,41 @@ function persistSnapshotFromLogic<
   }
 
   // The context as it would be read back after writing it
+  function comparisonContext(context: Partial<TContext>, keys?: string[]) {
+    if (!keys?.length) return context;
+    return {
+      ...Object.fromEntries(keys.map((key) => [key, undefined])),
+      ...context
+    };
+  }
+
   function readBack(context: TContext) {
     const { pick, version = 0 } = options;
-    return deserializeValue(
+    const selected = pick ? pick(context) : context;
+    const cleared = Object.keys(selected).filter(
+      (key) =>
+        selected[key] === undefined &&
+        Object.hasOwn(context, key) &&
+        context[key] === undefined
+    );
+    const decoded = deserializeValue(
       options,
-      serializeValue(options, {
-        context: pick ? pick(context) : context,
-        version
-      })
-    ).context;
+      serializeValue(options, { context: selected, version })
+    );
+    return comparisonContext(decoded.context, cleared);
   }
 
   // The stored context in the shape of the current version
   function readStored(raw: string) {
     const { migrate, version = 0 } = options;
     const stored = deserializeValue(options, raw);
+    const context = comparisonContext(
+      stored.context,
+      (stored as { undefinedKeys?: string[] }).undefinedKeys
+    );
     return migrate && stored.version !== version
-      ? readBack(migrate(stored.context, stored.version))
-      : stored.context;
+      ? readBack(migrate(context, stored.version))
+      : context;
   }
 
   // Whether writing the context would leave the stored data as it is

@@ -166,6 +166,26 @@ describe('broadcast storage', () => {
     unsubscribe();
   });
 
+  it('does not rehydrate from unrelated storage names', async () => {
+    const baseStorage = createMemoryStorage();
+    const storage = createBroadcastStorage(baseStorage);
+    const store = createCounterStore(storage);
+    const unsubscribe = subscribeToBroadcastStorage(store);
+    const sender = new MockBroadcastChannel('xstate-store');
+
+    baseStorage.setItem(
+      'other',
+      JSON.stringify({ context: { count: 100 }, version: 0 })
+    );
+    sender.postMessage({ type: 'xstate-store-update', name: 'other' });
+    await waitForMicrotask();
+
+    expect(store.getSnapshot().context.count).toBe(0);
+
+    unsubscribe();
+    sender.close();
+  });
+
   describe('with a throttled write pending', () => {
     type Todos = { items: string[] };
 
@@ -350,7 +370,7 @@ describe('broadcast storage', () => {
       const baseStorage = createMemoryStorage();
       const createNoteStore = () => {
         const store = createStore({
-          context: { count: 0, note: undefined as string | undefined },
+          context: { count: 0 } as { count: number; note?: string },
           on: {
             inc: (context) => ({ ...context, count: context.count + 1 }),
             write: (context, event: { note: string }) => ({
@@ -1123,26 +1143,6 @@ describe('broadcast storage', () => {
         ).toEqual({ count: 1 });
       });
     });
-  });
-
-  it('does not rehydrate from unrelated storage names', async () => {
-    const baseStorage = createMemoryStorage();
-    const storage = createBroadcastStorage(baseStorage);
-    const store = createCounterStore(storage);
-    const unsubscribe = subscribeToBroadcastStorage(store);
-    const sender = new MockBroadcastChannel('xstate-store');
-
-    baseStorage.setItem(
-      'other',
-      JSON.stringify({ context: { count: 100 }, version: 0 })
-    );
-    sender.postMessage({ type: 'xstate-store-update', name: 'other' });
-    await waitForMicrotask();
-
-    expect(store.getSnapshot().context.count).toBe(0);
-
-    unsubscribe();
-    sender.close();
   });
 
   it('throws when subscribing a store without broadcast storage', () => {
