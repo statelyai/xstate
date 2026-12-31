@@ -2,16 +2,13 @@
 'xstate': patch
 ---
 
-State names are now looked up by own key only. A transition target, initial state or state value that names a property inherited from `Object.prototype`, such as `toString` or `constructor`, now fails with the usual "does not exist" or "not found" error instead of being accepted:
+Only declared state names count as targets. Previously, a name such as `toString` could match an inherited property and leave the actor in the wrong state. Restoring an undeclared state now reports `InvalidSnapshotError`.
 
 ```ts
 createMachine({
-  initial: 'a',
-  states: { a: { on: { GO: { target: 'toString' } } } }
+  initial: 'idle',
+  states: { idle: { on: { GO: { target: 'toString' } } } }
 });
-// Error: Invalid transition definition for state node 'a':
-// Child state 'toString' does not exist on ''
-// (before, the machine was created and GO left the actor in 'a')
+// Before, GO left the actor idle.
+// Now machine creation fails because no state named toString exists.
 ```
-
-Restoring a persisted snapshot whose state value has such a key, like `{ active: { toString: {} } }`, now fails with `InvalidSnapshotError`.
