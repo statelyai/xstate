@@ -20,7 +20,7 @@ Choose a stable key. Do not store secrets in browser storage.
 
 The default snapshot strategy stores context. Use `pick` to store only part of it; on hydration the stored part is shallowly merged over the initial context, or combined by your own `merge(persisted, current)`. Use `throttle` for frequent edits such as a draft document, and `filter` to skip transient events such as hover changes.
 
-Use the event strategy when the event history is useful for replay or audit. A positive `maxEvents` caps the stored history: older events are folded into a context checkpoint and replay starts from it. A checkpoint holds the context but not the undo history, so an undo or redo made after it saves the resulting context as a new checkpoint.
+Use the event strategy when the event history is useful for replay or audit. A positive `maxEvents` caps the stored history: older events are folded into a context checkpoint and replay starts from it. A checkpoint holds the context but not the undo history, so an undo or redo that changes the state saves the resulting context as a new checkpoint.
 
 ```ts
 store.with(persist({ name: 'cart', strategy: 'event', maxEvents: 100 }));
@@ -54,7 +54,13 @@ const cartStore = createStore({
 );
 ```
 
-Without `migrate`, data from another version is merged into the context unchanged, so always add a migration when you bump `version`. If `migrate` throws, `onError` receives the error and the store keeps its current context: the initial context, unless events changed it before hydration finished. Send events only after hydration (see `isHydrated` below) if you rely on this reset. With `strategy: 'event'`, events sent before a failed hydration are saved with the next event. The store still counts as hydrated, so its next write replaces the stored data. That is what you want for old data, but an older tab that throws on newer data overwrites it too, so keep outdated tabs from writing, for example by reloading them when the version changes. With `strategy: 'event'`, `migrate` receives and returns the stored events array instead of context. It does not see the checkpoint that `maxEvents` saved, so replay starts from that checkpoint's old context shape. If the context shape changes and you use `maxEvents`, have `migrate` throw for older versions so the store starts fresh. Calling `clearStorage(store)` alone is not enough, because it keeps the live context, which may already hold the old checkpoint's shape.
+When you change `version`, provide `migrate`. Otherwise the store uses older data unchanged. If migration throws, the store calls `onError` and keeps the current context, including edits made before hydration. The next write replaces the stored data. Reload older tabs before they can overwrite a newer version.
+
+With `strategy: 'event'`, `migrate` receives and returns the event array. Edits made before hydration stay in that array unless a checkpoint absorbs them. Hydrating from empty storage alone does not create a checkpoint.
+
+Replay starts from the saved checkpoint when one exists. The migration function cannot change the checkpoint's context. Both `maxEvents` and the first write after `clearStorage(store)` can create checkpoints, even if you leave the event history unlimited after a clear.
+
+If the old checkpoint's context is incompatible, reject that version in `migrate` and wait for hydration before sending events. This discards the old history on the next write. Clearing storage alone preserves the live context, which might still have the old shape.
 
 ## Storage adapters
 
