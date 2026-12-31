@@ -815,37 +815,45 @@ try {
 
   step('README examples match their Stately Studio simulations', () => {
     const rootReadme = readFileSync(join(root, 'README.md'), 'utf8');
-    const links = new Map(
-      [
-        ...readme.matchAll(
-          /^\[(\w+)\]: (https:\/\/editor\.stately\.ai\/viz#\S+)$/gm
-        )
-      ].map(([, id, url]) => [id, url])
-    );
-    assert.ok(links.size, 'Missing Studio links');
-    for (const [, code] of readme.matchAll(/```ts\n([\s\S]*?)\n```/g)) {
-      const id = code.match(/const (\w+)Machine = createMachine\(/)?.[1];
-      if (!id) continue;
-      const url = links.get(id);
-      assert.ok(url, `Missing Studio link for ${id}`);
-      assert.ok(rootReadme.includes(code), `Different example for ${id}`);
-      assert.ok(
-        rootReadme.includes(`[${id}]: ${url}`),
-        `Different link for ${id}`
+    assert.ok(rootReadme.includes(readmeExample), 'Quick starts differ');
+    for (const markdown of [rootReadme, readme]) {
+      const links = new Map(
+        [
+          ...markdown.matchAll(
+            /^\[(\w+)\]: (https:\/\/editor\.stately\.ai\/viz#\S+)$/gm
+          )
+        ].map(([, id, url]) => [id, url])
       );
-      const params = new URLSearchParams(new URL(url).hash.slice(1));
-      assert.equal(params.get('mode'), 'Simulate');
-      const config = JSON.parse(
-        Buffer.from(params.get('machine'), 'base64url').toString()
-      );
-      assert.equal(config.id, id);
-      runReadmeExample(`${code}
-import assert from 'node:assert/strict';
-assert.deepEqual(${id}Machine.config, ${JSON.stringify(config)});
-`);
-      links.delete(id);
+      assert.ok(links.has('player'), 'Missing player simulation');
+      for (const [, code] of markdown.matchAll(/```ts\n([\s\S]*?)\n```/g)) {
+        const id = code.match(/const (\w+)Machine = createMachine\(/)?.[1];
+        if (!id) continue;
+        const url = links.get(id);
+        assert.ok(url, `Missing Studio link for ${id}`);
+        const params = new URLSearchParams(new URL(url).hash.slice(1));
+        assert.equal(params.get('mode'), 'Simulate');
+        assert.equal(params.get('format'), 'xstate');
+        const definition = code.split('\n\nconst player = createActor(')[0];
+        const source = Buffer.from(
+          params.get('machine'),
+          'base64url'
+        ).toString();
+        assert.equal(
+          source,
+          `// xstate-version: 6\n${definition}`,
+          `Different source for ${id}`
+        );
+        if (id !== 'player') {
+          assert.ok(
+            markdown.includes(`href="${url.replaceAll('&', '&amp;')}"`),
+            `Different diagram link for ${id}`
+          );
+          runReadmeExample(code);
+        }
+        links.delete(id);
+      }
+      assert.deepEqual([...links.keys()], [], 'Studio links without examples');
     }
-    assert.deepEqual([...links.keys()], [], 'Studio links without examples');
   });
 
   step('README quick start runs with the packed package', () => {
