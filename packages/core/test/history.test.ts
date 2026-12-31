@@ -1,4 +1,9 @@
-import { createActor, createMachine, createCallbackLogic } from '../src/index';
+import {
+  transition,
+  createActor,
+  createMachine,
+  createCallbackLogic
+} from '../src/index';
 import { trackEntries } from './utils';
 import { StateNode } from '../src/StateNode';
 import { restoreActor } from '../src/persist/index.ts';
@@ -1602,6 +1607,13 @@ describe('revive history states', () => {
       'on.hist': [{ id: 'on.second' }]
     });
     expect(snapshot.historyValue['on.hist'][0]).toBeInstanceOf(StateNode);
+  });
+
+  it('resolves serialized history before taking a history transition', () => {
+    const restored = machine.resolveState(JSON.parse(JSON.stringify(snapshot)));
+    expect(transition(machine, restored, { type: 'POWER' })[0].value).toEqual({
+      on: 'second'
+    });
   });
 
   it('should not re-resolve already-instantiated StateNode', () => {
