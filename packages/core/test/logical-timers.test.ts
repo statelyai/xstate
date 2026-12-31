@@ -496,3 +496,34 @@ it('keeps anonymous timer keys stable when named timers are also scheduled', () 
   expect(snapshot.timers[1].seq).toBe(0);
   expect(snapshot.timers.map((timer) => timer.occurrence)).toEqual([0, 1]);
 });
+
+it('does not record duplicate sent events when a transition supersedes a timer under the same id', () => {
+  const clock = new SimulatedClock();
+  const machine = createMachine({
+    on: {
+      GO: (_, enq) => {
+        enq.raise({ type: 'FIRST' }, { id: 'shared', delay: 100 });
+        enq.raise({ type: 'SECOND' }, { id: 'shared', delay: 5000 });
+      }
+    }
+  });
+  const sent: Array<{ type: string; delay?: number; id?: string }> = [];
+  const actor = createActor(machine, {
+    clock,
+    inspect: (ev) => {
+      if (ev.type === '@xstate.transition' && ev.eventType === 'GO') {
+        for (const item of ev.sent) {
+          sent.push({
+            type: item.event.type,
+            delay: item.delay,
+            id: item.id
+          });
+        }
+      }
+    }
+  }).start();
+
+  actor.send({ type: 'GO' });
+  expect(sent).toEqual([{ type: 'SECOND', delay: 5000, id: 'shared' }]);
+  actor.stop();
+});

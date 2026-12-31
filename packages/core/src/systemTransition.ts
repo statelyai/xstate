@@ -19,7 +19,7 @@ import {
 import { isSerializedActorRef } from './remoteActorRef.ts';
 import {
   getTimerKey,
-  matchesTimerKey,
+  matchesTimerOccurrence,
   readTimerKey,
   serializeTimerKey
 } from './timerKey.ts';
@@ -181,9 +181,9 @@ function isLogicalTimerPending(
   snapshot: Readonly<Record<string, any>>,
   key: TimerKey
 ): boolean {
-  return (
-    (snapshot.timers ?? []) as Parameters<typeof matchesTimerKey>[0][]
-  ).some((timer) => matchesTimerKey(timer, key));
+  return ((snapshot.timers ?? []) as readonly LogicalTimer[]).some((timer) =>
+    matchesTimerOccurrence(timer, key)
+  );
 }
 
 function sameActor(
@@ -969,13 +969,15 @@ class SystemReduction {
               throw new Error(
                 'System timer delays must be finite and nonnegative.'
               );
-            const key = getTimerKey(value);
+            const key: TimerKey = {
+              ...getTimerKey(value),
+              occurrence: value.occurrence
+            };
             const actor = this.current(ref);
             if (!actor || !isLogicalTimerPending(actor.snapshot, key)) break;
             this.schedule(ref, value.delay, {
               type: 'xstate.timer',
-              ...key,
-              occurrence: value.occurrence
+              ...key
             });
           } else if (isSerializedActorRef(value.target)) {
             // A ref that went through JSON targets the current incarnation
@@ -1230,10 +1232,14 @@ class SystemReduction {
       delete this.snapshot.timers[timerKey];
       this.snapshot.now = Math.max(this.snapshot.now, timer.dueAt);
       const actor = this.current(timer.source);
-      const key =
+      const baseKey =
         timer.event.type === 'xstate.timer'
           ? readTimerKey(timer.event)
           : undefined;
+      const key =
+        baseKey && typeof timer.event.occurrence === 'number'
+          ? { ...baseKey, occurrence: timer.event.occurrence }
+          : baseKey;
       if (
         !actor ||
         actor.snapshot.status !== 'active' ||
