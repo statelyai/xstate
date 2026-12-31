@@ -720,17 +720,6 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
     }
     const [next, effects] = res;
     if (
-      event.type === 'xstate.error.actor' &&
-      (effects.length ||
-        ('machine' in prev
-          ? next !== prev
-          : !Object.is(next.context, prev.context) ||
-            next.status !== prev.status))
-    ) {
-      delegatedErrors.get(event)?.();
-      delegatedErrors.delete(event);
-    }
-    if (
       next === prev &&
       !effects.length &&
       'machine' in prev &&
@@ -760,6 +749,23 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
     commitTransition(a, snap, effects, event, (remaining) => {
       interruptedEffects = remaining;
     });
+    if (
+      event.type === 'xstate.error.actor' &&
+      (effects.some(
+        (effect) =>
+          !effect ||
+          typeof effect !== 'object' ||
+          !('type' in effect) ||
+          effect.type !== '@xstate.deadLetter'
+      ) ||
+        ('machine' in prev
+          ? next !== prev
+          : !Object.is(next.context, prev.context) ||
+            next.status !== prev.status))
+    ) {
+      delegatedErrors.get(event)?.();
+      delegatedErrors.delete(event);
+    }
     reportRejections(a, rejection);
   } catch (err) {
     // The parent now owns the same error. Keep the fallback for a different failure.

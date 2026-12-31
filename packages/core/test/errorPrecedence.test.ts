@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import {
   AnyActor,
   createStepLogic,
+  terminateActor,
   deliverEvent,
   createActor,
   createAsyncLogic,
@@ -865,4 +866,67 @@ it('reports the original child error if the runtime throws during delivery', asy
   await sleep(10);
   expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
   parent.stop();
+});
+
+it('keeps the child failure when a step validator rejects the event', async () => {
+  const parent = createActor(
+    createStepLogic({
+      context: 0,
+      validator: {
+        check: (request) =>
+          request.kind === 'event' &&
+          request.event.type === 'xstate.error.actor'
+            ? new Error('invalid event')
+            : undefined
+      },
+      run: () => {}
+    })
+  ).start();
+  const child = (parent as AnyActor).system.createActorRef(
+    createMachine({
+      on: {
+        FAIL: () => {
+          throw boom;
+        }
+      }
+    }),
+    { parent: parent as AnyActor }
+  );
+  child.subscribe({ passive: true, error: () => {} });
+  child.start();
+  child.send({ type: 'FAIL' });
+  await sleep(10);
+  expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
+  parent.stop();
+});
+
+it('reports the child failure as well as a different runtime termination error', async () => {
+  const cause = new Error('termination failed');
+  const parent = createActor(
+    createMachine({
+      invoke: {
+        id: 'child',
+        src: createMachine({
+          on: {
+            FAIL: () => {
+              throw boom;
+            }
+          }
+        })
+      }
+    })
+  ).start();
+  parent.system.runtime = {
+    terminateActor(actor, result) {
+      if (actor === parent) throw cause;
+      terminateActor(actor, result);
+    }
+  };
+  const child = parent.getSnapshot().children.child!;
+  child.subscribe({ passive: true, error: () => {} });
+  child.send({ type: 'FAIL' });
+  await sleep(10);
+  expect(reported).toHaveBeenCalledWith(cause);
+  expect(reported).toHaveBeenCalledWith(boom);
+  expect(reported).toHaveBeenCalledTimes(2);
 });
