@@ -195,14 +195,34 @@ export type TraversalOptions<
 /** @public */
 export type TraversalEvent<TSnapshot, TEvent> =
   | TEvent
-  | (TSnapshot extends AnyMachineSnapshot
-      ?
-          | (Omit<DoneActorEvent, 'output' | 'sessionId'> &
-              Partial<Pick<DoneActorEvent, 'output' | 'sessionId'>>)
-          | (Omit<ErrorActorEvent, 'error' | 'sessionId'> &
-              Partial<Pick<ErrorActorEvent, 'error' | 'sessionId'>>)
-          | AfterEvent
-      : never);
+  | SyntheticTraversalEvent<TSnapshot>;
+
+/** Invoke completion, invoke error and delay events of a machine. */
+type SyntheticTraversalEvent<TSnapshot> = TSnapshot extends AnyMachineSnapshot
+  ?
+      | (Omit<DoneActorEvent, 'output' | 'sessionId'> &
+          Partial<Pick<DoneActorEvent, 'output' | 'sessionId'>>)
+      | (Omit<ErrorActorEvent, 'error' | 'sessionId'> &
+          Partial<Pick<ErrorActorEvent, 'error' | 'sessionId'>>)
+      | AfterEvent
+  : never;
+
+/**
+ * The events in paths generated from an event list: the logic's own events,
+ * plus the invoke completion, error and delay events that the list includes.
+ *
+ * @public
+ */
+export type EventFromTraversal<
+  TSnapshot,
+  TEvent extends EventObject,
+  TEvents extends readonly EventObject[]
+> =
+  | TEvent
+  | Extract<
+      SyntheticTraversalEvent<TSnapshot>,
+      { type: TEvents[number]['type'] }
+    >;
 
 type RequiredEventTypes<TEvent extends EventObject> =
   string extends TEvent['type']
@@ -329,6 +349,23 @@ export type PathGenerator<
   TEvent extends EventObject,
   TInput
 > = {
+  // Event lists come first: a case map with only optional keys accepts them too.
+  <
+    TLogic extends ActorLogic<TSnapshot, TEvent, TInput>,
+    const TEvents extends readonly TraversalEvent<
+      SnapshotFrom<NoInfer<TLogic>>,
+      EventFromLogic<NoInfer<TLogic>>
+    >[]
+  >(
+    behavior: TLogic,
+    options: EventListOptions<NoInfer<TLogic>, TEvents> &
+      TraversalOptions<TSnapshot, TEvent, TInput>
+  ): Array<
+    StatePath<
+      SnapshotFrom<TLogic>,
+      EventFromTraversal<SnapshotFrom<TLogic>, EventFromLogic<TLogic>, TEvents>
+    >
+  >;
   <
     TLogic extends ActorLogic<TSnapshot, TEvent, TInput>,
     const _TEvents extends readonly TraversalEvent<
@@ -340,6 +377,7 @@ export type PathGenerator<
     options: Exclude<EventCaseOptionsArgs<NoInfer<TLogic>>[0], undefined> &
       TraversalOptions<TSnapshot, TEvent, TInput>
   ): Array<StatePath<SnapshotFrom<TLogic>, EventFromLogic<TLogic>>>;
+  // Repeated last so that TypeScript reports event errors against this overload.
   <
     TLogic extends ActorLogic<TSnapshot, TEvent, TInput>,
     const TEvents extends readonly TraversalEvent<
@@ -350,7 +388,12 @@ export type PathGenerator<
     behavior: TLogic,
     options: EventListOptions<NoInfer<TLogic>, TEvents> &
       TraversalOptions<TSnapshot, TEvent, TInput>
-  ): Array<StatePath<SnapshotFrom<TLogic>, EventFromLogic<TLogic>>>;
+  ): Array<
+    StatePath<
+      SnapshotFrom<TLogic>,
+      EventFromTraversal<SnapshotFrom<TLogic>, EventFromLogic<TLogic>, TEvents>
+    >
+  >;
 };
 
 /** @public */
