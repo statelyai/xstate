@@ -2,12 +2,12 @@
 '@xstate/codemod': patch
 ---
 
-`xstate-codemod migrate` now wraps string targets under `invoke.onSnapshot`, as it already does for `onDone` and `onError`. Before, the string was left in place and creating the migrated machine threw.
+The codemod now converts string targets in `invoke.onSnapshot`, including inside parentheses. Previously, migrated machines could fail to start.
 
 ```ts
-// before
-invoke: { src: loader, onSnapshot: 'progress' }
+// Before migration
+const before = { invoke: { src: loader, onSnapshot: 'progress' } };
 
-// after
-invoke: { src: loader, onSnapshot: { target: 'progress' } }
+// After migration
+const after = { invoke: { src: loader, onSnapshot: { target: 'progress' } } };
 ```
