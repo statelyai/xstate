@@ -254,6 +254,28 @@ it('updates an atom that handles the error of another atom', () => {
   expect(log.mock.calls).toEqual([['invalid'], [1]]);
 });
 
+it('notifies subscribers after a read has already seen the recovery', () => {
+  const names: Record<string, string> = { a: 'Ann' };
+  const store = createStore({
+    context: { id: 'a', count: 0 },
+    on: {
+      open: (context, event: { id: string }) => ({ ...context, id: event.id }),
+      tick: (context) => ({ ...context, count: context.count + 1 })
+    }
+  });
+  const name = store.select((context) => names[context.id].toUpperCase());
+  const log = vi.fn();
+  name.subscribe(log);
+
+  expect(() => store.trigger.open({ id: 'b' })).toThrow(TypeError);
+  names.b = 'Bob';
+  expect(name.get()).toBe('BOB');
+  store.trigger.tick();
+  store.trigger.tick();
+
+  expect(log.mock.calls).toEqual([['BOB']]);
+});
+
 it('runs a failing getter once per change', () => {
   const source = createAtom(1);
   const getter = vi.fn(() => {
