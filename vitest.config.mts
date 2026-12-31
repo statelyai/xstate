@@ -5,7 +5,7 @@ export default defineConfig({
     projects: [
       'packages/*',
       'examples/effect-workflows/vitest.config.ts',
-      'packages/xstate-store/vitest.config.{solid,vue}.mts'
+      'packages/xstate-store/vitest.config.vue.mts'
     ]
   }
 });

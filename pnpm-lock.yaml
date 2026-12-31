@@ -3166,15 +3166,9 @@ importers:
       react:
         specifier: ^19.0.0
         version: 19.1.0
-      solid-js:
-        specifier: ^1.9.7
-        version: 1.9.14
       vite:
         specifier: ^6.4.3
         version: 6.4.3(@types/node@25.2.1)(jiti@2.7.0)(lightningcss@1.33.0)(sass@1.97.3)(terser@5.49.0)(tsx@4.23.13)(yaml@2.9.0)
-      vite-plugin-solid:
-        specifier: ^2.11.6
-        version: 2.11.7(solid-js@1.9.14)(vite@6.4.3(@types/node@25.2.1)(jiti@2.7.0)(lightningcss@1.33.0)(sass@1.97.3)(terser@5.49.0)(tsx@4.23.13)(yaml@2.9.0))
       vue:
         specifier: 3.5.17
         version: 3.5.17(typescript@7.0.2)
