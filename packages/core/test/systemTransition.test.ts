@@ -1463,6 +1463,27 @@ it('relays child rejections to invoke onRejection and listeners like live actors
   live.stop();
 });
 
+it('skips scheduling a superseded timer occurrence within the same transition', () => {
+  const machine = createMachine({
+    id: 'm',
+    on: {
+      GO: (_, enq) => {
+        enq.raise({ type: 'FIRST' }, { id: 'shared', delay: 100 });
+        enq.raise({ type: 'SECOND' }, { id: 'shared', delay: 5000 });
+      }
+    }
+  });
+
+  const [initial] = initialSystemTransition({ root: machine });
+  const [next] = systemTransition({ root: machine }, initial, 'm', {
+    type: 'GO'
+  });
+
+  expect(next.timers).toHaveLength(1);
+  expect(next.timers[0]?.dueAt).toBe(5000);
+  expect(next.counters.timer).toBe(1);
+});
+
 it('removes pending system timers when cancelling by a partial { event } TimerKey', () => {
   const partialKey = {
     event: { type: 'xstate.after', stateId: 'm.waiting' }

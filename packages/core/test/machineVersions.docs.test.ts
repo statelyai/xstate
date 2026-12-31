@@ -9,7 +9,7 @@ import { restoreCheckout as restoreWithVersions } from './fixtures/machine-versi
 const docs = readFileSync(
   resolve(__dirname, '../../../docs/machine-versions.md'),
   'utf8'
-);
+).replaceAll('\r\n', '\n');
 
 it.each([
   'checkout.v1.ts',
@@ -20,7 +20,7 @@ it.each([
   const source = readFileSync(
     resolve(__dirname, `fixtures/machine-versions/${file}`),
     'utf8'
-  );
+  ).replaceAll('\r\n', '\n');
   expect(docs).toContain('```ts\n' + source.trimEnd() + '\n```');
 });
 

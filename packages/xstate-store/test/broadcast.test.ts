@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../src/index.ts';
 import {
   createBroadcastStorage,
@@ -179,6 +179,36 @@ describe('broadcast storage', () => {
     await waitForMicrotask();
 
     expect(store.getSnapshot().context.count).toBe(0);
+
+    unsubscribe();
+    sender.close();
+  });
+
+  it('reports a failed rehydrate read through onError', async () => {
+    const error = new Error('read failed');
+    const onError = vi.fn();
+    const baseStorage: StateStorage = {
+      ...createMemoryStorage(),
+      getItem: () => Promise.reject(error)
+    };
+    const store = createStore({
+      context: { count: 0 },
+      on: { inc: (context) => ({ count: context.count + 1 }) }
+    }).with(
+      persist({
+        name: 'counter',
+        storage: createBroadcastStorage(baseStorage),
+        skipHydration: true,
+        onError
+      })
+    );
+    const unsubscribe = subscribeToBroadcastStorage(store);
+    const sender = new MockBroadcastChannel('xstate-store');
+
+    sender.postMessage({ type: 'xstate-store-update', name: 'counter' });
+    await waitForMicrotask();
+
+    expect(onError).toHaveBeenCalledExactlyOnceWith(error);
 
     unsubscribe();
     sender.close();

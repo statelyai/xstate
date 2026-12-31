@@ -210,10 +210,11 @@ export function eventSchema<TMachine extends AnyStateMachine>(
         validate: async (value) => {
           const event = value as EventObject;
           if (event && typeof event.type === 'string') {
-            const internal = findEventSchema(
-              machine.schemas?.internalEvents,
-              event.type
-            );
+            const internal =
+              'isInternalEventType' in machine &&
+              typeof machine.isInternalEventType === 'function'
+                ? machine.isInternalEventType(event.type)
+                : findEventSchema(machine.schemas?.internalEvents, event.type);
             const framework =
               event.type.startsWith('xstate.') ||
               event.type.startsWith('@xstate.');

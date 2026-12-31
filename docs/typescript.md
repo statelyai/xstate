@@ -105,6 +105,14 @@ on: {
 
 Known reserved descriptors in `on` carry their actual event payloads: actor completion, error and snapshot events; execution errors; state completion; delayed events; and state or actor timeouts. Bare `xstate.error.actor` handlers receive `event.error` and `event.actorId`. Suffixed v5 descriptors such as `xstate.done.actor.fetchUser` never match, because v6 lifecycle event types carry the id in a payload field; `createMachine` throws when `on` uses one. Wildcards over a category type, such as `xstate.done.actor.*`, still match. Use `xstate.error.actor` and filter `event.actorId` explicitly when handling a particular child.
 
+## Child references
+
+When you declare `schemas.children`, TypeScript checks child IDs and the events
+each child accepts in `entry`, `exit` and `on` callbacks. A child may be absent,
+so use optional chaining when sending directly, as in
+`children.worker?.send({ type: 'ping' })`. Without a child schema, `entry` and
+`exit` still accept dynamic child IDs.
+
 ## Child completion events
 
 Children declared in `schemas.children` add their `xstate.done.actor` and

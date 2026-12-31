@@ -612,3 +612,58 @@ def test_parallel_region_input_and_timer_lifetime(target):
         assert [effect.kind for effect in effects] == ["cancel", "schedule"]
     else:
         assert not effects
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("#app.signedOut", "signedOut"),
+        ("#app.session.form.filled", {"session": {"form": "filled", "auth": "signedIn"}}),
+    ],
+)
+def test_atomic_self_target_does_not_reenter_after_sibling_region_exits_it(target, expected):
+    def log(name):
+        return lambda s: {"log": [*s.context["log"], name]}
+
+    machine = Machine(
+        {
+            "id": "app",
+            "context": {"log": []},
+            "initial": "session",
+            "states": {
+                "session": {
+                    "type": "parallel",
+                    "states": {
+                        "form": {
+                            "initial": "empty",
+                            "states": {
+                                "empty": {
+                                    "tags": ["editing"],
+                                    "on": {"logout": {"target": "empty", "context": log("form")}},
+                                },
+                                "filled": {},
+                            },
+                        },
+                        "auth": {
+                            "initial": "signedIn",
+                            "states": {
+                                "signedIn": {
+                                    "tags": ["authenticated"],
+                                    "on": {"logout": {"target": target, "context": log("auth")}},
+                                },
+                            },
+                        },
+                    },
+                },
+                "signedOut": {"tags": ["anonymous"], "on": {"login": {"target": "session"}}},
+            },
+        }
+    )
+    result = machine.run(["logout"])
+    assert result.value == expected
+    assert result.context == {"log": ["form", "auth"]}
+    if expected == "signedOut":
+        assert sorted(result.tags) == ["anonymous"]
+        result, _ = machine.transition(result, "login")
+        assert result.value == {"session": {"form": "empty", "auth": "signedIn"}}
+        assert sorted(result.tags) == ["authenticated", "editing"]

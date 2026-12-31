@@ -45,7 +45,7 @@ The root of a machine is a state node. It accepts everything a [state node](#sta
 | `actors` | `Record<string, ActorLogic>` | Named actor logic sources. See [invoke](invoke.md). |
 | `delays` | `Record<string, number \| (args) => number>` | Named delay sources. See [delays](delays.md). |
 | `version` | `string` | The machine's own version, stamped onto persisted snapshots with the machine `id`. Requires `id`. See [persistence](persistence.md). |
-| `migrate` | `(persistedSnapshot, fromVersion) => unknown` | Upgrades a persisted snapshot whose `version` does not match. Restoring a mismatched snapshot without it throws. |
+| `migrate` | `(persistedSnapshot, fromVersion) => unknown` | Upgrades a persisted snapshot whose `version` does not match. Restoring a mismatched snapshot without `migrate` produces an actor in an `'error'` state. |
 | `meta` | `object` | Metadata for the root state node. Must match `schemas.meta`. |
 | `tags` | `string[]` | Tags for the root state node. Must match `schemas.tags`. |
 | `options` | `{ maxIterations }` | Microsteps one event may take before `InfiniteTransitionError` is thrown. Unbounded by default. |
@@ -138,6 +138,8 @@ Every non-root state node accepts the following. All are optional.
 
 A [choice state](choice-states.md) is a different shape: it requires `type: 'choice'` and a `choice` function, and accepts only `id`, `tags`, `meta`, `description` and `route`. It cannot have `states`, `on`, `entry`, `exit`, `invoke`, `after`, `always` or `output`.
 
+[Forks and joins](forks-and-joins.md) also differ. A fork requires `type: 'fork'` and a `target` array. A join requires `type: 'join'` and one `target`. Both accept only `id`, `meta`, `description` and `order` besides these.
+
 ```ts
 const machine = createMachine({
   initial: 'uploading',
@@ -150,7 +152,7 @@ const machine = createMachine({
     },
     check: {
       type: 'choice',
-      choice: ({ context }) => (context.size > 0 ? 'done' : 'failed')
+      choice: ({ context }) => ({ target: context.size > 0 ? 'done' : 'failed' })
     },
     done: { type: 'final', output: ({ context }) => ({ url: context.url }) },
     failed: {}

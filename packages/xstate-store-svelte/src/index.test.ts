@@ -2,6 +2,7 @@ import {
   createStore,
   createStoreLogic,
   createAtom,
+  createSourceAtom,
   useSelector,
   useStore
 } from './index.ts';
@@ -80,6 +81,69 @@ describe('@xstate/store-svelte', () => {
       expect(updateCount).toBe(2);
 
       unsubscribe();
+    });
+
+    it('should receive a change made while handling the initial value', () => {
+      const store = createStore({
+        context: { count: 0 },
+        on: {
+          inc: (ctx) => ({ ...ctx, count: ctx.count + 1 })
+        }
+      });
+
+      const count$ = useSelector(store, (s) => s.context.count);
+
+      const values: number[] = [];
+      const unsubscribe = count$.subscribe((v) => {
+        values.push(v);
+        if (v === 0) {
+          store.trigger.inc();
+        }
+      });
+
+      expect(values).toEqual([0, 1]);
+
+      unsubscribe();
+    });
+
+    it('should not repeat a value reported while subscribing', () => {
+      let external = 0;
+      const atom = createSourceAtom({
+        getSnapshot: () => external,
+        subscribe: (notify) => {
+          external = 1;
+          notify();
+          return () => {};
+        }
+      });
+
+      const values: unknown[] = [];
+      const unsubscribe = useSelector(atom).subscribe((v) => {
+        values.push(v);
+      });
+
+      expect(values).toEqual([1]);
+
+      unsubscribe();
+    });
+
+    it('should unsubscribe if handling the initial value throws', () => {
+      const store = createStore({
+        context: { count: 0 },
+        on: {
+          inc: (ctx) => ({ ...ctx, count: ctx.count + 1 })
+        }
+      });
+      const run = vi.fn(() => {
+        throw new Error('boom');
+      });
+
+      expect(() =>
+        useSelector(store, (s) => s.context.count).subscribe(run)
+      ).toThrow('boom');
+      store.trigger.inc();
+
+      expect(run).toHaveBeenCalledTimes(1);
     });
 
     it('should clean up subscription on unsubscribe', () => {

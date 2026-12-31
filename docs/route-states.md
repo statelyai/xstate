@@ -9,6 +9,7 @@ A state with an explicit `id` may declare a `route`, which marks it as directly 
 const machine = createMachine({
   id: 'app',
   initial: 'home',
+  context: { paid: false },
   states: {
     home: { id: 'home', route: {} },
     checkout: { id: 'checkout', route: true },

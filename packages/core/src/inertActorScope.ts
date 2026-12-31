@@ -306,9 +306,12 @@ export function createInertActorScope<T extends AnyActorLogic>(
   const state = {
     snapshot,
     sourceRef,
-    sourceChildren: isMachineSnapshot(snapshot)
-      ? (snapshot as any).children
-      : {},
+    // A running `sourceSelf` reads its live registry, which may no longer hold
+    // children that the snapshot still lists. Other snapshots keep theirs.
+    sourceChildren:
+      !sourceSelf && isMachineSnapshot(snapshot)
+        ? (snapshot as any).children
+        : {},
     identityProvider: sourceRef,
     parent:
       sourceSelf?._parent ??

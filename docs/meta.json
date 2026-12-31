@@ -51,6 +51,7 @@
     "final-states",
     "history-states",
     "parallel-states",
+    "forks-and-joins",
     "create-actor",
     "snapshots",
     "selectors",

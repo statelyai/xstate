@@ -45,7 +45,7 @@ function ignorePromiseRejection(value: PromiseLike<unknown>) {
   Promise.resolve(value).catch(() => {});
 }
 
-function createTransitionResult<
+export function createTransitionResult<
   TSnapshot extends StoreSnapshot<any>,
   TEmitted extends EventObject
 >(
@@ -752,7 +752,11 @@ export function createStoreTransition<
 
     while (currentEvent !== undefined) {
       const currentContext = currentSnapshot.context;
-      const assigner = transitions?.[currentEvent.type as StoreEvent['type']];
+      const assigner =
+        transitions &&
+        Object.prototype.hasOwnProperty.call(transitions, currentEvent.type)
+          ? transitions[currentEvent.type as StoreEvent['type']]
+          : undefined;
 
       if (assigner) {
         let producerAssignerResult: unknown;

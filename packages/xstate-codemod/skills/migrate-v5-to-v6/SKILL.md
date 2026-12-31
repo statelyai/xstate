@@ -8,7 +8,7 @@ Run these steps for one machine file at a time. `<name>` is a short name for the
 1. Record the v5 behavior before editing the file:
 
    ```bash
-   npx @xstate/codemod baseline <file> --out .xstate-migrate/<name>.json
+   npx @xstate/codemod@beta baseline <file> --out .xstate-migrate/<name>.json
    ```
 
    Add `--events events.json` when events carry payloads. The file maps each event type to a list of payloads:
@@ -26,7 +26,7 @@ Run these steps for one machine file at a time. `<name>` is a short name for the
 2. Convert the file:
 
    ```bash
-   npx @xstate/codemod migrate <file> --json
+   npx @xstate/codemod@beta migrate <file> --json
    ```
 
    Exit 0: continue. Exit 2: fix every `manualSites` entry by hand, using its `api` and `hint` and `docs/xstate-v5-to-v6.md`. Change nothing else.
@@ -34,7 +34,7 @@ Run these steps for one machine file at a time. `<name>` is a short name for the
 3. Check the behavior:
 
    ```bash
-   npx @xstate/codemod verify --baseline .xstate-migrate/<name>.json <file> --json
+   npx @xstate/codemod@beta verify --baseline .xstate-migrate/<name>.json <file> --json
    ```
 
    - If the report has `startError`, exit 0 proves nothing: fix the input/stubs until it clears, then rerun.

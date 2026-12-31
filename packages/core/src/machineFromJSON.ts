@@ -1,4 +1,5 @@
 import { reject } from './rejections.ts';
+import { diagnoseRemovedSystemId } from './devDiagnostics.ts';
 import { cloneJSON } from './serialize';
 import {
   AnyActorLogic,
@@ -150,10 +151,19 @@ type TransitionConfigJSON = TransitionJSON | ResolvableJSON;
 export interface StateNodeJSON {
   id?: string;
   key?: string;
-  type?: 'atomic' | 'compound' | 'parallel' | 'final' | 'history' | 'choice';
+  type?:
+    | 'atomic'
+    | 'compound'
+    | 'parallel'
+    | 'final'
+    | 'history'
+    | 'choice'
+    | 'fork'
+    | 'join';
   initial?: string;
   states?: Record<string, StateNodeJSON>;
   on?: Record<string, TransitionConfigJSON | TransitionConfigJSON[]>;
+  onDone?: TransitionConfigJSON | TransitionConfigJSON[];
   onError?: TransitionConfigJSON | TransitionConfigJSON[];
   after?: Record<string, TransitionConfigJSON | TransitionConfigJSON[]>;
   always?: TransitionConfigJSON | TransitionConfigJSON[];
@@ -193,6 +203,8 @@ export type MachineJSON = MachineJSONDefinition &
 
 interface MachineJSONDefinition extends StateNodeJSON {
   '@exprLang'?: string;
+  /** `maxIterations: null` means unbounded, like `Infinity`. */
+  options?: { maxIterations?: number | null };
   actions?: Record<string, ActionJSON | ActionJSON[]>;
   guards?: Record<string, { when: ConditionJSON }>;
   actors?: Record<string, unknown>;
@@ -483,6 +495,7 @@ const stateNodeJSONKeys = [
   'initial',
   'states',
   'on',
+  'onDone',
   'onError',
   'after',
   'always',
@@ -506,6 +519,7 @@ const stateNodeJSONKeys = [
 const machineJSONOnlyKeys = [
   '@exprLang',
   'version',
+  'options',
   'actions',
   'guards',
   'actors',
@@ -770,6 +784,7 @@ function assertMachineJSON(
       }
     }
     assertTransition(node.always, `${path}.always`);
+    assertTransition(node.onDone, `${path}.onDone`);
     assertTransition(node.onError, `${path}.onError`);
     assertTransition(node.onTimeout, `${path}.onTimeout`);
     if (node.states) {
@@ -811,6 +826,26 @@ function assertMachineJSON(
           ? delay.duration
           : delay,
         `$.delays.${key}`
+      );
+    }
+  }
+  if (json.options !== undefined) {
+    if (
+      !json.options ||
+      typeof json.options !== 'object' ||
+      Array.isArray(json.options)
+    ) {
+      throw new Error('Invalid options at $.options: expected an object');
+    }
+    // `JSON.stringify` writes `Infinity` (unbounded) as `null`.
+    const maxIterations: unknown = json.options.maxIterations;
+    if (
+      maxIterations !== undefined &&
+      maxIterations !== null &&
+      (typeof maxIterations !== 'number' || Number.isNaN(maxIterations))
+    ) {
+      throw new Error(
+        'Invalid maxIterations at $.options.maxIterations: expected a number'
       );
     }
   }
@@ -1133,7 +1168,9 @@ export function machineFromJSON(
       const dynamic = !!context || !!item.actions?.length;
       return {
         matches: item.matches,
-        target: dynamic ? undefined : item.target,
+        // Kept beside `to`, which takes precedence, so that a join can find
+        // the regions that lead to it.
+        target: item.target,
         to: dynamic
           ? (x: any, enq: any) => {
               const resolvedContext = context?.(x);
@@ -1170,6 +1207,7 @@ export function machineFromJSON(
     path: string
   ): any {
     return (Array.isArray(invokes) ? invokes : [invokes]).map((inv, index) => {
+      diagnoseRemovedSystemId(inv);
       const invokePath = `${path}.invoke${Array.isArray(invokes) ? `[${index}]` : ''}`;
       return {
         src: inv.src,
@@ -1228,6 +1266,9 @@ export function machineFromJSON(
         : undefined,
       always: node.always
         ? getTransitionConfig(node.always, `${path}.always`)
+        : undefined,
+      onDone: node.onDone
+        ? getTransitionConfig(node.onDone, `${path}.onDone`)
         : undefined,
       onError: node.onError
         ? getTransitionConfig(node.onError, `${path}.onError`)
@@ -1298,6 +1339,13 @@ export function machineFromJSON(
       ...iterNode(json, '$'),
       ...contextConfig,
       version: json.version,
+      options: json.options && {
+        ...json.options,
+        maxIterations:
+          json.options.maxIterations === null
+            ? Infinity
+            : json.options.maxIterations
+      },
       ...(sources.schemas && { schemas: sources.schemas })
     },
     sources.validator
