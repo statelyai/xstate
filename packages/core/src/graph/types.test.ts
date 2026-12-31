@@ -4,8 +4,11 @@ import {
   createMachine,
   createStepLogic,
   types,
+  type ActorLogic,
   type EventFromLogic,
+  type EventObject,
   type InputFrom,
+  type Snapshot,
   type SnapshotFrom
 } from '../index.ts';
 import {
@@ -16,6 +19,7 @@ import {
   getAdjacencyMap,
   getPathsFromEvents,
   type PathGenerator,
+  type StatePath,
   type EventCases,
   type TraversalEvent
 } from './index.ts';
@@ -623,5 +627,20 @@ describe('synthetic events in generated paths', () => {
 
     // @ts-expect-error A synthetic event needs its actor id.
     getPathsFromEvents(machine, [{ type: 'xstate.done.actor' }]);
+  });
+
+  it('getPathsFromEvents keeps the event type in generic helpers', () => {
+    function replay<
+      TSnapshot extends Snapshot<unknown>,
+      TEvent extends EventObject,
+      TInput
+    >(
+      logic: ActorLogic<TSnapshot, TEvent, TInput, any>,
+      list: TEvent[]
+    ): StatePath<TSnapshot, TEvent>[] {
+      return getPathsFromEvents(logic, list);
+    }
+    const [path] = replay(machine, [{ type: 'SUBMIT', value: 1 }]);
+    expect(path.steps).toHaveLength(2);
   });
 });

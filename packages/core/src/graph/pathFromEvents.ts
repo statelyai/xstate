@@ -22,6 +22,20 @@ export function getPathsFromEvents<
   TSnapshot extends Snapshot<unknown>,
   TEvent extends EventObject,
   TInput,
+  TSystem extends ActorSystem<any> = ActorSystem<any>
+>(
+  logic: ActorLogic<TSnapshot, TEvent, TInput, TSystem>,
+  events: readonly NoInfer<TEvent>[],
+  options?: Omit<TraversalOptions<TSnapshot, TEvent, TInput>, 'events'> & {
+    events?:
+      | readonly TraversalEvent<TSnapshot, TEvent>[]
+      | ((state: TSnapshot) => readonly TraversalEvent<TSnapshot, TEvent>[]);
+  }
+): Array<StatePath<TSnapshot, TEvent>>;
+export function getPathsFromEvents<
+  TSnapshot extends Snapshot<unknown>,
+  TEvent extends EventObject,
+  TInput,
   TSystem extends ActorSystem<any> = ActorSystem<any>,
   const TEvents extends readonly TraversalEvent<TSnapshot, TEvent>[] =
     readonly TEvent[]
@@ -33,7 +47,21 @@ export function getPathsFromEvents<
       | readonly TraversalEvent<TSnapshot, TEvent>[]
       | ((state: TSnapshot) => readonly TraversalEvent<TSnapshot, TEvent>[]);
   }
-): Array<StatePath<TSnapshot, EventFromTraversal<TSnapshot, TEvent, TEvents>>> {
+): Array<StatePath<TSnapshot, EventFromTraversal<TSnapshot, TEvent, TEvents>>>;
+export function getPathsFromEvents<
+  TSnapshot extends Snapshot<unknown>,
+  TEvent extends EventObject,
+  TInput,
+  TSystem extends ActorSystem<any> = ActorSystem<any>
+>(
+  logic: ActorLogic<TSnapshot, TEvent, TInput, TSystem>,
+  events: readonly TEvent[],
+  options?: Omit<TraversalOptions<TSnapshot, TEvent, TInput>, 'events'> & {
+    events?:
+      | readonly TraversalEvent<TSnapshot, TEvent>[]
+      | ((state: TSnapshot) => readonly TraversalEvent<TSnapshot, TEvent>[]);
+  }
+): Array<StatePath<TSnapshot, TEvent>> {
   const resolvedOptions = resolveTraversalOptions(logic, {
     events,
     ...options
@@ -56,8 +84,7 @@ export function getPathsFromEvents<
   const steps: Steps<TSnapshot, TEvent> = [];
   let state = fromState;
   let stateSerial = serializeState(state, undefined, undefined);
-  // The runtime accepts invoke and delay events that `TEvent` leaves out.
-  for (const event of events as readonly TEvent[]) {
+  for (const event of events) {
     if (steps.length >= limit) {
       throw new Error('Traversal limit exceeded');
     }

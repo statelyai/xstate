@@ -213,7 +213,7 @@ precomputed paths. Supply event payloads as functions such as
 
 ### Generate paths without running them
 
-`xstate/graph` generates paths and does not run them. `getShortestPaths(logic, options)`, `getSimplePaths(logic, options)`, and `getPathsFromEvents(logic, events, options)` return `{ state, steps, weight }` objects. Pass any of them to `testPaths()` to run them against the implementation:
+`xstate/graph` generates paths and does not run them. `getShortestPaths(logic, options)`, `getSimplePaths(logic, options)`, and `getPathsFromEvents(logic, events, options)` return `{ state, steps, weight }` objects. Pass any of them to `testPaths()` to run them against the implementation. Paths that contain synthetic events need a `@statelyai/test` version later than 2.0.0-beta.9:
 
 ```ts
 import { getShortestPaths } from 'xstate/graph';
@@ -257,20 +257,56 @@ An event array or a callback returning events still replaces all defaults. Its e
 The returned steps are typed with the machine's own events plus the synthetic events in your list, so you can narrow on `event.type` when you replay a path. Each path starts with an `xstate.init` step, which has no event to replay:
 
 ```ts
-const paths = getShortestPaths(checkoutMachine, {
-  events: [
-    { type: 'SUBMIT', value: 1 },
-    { type: 'xstate.done.actor', actorId: 'payment', output: { ok: true } }
-  ]
-});
+import { createActor, createAsyncLogic, createMachine, types } from 'xstate';
+import { getShortestPaths } from 'xstate/graph';
 
-for (const { event } of paths.at(-1)!.steps.slice(1)) {
-  if (event.type === 'xstate.done.actor') {
-    // Your code that makes the invoked actor finish.
-    completeActor(event.actorId, event.output);
-  } else {
-    actor.send(event);
+const createCheckout = (charge: () => Promise<string>) =>
+  createMachine({
+    id: 'checkout',
+    schemas: { events: { SUBMIT: types<{ total: number }>() } },
+    initial: 'cart',
+    states: {
+      cart: { on: { SUBMIT: { target: 'paying' } } },
+      paying: {
+        invoke: {
+          id: 'payment',
+          src: createAsyncLogic({ run: charge }),
+          onDone: { target: 'paid' }
+        }
+      },
+      paid: {}
+    }
+  });
+
+const paths = getShortestPaths(
+  createCheckout(async () => 'receipt'),
+  {
+    events: [
+      { type: 'SUBMIT', total: 10 },
+      { type: 'xstate.done.actor', actorId: 'payment', output: 'receipt' }
+    ]
   }
+);
+
+for (const path of paths) {
+  // Let the test decide when the payment finishes.
+  let finishPayment = (_receipt: string) => {};
+  const payment = new Promise<string>((resolve) => {
+    finishPayment = resolve;
+  });
+  const actor = createActor(createCheckout(() => payment)).start();
+
+  for (const { event, state } of path.steps.slice(1)) {
+    if (event.type === 'xstate.done.actor') {
+      console.log(`finishing ${event.actorId}`);
+      finishPayment(String(event.output));
+      await new Promise((resolve) => setTimeout(resolve));
+    } else {
+      actor.send(event);
+    }
+    expect(actor.getSnapshot().value).toEqual(state.value);
+  }
+  actor.stop();
 }
 ```
 
