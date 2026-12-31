@@ -3,7 +3,11 @@ import { getTimerStart } from './timerClock.ts';
 import { getScheduledTimerKey, getTimerKey } from './timerKey.ts';
 import isDevelopment from '#is-development';
 import { xstateError } from './xstateError.ts';
-import { getStateValue, isStateId } from './stateUtils.ts';
+import {
+  getStateValue,
+  isStateId,
+  isStaleInvokeTimeout
+} from './stateUtils.ts';
 import type {
   AnyMachineSnapshot,
   AnyStateMachine,
@@ -688,6 +692,11 @@ export function createMachineSnapshot<
   TMeta,
   TStateSchema
 > {
+  const timers = actorRef
+    ? config.timers?.filter(
+        (timer) => !isStaleInvokeTimeout(timer, config.children, config._nodes)
+      )
+    : config.timers;
   const snapshot = {
     status: config.status as never,
     output: config.output,
@@ -699,7 +708,7 @@ export function createMachineSnapshot<
       getStateValue(machine.root, config._nodes)) as never,
     tags: cachedTags ?? collectTags(config._nodes),
     children: compactSnapshotRecord(config.children) as TChildren,
-    timers: compactTimers(config.timers),
+    timers: compactTimers(timers),
     historyValue: compactSnapshotRecord(config.historyValue),
     _stateInputs: compactSnapshotRecord(config._stateInputs),
     ...(config._parallelRegionOutputs && {
@@ -853,6 +862,7 @@ export function getPersistedSnapshot<
     ? undefined
     : snapshotActor?.system?._snapshot?._scheduledTimers;
   for (const timer of timers) {
+    if (isStaleInvokeTimeout(timer, children)) continue;
     let event = timer.event;
     if (event.type === 'xstate.timeout.actor') {
       event = { ...event };
