@@ -270,6 +270,42 @@ it('does not assume catch-all schema payloads exist on runtime events', () => {
     entry: ({ event }) => {
       // @ts-expect-error Runtime initialization does not have the catch-all payload.
       event.n satisfies number;
+    },
+    on: {
+      '*': ({ event }) => {
+        // @ts-expect-error Runtime events also reach the wildcard handler.
+        event.n satisfies number;
+      },
+      PING: ({ event }) => {
+        event.n satisfies number;
+      }
+    }
+  });
+
+  createMachine({
+    schemas: { events: { '*': types<{ n: number }>() } },
+    on: {
+      '*': ({ event }) => {
+        // @ts-expect-error Runtime events also reach the wildcard handler.
+        event.n satisfies number;
+      },
+      PING: ({ event }) => {
+        event.n satisfies number;
+      }
+    }
+  });
+
+  setup({
+    schemas: { events: { '*': types<{ n: number }>() } }
+  }).createStateConfig({
+    on: {
+      '*': ({ event }) => {
+        // @ts-expect-error Wildcards in reusable states receive runtime events.
+        event.n satisfies number;
+      },
+      PING: ({ event }) => {
+        event.n satisfies number;
+      }
     }
   });
 });

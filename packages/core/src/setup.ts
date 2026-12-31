@@ -3444,17 +3444,22 @@ type StateTransitions<
     TTarget,
     TKnownTarget
   >;
-} & (string extends TEvent['type']
+} & (EventObject extends TEvent
   ? unknown
   : {
-      [K in Exclude<
-        EventDescriptor<ReservedMachineEvent>,
-        EventDescriptor<TEvent>
-      >]?: StateTransitionConfigOrTarget<
+      // A string index signature erases the wildcard key in the map above.
+      [K in string extends TEvent['type']
+        ? '*'
+        : Exclude<
+            EventDescriptor<ReservedMachineEvent>,
+            EventDescriptor<TEvent>
+          >]?: StateTransitionConfigOrTarget<
         TStateSchemas,
         TContext,
         TContextShape,
-        ReservedEventFromDescriptor<K>,
+        K extends '*'
+          ? MachineCallbackEvent<TEvent>
+          : ReservedEventFromDescriptor<K>,
         TEvent,
         TEmitted,
         TChildren,
