@@ -462,7 +462,9 @@ function undoRedoFromLogic<
                 ...events[events.length - 1],
                 synced: { history: synced, expected: state.context }
               };
-            } else baseline = { ...startSnapshot, ...synced };
+            } else if (isSameData(startSnapshot?.context, state.context)) {
+              baseline = { ...startSnapshot, ...synced };
+            }
           }
           return [
             {

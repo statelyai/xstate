@@ -2435,3 +2435,33 @@ it('keeps a skipped edit when redo no longer matches the synced context', async 
   expect(store.getSnapshot().context.count).toBe(12);
   expect(open().getSnapshot().context.count).toBe(12);
 });
+
+it('does not attach synced history to an earlier baseline after a skipped edit', async () => {
+  const storage = createMockStorage();
+  const open = () =>
+    createStore({
+      context: { count: 0 },
+      on: {
+        inc: (ctx) => ({ count: ctx.count + 1 }),
+        addTen: (ctx) => ({ count: ctx.count + 10 }),
+        addFive: (ctx) => ({ count: ctx.count + 5 })
+      }
+    })
+      .with(persist({ name: 'baseline', storage, strategy: 'event' }))
+      .with(undoRedo({ skipEvent: (event) => event.type === 'addTen' }));
+  const store = open();
+  store.trigger.addTen();
+  storage.setItem(
+    'baseline',
+    JSON.stringify({
+      version: 0,
+      events: [{ type: 'addFive' }, { type: 'addFive' }]
+    })
+  );
+  await rehydrateStore(store);
+  store.trigger.inc();
+  store.trigger.undo();
+  store.trigger.inc();
+  expect(store.getSnapshot().context.count).toBe(1);
+  expect(open().getSnapshot().context.count).toBe(1);
+});
