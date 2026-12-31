@@ -23,10 +23,27 @@ import { alterPath } from './alterPath.ts';
 import { createMockActorScope } from './actorScope.ts';
 
 /** @public */
+// Event lists come first: a case map with only optional keys accepts them too.
+export function getSimplePaths<
+  TLogic extends AnyActorLogic,
+  const TEvents extends readonly TraversalEvent<
+    SnapshotFrom<NoInfer<TLogic>>,
+    EventFromLogic<NoInfer<TLogic>>
+  >[]
+>(
+  logic: TLogic,
+  options: EventListOptions<NoInfer<TLogic>, TEvents>
+): Array<
+  StatePath<
+    SnapshotFrom<TLogic>,
+    EventFromTraversal<SnapshotFrom<TLogic>, EventFromLogic<TLogic>, TEvents>
+  >
+>;
 export function getSimplePaths<TLogic extends AnyActorLogic>(
   logic: TLogic,
   ...[options]: EventCaseOptionsArgs<NoInfer<TLogic>>
 ): Array<StatePath<SnapshotFrom<TLogic>, EventFromLogic<TLogic>>>;
+// Repeated last so that TypeScript reports event errors against this overload.
 export function getSimplePaths<
   TLogic extends AnyActorLogic,
   const TEvents extends readonly TraversalEvent<

@@ -10,6 +10,7 @@ import {
 } from '../index.ts';
 import {
   adjacencyMapToArray,
+  getAllOwnEvents,
   getShortestPaths,
   getSimplePaths,
   getAdjacencyMap,
@@ -464,6 +465,19 @@ describe('required traversal payload cases', () => {
 });
 
 describe('synthetic events in generated paths', () => {
+  const invokeOnly = {
+    initial: 'loading',
+    states: {
+      loading: {
+        invoke: {
+          id: 'load',
+          src: createAsyncLogic({ run: async () => 1 }),
+          onDone: { target: 'ready' }
+        }
+      },
+      ready: {}
+    }
+  } as const;
   const machine = createMachine({
     schemas: { events: { SUBMIT: types<{ value: number }>() } },
     initial: 'loading',
@@ -547,6 +561,51 @@ describe('synthetic events in generated paths', () => {
       event.type === 'xstate.done.actor' ? [event.actorId] : []
     );
     expect(actorIds).toContain('load');
+  });
+
+  it('narrows when the machine declares no events', () => {
+    const machine = createMachine({
+      schemas: { events: {} },
+      ...invokeOnly
+    });
+    const list = [{ type: 'xstate.done.actor', actorId: 'load' }] as const;
+    const steps = [
+      getShortestPaths(machine, { events: list }).at(-1)!.steps[1],
+      getShortestPaths(machine, { events: () => list }).at(-1)!.steps[1],
+      getSimplePaths(machine, { events: list }).at(-1)!.steps[1],
+      adjacencyMapToArray(getAdjacencyMap(machine, { events: list }))[0]
+    ];
+    for (const { event } of steps) {
+      expect(event.type === 'xstate.done.actor' && event.actorId).toBe('load');
+    }
+  });
+
+  it('narrows when no event needs a payload', () => {
+    const machine = createMachine({
+      schemas: { events: { GO: types<{}>() } },
+      ...invokeOnly
+    });
+    const list = [{ type: 'xstate.done.actor', actorId: 'load' }] as const;
+    const steps = [
+      getShortestPaths(machine, { events: list }).at(-1)!.steps[1],
+      getShortestPaths(machine, { events: () => list }).at(-1)!.steps[1],
+      getSimplePaths(machine, { events: list }).at(-1)!.steps[1],
+      adjacencyMapToArray(getAdjacencyMap(machine, { events: list }))[0]
+    ];
+    for (const { event } of steps) {
+      expect(event.type === 'xstate.done.actor' && event.actorId).toBe('load');
+    }
+  });
+
+  it('still accepts loosely typed callbacks when no event needs a payload', () => {
+    const machine = createMachine({
+      schemas: { events: { GO: types<{}>() } },
+      ...invokeOnly
+    });
+    const paths = getShortestPaths(machine, {
+      events: (snapshot) => getAllOwnEvents(snapshot)
+    });
+    expect(paths.map((path) => path.state.value)).toEqual(['loading', 'ready']);
   });
 
   it('getPathsFromEvents accepts and returns synthetic events', () => {

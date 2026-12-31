@@ -30,10 +30,25 @@ function resolveTransitionSnapshot<TSnapshot>(
 }
 
 /** @public */
+// Event lists come first: a case map with only optional keys accepts them too.
+export function getAdjacencyMap<
+  TLogic extends AnyActorLogic,
+  const TEvents extends readonly TraversalEvent<
+    SnapshotFrom<NoInfer<TLogic>>,
+    EventFromLogic<NoInfer<TLogic>>
+  >[]
+>(
+  logic: TLogic,
+  options: EventListOptions<NoInfer<TLogic>, TEvents>
+): AdjacencyMap<
+  SnapshotFrom<TLogic>,
+  EventFromTraversal<SnapshotFrom<TLogic>, EventFromLogic<TLogic>, TEvents>
+>;
 export function getAdjacencyMap<TLogic extends AnyActorLogic>(
   logic: TLogic,
   ...[options]: EventCaseOptionsArgs<NoInfer<TLogic>>
 ): AdjacencyMap<SnapshotFrom<TLogic>, EventFromLogic<TLogic>>;
+// Repeated last so that TypeScript reports event errors against this overload.
 export function getAdjacencyMap<
   TLogic extends AnyActorLogic,
   const TEvents extends readonly TraversalEvent<
