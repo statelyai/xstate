@@ -80,7 +80,7 @@ function createAccount(debit: (amount: number) => number) {
 }
 
 describe('machine contracts', () => {
-  it.each(['stop', 'spawn', 'replace'] as const)(
+  it.each(['stop', 'spawn', 'replace', 'restart'] as const)(
     'keeps a candidate child %s private until contracts pass',
     (operation) => {
       const start = vi.fn();
@@ -96,7 +96,7 @@ describe('machine contracts', () => {
           }
         },
         context: { valid: true },
-        ...(operation === 'stop' && { invoke }),
+        ...((operation === 'stop' || operation === 'restart') && { invoke }),
         invariants: {
           valid: ({ snapshot }) => {
             if (!snapshot.context.valid) {
@@ -111,10 +111,10 @@ describe('machine contracts', () => {
             ...(operation === 'replace' && { invoke }),
             on: {
               update: ({ children, event }, enq) => {
-                if (operation === 'stop') {
+                if (operation === 'stop' || operation === 'restart') {
                   enq.stop(children.worker);
                 }
-                if (operation === 'spawn') {
+                if (operation === 'spawn' || operation === 'restart') {
                   enq.spawn(worker, { id: 'worker', registryKey: 'worker' });
                 }
                 return {

@@ -48,6 +48,8 @@ Passing the logic value remains convenient: `enq.spawn(actors.upload, options)`.
 
 Spawning with an `id` that a live child of the same parent already uses throws: an address names at most one live actor. Stop the existing child first. An id stopped earlier in the same transition is free to reuse, and a child that completed on its own frees its id for the transition handling its completion. Generate ids from something stable, such as a file or participant id.
 
+A child stopped with `enq.stop(ref)` can also be replaced with a child using the same `registryKey` in that transition. The key must otherwise be unique within the actor system.
+
 ## Where you can spawn
 
 `enq.spawn(...)` is available in every transition function: `entry`, `exit`, `on`, `always` and `after`. A child spawned in `exit` still starts, because the spawn is part of the transition, not part of the state being left.
