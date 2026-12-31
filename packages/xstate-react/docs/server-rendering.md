@@ -78,6 +78,8 @@ Both renders now start from the same snapshot, so there is no hydration mismatch
 
 Anything in context must survive `JSON.stringify`. Store an id and look the resource up again on the client rather than putting a client, socket or DOM node in context. See [serialization](../serialization.md).
 
+Keep the actor owner above any `<Activity>` boundary that hides the checkout. Otherwise, if cleanup stops the actor, showing the checkout again restores the original server snapshot and discards later edits.
+
 ## Next.js App Router
 
 Hooks are client-only. A component that calls `useActor`, `useActorRef` or `useSelector` needs `'use client'`, as does the module that calls `createActorContext(...)`. An actor passed as a prop from a server component is serialized to plain data rather than a live actor instance, so restore it in a client component:

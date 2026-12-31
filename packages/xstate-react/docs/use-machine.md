@@ -113,6 +113,8 @@ Production builds never switch machines.
 
 `useMachine(...)` is a deprecated alias for `useActor(machine, options)`. It accepts state machines only. Use `useActor(...)`.
 
+When React hides an `<Activity>` boundary long enough for cleanup to stop the actor, showing it again creates a replacement. To keep live progress, call `useActorRef` above the boundary and pass the reference to `useSelector` inside it.
+
 ## TypeScript
 
 Snapshot, event and actor reference types are inferred from the actor logic. `options` becomes a required argument when the logic requires input.

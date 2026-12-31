@@ -96,6 +96,8 @@ The provider starts this actor on mount and stops it on unmount. It ignores `log
 
 > **Warning:** The `machine` prop was removed. Use `logic`.
 
+Place the provider above `<Activity>` to keep checkout progress while the view is hidden. If cleanup stops a restored actor, its replacement starts from the original persisted snapshot.
+
 ## Provide implementations
 
 A provider component can take implementations as props and pass them to the shared actor. Build the logic with [`machine.provide({ ... })`](../setup-and-provide.md) and pass it as `logic`; pass input through `options`.

@@ -82,6 +82,8 @@ render(
 
 To start from a saved snapshot, pass `restoreActor(checkoutMachine, persisted)` from `xstate/persist` instead. For logic that derives its starting state from input, use `options={{ input }}`.
 
+When testing a view inside `<Activity>`, keep the provider outside the boundary. If cleanup stops the actor, its replacement starts at the initial state and loses the effect of the `next` event.
+
 ## Time
 
 Delays and [timeouts](../timeouts.md) go through the actor's clock. Fake timers are the simplest way to control them, because they also cover timers React itself uses. Advance them inside `act(...)` so React flushes the resulting renders.
