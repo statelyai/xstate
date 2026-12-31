@@ -545,26 +545,35 @@ function errorActor(
     a.observers.clear();
   }
   let fallback: ReturnType<typeof setTimeout> | undefined;
-  // Both startup and error observation use the original actor through a proxy.
   const actor = a.ref;
-  if (reportError && !observedErrorActors.has(actor)) {
-    fallback = setTimeout(() => {
-      if (!observedErrorActors.has(actor)) {
-        reportUnhandledError(err);
-      }
-    });
+  function scheduleReport() {
+    if (!observedErrorActors.has(actor)) {
+      fallback = setTimeout(() => {
+        if (!observedErrorActors.has(actor)) reportUnhandledError(err);
+      });
+    }
   }
   a.eventListeners?.clear();
   if (a._parent) {
     const failure = createErrorActorEvent(a.id, err, a.sessionId);
-    if (canDelegate && !hasActiveObserver && reportError) {
+    const delegated = canDelegate && !hasActiveObserver && reportError;
+    if (delegated) {
       delegatedErrors.set(failure, () => {
         clearTimeout(fallback);
         a._markErrorObserved();
       });
     }
-    relayChildLifecycleEvent(a, a._parent, failure);
+    const delivery = relayChildLifecycleEvent(a, a._parent, failure);
+    if (delegated && delivery) {
+      // A runtime may deliver the failure after the current turn.
+      void Promise.resolve(delivery).then(scheduleReport, (cause) => {
+        if (!Object.is(cause, err)) reportUnhandledError(cause);
+        scheduleReport();
+      });
+      return;
+    }
   }
+  if (reportError) scheduleReport();
 }
 
 function prepareSimulatedCompletion(

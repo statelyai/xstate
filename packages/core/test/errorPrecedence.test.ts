@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import {
   AnyActor,
   createStepLogic,
+  deliverEvent,
   createActor,
   createAsyncLogic,
   createCallbackLogic,
@@ -770,4 +771,68 @@ it('reports a child error only once when the parent rethrows it', async () => {
   await sleep(10);
   expect(parent.getSnapshot().status).toBe('error');
   expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
+});
+
+it('waits for asynchronous parent recovery before reporting a child error', async () => {
+  const parent = createActor(
+    createMachine({
+      initial: 'working',
+      states: {
+        working: {
+          invoke: {
+            id: 'child',
+            src: createMachine({
+              on: {
+                FAIL: () => {
+                  throw boom;
+                }
+              }
+            }),
+            onError: { target: 'recovered' }
+          }
+        },
+        recovered: {}
+      }
+    })
+  ).start();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  parent.system.runtime = {
+    async sendEvent(source, target, event) {
+      if (event.type === 'xstate.error.actor') await gate;
+      deliverEvent(source, target, event);
+    }
+  };
+  const child = parent.getSnapshot().children.child!;
+  child.subscribe({ passive: true, error: () => {} });
+  child.send({ type: 'FAIL' });
+  await sleep(10);
+  expect(parent.getSnapshot().value).toBe('working');
+  release();
+  await sleep(10);
+  expect(parent.getSnapshot().value).toBe('recovered');
+  expect(reported).not.toHaveBeenCalled();
+  parent.stop();
+});
+
+it('reports a passive child failure ignored by a callback parent', async () => {
+  const parent = createActor(createCallbackLogic(() => {})).start();
+  const child = (parent as AnyActor).system.createActorRef(
+    createMachine({
+      on: {
+        FAIL: () => {
+          throw boom;
+        }
+      }
+    }),
+    { parent: parent as AnyActor }
+  );
+  child.subscribe({ passive: true, error: () => {} });
+  child.start();
+  child.send({ type: 'FAIL' });
+  await sleep(10);
+  expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
+  parent.stop();
 });
