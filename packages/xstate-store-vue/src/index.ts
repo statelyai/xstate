@@ -101,6 +101,11 @@ export function useSelector<TStore extends Readable<any>>(
     b: TStore extends Readable<infer T> ? T : never
   ) => boolean
 ): Readonly<Ref<TStore extends Readable<infer T> ? T : never>>;
+export function useSelector<TStore extends Readable<TSelected>, TSelected>(
+  store: TStore,
+  selector?: undefined,
+  compare?: (a: TSelected, b: TSelected) => boolean
+): Readonly<Ref<TSelected>>;
 export function useSelector<TStore extends Readable<any>, TSelected>(
   store: TStore,
   selector: (

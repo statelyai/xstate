@@ -314,6 +314,147 @@ describe('@xstate/store-angular', () => {
         checkUnionSelector(undefined);
       });
     });
+
+    it('should support selectorless calls with two explicit type arguments', () => {
+      const store = createStore({
+        context: { count: 0, label: 'ready' },
+        on: {
+          inc: (ctx) => ({ ...ctx, count: ctx.count + 1 }),
+          rename: (ctx) => ({ ...ctx, label: 'updated' })
+        }
+      });
+
+      type Snapshot = ReturnType<typeof store.get>;
+      type CountSnapshot = { context: { count: number } };
+
+      TestBed.runInInjectionContext(() => {
+        const explicitOneArgCompared = injectStore<typeof store>(
+          store,
+          undefined,
+          (a, b) => {
+            a.context.count satisfies number;
+            b.context.count satisfies number;
+            return a.context.count === b.context.count;
+          }
+        );
+        explicitOneArgCompared().context.count satisfies number;
+        expect(explicitOneArgCompared().context.count).toBe(0);
+
+        const omittedSelector = injectStore<typeof store, Snapshot>(store);
+        omittedSelector().context.count satisfies number;
+        // @ts-expect-error count is number, not string
+        omittedSelector().context.count satisfies string;
+        expect(omittedSelector().context.count).toBe(0);
+
+        const undefinedSelector = injectStore<typeof store, Snapshot>(
+          store,
+          undefined
+        );
+        undefinedSelector().context.count satisfies number;
+        // @ts-expect-error count is number, not string
+        undefinedSelector().context.count satisfies string;
+        expect(undefinedSelector().context.count).toBe(0);
+
+        const comparedSnapshot = injectStore<typeof store, Snapshot>(
+          store,
+          undefined,
+          (a, b) => {
+            a.context.count satisfies number;
+            b.context.count satisfies number;
+            return a.context.count === b.context.count;
+          }
+        );
+        comparedSnapshot().context.count satisfies number;
+        // @ts-expect-error count is number, not string
+        comparedSnapshot().context.count satisfies string;
+        expect(comparedSnapshot().context.count).toBe(0);
+
+        const supertypeOmitted = injectStore<typeof store, CountSnapshot>(
+          store
+        );
+        supertypeOmitted().context.count satisfies number;
+        // @ts-expect-error count is number, not string
+        supertypeOmitted().context.count satisfies string;
+        // @ts-expect-error label is not on CountSnapshot
+        supertypeOmitted().context.label;
+        expect(supertypeOmitted().context.count).toBe(0);
+
+        const supertypeUndefined = injectStore<typeof store, CountSnapshot>(
+          store,
+          undefined
+        );
+        supertypeUndefined().context.count satisfies number;
+        // @ts-expect-error count is number, not string
+        supertypeUndefined().context.count satisfies string;
+        expect(supertypeUndefined().context.count).toBe(0);
+
+        const supertypeCompared = injectStore<typeof store, CountSnapshot>(
+          store,
+          undefined,
+          (a, b) => {
+            a.context.count satisfies number;
+            b.context.count satisfies number;
+            return a.context.count === b.context.count;
+          }
+        );
+        supertypeCompared().context.count satisfies number;
+        expect(supertypeCompared().context.count).toBe(0);
+
+        const unknownOmitted = injectStore<typeof store, unknown>(store);
+        unknownOmitted() satisfies unknown;
+        // @ts-expect-error unknown is not assignable to number
+        unknownOmitted() satisfies number;
+        expect(unknownOmitted()).toBe(store.get());
+
+        const unknownUndefined = injectStore<typeof store, unknown>(
+          store,
+          undefined
+        );
+        unknownUndefined() satisfies unknown;
+        // @ts-expect-error unknown is not assignable to number
+        unknownUndefined() satisfies number;
+        expect(unknownUndefined()).toBe(store.get());
+
+        const unknownCompared = injectStore<typeof store, unknown>(
+          store,
+          undefined,
+          (a, b) => {
+            a satisfies unknown;
+            b satisfies unknown;
+            // @ts-expect-error a is unknown, not number
+            a satisfies number;
+            // @ts-expect-error b is unknown, not number
+            b satisfies number;
+            return a === b;
+          }
+        );
+        unknownCompared() satisfies unknown;
+        expect(unknownCompared()).toBe(store.get());
+
+        store.send({ type: 'rename' });
+        expect(omittedSelector().context.label).toBe('updated');
+        expect(comparedSnapshot().context.label).toBe('ready');
+
+        store.send({ type: 'inc' });
+        expect(omittedSelector().context.count).toBe(1);
+        expect(comparedSnapshot().context.count).toBe(1);
+        expect(comparedSnapshot().context.label).toBe('updated');
+
+        // @ts-expect-error number is not a snapshot supertype of store
+        injectStore<typeof store, number>(store);
+
+        // @ts-expect-error number is not a snapshot supertype of store
+        injectStore<typeof store, number>(store, undefined);
+
+        const checkExplicitUnionSelector = (
+          maybeIdentity: ((s: Snapshot) => Snapshot) | undefined
+        ) => {
+          // @ts-expect-error selector cannot be a union of function and undefined
+          injectStore<typeof store, Snapshot>(store, maybeIdentity);
+        };
+        checkExplicitUnionSelector(undefined);
+      });
+    });
   });
 
   describe('re-exports', () => {
