@@ -1,18 +1,12 @@
 # `@xstate/store`
 
-XState Store is a library for **simple event-based state management**. If you want a state management library that allows you to update a store's state via events, `@xstate/store` is a great option. If you need more complex application logic, like state machines/statecharts, effects, communicating actors, and more, consider [using XState instead](https://github.com/statelyai/xstate).
+Use `@xstate/store` to update shared state by sending events. Use [XState](https://github.com/statelyai/xstate) if you need state machines or communicating actors.
 
-<!-- store capabilities from src/index.ts and runtime dependency requirements from package.json -->
-
-- **Extremely simple**: transitions update state via events, just like Redux, Zustand, Pinia, etc.
-- **Small**: no required runtime dependencies
-- **XState compatible**: [run Store logic as an actor](#xstate-integration).
-- **Extra type-safe**: great typing out of the box, with strong inference and no awkwardness.
-
-> [!NOTE]
-> This readme is written for [TypeScript](#typescript) users. If you are a JavaScript user, just remove the types.
+The examples use TypeScript. In JavaScript, omit the type annotations.
 
 ## Installation
+
+For Store 5, install the alpha release.
 
 ```bash
 # yarn add @xstate/store@alpha
