@@ -69,11 +69,31 @@ Dropping to zero subscribers unsubscribes from the actor but does not stop it. T
 ## Selecting from child actors
 
 ```svelte
+<!-- UploadPanel.svelte -->
 <script lang="ts">
+  import { useActor } from '@xstate/svelte';
+  import UploadProgress from './UploadProgress.svelte';
+
   const { snapshot } = useActor(uploadMachine);
-  const uploadRef = $snapshot.children.upload;
+</script>
+
+{#if $snapshot.children.upload}
+  <UploadProgress uploadRef={$snapshot.children.upload} />
+{/if}
+```
+
+```svelte
+<!-- UploadProgress.svelte -->
+<script lang="ts">
+  import { useSelector } from '@xstate/svelte';
+  import type { ActorRefFrom } from 'xstate';
+
+  export let uploadRef: ActorRefFrom<typeof uploadChildMachine>;
+
   const progress = useSelector(uploadRef, (s) => s.context.progress);
 </script>
+
+<progress value={$progress}></progress>
 ```
 
 Children exist only while the state that invokes them is active, so read the child inside a block that renders only in that state, and pass it to a child component that calls `useSelector(...)` on it.
