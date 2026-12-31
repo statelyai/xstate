@@ -107,13 +107,12 @@ export function createChildActorRef(
     const actor = allocation.stopped.size
       ? withStoppedRegistryActors(
           actorScope.system,
-          [...allocation.stopped].filter(
-            (stopped) =>
-              stopped._parent === actorScope.self ||
+          (candidate) =>
+            allocation.stopped.has(candidate) &&
+            (candidate._parent === actorScope.self ||
               Object.values(
                 getWorkingSnapshotOf(actorScope)?.children ?? {}
-              ).includes(stopped)
-          ),
+              ).includes(candidate)),
           () => actorScope.system.createActorRef(logic, options)
         )
       : actorScope.system.createActorRef(logic, options);

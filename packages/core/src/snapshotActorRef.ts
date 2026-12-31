@@ -26,18 +26,20 @@ export function assertRegistryKeyAvailable(
 // Only keys actually claimed during replacement allocation are transferred.
 const stoppedRegistryActors = new WeakMap<
   AnyActor['system'],
-  ReadonlySet<AnyActor>
+  (actor: AnyActor) => boolean
 >();
 
 /** @internal */
 export function withStoppedRegistryActors<T>(
   system: AnyActor['system'],
-  stopped: readonly AnyActor[],
+  stopped: (actor: AnyActor) => boolean,
   allocate: () => T
 ): T {
-  if (!stopped.length) return allocate();
   const previous = stoppedRegistryActors.get(system);
-  stoppedRegistryActors.set(system, new Set([...(previous ?? []), ...stopped]));
+  stoppedRegistryActors.set(
+    system,
+    previous ? (actor) => stopped(actor) || previous(actor) : stopped
+  );
   try {
     return allocate();
   } finally {
@@ -58,7 +60,7 @@ export function isStoppedRegistryActor(
       ancestor;
       ancestor = ancestor._parent
     ) {
-      if (stopped.has(ancestor)) {
+      if (stopped(ancestor)) {
         return true;
       }
     }
