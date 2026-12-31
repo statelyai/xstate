@@ -4,8 +4,13 @@ import {
   createMachine,
   createCallbackLogic,
   createAsyncLogic,
+  getInitialMicrosteps,
+  getMicrosteps,
+  initialTransition,
+  transition,
   types
 } from '../src';
+import { restoreActor } from '../src/persist/index.ts';
 import type { AnyActor } from '../src';
 
 describe('enq.listen()', () => {
@@ -724,5 +729,373 @@ describe('enq.subscribeTo()', () => {
 
     expect(receivedEvents).toHaveLength(1);
     expect(receivedEvents[0].value).toBe(42);
+  });
+
+  it('throws on getPersistedSnapshot() while an enq.subscribeTo() helper is active and succeeds after enq.stop()', async () => {
+    const upload = createAsyncLogic({
+      run: () => new Promise<string>(() => {})
+    });
+
+    const machine = createMachine({
+      actors: { upload },
+      context: { subscription: undefined as AnyActor | undefined },
+      initial: 'uploading',
+      states: {
+        uploading: {
+          entry: (_, enq) => {
+            const ref = enq.spawn(upload, { id: 'upload' });
+            const subscription = enq.subscribeTo(ref, {
+              done: () => ({ type: 'UPLOADED' })
+            });
+            return { context: { subscription } };
+          },
+          on: {
+            DETACH: ({ context }, enq) => {
+              if (context.subscription) {
+                enq.stop(context.subscription);
+              }
+              return { target: 'detached' };
+            },
+            UPLOADED: { target: 'uploaded' }
+          }
+        },
+        detached: {},
+        uploaded: {}
+      }
+    });
+
+    const actor = createActor(machine).start();
+    expect(() => actor.getPersistedSnapshot()).toThrow(/enq\.subscribeTo\(\)/);
+
+    actor.send({ type: 'DETACH' });
+    const persisted = JSON.parse(JSON.stringify(actor.getPersistedSnapshot()));
+    actor.stop();
+
+    const restored = restoreActor(machine, persisted).start();
+    expect(restored.getSnapshot().value).toBe('detached');
+    restored.stop();
+  });
+
+  it('throws on getPersistedSnapshot() while an enq.listen() helper is active and succeeds after enq.stop()', () => {
+    const ticker = createCallbackLogic(() => {});
+
+    const machine = createMachine({
+      actors: { ticker },
+      context: { listener: undefined as AnyActor | undefined },
+      initial: 'listening',
+      states: {
+        listening: {
+          entry: (_, enq) => {
+            const ref = enq.spawn(ticker, { id: 'ticker' });
+            const listener = enq.listen(ref, 'tick', () => ({ type: 'TICK' }));
+            return { context: { listener } };
+          },
+          on: {
+            DETACH: ({ context }, enq) => {
+              if (context.listener) {
+                enq.stop(context.listener);
+              }
+              return { target: 'detached' };
+            },
+            TICK: {}
+          }
+        },
+        detached: {}
+      }
+    });
+
+    const actor = createActor(machine).start();
+    expect(() => actor.getPersistedSnapshot()).toThrow(/enq\.listen\(\)/);
+
+    actor.send({ type: 'DETACH' });
+    const persisted = JSON.parse(JSON.stringify(actor.getPersistedSnapshot()));
+    actor.stop();
+
+    const restored = restoreActor(machine, persisted).start();
+    expect(restored.getSnapshot().value).toBe('detached');
+    restored.stop();
+  });
+
+  it('throws on getPersistedSnapshot() before start() if initial entry attached enq.subscribeTo()', () => {
+    const child = createAsyncLogic({
+      run: () => new Promise<string>(() => {})
+    });
+
+    const machine = createMachine({
+      actors: { child },
+      entry: (_, enq) => {
+        const ref = enq.spawn(child, { id: 'child' });
+        enq.subscribeTo(ref, { done: () => ({ type: 'DONE' }) });
+      }
+    });
+
+    const actor = createActor(machine);
+    expect(() => actor.getPersistedSnapshot()).toThrow(/enq\.subscribeTo\(\)/);
+    actor.stop();
+  });
+
+  it('scans the registry once per system version when persisting a tree', () => {
+    const child = createMachine({});
+    const root = createMachine({
+      actors: { child },
+      entry: (_, enq) => {
+        for (let i = 0; i < 64; i++) {
+          enq.spawn(child, { id: 'child' + i });
+        }
+      },
+      on: {
+        ATTACH: ({ children }, enq) => {
+          enq.subscribeTo(children.child0!, { done: () => ({ type: 'DONE' }) });
+        },
+        DONE: {}
+      }
+    });
+    const actor = createActor(root).start();
+    const registry = actor.system._peekChildren!()!;
+    const scans = vi.spyOn(registry, 'values');
+    try {
+      expect(Object.keys(actor.getSnapshot().children)).toHaveLength(64);
+      actor.getPersistedSnapshot();
+      actor.getPersistedSnapshot();
+      expect(scans).toHaveBeenCalledTimes(1);
+      actor.send({ type: 'ATTACH' });
+      scans.mockClear();
+      expect(() => actor.getPersistedSnapshot()).toThrow(/enq\.subscribeTo/);
+      expect(scans).toHaveBeenCalledTimes(1);
+    } finally {
+      scans.mockRestore();
+      actor.stop();
+    }
+  });
+
+  it('reports E84 for active helpers in production', async () => {
+    vi.resetModules();
+    vi.doMock('#is-development', () => ({ default: false }));
+    try {
+      const { createMachine, createActor } = await import('../src/index.ts');
+      const machine = createMachine({
+        entry: (_, enq) => {
+          const child = enq.spawn(createMachine({}));
+          enq.subscribeTo(child, { done: () => ({ type: 'DONE' }) });
+        },
+        on: { DONE: {} }
+      });
+      const actor = createActor(machine).start();
+      try {
+        expect(() => actor.getPersistedSnapshot()).toThrow(
+          'XState error E84 ("enq.subscribeTo()")'
+        );
+      } finally {
+        actor.stop();
+      }
+    } finally {
+      vi.doUnmock('#is-development');
+      vi.resetModules();
+    }
+  });
+
+  it('only rejects the actor that owns the active attached helper, not siblings, and rejects ancestors persisting that child', () => {
+    const ticker = createCallbackLogic(() => {});
+    const listeningChild = createMachine({
+      actors: { ticker },
+      entry: (_, enq) => {
+        const ref = enq.spawn(ticker, { id: 'ticker' });
+        enq.listen(ref, 'tick', () => ({ type: 'TICK' }));
+      }
+    });
+    const plainChild = createMachine({});
+    const root = createMachine({
+      actors: { listeningChild, plainChild },
+      entry: (_, enq) => {
+        enq.spawn(listeningChild, { id: 'listeningChild' });
+        enq.spawn(plainChild, { id: 'plainChild' });
+      }
+    });
+
+    const actor = createActor(root).start();
+    const { listeningChild: noisy, plainChild: plain } =
+      actor.getSnapshot().children;
+
+    expect(() => (plain as AnyActor).getPersistedSnapshot()).not.toThrow();
+    expect(() => (noisy as AnyActor).getPersistedSnapshot()).toThrow(
+      /enq\.listen\(\)/
+    );
+    expect(() => actor.getPersistedSnapshot()).toThrow(/enq\.listen\(\)/);
+    actor.stop();
+  });
+
+  it('allows getPersistedSnapshot() on done or stopped actors that had enq.listen() or enq.subscribeTo()', () => {
+    const ticker = createCallbackLogic(() => {});
+
+    const finishing = createMachine({
+      actors: { ticker },
+      initial: 'running',
+      states: {
+        running: {
+          entry: (_, enq) => {
+            const ref = enq.spawn(ticker, { id: 'ticker' });
+            enq.listen(ref, 'tick', () => ({ type: 'TICK' }));
+            enq.subscribeTo(ref, () => ({ type: 'TICK' }));
+          },
+          on: { FINISH: { target: 'done' }, TICK: {} }
+        },
+        done: { type: 'final' }
+      }
+    });
+
+    const doneActor = createActor(finishing).start();
+    doneActor.send({ type: 'FINISH' });
+    expect(doneActor.getSnapshot().status).toBe('done');
+    expect(() => doneActor.getPersistedSnapshot()).not.toThrow();
+
+    const stoppedActor = createActor(finishing).start();
+    stoppedActor.stop();
+    expect(() => stoppedActor.getPersistedSnapshot()).not.toThrow();
+
+    const stoppedBeforeStart = createActor(finishing);
+    stoppedBeforeStart.stop();
+    expect(() => stoppedBeforeStart.getPersistedSnapshot()).not.toThrow();
+  });
+
+  it('throws E84 when persisting a pure initialTransition() snapshot with pending attached helpers without executing effects', () => {
+    const startSpy = vi.fn();
+    const ticker = createCallbackLogic(() => {
+      startSpy();
+    });
+
+    const withListener = createMachine({
+      actors: { ticker },
+      entry: (_, enq) => {
+        const ref = enq.spawn(ticker, { id: 'ticker' });
+        enq.listen(ref, 'tick', () => ({ type: 'TICK' }));
+      },
+      on: { TICK: {} },
+      initial: 'starting',
+      states: { starting: { always: { target: 'ready' } }, ready: {} }
+    });
+    const steps = getInitialMicrosteps(withListener);
+    expect(steps).toHaveLength(2);
+    for (const [step] of steps) {
+      expect(() => withListener.getPersistedSnapshot(step)).toThrow(
+        /enq\.listen/
+      );
+    }
+    const [listenSnap, listenEffects] = initialTransition(withListener);
+    expect(() => withListener.getPersistedSnapshot(listenSnap)).toThrow(
+      /enq\.listen\(\)/
+    );
+    expect(startSpy).not.toHaveBeenCalled();
+    expect(listenEffects.length).toBeGreaterThan(0);
+
+    const withSubscription = createMachine({
+      actors: { ticker },
+      entry: (_, enq) => {
+        const ref = enq.spawn(ticker, { id: 'ticker' });
+        enq.subscribeTo(ref, () => ({ type: 'TICK' }));
+      },
+      on: { TICK: {} }
+    });
+    const [subSnap] = initialTransition(withSubscription);
+    expect(() => withSubscription.getPersistedSnapshot(subSnap)).toThrow(
+      /enq\.subscribeTo\(\)/
+    );
+    expect(startSpy).not.toHaveBeenCalled();
+
+    const [nextSnap] = transition(withSubscription, subSnap, { type: 'TICK' });
+    expect(nextSnap).not.toBe(subSnap);
+    expect(() => withSubscription.getPersistedSnapshot(nextSnap)).not.toThrow();
+
+    const withStoppedListener = createMachine({
+      actors: { ticker },
+      entry: (_, enq) => {
+        const ref = enq.spawn(ticker, { id: 'ticker' });
+        const helper = enq.listen(ref, 'tick', () => ({ type: 'TICK' }));
+        enq.stop(helper);
+      },
+      on: { TICK: {} }
+    });
+    const [stoppedSnap] = initialTransition(withStoppedListener);
+    expect(() =>
+      withStoppedListener.getPersistedSnapshot(stoppedSnap)
+    ).not.toThrow();
+    expect(startSpy).not.toHaveBeenCalled();
+  });
+
+  it('throws E84 when persisting a pure transition() snapshot with newly pending attached helpers without executing effects', () => {
+    const startSpy = vi.fn();
+    const ticker = createCallbackLogic(() => {
+      startSpy();
+    });
+
+    const machine = createMachine({
+      actors: { ticker },
+      initial: 'idle',
+      states: {
+        idle: {
+          on: {
+            LISTEN: { target: 'listening' },
+            SUBSCRIBE: { target: 'subscribing' },
+            LISTEN_AND_STOP: { target: 'stoppedListener' }
+          }
+        },
+        listening: {
+          entry: (_, enq) => {
+            const ref = enq.spawn(ticker, { id: 'ticker' });
+            enq.listen(ref, 'tick', () => ({ type: 'TICK' }));
+          },
+          on: { TICK: {}, LEAVE: { target: 'idle' } }
+        },
+        subscribing: {
+          entry: (_, enq) => {
+            const ref = enq.spawn(ticker, { id: 'ticker' });
+            enq.subscribeTo(ref, () => ({ type: 'TICK' }));
+          },
+          on: { TICK: {} }
+        },
+        stoppedListener: {
+          entry: (_, enq) => {
+            const ref = enq.spawn(ticker, { id: 'ticker' });
+            const helper = enq.listen(ref, 'tick', () => ({ type: 'TICK' }));
+            enq.stop(helper);
+          }
+        }
+      }
+    });
+
+    const [idleSnap] = initialTransition(machine);
+    expect(() => machine.getPersistedSnapshot(idleSnap)).not.toThrow();
+
+    const [[listening]] = getMicrosteps(machine, idleSnap, { type: 'LISTEN' });
+    expect(() => machine.getPersistedSnapshot(listening)).toThrow(
+      /enq\.listen/
+    );
+    const [[stopped]] = getMicrosteps(machine, idleSnap, {
+      type: 'LISTEN_AND_STOP'
+    });
+    expect(() => machine.getPersistedSnapshot(stopped)).not.toThrow();
+    const [listenSnap, listenEffects] = transition(machine, idleSnap, {
+      type: 'LISTEN'
+    });
+    expect(() => machine.getPersistedSnapshot(listenSnap)).toThrow(
+      /enq\.listen\(\)/
+    );
+    expect(listenEffects.length).toBeGreaterThan(0);
+
+    const [afterListenSnap] = transition(machine, listenSnap, {
+      type: 'TICK'
+    });
+    expect(afterListenSnap).not.toBe(listenSnap);
+    expect(() => machine.getPersistedSnapshot(afterListenSnap)).not.toThrow();
+
+    const [subSnap] = transition(machine, idleSnap, { type: 'SUBSCRIBE' });
+    expect(() => machine.getPersistedSnapshot(subSnap)).toThrow(
+      /enq\.subscribeTo\(\)/
+    );
+
+    const [stoppedSnap] = transition(machine, idleSnap, {
+      type: 'LISTEN_AND_STOP'
+    });
+    expect(() => machine.getPersistedSnapshot(stoppedSnap)).not.toThrow();
+    expect(startSpy).not.toHaveBeenCalled();
   });
 });

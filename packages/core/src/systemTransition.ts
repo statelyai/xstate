@@ -19,7 +19,7 @@ import {
 import { isSerializedActorRef } from './remoteActorRef.ts';
 import {
   getTimerKey,
-  matchesTimerKey,
+  matchesScheduledTimerKey,
   readTimerKey,
   serializeTimerKey
 } from './timerKey.ts';
@@ -177,13 +177,23 @@ function systemTimerKey(
   ]);
 }
 
+function matchesSystemLogicalTimer(
+  timer: LogicalTimer,
+  key: TimerKey
+): boolean {
+  return (
+    matchesScheduledTimerKey(getTimerKey(timer), key, timer.event) &&
+    (key.occurrence === undefined || timer.occurrence === key.occurrence)
+  );
+}
+
 function isLogicalTimerPending(
   snapshot: Readonly<Record<string, any>>,
   key: TimerKey
 ): boolean {
-  return (
-    (snapshot.timers ?? []) as Parameters<typeof matchesTimerKey>[0][]
-  ).some((timer) => matchesTimerKey(timer, key));
+  return ((snapshot.timers ?? []) as readonly LogicalTimer[]).some((timer) =>
+    matchesSystemLogicalTimer(timer, key)
+  );
 }
 
 function sameActor(
@@ -293,6 +303,7 @@ function snapshotData(
     toJSON,
     // Stores such as Convex reject `_`-prefixed field names.
     _stateInputs: stateInputs,
+    _parallelRegionOutputs: parallelRegionOutputs,
     _nextTimerId: nextTimerId,
     _nextTimerOccurrence: nextTimerOccurrence,
     _nextActorIds: nextActorIds,
@@ -302,6 +313,7 @@ function snapshotData(
     {
       ...data,
       stateInputs,
+      ...(parallelRegionOutputs && { parallelRegionOutputs }),
       nextTimerId,
       ...(nextTimerOccurrence > 0 && { nextTimerOccurrence }),
       nextActorIds,
@@ -574,6 +586,7 @@ class SystemReduction {
             {
               ...data,
               _stateInputs: data.stateInputs,
+              _parallelRegionOutputs: data.parallelRegionOutputs,
               _nextTimerId: data.nextTimerId,
               _nextTimerOccurrence: (data.timers ?? []).reduce(
                 (next: number, timer: LogicalTimer) =>
@@ -931,8 +944,47 @@ class SystemReduction {
     });
   }
 
-  private cancel(ref: SystemActorReference, key?: TimerKey) {
+  private cancel(
+    ref: SystemActorReference,
+    key?: TimerKey,
+    previousTimers?: readonly LogicalTimer[]
+  ) {
     if (key) {
+      if ('event' in key) {
+        const actorTimers = this.current(ref)?.snapshot.timers;
+        const findLogicalEvent = (
+          timers: unknown,
+          scheduledWithOccurrence: TimerKey
+        ): AnyEventObject | undefined =>
+          Array.isArray(timers)
+            ? (timers as readonly LogicalTimer[]).find((t) =>
+                matchesSystemLogicalTimer(t, scheduledWithOccurrence)
+              )?.event
+            : undefined;
+        for (const [timerKey, timer] of Object.entries(this.snapshot.timers)) {
+          if (
+            !sameActor(timer.source, ref) ||
+            timer.event.type !== 'xstate.timer'
+          ) {
+            continue;
+          }
+          const scheduled = readTimerKey(timer.event);
+          if (!scheduled) {
+            continue;
+          }
+          const scheduledWithOccurrence =
+            typeof timer.event.occurrence === 'number'
+              ? { ...scheduled, occurrence: timer.event.occurrence }
+              : scheduled;
+          const logicalEvent =
+            findLogicalEvent(previousTimers, scheduledWithOccurrence) ??
+            findLogicalEvent(actorTimers, scheduledWithOccurrence);
+          if (matchesScheduledTimerKey(scheduled, key, logicalEvent)) {
+            delete this.snapshot.timers[timerKey];
+          }
+        }
+        return;
+      }
       delete this.snapshot.timers[
         systemTimerKey(ref, { type: 'xstate.timer', ...key })
       ];
@@ -943,7 +995,11 @@ class SystemReduction {
     }
   }
 
-  private effectsFor(ref: SystemActorReference, effects: ExecutableEffect[]) {
+  private effectsFor(
+    ref: SystemActorReference,
+    effects: ExecutableEffect[],
+    previousTimers?: readonly LogicalTimer[]
+  ) {
     for (const effect of effects) {
       const value = effect as any;
       if (value.kind !== 'builtin') {
@@ -960,7 +1016,7 @@ class SystemReduction {
           this.stop(this.reference(value.actor));
           break;
         case '@xstate.cancel':
-          this.cancel(ref, readTimerKey(value)!);
+          this.cancel(ref, readTimerKey(value)!, previousTimers);
           break;
         case '@xstate.raise':
         case '@xstate.sendTo': {
@@ -969,13 +1025,15 @@ class SystemReduction {
               throw new Error(
                 'System timer delays must be finite and nonnegative.'
               );
-            const key = getTimerKey(value);
+            const key: TimerKey = {
+              ...getTimerKey(value),
+              occurrence: value.occurrence
+            };
             const actor = this.current(ref);
             if (!actor || !isLogicalTimerPending(actor.snapshot, key)) break;
             this.schedule(ref, value.delay, {
               type: 'xstate.timer',
-              ...key,
-              occurrence: value.occurrence
+              ...key
             });
           } else if (isSerializedActorRef(value.target)) {
             // A ref that went through JSON targets the current incarnation
@@ -1041,7 +1099,13 @@ class SystemReduction {
     const actor = this.current(ref);
     if (!actor || actor.started || actor.snapshot.status === 'stopped') return;
     this.snapshot.actors[ref['@actor']] = { ...actor, started: true };
-    this.effectsFor(ref, this.initialEffects.get(JSON.stringify(ref)) ?? []);
+    this.effectsFor(
+      ref,
+      this.initialEffects.get(JSON.stringify(ref)) ?? [],
+      Array.isArray(actor.snapshot.timers)
+        ? (actor.snapshot.timers as readonly LogicalTimer[])
+        : undefined
+    );
     this.initialEffects.delete(JSON.stringify(ref));
     if (this.attachedKind(actor) === '@xstate.subscription') {
       const input = this.decode(actor.input);
@@ -1186,7 +1250,13 @@ class SystemReduction {
       )
     );
     this.store(message.target, snapshot);
-    this.effectsFor(message.target, effects);
+    this.effectsFor(
+      message.target,
+      effects,
+      Array.isArray(previous?.timers)
+        ? (previous.timers as readonly LogicalTimer[])
+        : undefined
+    );
     if (snapshot.status === 'active') this.relayAttachments(message.target);
     if (actor.syncSnapshot && actor.parent && snapshot.status === 'active') {
       this.enqueue(message.target, actor.parent, {
@@ -1230,10 +1300,14 @@ class SystemReduction {
       delete this.snapshot.timers[timerKey];
       this.snapshot.now = Math.max(this.snapshot.now, timer.dueAt);
       const actor = this.current(timer.source);
-      const key =
+      const baseKey =
         timer.event.type === 'xstate.timer'
           ? readTimerKey(timer.event)
           : undefined;
+      const key =
+        baseKey && typeof timer.event.occurrence === 'number'
+          ? { ...baseKey, occurrence: timer.event.occurrence }
+          : baseKey;
       if (
         !actor ||
         actor.snapshot.status !== 'active' ||

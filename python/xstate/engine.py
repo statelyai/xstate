@@ -505,6 +505,10 @@ class _Turn:
         chart = self.chart
         targets = result.get("_targets") or chart.targets(source, result["target"])
         reenter = result.get("reenter", False)
+        if not reenter and targets == [source] and not chart.children[source]:
+            # An atomic self-target neither exits nor enters a state, so it
+            # must not enter the source again if another move exits it.
+            return _Move(source, result, [], set(), set())
         effective = self.effective(targets)
 
         def narrow(domain, paths):

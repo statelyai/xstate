@@ -68,7 +68,7 @@ Three levels. An implementation states which it passes, in its README.
 | Level | What | Source |
 | --- | --- | --- |
 | 1. Tables | The transition tables taken from `packages/core/test`: 110 rows of machine, start state, events, expected state. | [`conformance/tables`](conformance/README.md) |
-| 2. Reference | Shared JSON definitions, loaded through the implementation's JSON import. Every sequence of up to four events is compared with what the pinned JavaScript package recorded: value, context, status, output and tags after every step, and the effects the step asked for, in order (actions, emitted events, timers set and cancelled, children started and stopped). | [`conformance/reference`](conformance/README.md): 58 machines, 6,284 steps, including steps where a timer fires or a child finishes |
+| 2. Reference | Shared JSON definitions, loaded through the implementation's JSON import. Every sequence of up to four events is compared with what the pinned JavaScript package recorded: value, context, status, output and tags after every step, and the effects the step asked for, in order (actions, emitted events, timers set and cancelled, children started and stopped). | [`conformance/reference`](conformance/README.md): 59 machines, 6,625 steps, including steps where a timer fires or a child finishes |
 | 3. SCXML | The W3C SCXML 1.0 IRP tests, through the implementation's SCXML import. | `conformance/scxml/fetch.sh` (Python, Rust), `csharp/tests/XState.Scxml.Tests/w3c` |
 
 Rules for all three:
@@ -99,7 +99,7 @@ As of 2026-12-29, from each folder's README and tests.
 | --- | --- | --- | --- |
 | Follows | `6.0.0-beta.16` | `6.0.0-beta.16` for the shared tests | `6.0.0-beta.16` |
 | Level 1: tables | 110 of 110 | 110 of 110 | 110 of 110 |
-| Level 2: reference, effects included | 58 of 58 machines | 58 of 58 machines | 58 of 58 machines, 6,284 steps |
+| Level 2: reference, effects included | 59 of 59 machines | 59 of 59 machines | 59 of 59 machines, 6,625 steps |
 | Level 3: SCXML | 316 SCION fixtures (127 supplemental, 189 W3C), through a test adapter. No import API | 180 of 196 W3C tests, through `XState.Scxml` | The same 316 SCION fixtures as Python, all passing, through a test runner (`rust/scxml`). No import API |
 | Machine JSON import | Yes, without expressions | Yes | Yes, without expressions or route states (`json` feature) |
 | Persistence | Snapshots, children and timers | Snapshots, `persisted-snapshot/v1` JSON | Snapshots only |

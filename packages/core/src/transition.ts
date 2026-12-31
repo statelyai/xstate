@@ -26,6 +26,7 @@ import {
   ExecutableEffect
 } from './types';
 import { beginSpawnAllocation } from './spawn.ts';
+import { setPendingInitialActors } from './snapshotActorRef.ts';
 import { finalizeTransitionResult } from './transitionActions.ts';
 
 import type { EventObject } from './types';
@@ -53,7 +54,11 @@ function attachMicrostepActorRefs(
   }
   const finalSnapshot = result.at(-1)![0];
   attachSnapshotActorRef(actorScope, finalSnapshot, inputSnapshot);
-  for (const [snapshot] of result) {
+  let pending: readonly any[] | undefined;
+  for (const [snapshot, actions] of result) {
+    if (snapshot !== inputSnapshot) {
+      pending = setPendingInitialActors(snapshot, actions, pending);
+    }
     if (snapshot !== inputSnapshot && snapshot !== finalSnapshot) {
       const snapshotScope = createInertActorScope(
         snapshot.machine,
@@ -93,6 +98,9 @@ export function transition<T extends AnyActorLogic>(
     nextSnapshot,
     snapshot
   );
+  if (returnedSnapshot !== snapshot) {
+    setPendingInitialActors(returnedSnapshot, effects);
+  }
   inspectPureTransition(actorScope, returnedSnapshot, event);
   return [returnedSnapshot, effects as ExecutableEffectFrom<T>[]];
 }
@@ -145,6 +153,7 @@ export function initialTransition<T extends AnyActorLogic>(
   );
 
   const returnedSnapshot = attachSnapshotActorRef(actorScope, nextSnapshot);
+  setPendingInitialActors(returnedSnapshot, executableActions);
   inspectPureTransition(actorScope, returnedSnapshot, createInitEvent(input));
   return [returnedSnapshot, executableActions as ExecutableEffectFrom<T>[]];
 }

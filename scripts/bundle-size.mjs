@@ -221,7 +221,7 @@ const PROFILES = {
           },
           on: { leave: { target: 'inactive' } }
         },
-        inactive: { on: { restore: '#history-machine.active.history' } }
+        inactive: { on: { restore: { target: '#history-machine.active.history' } } }
       }
     });
     const actor = createActor(machine).start();
@@ -256,10 +256,7 @@ const PROFILES = {
       initial: 'checking',
       states: {
         checking: {
-          always: {
-            guard: ({ context }) => context.ready,
-            target: 'ready'
-          }
+          always: ({ context }) => (context.ready ? { target: 'ready' } : undefined)
         },
         ready: {}
       }
@@ -388,7 +385,7 @@ const PROFILES = {
               target: 'loaded',
               context: { user: event.output }
             }),
-            onError: 'failed'
+            onError: { target: 'failed' }
           }
         },
         loaded: {},

@@ -229,7 +229,7 @@ twice, as written and after a `Parse → ToScxml → Parse` round trip, and both
 The tests of statechart behavior that every implementation of XState runs live in
 [`conformance/`](../conformance/README.md) at the repository root.
 `tests/XState.Tests/SharedConformanceTests.cs` reads them from there: 110 of 110 transition-table
-rows pass, and all 58 machines match `xstate@6.0.0-beta.16` step by step through
+rows pass, and all 59 machines match `xstate@6.0.0-beta.16` step by step through
 `MachineConfig.FromJson`: state value, context, status, output, tags and the effects of every
 step, including steps where a timer fires or a child finishes. A machine that does not match
 yet goes in `KnownDifferences` with the reason. That list is exact, and empty today: a listed

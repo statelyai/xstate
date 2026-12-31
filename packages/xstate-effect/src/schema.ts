@@ -71,7 +71,7 @@ type ToStandardSchemaShape<TValue> = TValue extends EffectSchemaLike
  * The `schemas` option of `setupEffect`: XState's `SetupSchemas` with every
  * schema position widened to {@link EffectSchemaLike}. Covers `context`,
  * `input`, `output` and the per-key records for `events`, `internalEvents`,
- * `emitted` and `children`.
+ * `emitted`, `rejections`, `replies` and `children`.
  *
  * @experimental
  */
@@ -83,15 +83,59 @@ export type ValidateEffectActorSchemas<TSchemas> = {
   [K in keyof TSchemas]: AssertNonTransformingSchema<TSchemas[K]>;
 };
 
+type ValidatedEffectSchemaMap<TMap> =
+  TMap extends Record<string, unknown>
+    ? {
+        [P in keyof TMap]: AssertNonTransformingSchema<TMap[P]>;
+      }
+    : TMap;
+
+type TransformingSchemaError<TSchema> =
+  IsAny<TSchema> extends true
+    ? never
+    : Extract<
+        AssertNonTransformingSchema<TSchema>,
+        RuntimeValidationDoesNotSupportTransformingSchemas
+      >;
+
+type HasTransformingSchemaInMap<TMap> = true extends (
+  TMap extends Record<string, unknown>
+    ? { [K in keyof TMap]-?: TransformingSchemaError<TMap[K]> } extends Record<
+        keyof TMap,
+        never
+      >
+      ? {
+          [K in keyof TMap as string extends K
+            ? never
+            : number extends K
+              ? never
+              : K]-?: TransformingSchemaError<TMap[K]>;
+        } extends infer Named
+        ? [Named[keyof Named]] extends [never]
+          ? false
+          : true
+        : false
+      : true
+    : false
+)
+  ? true
+  : false;
+
+type ValidateEffectSchemaMap<TMap> =
+  IsAny<NonNullable<TMap>> extends true
+    ? ValidatedEffectSchemaMap<TMap>
+    : HasTransformingSchemaInMap<NonNullable<TMap>> extends true
+      ? RuntimeValidationDoesNotSupportTransformingSchemas
+      : ValidatedEffectSchemaMap<TMap>;
+
 export type ValidateEffectSetupSchemas<TSchemas> = {
   [K in keyof TSchemas]: K extends
     | 'events'
     | 'internalEvents'
     | 'emitted'
     | 'children'
-    ? {
-        [P in keyof TSchemas[K]]: AssertNonTransformingSchema<TSchemas[K][P]>;
-      }
+    | 'replies'
+    ? ValidateEffectSchemaMap<TSchemas[K]>
     : K extends 'context' | 'input' | 'output'
       ? AssertNonTransformingSchema<TSchemas[K]>
       : TSchemas[K];

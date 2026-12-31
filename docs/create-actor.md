@@ -43,11 +43,11 @@ const actor = createActor(machine, { input: { userId: 'u_1' } });
 | `onUnhandledEvent` | `(event, snapshot) => void` | Called when this state machine actor receives an event that no transition handles. Providing this callback replaces the default development warning. Internal lifecycle and actor stop events are not reported. Unhandled public sends are reported even with `xstate.*` names, except reserved lifecycle events rejected at delivery. Applies to this actor only, including a child actor; children do not inherit it. See [unhandled events](transitions.md#unhandled-events). |
 | `onRejection` | `(event, rejections, snapshot) => void` | Called after this state machine actor processes an event that a transition rejected with `reject(...)`, including a partially accepted event. `rejections` has the same typed `{ source, reasons }` groups as `snapshot.check(event)`. Applies to this actor only, including a child actor. See [rejections](rejections.md#reporting-rejections). |
 | `clock` | `{ setTimeout, clearTimeout, now? }` | Controls [delays](delays.md) and [timeouts](timeouts.md). Use `SimulatedClock` in [tests](testing.md). |
-| `logger` | `(...args) => void` | Used by `log(...)` actions. Defaults to `console.log`. |
+| `logger` | `(...args) => void` | Used by `enq.log(...)` actions. Defaults to `console.log`. |
 | `registryKey` | `string` | Registers the actor in the [system](systems.md) under this key. |
 | `src` | `string` or actor logic | The source of the logic, used by inspectors and persistence. |
 
-`inspect` and `onRejectedEvent` are system-wide: only the options of the root actor (an actor created without `parent`) apply. Passing them to an actor created with `parent` has no effect; the root's inspector and rejection listeners already observe every child. `onUnhandledEvent` and `onRejection` are per actor and work on a child actor.
+`inspect` and `onRejectedEvent` are system-wide options that apply only on the root actor. XState ignores them on child actors. The root actor's `inspect` and `onRejectedEvent` listeners already observe every invoked and spawned child actor. `onUnhandledEvent` and `onRejection` are per actor and apply to child actors too.
 
 To start an actor from a [persisted snapshot](persistence.md), use `restoreActor(logic, persistedSnapshot, options?)` from `xstate/persist` instead of `createActor`. It accepts the same options except `input`.
 
@@ -59,14 +59,15 @@ The `parent` option was removed. Passing it to `createActor` throws. Create chil
 
 <!-- Clock and ActorOptions.clock from packages/core/src/system.ts and packages/core/src/types.ts -->
 
-Provide `clock` to control delayed events and transitions. `setTimeout` and
-`clearTimeout` are required. Add `now()` when persisting and restoring timers so
-XState calculates remaining delays from the same time source.
+Provide `clock` to control delayed events and transitions. `setTimeout` and `clearTimeout` are required.
+
+With the default clock or a custom clock without `now()`, XState compares persisted `scheduledAt` timestamps against `Date.now()` on restore to preserve remaining deadlines. A custom clock without `now()` must schedule delays in the same wall-clock time domain.
+
+When an ordinary actor clock exposes `now()`, including `SimulatedClock`, XState does not subtract elapsed wall-clock time. On restore, XState restarts each timer with its full declared delay. Durable adapter clocks use `now()` for deadline restoration. Pure system transitions expose virtual time through `system._clock.now()`. See [clocks and pure snapshots](persistence.md#clocks-and-pure-snapshots).
 
 ```ts
 const actor = createActor(machine, {
   clock: {
-    now: () => currentTime,
     setTimeout: (callback, delay) => schedule(callback, delay),
     clearTimeout: (handle) => cancel(handle)
   }

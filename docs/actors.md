@@ -40,7 +40,7 @@ subscription.unsubscribe();
 
 ```ts
 const parentMachine = createMachine({
-  entry: (_, enq) => enq.spawn(machine, { id: 'worker' }),
+  entry: (_, enq) => { enq.spawn(machine, { id: 'worker' }); },
   on: {
     startWorker: ({ children }, enq) => {
       enq.sendTo(children.worker, { type: 'start' });

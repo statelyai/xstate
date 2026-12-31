@@ -22,6 +22,7 @@ import {
   ActorRefFrom,
   ActorFromLogic,
   ActorSelf,
+  AnyActor,
   AnyActorLogic,
   AnyActorRef,
   DoneActorEvent,
@@ -1198,8 +1199,11 @@ type StateAction<
         never
       >
     >[0],
-    'params'
+    'params' | 'children'
   > & {
+    children: HasExplicitChildren<TChildren> extends true
+      ? TChildren
+      : Record<string, AnyActor | undefined>;
     input: TInput;
     /** The state node being entered (`entry`) or exited (`exit`). */
     stateNode: AnyStateNode;
@@ -1211,18 +1215,14 @@ type StateAction<
     TActorMap,
     TChildren
   >
-) => ReturnType<
-  Action<
-    TContext,
-    TEvent,
-    TEmittedEvent,
-    TActionMap,
-    TActorMap,
-    TGuardMap,
-    TDelayMap,
-    never
-  >
->;
+) => {
+  context?: Partial<[TContext] extends [never] ? any : TContext>;
+  children?: HasExplicitChildren<TChildren> extends true
+    ? Record<string, AnyActor | TChildren[keyof TChildren] | undefined> & {
+        [K in keyof TChildren]?: TChildren[K] | AnyActor | undefined;
+      }
+    : Record<string, AnyActor | undefined>;
+} | void;
 
 type Next_ChoiceTarget<
   TContext extends MachineContext,

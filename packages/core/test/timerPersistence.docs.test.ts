@@ -26,11 +26,11 @@ it.each([
     const docs = readFileSync(
       resolve(__dirname, '../../../docs/persistence.md'),
       'utf8'
-    );
+    ).replaceAll('\r\n', '\n');
     const source = readFileSync(
       resolve(__dirname, `fixtures/timer-persistence/${name}.ts`),
       'utf8'
-    );
+    ).replaceAll('\r\n', '\n');
     expect(docs).toContain('```ts\n' + source.trimEnd() + '\n```');
 
     const result = run();

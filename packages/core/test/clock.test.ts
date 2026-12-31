@@ -137,6 +137,14 @@ describe('clock', () => {
       'b'
     );
   });
+
+  it('does not expose an unimplemented start method', () => {
+    const clock = new SimulatedClock();
+    expect('start' in clock).toBe(false);
+    expect(Reflect.get(clock, 'start')).toBeUndefined();
+    // @ts-expect-error SimulatedClock does not implement start()
+    expect(() => clock.start(1)).toThrow(TypeError);
+  });
 });
 
 it('continues flushing future timers after a callback throws', () => {

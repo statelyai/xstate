@@ -3752,5 +3752,93 @@
       "Y",
       "R"
     ]
+  },
+  {
+    "name": "self-target-atomic",
+    "definition": {
+      "id": "m",
+      "initial": "session",
+      "states": {
+        "session": {
+          "type": "parallel",
+          "states": {
+            "form": {
+              "initial": "empty",
+              "states": {
+                "empty": {
+                  "entry": [
+                    {
+                      "type": "log",
+                      "params": "enter empty"
+                    }
+                  ],
+                  "exit": [
+                    {
+                      "type": "log",
+                      "params": "exit empty"
+                    }
+                  ],
+                  "on": {
+                    "self": {
+                      "target": "empty"
+                    },
+                    "again": {
+                      "target": "empty",
+                      "reenter": true
+                    },
+                    "fill": {
+                      "target": "empty"
+                    },
+                    "leave": {
+                      "target": "empty"
+                    }
+                  }
+                },
+                "filled": {
+                  "on": {
+                    "self": {
+                      "target": "empty"
+                    }
+                  }
+                }
+              }
+            },
+            "auth": {
+              "initial": "in",
+              "states": {
+                "in": {
+                  "on": {
+                    "fill": {
+                      "target": "#m.session.form.filled"
+                    },
+                    "leave": {
+                      "target": "#m.out"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "out": {
+          "on": {
+            "fill": {
+              "target": "session"
+            }
+          }
+        }
+      }
+    },
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "events": [
+      "self",
+      "again",
+      "fill",
+      "leave"
+    ]
   }
 ]

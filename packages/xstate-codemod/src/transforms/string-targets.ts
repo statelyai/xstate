@@ -13,13 +13,19 @@ import { findMachineConfigObjects } from '../util.ts';
  * in v6, must be an object `{ target: '...' }` rather than a bare string.
  */
 const EVENT_LIKE_KEYS = new Set(['on', 'after']);
-const DIRECT_TRANSITION_KEYS = new Set(['onDone', 'onError', 'always']);
+const DIRECT_TRANSITION_KEYS = new Set([
+  'onDone',
+  'onError',
+  'onSnapshot',
+  'always'
+]);
 
 /**
  * Wraps a bare string transition value into `{ target: '<str>' }`.
  * Returns true if a change was made.
  */
-function wrapValue(node: Node): boolean {
+function wrapValue(input: Node): boolean {
+  const node = unwrapParentheses(input);
   if (
     Node.isStringLiteral(node) ||
     Node.isNoSubstitutionTemplateLiteral(node)
@@ -32,7 +38,8 @@ function wrapValue(node: Node): boolean {
     let changed = false;
     // Iterate over a snapshot; replacing elements is index-stable here since
     // we replace text in place without adding/removing elements.
-    for (const el of node.getElements()) {
+    for (const element of node.getElements()) {
+      const el = unwrapParentheses(element);
       if (
         Node.isStringLiteral(el) ||
         Node.isNoSubstitutionTemplateLiteral(el)
@@ -66,10 +73,17 @@ function wrapTransitionMap(value: Node): number {
   return count;
 }
 
+function unwrapParentheses(node: Node): Node {
+  while (Node.isParenthesizedExpression(node)) {
+    node = node.getExpression();
+  }
+  return node;
+}
+
 /**
  * Recursively walk a state config object literal wrapping string transitions.
- * We recurse into `states`, `on`/`after`/`onDone`/`onError`/`always`, and
- * nested state nodes.
+ * We recurse into `states`, `on`/`after`/`onDone`/`onError`/`onSnapshot`/
+ * `always`, and nested state nodes.
  */
 function walkStateNode(obj: ObjectLiteralExpression, notes: string[]): number {
   let count = 0;
@@ -111,14 +125,16 @@ function walkStateNode(obj: ObjectLiteralExpression, notes: string[]): number {
         }
       }
     } else if (key === 'invoke') {
-      // invoke configs carry their own onDone/onError transitions
-      const invokeObjects = Node.isArrayLiteralExpression(init)
-        ? init.getElements().filter(Node.isObjectLiteralExpression)
-        : Node.isObjectLiteralExpression(init)
-          ? [init]
-          : [];
-      for (const invokeObj of invokeObjects) {
-        count += walkStateNode(invokeObj, notes);
+      // invoke configs carry their own onDone/onError/onSnapshot transitions
+      const invoke = unwrapParentheses(init);
+      const entries = Node.isArrayLiteralExpression(invoke)
+        ? invoke.getElements()
+        : [invoke];
+      for (const entry of entries) {
+        const config = unwrapParentheses(entry);
+        if (Node.isObjectLiteralExpression(config)) {
+          count += walkStateNode(config, notes);
+        }
       }
     }
   }
@@ -150,7 +166,7 @@ function getKey(prop: PropertyAssignment): string | undefined {
 export const stringTargets: Transform = {
   name: 'string-targets',
   description:
-    "Wrap bare string transition values (on/after/onDone/onError/always) into { target: '...' } inside machine config objects. Best-effort: matches createMachine/createStateConfig/createFSM by call name.",
+    "Wrap bare string transition values (on/after/onDone/onError/onSnapshot/always) into { target: '...' } inside machine config objects. Best-effort: matches createMachine/createStateConfig/createFSM by call name.",
   apply(sourceFile: SourceFile): TransformResult {
     const notes: string[] = [];
     let total = 0;
