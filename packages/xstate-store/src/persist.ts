@@ -135,6 +135,7 @@ interface PersistInternals<TContext, TEvent extends EventObject = EventObject> {
    * storage was empty, null after `clearStorage`.
    */
   lastStored?: string | null;
+  latestRead?: object;
   /** Whether a read value has the same data as `lastStored` (snapshots only). */
   isUnchanged?: (raw: string) => boolean;
   pendingEvents: TEvent[] | null;
@@ -188,19 +189,29 @@ function mergeContext<TContext>(
     : { ...currentContext, ...persistedContext };
 }
 
-// Compares by value. Unknown class instances count as different, and so does
-// circular data, which overflows the stack.
-function isEqual(a: any, b: any): boolean {
+// A custom codec may restore cyclic structures.
+function isEqual(
+  a: any,
+  b: any,
+  seen = new WeakMap<object, WeakSet<object>>()
+): boolean {
   if (Object.is(a, b)) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
   const prototype = Object.getPrototypeOf(a);
   if (prototype !== Object.getPrototypeOf(b)) return false;
   if (a instanceof Date) return a.getTime() === b.getTime();
-  if (a instanceof Map || a instanceof Set) return isEqual([...a], [...b]);
+  const matches = seen.get(a);
+  if (matches?.has(b)) return true;
+  if (matches) matches.add(b);
+  else seen.set(a, new WeakSet([b]));
+  if (a instanceof Map || a instanceof Set)
+    return isEqual([...a], [...b], seen);
   if (Array.isArray(a) ? a.length !== b.length : prototype !== Object.prototype)
     return false;
   try {
-    return Object.keys({ ...a, ...b }).every((key) => isEqual(a[key], b[key]));
+    return Object.keys({ ...a, ...b }).every((key) =>
+      isEqual(a[key], b[key], seen)
+    );
   } catch {
     return false;
   }
@@ -1004,7 +1015,9 @@ async function readAndRehydrate(
     options as PersistSnapshotOptions;
   const { lastStored, lastScheduledRevision: revision } = internals;
   const { context } = store.getSnapshot();
+  const read = (internals.latestRead = {});
   const data = await storage.getItem(options.name);
+  if (read !== internals.latestRead) return;
   // Another tab may save without changing the data. Keep a pending change then.
   const keepPending =
     fromBroadcast &&
@@ -1104,6 +1117,8 @@ export function subscribeToBroadcastStorage(store: {
   }
 
   const storeName = internals.options.name;
+  const rehydrateStore = (source: typeof store) =>
+    readAndRehydrate(source, true);
   const handler = (event: MessageEvent) => {
     const data = event.data;
 
@@ -1112,7 +1127,7 @@ export function subscribeToBroadcastStorage(store: {
       data.type === 'xstate-store-update' &&
       data.name === storeName
     ) {
-      void readAndRehydrate(store, true);
+      void rehydrateStore(store);
     }
   };
 

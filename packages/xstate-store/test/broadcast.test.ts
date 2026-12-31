@@ -1153,3 +1153,20 @@ describe('broadcast storage', () => {
     );
   });
 });
+
+it('ignores a read that completes after a newer hydration and edit', async () => {
+  const storage = createMemoryStorage();
+  const store = createCounterStore(storage);
+  let resolve!: (data: string) => void;
+  const slow = new Promise<string>((done) => {
+    resolve = done;
+  });
+  storage.getItem = () => slow;
+  const older = rehydrateStore(store);
+  storage.getItem = () => JSON.stringify({ context: { count: 4 }, version: 0 });
+  await rehydrateStore(store);
+  store.trigger.inc();
+  resolve(JSON.stringify({ context: { count: 1 }, version: 0 }));
+  await older;
+  expect(store.getSnapshot().context.count).toBe(5);
+});
