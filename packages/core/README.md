@@ -64,7 +64,7 @@ Only `playing` handles `pause`. The first `pause` leaves the player in `stopped`
 
 [Watch the 20-second video](https://cdn.jsdelivr.net/gh/statelyai/xstate@7e073d39d505bd72994fb89bccff601e699e756e/.github/readme/player.mp4) · [Simulate the player in Stately Studio][player] · [More examples](https://github.com/statelyai/xstate/tree/next#interactive-examples)
 
-The simulation works without signing in. To edit your own machine, select **New machine** in Stately Studio and paste the code.
+You can simulate the player without signing in. To change the machine, select **Edit a copy** when available. Editing requires sign-in and permission to edit. You can also paste the example into a new machine in Stately Studio.
 
 ## Migrating from v5
 
@@ -117,13 +117,7 @@ Special thanks to the sponsors who support this open-source project:
 
 <img src="https://opencollective.com/xstate/tiers/backer/badge.svg?label=sponsors&color=brightgreen" />
 
-<a href="https://transloadit.com/?utm_source=xstate&utm_medium=referral&utm_campaign=sponsorship&utm_content=github">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://assets.transloadit.com/assets/images/sponsorships/logo-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="https://assets.transloadit.com/assets/images/sponsorships/logo-default.svg">
-    <img src="https://assets.transloadit.com/assets/images/sponsorships/logo-default.svg" alt="Transloadit Logo">
-  </picture>
-</a>
+[Transloadit](https://transloadit.com/?utm_source=xstate&utm_medium=referral&utm_campaign=sponsorship&utm_content=github)
 
 ## SemVer policy
 

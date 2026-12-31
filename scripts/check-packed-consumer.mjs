@@ -843,9 +843,25 @@ try {
           `// xstate-version: 6\n${definition}`,
           `Different source for ${id}`
         );
-        if (id !== 'player') {
+        assert.ok(
+          markdown.includes(`][${id}]`),
+          `Unused Studio link for ${id}`
+        );
+        const picture = markdown
+          .match(/<a href="[^"]+">\s*<picture>[\s\S]*?<\/picture>\s*<\/a>/g)
+          ?.find((html) => html.includes(`/${id}-light.png"`));
+        assert.ok(picture, `Missing diagram for ${id}`);
+        for (const theme of ['light', 'dark']) {
+          const asset = `.github/readme/${id}-${theme}.png`;
+          assert.ok(picture.includes(`${asset}"`), `Expected ${asset}`);
+          assert.ok(existsSync(join(root, asset)), `Missing ${asset}`);
+        }
+        if (id === 'player') {
+          assert.ok(picture.includes('/player.mp4"'), 'Missing video link');
+          assert.ok(existsSync(join(root, '.github/readme/player.mp4')));
+        } else {
           assert.ok(
-            markdown.includes(`href="${url.replaceAll('&', '&amp;')}"`),
+            picture.includes(`href="${url.replaceAll('&', '&amp;')}"`),
             `Different diagram link for ${id}`
           );
           runReadmeExample(code);
