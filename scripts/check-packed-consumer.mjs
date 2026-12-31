@@ -847,19 +847,26 @@ try {
           markdown.includes(`][${id}]`),
           `Unused Studio link for ${id}`
         );
-        const picture = markdown
-          .match(/<a href="[^"]+">\s*<picture>[\s\S]*?<\/picture>\s*<\/a>/g)
-          ?.find((html) => html.includes(`/${id}-light.png"`));
-        assert.ok(picture, `Missing diagram for ${id}`);
-        for (const theme of ['light', 'dark']) {
-          const asset = `.github/readme/${id}-${theme}.png`;
-          assert.ok(picture.includes(`${asset}"`), `Expected ${asset}`);
-          assert.ok(existsSync(join(root, asset)), `Missing ${asset}`);
-        }
         if (id === 'player') {
-          assert.ok(picture.includes('/player.mp4"'), 'Missing video link');
+          const video =
+            /^https:\/\/github\.com\/user-attachments\/assets\/[a-f0-9-]+$/m;
+          assert.match(markdown, video, 'Missing inline player video');
+          assert.equal(markdown.match(video)[0], rootReadme.match(video)[0]);
+          assert.ok(
+            markdown.includes('/player.mp4)'),
+            'Missing video fallback'
+          );
           assert.ok(existsSync(join(root, '.github/readme/player.mp4')));
         } else {
+          const picture = markdown
+            .match(/<a href="[^"]+">\s*<picture>[\s\S]*?<\/picture>\s*<\/a>/g)
+            ?.find((html) => html.includes(`/${id}-light.png"`));
+          assert.ok(picture, `Missing diagram for ${id}`);
+          for (const theme of ['light', 'dark']) {
+            const asset = `.github/readme/${id}-${theme}.png`;
+            assert.ok(picture.includes(`${asset}"`), `Expected ${asset}`);
+            assert.ok(existsSync(join(root, asset)), `Missing ${asset}`);
+          }
           assert.ok(
             picture.includes(`href="${url.replaceAll('&', '&amp;')}"`),
             `Different diagram link for ${id}`

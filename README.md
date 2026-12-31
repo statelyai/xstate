@@ -13,14 +13,9 @@ This is the v6 beta. Its APIs differ from [XState v5](https://stately.ai/docs). 
 
 [Quick start](#quick-start) · [Interactive examples](#interactive-examples) · [Choose a package](#choose-a-package) · [v6 documentation](https://github.com/statelyai/xstate/blob/next/docs/quick-start.md)
 
-<a href="https://cdn.jsdelivr.net/gh/statelyai/xstate@7e073d39d505bd72994fb89bccff601e699e756e/.github/readme/player.mp4">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/player-dark.png">
-    <img src=".github/readme/player-light.png" width="840" alt="Play the video showing the pause event, the highlighted XState code, and the paused state in Stately Studio.">
-  </picture>
-</a>
+https://github.com/user-attachments/assets/3aff695d-a0ef-4a31-b08b-afd209955478
 
-[Watch the 20-second video](https://cdn.jsdelivr.net/gh/statelyai/xstate@7e073d39d505bd72994fb89bccff601e699e756e/.github/readme/player.mp4) · [Simulate the player in Stately Studio][player]
+[Open the 15-second video](https://cdn.jsdelivr.net/gh/statelyai/xstate@8843ebf4678de88c0bfb403a48e19d22455e0b98/.github/readme/player.mp4) · [Simulate the player in Stately Studio][player]
 
 The diagram comes from the machine below. Send `play`, then `pause` in Studio. Select the `play` step in the history and try `stop` instead.
 
