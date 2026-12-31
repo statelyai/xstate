@@ -2,4 +2,15 @@
 "xstate": patch
 ---
 
-TypeScript now checks child IDs and events when you use `children` in `entry` and `exit` callbacks with `schemas.children`.
+When you declare `schemas.children`, TypeScript now checks child IDs and event types in `entry` and `exit`. Previously, it could accept a misspelled child ID.
+
+```ts
+const worker = createCallbackLogic<{ type: 'ping' }>(() => {});
+createMachine({
+  schemas: { children: { slot: types<ActorRefFrom<typeof worker>>() } },
+  entry: ({ children }) => {
+    // Before, TypeScript also accepted children.solt.
+    children.slot?.send({ type: 'ping' });
+  }
+});
+```
