@@ -51,7 +51,9 @@ We’ll try to respond promptly and address your issue as soon as possible.
 
 ## Contributing to our docs
 
-XState v6 documentation lives in this repository, next to what it describes: guides and reference pages in `docs/`, package pages in `packages/*/docs/` and package READMEs. The [stately.ai docs site](https://github.com/statelyai/docs) renders these pages from this repository, so edit them here. The docs site repository holds the site itself, the XState v5 documentation and other Stately content; contribute to those there. Add every page to the nearest `meta.json`. These pages cover only how to use the libraries; contributor material belongs in this file or `examples/CONTRIBUTING.md`.
+[Stately](https://stately.ai/docs/xstate/v6) publishes XState v6 documentation from this repository. Edit guides and reference pages in `docs/` and package documentation in `packages/*/docs/` or the package README. Add each page to the nearest `meta.json`. Keep contributor instructions in this file or `examples/CONTRIBUTING.md`.
+
+For XState v5 corrections, [open an issue](https://github.com/statelyai/xstate/issues/new?template=blank) with the page URL and suggested change.
 
 - Start with working code and explain the behavior the reader can observe. Introduce one concept at a time.
 - Use TypeScript unless JavaScript behavior is the subject. Keep examples complete enough to copy and run, and verify them against the current package source and types.
