@@ -27,7 +27,7 @@ npm install xstate@beta
   </picture>
 </a>
 
-[Simulate publishing in Stately Studio][publish] without signing in. Send `fail`, `approve`, `retry`, then `finish`. Approval survives the retry.
+[Simulate publishing in Stately Studio][publish]
 
 <details>
 <summary>Run the publishing workflow in TypeScript</summary>

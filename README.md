@@ -22,7 +22,7 @@ XState v6 is in beta. [v6 documentation](https://stately.ai/docs/xstate/v6/quick
   </picture>
 </a>
 
-[Simulate publishing in Stately Studio][publish] without signing in. Send `fail`, `approve`, `retry`, then `finish`. Approval survives the retry.
+[Simulate publishing in Stately Studio][publish]
 
 ## Quick start
 
