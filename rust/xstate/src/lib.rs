@@ -14,6 +14,7 @@ mod few;
 #[cfg(feature = "json")]
 pub mod json;
 mod machine;
+mod plan;
 mod set;
 mod snapshot;
 mod spawner;

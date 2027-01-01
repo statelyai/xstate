@@ -1,5 +1,32 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
+
+/// Saves and loads a shared value as the value itself.
+#[cfg(feature = "serde")]
+mod shared {
+    use std::sync::Arc;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<T: Serialize, S: Serializer>(
+        value: &Arc<T>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        T::serialize(value, serializer)
+    }
+
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Arc<T>, D::Error> {
+        T::deserialize(deserializer).map(Arc::new)
+    }
+}
+
+#[cfg(feature = "serde")]
+fn no_tags(tags: &Arc<BTreeSet<String>>) -> bool {
+    tags.is_empty()
+}
 
 /// Which states are active.
 ///
@@ -80,14 +107,17 @@ pub enum Status {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Snapshot<C> {
-    pub(crate) value: StateValue,
+    /// Shared with the machine that made the snapshot, which keeps the
+    /// value of each set of active states it has seen.
+    #[cfg_attr(feature = "serde", serde(with = "shared"))]
+    pub(crate) value: Arc<StateValue>,
     pub(crate) context: C,
     pub(crate) status: Status,
     #[cfg_attr(
         feature = "serde",
-        serde(default, skip_serializing_if = "BTreeSet::is_empty")
+        serde(default, with = "shared", skip_serializing_if = "no_tags")
     )]
-    pub(crate) tags: BTreeSet<String>,
+    pub(crate) tags: Arc<BTreeSet<String>>,
     /// State ids each history state remembers, by history state id.
     #[cfg_attr(
         feature = "serde",

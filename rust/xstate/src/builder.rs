@@ -566,8 +566,25 @@ impl<C, E: EventType> StateBuilder<C, E> {
             });
         }
 
+        let can_be_active =
+            |node: usize| !matches!(nodes[node].kind, NodeKind::History { .. } | NodeKind::Join);
+        let childless = (0..nodes.len())
+            .filter(|&node| {
+                !nodes[node]
+                    .children
+                    .iter()
+                    .any(|&child| can_be_active(child))
+            })
+            .collect();
+        let has_history = nodes
+            .iter()
+            .any(|node| matches!(node.kind, NodeKind::History { .. }));
+
         Ok(Machine {
             inner: Arc::new(Inner {
+                childless,
+                has_history,
+                plans: Default::default(),
                 id,
                 context,
                 has_always: !joins.is_empty() || nodes.iter().any(|node| !node.always.is_empty()),

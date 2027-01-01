@@ -293,6 +293,12 @@ pub(crate) struct Inner<C, E, O> {
     pub joins: Vec<JoinEdge<C, E>>,
     /// Tells this machine's snapshots from any other machine's.
     pub serial: u64,
+    /// The states that have no child that can be active.
+    pub childless: crate::set::NodeSet,
+    /// Whether any state is a history state.
+    pub has_history: bool,
+    /// The steps this machine has already worked out.
+    pub plans: crate::plan::Plans,
 }
 
 /// A statechart: states, the transitions between them, and the starting

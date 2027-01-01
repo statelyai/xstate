@@ -3,11 +3,13 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
+use std::sync::Arc;
 
 use crate::effect::{Effect, Enqueue, Sig, Signal};
 use crate::event::{descriptor_score, EventType};
 use crate::few::Few;
 use crate::machine::{resolve_target, Handler, Inner, Machine, NodeKind, Queueing, Update};
+use crate::plan::{self, Key, Plan, Shape};
 use crate::set::NodeSet;
 use crate::snapshot::{Cache, Cached, Snapshot, StateValue, Status};
 
@@ -35,6 +37,8 @@ struct Work<C, E> {
     effects: Vec<Effect<E>>,
     internal: VecDeque<Sig<E>>,
     done: bool,
+    /// How the active states look in a snapshot, when the last step knew.
+    shape: Option<Arc<Shape>>,
 }
 
 enum Trigger<'a, E> {
@@ -107,6 +111,7 @@ where
             effects: Vec::new(),
             internal: VecDeque::new(),
             done: false,
+            shape: None,
         };
         let mut enter = NodeSet::new();
         inner.add_descendants(&work, 0, &mut enter, false);
@@ -188,7 +193,7 @@ where
     ) -> Result<Snapshot<C>, RestoreError> {
         let inner = &*self.inner;
         let partial = Snapshot {
-            value,
+            value: Arc::new(value),
             context,
             status: Status::Active,
             tags: Default::default(),
@@ -255,13 +260,8 @@ where
     /// The active states that have no active child. The cost depends on
     /// the number of active states, not on how many children they have.
     fn active_leaves(&self, config: &NodeSet) -> NodeSet {
-        let mut leaves = config.clone();
-        for node in config.iter() {
-            if let Some(parent) = self.parent(node) {
-                leaves.remove(&parent);
-            }
-        }
-        leaves
+        // An active state with a child that can be active has one active.
+        config.intersection(&self.childless)
     }
 
     /// Whether a state has completed: it is an active final state, its
@@ -304,6 +304,7 @@ where
                     effects: Vec::new(),
                     internal: VecDeque::new(),
                     done: false,
+                    shape: None,
                 });
             }
         }
@@ -354,6 +355,7 @@ where
             effects: Vec::new(),
             internal: VecDeque::new(),
             done: false,
+            shape: None,
         })
     }
 
@@ -479,25 +481,45 @@ where
         }
     }
 
+    /// How a set of active states looks in a snapshot.
+    fn shape_of(&self, config: &NodeSet) -> Shape {
+        Shape {
+            value: Arc::new(self.value_of(0, config)),
+            tags: Arc::new(
+                config
+                    .iter()
+                    .flat_map(|n| self.nodes[n].tags.iter().cloned())
+                    .collect(),
+            ),
+            config: config.clone(),
+        }
+    }
+
     fn finish(&self, work: Work<C, E>) -> (Snapshot<C>, Vec<Effect<E>>) {
         let id = |n: &usize| self.nodes[*n].id.clone();
+        let (value, tags) = match &work.shape {
+            Some(shape) if shape.config == work.config => (shape.value.clone(), shape.tags.clone()),
+            _ => {
+                let shape = self.shape_of(&work.config);
+                (shape.value, shape.tags)
+            }
+        };
         let snapshot = Snapshot {
-            value: self.value_of(0, &work.config),
+            value,
             status: if work.done {
                 Status::Done
             } else {
                 Status::Active
             },
-            tags: work
-                .config
-                .iter()
-                .flat_map(|n| self.nodes[n].tags.iter().cloned())
-                .collect(),
-            history: work
-                .history
-                .iter()
-                .map(|(h, remembered)| (id(h), remembered.iter().map(id).collect()))
-                .collect(),
+            tags,
+            history: if work.history.is_empty() {
+                BTreeMap::new()
+            } else {
+                work.history
+                    .iter()
+                    .map(|(h, remembered)| (id(h), remembered.iter().map(id).collect()))
+                    .collect()
+            },
             context: work.context,
             cache: Cache(Some(Cached {
                 machine: self.serial,
@@ -916,9 +938,11 @@ where
             _ => None,
         };
         // One transition has nothing to conflict with.
-        if chosen.len() <= 1 {
-            return chosen.into_iter().map(|(_, taken)| taken).collect();
-        }
+        let chosen = match chosen {
+            Few::None => return Few::None,
+            Few::One((_, taken)) => return Few::One(taken),
+            many => many,
+        };
 
         // Two transitions that exit the same state cannot both run. The one
         // declared deeper in the tree wins, otherwise the earlier one.
@@ -1081,12 +1105,10 @@ where
     }
 
     fn exits_of(&self, work: &Work<C, E>, domain: &Domain) -> NodeSet {
-        work.config
-            .iter()
-            .filter(|&n| {
-                self.is_descendant(n, domain.node) || (domain.with_self && n == domain.node)
-            })
-            .collect()
+        // States are numbered parents first, so the states below the
+        // domain are the ones up to its last descendant.
+        let first = domain.node + usize::from(!domain.with_self);
+        work.config.between(first, self.nodes[domain.node].last)
     }
 
     /// The states a transition needs to itself: the ones it exits, and the
@@ -1239,9 +1261,7 @@ where
                 continue;
             }
             self.run_actions(work, &self.nodes[node].entry);
-            let mut effects = Vec::new();
-            self.start_activities(node, &work.context, &mut effects);
-            work.effects.extend(effects);
+            self.start_activities(node, &work.context, &mut work.effects);
             entered.insert(node);
         }
         // A final state completes its parent, and a parallel state completes
@@ -1314,15 +1334,71 @@ where
         }
     }
 
-    fn microstep(&self, work: &mut Work<C, E>, mut taken: Few<Taken<'_, C, E>>) {
+    /// The key of a step in the machine's plans, when it keeps plans for
+    /// steps like this one. A history state makes what is entered depend
+    /// on more than the active states, so such a machine keeps none.
+    fn plan_key(&self, work: &Work<C, E>, taken: &[Taken<'_, C, E>]) -> Option<Key> {
+        if self.has_history || taken.len() > plan::EDGES {
+            return None;
+        }
+        let mut key = Key {
+            config: work.config.small()?,
+            count: taken.len() as u8,
+            edges: [(0, [0; plan::TARGETS], 0, false); plan::EDGES],
+        };
+        for (edge, t) in key.edges.iter_mut().zip(taken) {
+            if t.targets.len() > plan::TARGETS {
+                return None;
+            }
+            edge.0 = t.source as u32;
+            for (slot, &target) in edge.1.iter_mut().zip(t.targets.iter()) {
+                *slot = target as u32;
+            }
+            edge.2 = t.targets.len() as u8;
+            edge.3 = t.reenter;
+        }
+        Some(key)
+    }
+
+    /// Which states a step exits and enters, looked up or worked out.
+    fn plan(&self, work: &Work<C, E>, taken: &[Taken<'_, C, E>]) -> (NodeSet, Option<Arc<Plan>>) {
+        let key = self.plan_key(work, taken);
+        if let Some(plan) = key.as_ref().and_then(|key| self.plans.get(key)) {
+            return (plan.exits.clone(), Some(plan));
+        }
         let mut exits = NodeSet::new();
         for t in taken.iter() {
             exits.extend(&self.exit_set(work, t));
         }
+        let Some(key) = key else {
+            return (exits, None);
+        };
+        let enter = self.entry_set(work, taken);
+        let mut after = work.config.clone();
+        for state in exits.iter() {
+            after.remove(&state);
+        }
+        after.extend(&enter);
+        let plan = Arc::new(Plan {
+            exits: exits.clone(),
+            enter,
+            shape: Arc::new(self.shape_of(&after)),
+        });
+        self.plans.keep(key, plan.clone());
+        (exits, Some(plan))
+    }
+
+    fn microstep(&self, work: &mut Work<C, E>, mut taken: Few<Taken<'_, C, E>>) {
+        work.shape = None;
+        let (exits, plan) = self.plan(work, &taken);
 
         // History states remember what was active before anything exits.
-        let leaves = self.active_leaves(&work.config);
-        for state in exits.iter() {
+        let leaves = if self.has_history {
+            self.active_leaves(&work.config)
+        } else {
+            NodeSet::new()
+        };
+        for state in exits.iter().filter(|_| self.has_history) {
             for &child in &self.nodes[state].children {
                 let NodeKind::History { deep } = self.nodes[child].kind else {
                     continue;
@@ -1398,8 +1474,12 @@ where
             }
         }
 
-        let enter = self.entry_set(work, &taken);
+        let enter = match &plan {
+            Some(plan) => plan.enter.clone(),
+            None => self.entry_set(work, &taken),
+        };
         self.enter_states(work, enter);
+        work.shape = plan.map(|plan| plan.shape.clone());
         if work.done {
             self.leave_when_done(work);
         }

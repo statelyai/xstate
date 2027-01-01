@@ -17,7 +17,12 @@ impl<T> Few<T> {
     pub fn push(&mut self, value: T) {
         match std::mem::replace(self, Self::None) {
             Self::None => *self = Self::One(value),
-            Self::One(first) => *self = Self::Many(vec![first, value]),
+            Self::One(first) => {
+                let mut all = Vec::with_capacity(8);
+                all.push(first);
+                all.push(value);
+                *self = Self::Many(all);
+            }
             Self::Many(mut all) => {
                 all.push(value);
                 *self = Self::Many(all);

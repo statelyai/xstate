@@ -20,6 +20,7 @@ impl NodeSet {
         Self::Small([0; INLINE])
     }
 
+    #[inline]
     fn words(&self) -> &[u64] {
         match self {
             Self::Small(words) => words,
@@ -47,7 +48,15 @@ impl NodeSet {
     }
 
     /// Adds `index`. True if it was not in the set.
+    #[inline]
     pub fn insert(&mut self, index: usize) -> bool {
+        if let (Self::Small(words), true) = (&mut *self, index < INLINE * 64) {
+            let word = &mut words[index / 64];
+            let bit = 1 << (index % 64);
+            let added = *word & bit == 0;
+            *word |= bit;
+            return added;
+        }
         let word = &mut self.words_for(index)[index / 64];
         let bit = 1 << (index % 64);
         let added = *word & bit == 0;
@@ -55,12 +64,14 @@ impl NodeSet {
         added
     }
 
+    #[inline]
     pub fn remove(&mut self, index: &usize) {
         if self.contains(index) {
             self.words_for(*index)[index / 64] &= !(1 << (index % 64));
         }
     }
 
+    #[inline]
     pub fn contains(&self, index: &usize) -> bool {
         self.words()
             .get(index / 64)
@@ -92,6 +103,57 @@ impl NodeSet {
             .all(|(a, b)| a & b == 0)
     }
 
+    /// The members that are also in `other`.
+    pub fn intersection(&self, other: &Self) -> Self {
+        let mut both = self.clone();
+        match &mut both {
+            Self::Small(words) => {
+                let theirs = other.words();
+                for (at, word) in words.iter_mut().enumerate() {
+                    *word &= theirs.get(at).copied().unwrap_or(0);
+                }
+            }
+            Self::Large(words) => {
+                let theirs = other.words();
+                for (at, word) in words.iter_mut().enumerate() {
+                    *word &= theirs.get(at).copied().unwrap_or(0);
+                }
+            }
+        }
+        both
+    }
+
+    /// The members from `from` to `to`, both included.
+    pub fn between(&self, from: usize, to: usize) -> Self {
+        let mut found = self.clone();
+        let words = match &mut found {
+            Self::Small(words) => &mut words[..],
+            Self::Large(words) => &mut words[..],
+        };
+        for (at, word) in words.iter_mut().enumerate() {
+            let (low, high) = (at * 64, at * 64 + 63);
+            if to < from || high < from || to < low {
+                *word = 0;
+                continue;
+            }
+            if from > low {
+                *word &= u64::MAX << (from - low);
+            }
+            if to < high {
+                *word &= u64::MAX >> (high - to);
+            }
+        }
+        found
+    }
+
+    /// The set as two words, when it has no member from 128 up.
+    pub fn small(&self) -> Option<[u64; INLINE]> {
+        match self {
+            Self::Small(words) => Some(*words),
+            Self::Large(_) => None,
+        }
+    }
+
     /// Adds everything in `other`.
     pub fn extend(&mut self, other: &Self) {
         let theirs = other.words();
@@ -104,18 +166,13 @@ impl NodeSet {
     }
 
     /// The members, lowest first: parents before their children.
-    pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
-        self.words().iter().enumerate().flat_map(|(at, &word)| {
-            let mut rest = word;
-            std::iter::from_fn(move || {
-                if rest == 0 {
-                    return None;
-                }
-                let bit = rest.trailing_zeros() as usize;
-                rest &= rest - 1;
-                Some(at * 64 + bit)
-            })
-        })
+    #[inline]
+    pub fn iter(&self) -> Members<'_> {
+        Members {
+            words: self.words(),
+            at: 0,
+            rest: self.words().first().copied().unwrap_or(0),
+        }
     }
 
     /// The members, highest first: children before their parents.
@@ -135,6 +192,28 @@ impl NodeSet {
                     Some(at * 64 + bit)
                 })
             })
+    }
+}
+
+/// The members of a set, lowest first.
+pub(crate) struct Members<'a> {
+    words: &'a [u64],
+    at: usize,
+    rest: u64,
+}
+
+impl Iterator for Members<'_> {
+    type Item = usize;
+
+    #[inline]
+    fn next(&mut self) -> Option<usize> {
+        while self.rest == 0 {
+            self.at += 1;
+            self.rest = *self.words.get(self.at)?;
+        }
+        let bit = self.rest.trailing_zeros() as usize;
+        self.rest &= self.rest - 1;
+        Some(self.at * 64 + bit)
     }
 }
 
@@ -165,6 +244,13 @@ mod tests {
         set.remove(&64);
         set.remove(&9000);
         assert_eq!(set.iter().collect::<Vec<_>>(), [0, 5, 127, 300]);
+
+        let members = |set: NodeSet| set.iter().collect::<Vec<_>>();
+        assert_eq!(members(set.between(0, 300)), [0, 5, 127, 300]);
+        assert_eq!(members(set.between(5, 127)), [5, 127]);
+        assert!(members(set.between(6, 126)).is_empty());
+        assert_eq!(members(set.between(128, 9000)), [300]);
+        assert!(members(set.between(7, 3)).is_empty());
 
         assert_eq!(set.first_in(0, 300), Some(0));
         assert_eq!(set.first_in(1, 4), None);
