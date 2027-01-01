@@ -46,8 +46,9 @@ function resolveInvokeOwner(
  * machine, a live invocation has no unambiguous owner at or below its old
  * path, retaining a child would change its owner in an earlier snapshot of
  * the target machine, a child's logic cannot be resolved statically, context or a
- * pending timer references a child that would restart, or the new machine's
- * validator rejects the snapshot.
+ * pending timer references a child that would restart, the new machine handles
+ * emissions of a restored child whose invoking state is unknown, or the new
+ * machine's validator rejects the snapshot.
  *
  * @experimental Used by framework integrations; not part of the stable API.
  */
@@ -134,21 +135,29 @@ export function hotSwapActorLogic(
     // `onRejection`.
     // A restored registered invoke may lack `_invoked`, but keeps its relay
     // flag; a spawned child with the same id has neither.
+    const knownInvoke =
+      (child as { _invoked?: boolean })._invoked === true ||
+      (child as { options?: { _relayRejections?: boolean } }).options
+        ?._relayRejections === true;
     const relays =
-      ((child as { _invoked?: boolean })._invoked === true ||
-        (child as { options?: { _relayRejections?: boolean } }).options
-          ?._relayRejections === true) &&
+      knownInvoke &&
       nodes.some((node) =>
         node.invoke.some(
           (definition) => definition.id === childId && !!definition.onRejection
         )
       );
     relayRejections.set(childId, relays);
+    // Without a known invoking state, `onEmit` handlers cannot be connected.
+    if (
+      owner === undefined &&
+      !(knownInvoke && updated) &&
+      nodes.some((node) => getEmissionRelay(node, childId))
+    ) {
+      return false;
+    }
     relayEmissions.set(
       childId,
-      (child as { _invoked?: boolean })._invoked === true
-        ? getEmissionRelay(updated, childId)
-        : undefined
+      knownInvoke ? getEmissionRelay(updated, childId) : undefined
     );
     if (logic === (child as { logic?: unknown }).logic) {
       children[childId] = child;

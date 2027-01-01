@@ -359,6 +359,17 @@ describe('invoke.onEmit', () => {
       actor.stop();
     });
 
+    it('refuses to add handlers to a restored child of unknown origin', () => {
+      const original = createActor(make([])).start();
+      const snapshot = original.getPersistedSnapshot();
+      original.stop();
+      const actor = restoreActor(make([]), snapshot).start();
+      // The snapshot does not say whether the child was invoked or spawned.
+      expect(_hotSwapActorLogic(actor, make(['ping']))).toBe(false);
+      expect(_hotSwapActorLogic(actor, make([]))).toBe(true);
+      actor.stop();
+    });
+
     it('relays startup and later emissions of a restarted child', () => {
       const actor = createActor(make(['ping'])).start();
       const replacement = createMachine({
