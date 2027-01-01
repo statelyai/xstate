@@ -835,7 +835,7 @@ try {
           )
         ].map(([, id, url]) => [id, url])
       );
-      assert.ok(links.has('player'), 'Missing player simulation');
+      assert.ok(links.has('publish'), 'Missing publishing simulation');
       for (const [, code] of markdown.matchAll(/```ts\n([\s\S]*?)\n```/g)) {
         const id = code.match(/const (\w+)Machine = createMachine\(/)?.[1];
         if (!id) continue;
@@ -844,7 +844,7 @@ try {
         const params = new URLSearchParams(new URL(url).hash.slice(1));
         assert.equal(params.get('mode'), 'Simulate');
         assert.equal(params.get('format'), 'xstate');
-        const definition = code.split('\n\nconst player = createActor(')[0];
+        const definition = code.split(/\n\nconst \w+ = createActor\(/)[0];
         const source = Buffer.from(
           params.get('machine'),
           'base64url'
@@ -858,28 +858,32 @@ try {
           markdown.includes(`][${id}]`),
           `Unused Studio link for ${id}`
         );
-        if (id === 'player') {
-          const video =
-            /^https:\/\/github\.com\/user-attachments\/assets\/[a-f0-9-]+$/m;
-          assert.match(markdown, video, 'Missing inline player video');
-          assert.equal(markdown.match(video)[0], rootReadme.match(video)[0]);
-          assert.ok(existsSync(join(root, '.github/readme/player.mp4')));
-        } else {
+        const diagrams =
+          id === 'publish'
+            ? ['publish', 'studio']
+            : id === 'player'
+              ? []
+              : [id];
+        for (const diagram of diagrams) {
           const picture = markdown
             .match(/<a href="[^"]+">\s*<picture>[\s\S]*?<\/picture>\s*<\/a>/g)
-            ?.find((html) => html.includes(`/${id}-light.png"`));
-          assert.ok(picture, `Missing diagram for ${id}`);
+            ?.find((html) => html.includes(`/${diagram}-light.png"`));
+          assert.ok(picture, `Missing diagram for ${diagram}`);
           for (const theme of ['light', 'dark']) {
-            const asset = `.github/readme/${id}-${theme}.png`;
-            assert.ok(picture.includes(`${asset}"`), `Expected ${asset}`);
-            assert.ok(existsSync(join(root, asset)), `Missing ${asset}`);
+            for (const ext of diagram === 'publish'
+              ? ['gif', 'png']
+              : ['png']) {
+              const asset = `.github/readme/${diagram}-${theme}.${ext}`;
+              assert.ok(picture.includes(`${asset}"`), `Expected ${asset}`);
+              assert.ok(existsSync(join(root, asset)), `Missing ${asset}`);
+            }
           }
           assert.ok(
             picture.includes(`href="${url.replaceAll('&', '&amp;')}"`),
-            `Different diagram link for ${id}`
+            `Different diagram link for ${diagram}`
           );
-          runReadmeExample(code);
         }
+        if (id !== 'publish') runReadmeExample(code);
         links.delete(id);
       }
       assert.deepEqual([...links.keys()], [], 'Studio links without examples');
@@ -889,14 +893,16 @@ try {
   step('README quick start runs with the packed package', () => {
     const source = `${readmeExample}
 import assert from 'node:assert/strict';
-assert.equal(player.getSnapshot().value, 'paused');
-assert.equal(player.getSnapshot().can({ type: 'pause' }), false);
-player.send({ type: 'play' });
-assert.equal(player.getSnapshot().value, 'playing');
-assert.equal(player.getSnapshot().can({ type: 'pause' }), true);
-player.send({ type: 'stop' });
-assert.equal(player.getSnapshot().value, 'stopped');
-player.stop();
+assert.equal(publisher.getSnapshot().value, 'published');
+assert.equal(publisher.getSnapshot().status, 'done');
+const draft = createActor(publishMachine).start();
+draft.send({ type: 'fail' });
+draft.send({ type: 'approve' });
+draft.send({ type: 'retry' });
+assert.deepEqual(draft.getSnapshot().value, {
+  preparing: { upload: 'uploading', review: 'approved' }
+});
+draft.stop();
 `;
     runReadmeExample(source);
   });

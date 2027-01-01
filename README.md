@@ -7,39 +7,194 @@
 
 <!-- Public API and dependencies from packages/core/package.json and packages/core/src/index.ts. -->
 
-XState is a JavaScript and TypeScript library for state machines and actors. Use it when the same event should do different things depending on the current state. A media player ignores `pause` while stopped and pauses while playing.
+XState is a JavaScript and TypeScript library for state machines, statecharts, and actors.
 
-XState v6 is in beta. [Migrate from v5](https://stately.ai/docs/xstate/v6/xstate-v5-to-v6).
+XState v6 is in beta. [v6 documentation](https://stately.ai/docs/xstate/v6/quick-start) · [Migrate from v5](https://stately.ai/docs/xstate/v6/xstate-v5-to-v6) · [Stable v5 docs](https://stately.ai/docs)
 
-[Quick start](#quick-start) · [Start with a coding agent](#start-with-a-coding-agent) · [Interactive examples](#interactive-examples) · [v6 documentation](https://stately.ai/docs/xstate/v6/quick-start)
+[Quick start](#quick-start) · [Coding agents](#start-with-a-coding-agent) · [Examples](#interactive-examples) · [Frameworks](#frameworks)
 
-https://github.com/user-attachments/assets/cb3f3ce5-d165-4987-a359-3ccb639b9b9a
+A video needs both a successful upload and approval before it can go live. If the upload fails, the reviewer can still approve the video.
 
-[Simulate the player in Stately Studio][player] without signing in. Send `play`, then `pause`. Select the `play` step in the history and try `stop` instead.
+<a href="https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlQWN0b3IsIGNyZWF0ZU1hY2hpbmUsIHR5cGVzIH0gZnJvbSAneHN0YXRlJzsKCmNvbnN0IHB1Ymxpc2hNYWNoaW5lID0gY3JlYXRlTWFjaGluZSh7CiAgaWQ6ICdwdWJsaXNoJywKICBzY2hlbWFzOiB7CiAgICBtZXRhOiB0eXBlczx7ICdAc3RhdGVseWFpLmNvbG9yJzogc3RyaW5nIH0-KCksCiAgICBldmVudHM6IHsKICAgICAgZmFpbDogdHlwZXM8e30-KCksCiAgICAgIHJldHJ5OiB0eXBlczx7fT4oKSwKICAgICAgZmluaXNoOiB0eXBlczx7fT4oKSwKICAgICAgYXBwcm92ZTogdHlwZXM8e30-KCksCiAgICAgIHJlamVjdDogdHlwZXM8e30-KCksCiAgICAgIHJldmlzZTogdHlwZXM8e30-KCkKICAgIH0KICB9LAogIGluaXRpYWw6ICdwcmVwYXJpbmcnLAogIHN0YXRlczogewogICAgcHJlcGFyaW5nOiB7CiAgICAgIHR5cGU6ICdwYXJhbGxlbCcsCiAgICAgIHN0YXRlczogewogICAgICAgIHVwbG9hZDogewogICAgICAgICAgaW5pdGlhbDogJ3VwbG9hZGluZycsCiAgICAgICAgICBzdGF0ZXM6IHsKICAgICAgICAgICAgdXBsb2FkaW5nOiB7CiAgICAgICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdibHVlJyB9LAogICAgICAgICAgICAgIG9uOiB7CiAgICAgICAgICAgICAgICBmYWlsOiB7IHRhcmdldDogJ2ZhaWxlZCcgfSwKICAgICAgICAgICAgICAgIGZpbmlzaDogeyB0YXJnZXQ6ICd1cGxvYWRlZCcgfQogICAgICAgICAgICAgIH0KICAgICAgICAgICAgfSwKICAgICAgICAgICAgZmFpbGVkOiB7CiAgICAgICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdyZWQnIH0sCiAgICAgICAgICAgICAgb246IHsgcmV0cnk6IHsgdGFyZ2V0OiAndXBsb2FkaW5nJyB9IH0KICAgICAgICAgICAgfSwKICAgICAgICAgICAgdXBsb2FkZWQ6IHsKICAgICAgICAgICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ2dyZWVuJyB9LAogICAgICAgICAgICAgIHR5cGU6ICdmaW5hbCcKICAgICAgICAgICAgfQogICAgICAgICAgfQogICAgICAgIH0sCiAgICAgICAgcmV2aWV3OiB7CiAgICAgICAgICBpbml0aWFsOiAncGVuZGluZycsCiAgICAgICAgICBzdGF0ZXM6IHsKICAgICAgICAgICAgcGVuZGluZzogewogICAgICAgICAgICAgIG1ldGE6IHsgJ0BzdGF0ZWx5YWkuY29sb3InOiAneWVsbG93JyB9LAogICAgICAgICAgICAgIG9uOiB7CiAgICAgICAgICAgICAgICBhcHByb3ZlOiB7IHRhcmdldDogJ2FwcHJvdmVkJyB9LAogICAgICAgICAgICAgICAgcmVqZWN0OiB7IHRhcmdldDogJ2NoYW5nZXMnIH0KICAgICAgICAgICAgICB9CiAgICAgICAgICAgIH0sCiAgICAgICAgICAgIGNoYW5nZXM6IHsKICAgICAgICAgICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ29yYW5nZScgfSwKICAgICAgICAgICAgICBvbjogeyByZXZpc2U6IHsgdGFyZ2V0OiAncGVuZGluZycgfSB9CiAgICAgICAgICAgIH0sCiAgICAgICAgICAgIGFwcHJvdmVkOiB7CiAgICAgICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICd0ZWFsJyB9LAogICAgICAgICAgICAgIHR5cGU6ICdmaW5hbCcKICAgICAgICAgICAgfQogICAgICAgICAgfQogICAgICAgIH0KICAgICAgfSwKICAgICAgb25Eb25lOiB7IHRhcmdldDogJ3B1Ymxpc2hlZCcgfQogICAgfSwKICAgIHB1Ymxpc2hlZDogewogICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ3B1cnBsZScgfSwKICAgICAgdHlwZTogJ2ZpbmFsJwogICAgfQogIH0KfSk7&amp;format=xstate&amp;mode=Simulate&amp;expanded=1">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset=".github/readme/publish-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/publish-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/publish-dark.gif">
+    <img src=".github/readme/publish-light.gif" width="840" alt="Upload and review run in parallel. The upload fails, review finishes, and the upload retries. Publishing waits for both to finish.">
+  </picture>
+</a>
 
-## How XState works
-
-<!-- Public APIs and experimental contracts from packages/core/src/index.ts, docs/typescript.md, docs/configuration.md, docs/transitions.md and docs/durable-execution.md. -->
-
-- [State machines and statecharts](https://stately.ai/docs/xstate/v6/statecharts) define which events each state handles. Group checkout steps under a parent state that handles `cancel`, or use parallel states for independent controls.
-- [Actors](https://stately.ai/docs/xstate/v6/actors) run logic, receive events, and publish snapshots. [Invoke an actor](https://stately.ai/docs/xstate/v6/invoke) to start an upload when a state becomes active and stop it when the state exits.
-- [Type safety](https://stately.ai/docs/xstate/v6/typescript) starts with `schemas`. Use `types<T>()` for TypeScript inference. For [runtime validation](https://stately.ai/docs/xstate/v6/typescript#runtime-validation), use a Standard Schema library such as Zod and enable `standardSchemaValidator()` (experimental).
-- [Invariants](https://stately.ai/docs/xstate/v6/configuration#machine-invariants) check rules that must hold after the machine settles. Use [`ensures`](https://stately.ai/docs/xstate/v6/transitions#postconditions) to check a specific transition, such as whether a retry increments the count once. Both checks are experimental.
-- [XState Durable](https://stately.ai/docs/xstate/v6/durable-execution) runs a machine on a workflow host that persists progress, manages timers, and resumes work after a restart. The `xstate/durable` API is experimental.
-- [Test transitions](https://stately.ai/docs/xstate/v6/testing) without running effects. [Model-based tests](https://stately.ai/docs/xstate/v6/model-based-testing) exercise paths through the machine. [Inspect running actors](https://stately.ai/docs/xstate/v6/inspect-actor-systems) to trace their events and snapshots.
+[Simulate publishing in Stately Studio][publish] without signing in. Send `fail`, `approve`, `retry`, then `finish`. Approval survives the retry.
 
 ## Quick start
 
-<!-- Install tag from packages/core/package.json. scripts/check-packed-consumer.mjs typechecks the examples and runs the player. -->
+<!-- Install tag from packages/core/package.json. scripts/check-packed-consumer.mjs typechecks the examples and runs the publishing workflow. -->
 
 ```sh
 npm install xstate@beta
 ```
 
 <details>
-<summary>Run the media player in TypeScript</summary>
+<summary>Run the publishing workflow in TypeScript</summary>
 
-Each entry in `schemas.events` gives TypeScript an event name and a payload type. These three events need no payload. An actor runs one instance of the machine, starting in `stopped`.
+The machine receives upload and review events. It does not transfer a file. The `meta` fields set the colors in Studio.
+
+```ts
+import { createActor, createMachine, types } from 'xstate';
+
+const publishMachine = createMachine({
+  id: 'publish',
+  schemas: {
+    meta: types<{ '@statelyai.color': string }>(),
+    events: {
+      fail: types<{}>(),
+      retry: types<{}>(),
+      finish: types<{}>(),
+      approve: types<{}>(),
+      reject: types<{}>(),
+      revise: types<{}>()
+    }
+  },
+  initial: 'preparing',
+  states: {
+    preparing: {
+      type: 'parallel',
+      states: {
+        upload: {
+          initial: 'uploading',
+          states: {
+            uploading: {
+              meta: { '@statelyai.color': 'blue' },
+              on: {
+                fail: { target: 'failed' },
+                finish: { target: 'uploaded' }
+              }
+            },
+            failed: {
+              meta: { '@statelyai.color': 'red' },
+              on: { retry: { target: 'uploading' } }
+            },
+            uploaded: {
+              meta: { '@statelyai.color': 'green' },
+              type: 'final'
+            }
+          }
+        },
+        review: {
+          initial: 'pending',
+          states: {
+            pending: {
+              meta: { '@statelyai.color': 'yellow' },
+              on: {
+                approve: { target: 'approved' },
+                reject: { target: 'changes' }
+              }
+            },
+            changes: {
+              meta: { '@statelyai.color': 'orange' },
+              on: { revise: { target: 'pending' } }
+            },
+            approved: {
+              meta: { '@statelyai.color': 'teal' },
+              type: 'final'
+            }
+          }
+        }
+      },
+      onDone: { target: 'published' }
+    },
+    published: {
+      meta: { '@statelyai.color': 'purple' },
+      type: 'final'
+    }
+  }
+});
+
+const publisher = createActor(publishMachine).start();
+
+publisher.send({ type: 'fail' });
+publisher.send({ type: 'approve' });
+publisher.send({ type: 'retry' });
+console.log(publisher.getSnapshot().value);
+// { preparing: { upload: 'uploading', review: 'approved' } }
+
+publisher.send({ type: 'finish' });
+console.log(publisher.getSnapshot().value); // 'published'
+```
+
+[Build your first machine](https://stately.ai/docs/xstate/v6/your-first-machine) · [Read a snapshot](https://stately.ai/docs/xstate/v6/snapshots) · [Subscribe to an actor](https://stately.ai/docs/xstate/v6/listen-and-subscribe)
+
+</details>
+
+## Core principles
+
+<!-- Statechart and actor semantics from docs/statecharts.md, docs/actors.md and docs/invoke.md. -->
+
+### State machines and statecharts
+
+A [state machine](https://stately.ai/docs/xstate/v6/states-events-transitions) defines which events each state handles and what changes when it handles one. A [statechart](https://stately.ai/docs/xstate/v6/statecharts) lets you nest states and run parts of the machine in parallel. In the publishing example, `retry` changes only the upload state. The parent state finishes when both regions reach a final state.
+
+### Actors
+
+An [actor](https://stately.ai/docs/xstate/v6/actors) runs one instance of logic. It receives events and publishes snapshots of its state. Create one actor per video so each upload has its own progress. A state can also [invoke a child actor](https://stately.ai/docs/xstate/v6/invoke) to do work while that state is active. Leaving the state stops the child.
+
+## Start with a coding agent
+
+<!-- Agent authoring and verification guidance from docs/agents.md and the bundled docs in packages/core. -->
+
+Copy a prompt into your coding agent from your project directory.
+
+<details>
+<summary>Replace conflicting flags in an existing app</summary>
+
+```text
+Find one workflow with conflicting
+status flags. Test its behavior
+before changing it.
+
+Use XState v6 and TypeScript.
+Ask before upgrading XState.
+Read docs/agents.md in the
+installed xstate package.
+
+Replace those flags with a machine.
+Preserve the UI and public API.
+Type the events. Test success,
+failure and an ignored event.
+Run the tests and typecheck.
+Show me the chart in Stately Studio.
+```
+
+</details>
+
+<details>
+<summary>Build a file upload in a new project</summary>
+
+```text
+Install xstate@beta and read
+docs/agents.md in the package.
+Build a typed upload machine.
+
+Invoke an actor for the request.
+Support cancel and retry. Pass
+the abort signal to fetch.
+
+Test that cancel stops the request
+and retry starts another one.
+Run the tests and typecheck.
+Show me the chart in Stately Studio.
+```
+
+</details>
+
+## Interactive examples
+
+Expand an example for its TypeScript and simulation. Studio follows the transitions without running your application code.
+
+<details>
+<summary>Ignore pause when the player is stopped</summary>
+
+[Simulate the player][player]. Send `play`, then `pause`. Only `playing` handles `pause`. Use `snapshot.can({ type: 'pause' })` to decide whether to enable the Pause button.
 
 ```ts
 import { createActor, createMachine, types } from 'xstate';
@@ -85,55 +240,21 @@ player.send({ type: 'pause' });
 console.log(player.getSnapshot().value); // 'paused'
 ```
 
-Only `playing` handles `pause`. Use `snapshot.can({ type: 'pause' })` to decide whether to enable the Pause button.
-
-[Build your first machine](https://stately.ai/docs/xstate/v6/your-first-machine) · [Read a snapshot](https://stately.ai/docs/xstate/v6/snapshots) · [Subscribe to an actor](https://stately.ai/docs/xstate/v6/listen-and-subscribe)
-
 </details>
 
-## Start with a coding agent
-
-<!-- Agent authoring and verification guidance from docs/agents.md and the bundled docs in packages/core. -->
-
-Paste this prompt into a coding agent from your project directory.
-
-```text
-Use XState v6 and TypeScript to model one workflow in this project.
-
-In an existing app, find a feature where several flags decide which
-actions are allowed. Write tests for its current behavior, then replace
-those flags with a state machine. Preserve the UI and public API.
-In a new project, build a file upload with cancel and retry.
-
-Check the installed XState version. If missing, install xstate@beta.
-Ask before changing an existing major version. Read agents.md and
-index.md in the installed xstate package's docs directory.
-
-Define typed events and keep transition targets visible. Use an
-invoked actor for async work so leaving its state stops the actor.
-
-Test the main path, an ignored event, and any failure, cancellation,
-and retry paths. Run the tests and typecheck. Show me the event
-sequences you tested and how to open the machine in Stately Studio.
-```
-
-## Interactive examples
-
-Expand an example to see its code and diagram. Select the diagram to simulate the machine in Stately Studio without signing in or sending network requests.
-
 <details>
-<summary>Retry a failed upload with an async actor and <code>ensures</code></summary>
+<summary>Cancel or retry an upload with an invoked actor</summary>
 
-Entering `uploading` starts an [async actor](https://stately.ai/docs/xstate/v6/async-logic). If the request fails, the machine enters `failed`. The `retry` [transition function](https://stately.ai/docs/xstate/v6/transition-functions) returns both the next state and the change to `context`. The experimental [`ensures` check](https://stately.ai/docs/xstate/v6/transitions#postconditions) verifies that each retry increments the count once.
+Entering `uploading` starts an [async actor](https://stately.ai/docs/xstate/v6/async-logic). Leaving it through `cancel` aborts the request through `signal`. The `retry` [transition function](https://stately.ai/docs/xstate/v6/transition-functions) increments the count. Its experimental [`ensures` check](https://stately.ai/docs/xstate/v6/transitions#postconditions) verifies that the count increased by one.
 
-<a href="https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlQXN5bmNMb2dpYywgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgdXBsb2FkID0gY3JlYXRlQXN5bmNMb2dpYyh7CiAgcnVuOiBhc3luYyAoeyBzaWduYWwgfSkgPT4gewogICAgY29uc3QgcmVzcG9uc2UgPSBhd2FpdCBmZXRjaCgnL3VwbG9hZCcsIHsKICAgICAgbWV0aG9kOiAnUE9TVCcsCiAgICAgIGJvZHk6IG5ldyBCbG9iKFsnSGVsbG8nXSksCiAgICAgIHNpZ25hbAogICAgfSk7CiAgICBpZiAoIXJlc3BvbnNlLm9rKSB0aHJvdyBuZXcgRXJyb3IoJ1VwbG9hZCBmYWlsZWQnKTsKICB9Cn0pOwoKY29uc3QgdXBsb2FkTWFjaGluZSA9IGNyZWF0ZU1hY2hpbmUoewogIGlkOiAndXBsb2FkJywKICBzY2hlbWFzOiB7CiAgICBjb250ZXh0OiB0eXBlczx7IHJldHJpZXM6IG51bWJlciB9PigpLAogICAgZXZlbnRzOiB7CiAgICAgIHJldHJ5OiB0eXBlczx7fT4oKQogICAgfQogIH0sCiAgY29udGV4dDogeyByZXRyaWVzOiAwIH0sCiAgaW5pdGlhbDogJ3VwbG9hZGluZycsCiAgc3RhdGVzOiB7CiAgICB1cGxvYWRpbmc6IHsKICAgICAgaW52b2tlOiB7CiAgICAgICAgc3JjOiB1cGxvYWQsCiAgICAgICAgb25Eb25lOiB7IHRhcmdldDogJ2NvbXBsZXRlJyB9LAogICAgICAgIG9uRXJyb3I6IHsgdGFyZ2V0OiAnZmFpbGVkJyB9CiAgICAgIH0KICAgIH0sCiAgICBmYWlsZWQ6IHsKICAgICAgb246IHsKICAgICAgICByZXRyeTogKHsgY29udGV4dCB9KSA9PiAoewogICAgICAgICAgdGFyZ2V0OiAndXBsb2FkaW5nJywKICAgICAgICAgIGNvbnRleHQ6IHsgcmV0cmllczogY29udGV4dC5yZXRyaWVzICsgMSB9LAogICAgICAgICAgZW5zdXJlczogewogICAgICAgICAgICBjb3VudGVkT25jZTogKHsgYmVmb3JlLCBhZnRlciB9KSA9PgogICAgICAgICAgICAgIGFmdGVyLmNvbnRleHQucmV0cmllcyA9PT0gYmVmb3JlLmNvbnRleHQucmV0cmllcyArIDEKICAgICAgICAgIH0KICAgICAgICB9KQogICAgICB9CiAgICB9LAogICAgY29tcGxldGU6IHsgdHlwZTogJ2ZpbmFsJyB9CiAgfQp9KTs&amp;format=xstate&amp;mode=Simulate&amp;expanded=1">
+<a href="https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlQXN5bmNMb2dpYywgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgdXBsb2FkID0gY3JlYXRlQXN5bmNMb2dpYyh7CiAgcnVuOiBhc3luYyAoeyBzaWduYWwgfSkgPT4gewogICAgY29uc3QgcmVzcG9uc2UgPSBhd2FpdCBmZXRjaCgnL3VwbG9hZCcsIHsKICAgICAgbWV0aG9kOiAnUE9TVCcsCiAgICAgIGJvZHk6IG5ldyBCbG9iKFsnSGVsbG8nXSksCiAgICAgIHNpZ25hbAogICAgfSk7CiAgICBpZiAoIXJlc3BvbnNlLm9rKSB0aHJvdyBuZXcgRXJyb3IoJ1VwbG9hZCBmYWlsZWQnKTsKICB9Cn0pOwoKY29uc3QgdXBsb2FkTWFjaGluZSA9IGNyZWF0ZU1hY2hpbmUoewogIGlkOiAndXBsb2FkJywKICBzY2hlbWFzOiB7CiAgICBtZXRhOiB0eXBlczx7ICdAc3RhdGVseWFpLmNvbG9yJzogc3RyaW5nIH0-KCksCiAgICBjb250ZXh0OiB0eXBlczx7IHJldHJpZXM6IG51bWJlciB9PigpLAogICAgZXZlbnRzOiB7CiAgICAgIGNhbmNlbDogdHlwZXM8e30-KCksCiAgICAgIHJldHJ5OiB0eXBlczx7fT4oKQogICAgfQogIH0sCiAgY29udGV4dDogeyByZXRyaWVzOiAwIH0sCiAgaW5pdGlhbDogJ3VwbG9hZGluZycsCiAgc3RhdGVzOiB7CiAgICB1cGxvYWRpbmc6IHsKICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdibHVlJyB9LAogICAgICBpbnZva2U6IHsKICAgICAgICBpZDogJ3VwbG9hZEZpbGUnLAogICAgICAgIHNyYzogdXBsb2FkLAogICAgICAgIG9uRG9uZTogeyB0YXJnZXQ6ICdjb21wbGV0ZScgfSwKICAgICAgICBvbkVycm9yOiB7IHRhcmdldDogJ2ZhaWxlZCcgfQogICAgICB9LAogICAgICBvbjogeyBjYW5jZWw6IHsgdGFyZ2V0OiAnY2FuY2VsbGVkJyB9IH0KICAgIH0sCiAgICBjYW5jZWxsZWQ6IHsKICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdvcmFuZ2UnIH0sCiAgICAgIHR5cGU6ICdmaW5hbCcKICAgIH0sCiAgICBmYWlsZWQ6IHsKICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdyZWQnIH0sCiAgICAgIG9uOiB7CiAgICAgICAgcmV0cnk6ICh7IGNvbnRleHQgfSkgPT4gKHsKICAgICAgICAgIHRhcmdldDogJ3VwbG9hZGluZycsCiAgICAgICAgICBjb250ZXh0OiB7IHJldHJpZXM6IGNvbnRleHQucmV0cmllcyArIDEgfSwKICAgICAgICAgIGVuc3VyZXM6IHsKICAgICAgICAgICAgY291bnRlZE9uY2U6ICh7IGJlZm9yZSwgYWZ0ZXIgfSkgPT4KICAgICAgICAgICAgICBhZnRlci5jb250ZXh0LnJldHJpZXMgPT09IGJlZm9yZS5jb250ZXh0LnJldHJpZXMgKyAxCiAgICAgICAgICB9CiAgICAgICAgfSkKICAgICAgfQogICAgfSwKICAgIGNvbXBsZXRlOiB7CiAgICAgIG1ldGE6IHsgJ0BzdGF0ZWx5YWkuY29sb3InOiAnZ3JlZW4nIH0sCiAgICAgIHR5cGU6ICdmaW5hbCcKICAgIH0KICB9Cn0pOw&amp;format=xstate&amp;mode=Simulate&amp;expanded=1">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/upload-dark.png">
-    <img src=".github/readme/upload-light.png" width="650" alt="The upload failed. Retry increments the retry count and starts another upload.">
+    <img src=".github/readme/upload-light.png" width="760" alt="The upload failed. Retry starts another request and increments the retry count.">
   </picture>
 </a>
 
-[Simulate the upload][upload]. Choose the error event, then `retry`. To run this code in your app, replace `/upload` with your upload endpoint.
+[Simulate the upload][upload]. Choose the error event, then `retry` and `cancel`. Studio lets you choose the request outcome. To run the example in your app, replace `/upload` with your endpoint.
 
 ```ts
 import { createAsyncLogic, createMachine, types } from 'xstate';
@@ -152,8 +273,10 @@ const upload = createAsyncLogic({
 const uploadMachine = createMachine({
   id: 'upload',
   schemas: {
+    meta: types<{ '@statelyai.color': string }>(),
     context: types<{ retries: number }>(),
     events: {
+      cancel: types<{}>(),
       retry: types<{}>()
     }
   },
@@ -161,13 +284,21 @@ const uploadMachine = createMachine({
   initial: 'uploading',
   states: {
     uploading: {
+      meta: { '@statelyai.color': 'blue' },
       invoke: {
+        id: 'uploadFile',
         src: upload,
         onDone: { target: 'complete' },
         onError: { target: 'failed' }
-      }
+      },
+      on: { cancel: { target: 'cancelled' } }
+    },
+    cancelled: {
+      meta: { '@statelyai.color': 'orange' },
+      type: 'final'
     },
     failed: {
+      meta: { '@statelyai.color': 'red' },
       on: {
         retry: ({ context }) => ({
           target: 'uploading',
@@ -179,7 +310,10 @@ const uploadMachine = createMachine({
         })
       }
     },
-    complete: { type: 'final' }
+    complete: {
+      meta: { '@statelyai.color': 'green' },
+      type: 'final'
+    }
   }
 });
 ```
@@ -189,12 +323,12 @@ const uploadMachine = createMachine({
 <details>
 <summary>Mute a video call with parallel states</summary>
 
-Muting the microphone leaves the camera on. [Parallel states](https://stately.ai/docs/xstate/v6/parallel-states) let each control respond independently.
+[Parallel states](https://stately.ai/docs/xstate/v6/parallel-states) let you control the camera and microphone independently.
 
-<a href="https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgY2FsbE1hY2hpbmUgPSBjcmVhdGVNYWNoaW5lKHsKICBpZDogJ2NhbGwnLAogIHNjaGVtYXM6IHsKICAgIGV2ZW50czogewogICAgICBtdXRlOiB0eXBlczx7fT4oKSwKICAgICAgdW5tdXRlOiB0eXBlczx7fT4oKSwKICAgICAgZW5hYmxlOiB0eXBlczx7fT4oKSwKICAgICAgZGlzYWJsZTogdHlwZXM8e30-KCkKICAgIH0KICB9LAogIHR5cGU6ICdwYXJhbGxlbCcsCiAgc3RhdGVzOiB7CiAgICBtaWNyb3Bob25lOiB7CiAgICAgIGluaXRpYWw6ICdsaXZlJywKICAgICAgc3RhdGVzOiB7CiAgICAgICAgbGl2ZTogeyBvbjogeyBtdXRlOiB7IHRhcmdldDogJ211dGVkJyB9IH0gfSwKICAgICAgICBtdXRlZDogeyBvbjogeyB1bm11dGU6IHsgdGFyZ2V0OiAnbGl2ZScgfSB9IH0KICAgICAgfQogICAgfSwKICAgIGNhbWVyYTogewogICAgICBpbml0aWFsOiAnb2ZmJywKICAgICAgc3RhdGVzOiB7CiAgICAgICAgb2ZmOiB7IG9uOiB7IGVuYWJsZTogeyB0YXJnZXQ6ICdvbicgfSB9IH0sCiAgICAgICAgb246IHsgb246IHsgZGlzYWJsZTogeyB0YXJnZXQ6ICdvZmYnIH0gfSB9CiAgICAgIH0KICAgIH0KICB9Cn0pOw&amp;format=xstate&amp;mode=Simulate&amp;expanded=1">
+<a href="https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgY2FsbE1hY2hpbmUgPSBjcmVhdGVNYWNoaW5lKHsKICBpZDogJ2NhbGwnLAogIHNjaGVtYXM6IHsKICAgIG1ldGE6IHR5cGVzPHsgJ0BzdGF0ZWx5YWkuY29sb3InOiBzdHJpbmcgfT4oKSwKICAgIGV2ZW50czogewogICAgICBtdXRlOiB0eXBlczx7fT4oKSwKICAgICAgdW5tdXRlOiB0eXBlczx7fT4oKSwKICAgICAgZW5hYmxlOiB0eXBlczx7fT4oKSwKICAgICAgZGlzYWJsZTogdHlwZXM8e30-KCkKICAgIH0KICB9LAogIHR5cGU6ICdwYXJhbGxlbCcsCiAgc3RhdGVzOiB7CiAgICBtaWNyb3Bob25lOiB7CiAgICAgIGluaXRpYWw6ICdsaXZlJywKICAgICAgc3RhdGVzOiB7CiAgICAgICAgbGl2ZTogewogICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICd0ZWFsJyB9LAogICAgICAgICAgb246IHsgbXV0ZTogeyB0YXJnZXQ6ICdtdXRlZCcgfSB9CiAgICAgICAgfSwKICAgICAgICBtdXRlZDogewogICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdvcmFuZ2UnIH0sCiAgICAgICAgICBvbjogeyB1bm11dGU6IHsgdGFyZ2V0OiAnbGl2ZScgfSB9CiAgICAgICAgfQogICAgICB9CiAgICB9LAogICAgY2FtZXJhOiB7CiAgICAgIGluaXRpYWw6ICdvZmYnLAogICAgICBzdGF0ZXM6IHsKICAgICAgICBvZmY6IHsKICAgICAgICAgIG1ldGE6IHsgJ0BzdGF0ZWx5YWkuY29sb3InOiAncHVycGxlJyB9LAogICAgICAgICAgb246IHsgZW5hYmxlOiB7IHRhcmdldDogJ29uJyB9IH0KICAgICAgICB9LAogICAgICAgIG9uOiB7CiAgICAgICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ2dyZWVuJyB9LAogICAgICAgICAgb246IHsgZGlzYWJsZTogeyB0YXJnZXQ6ICdvZmYnIH0gfQogICAgICAgIH0KICAgICAgfQogICAgfQogIH0KfSk7&amp;format=xstate&amp;mode=Simulate&amp;expanded=1">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/call-dark.png">
-    <img src=".github/readme/call-light.png" width="600" alt="The microphone is muted and the camera is on at the same time.">
+    <img src=".github/readme/call-light.png" width="600" alt="The microphone is muted and the camera is on.">
   </picture>
 </a>
 
@@ -206,6 +340,7 @@ import { createMachine, types } from 'xstate';
 const callMachine = createMachine({
   id: 'call',
   schemas: {
+    meta: types<{ '@statelyai.color': string }>(),
     events: {
       mute: types<{}>(),
       unmute: types<{}>(),
@@ -218,15 +353,27 @@ const callMachine = createMachine({
     microphone: {
       initial: 'live',
       states: {
-        live: { on: { mute: { target: 'muted' } } },
-        muted: { on: { unmute: { target: 'live' } } }
+        live: {
+          meta: { '@statelyai.color': 'teal' },
+          on: { mute: { target: 'muted' } }
+        },
+        muted: {
+          meta: { '@statelyai.color': 'orange' },
+          on: { unmute: { target: 'live' } }
+        }
       }
     },
     camera: {
       initial: 'off',
       states: {
-        off: { on: { enable: { target: 'on' } } },
-        on: { on: { disable: { target: 'off' } } }
+        off: {
+          meta: { '@statelyai.color': 'purple' },
+          on: { enable: { target: 'on' } }
+        },
+        on: {
+          meta: { '@statelyai.color': 'green' },
+          on: { disable: { target: 'off' } }
+        }
       }
     }
   }
@@ -240,10 +387,10 @@ const callMachine = createMachine({
 
 The parent state `order` handles `cancel` from both `address` and `payment`. Only `payment` accepts `submit`. Its target `#checkout.placed` refers to the [state ID](https://stately.ai/docs/xstate/v6/transitions#target-by-id) outside `order`.
 
-<a href="https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgY2hlY2tvdXRNYWNoaW5lID0gY3JlYXRlTWFjaGluZSh7CiAgaWQ6ICdjaGVja291dCcsCiAgc2NoZW1hczogewogICAgZXZlbnRzOiB7CiAgICAgIGNoZWNrb3V0OiB0eXBlczx7fT4oKSwKICAgICAgbmV4dDogdHlwZXM8e30-KCksCiAgICAgIGJhY2s6IHR5cGVzPHt9PigpLAogICAgICBzdWJtaXQ6IHR5cGVzPHt9PigpLAogICAgICBjYW5jZWw6IHR5cGVzPHt9PigpCiAgICB9CiAgfSwKICBpbml0aWFsOiAnY2FydCcsCiAgc3RhdGVzOiB7CiAgICBjYXJ0OiB7IG9uOiB7IGNoZWNrb3V0OiB7IHRhcmdldDogJ29yZGVyJyB9IH0gfSwKICAgIG9yZGVyOiB7CiAgICAgIGluaXRpYWw6ICdhZGRyZXNzJywKICAgICAgc3RhdGVzOiB7CiAgICAgICAgYWRkcmVzczogeyBvbjogeyBuZXh0OiB7IHRhcmdldDogJ3BheW1lbnQnIH0gfSB9LAogICAgICAgIHBheW1lbnQ6IHsKICAgICAgICAgIG9uOiB7CiAgICAgICAgICAgIGJhY2s6IHsgdGFyZ2V0OiAnYWRkcmVzcycgfSwKICAgICAgICAgICAgc3VibWl0OiB7IHRhcmdldDogJyNjaGVja291dC5wbGFjZWQnIH0KICAgICAgICAgIH0KICAgICAgICB9CiAgICAgIH0sCiAgICAgIG9uOiB7IGNhbmNlbDogeyB0YXJnZXQ6ICdjYXJ0JyB9IH0KICAgIH0sCiAgICBwbGFjZWQ6IHsgdHlwZTogJ2ZpbmFsJyB9CiAgfQp9KTs&amp;format=xstate&amp;mode=Simulate&amp;expanded=1">
+<a href="https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgY2hlY2tvdXRNYWNoaW5lID0gY3JlYXRlTWFjaGluZSh7CiAgaWQ6ICdjaGVja291dCcsCiAgc2NoZW1hczogewogICAgbWV0YTogdHlwZXM8eyAnQHN0YXRlbHlhaS5jb2xvcic6IHN0cmluZyB9PigpLAogICAgZXZlbnRzOiB7CiAgICAgIGNoZWNrb3V0OiB0eXBlczx7fT4oKSwKICAgICAgbmV4dDogdHlwZXM8e30-KCksCiAgICAgIGJhY2s6IHR5cGVzPHt9PigpLAogICAgICBzdWJtaXQ6IHR5cGVzPHt9PigpLAogICAgICBjYW5jZWw6IHR5cGVzPHt9PigpCiAgICB9CiAgfSwKICBpbml0aWFsOiAnY2FydCcsCiAgc3RhdGVzOiB7CiAgICBjYXJ0OiB7CiAgICAgIG1ldGE6IHsgJ0BzdGF0ZWx5YWkuY29sb3InOiAncHVycGxlJyB9LAogICAgICBvbjogeyBjaGVja291dDogeyB0YXJnZXQ6ICdvcmRlcicgfSB9CiAgICB9LAogICAgb3JkZXI6IHsKICAgICAgaW5pdGlhbDogJ2FkZHJlc3MnLAogICAgICBzdGF0ZXM6IHsKICAgICAgICBhZGRyZXNzOiB7CiAgICAgICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ2JsdWUnIH0sCiAgICAgICAgICBvbjogeyBuZXh0OiB7IHRhcmdldDogJ3BheW1lbnQnIH0gfQogICAgICAgIH0sCiAgICAgICAgcGF5bWVudDogewogICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICd5ZWxsb3cnIH0sCiAgICAgICAgICBvbjogewogICAgICAgICAgICBiYWNrOiB7IHRhcmdldDogJ2FkZHJlc3MnIH0sCiAgICAgICAgICAgIHN1Ym1pdDogeyB0YXJnZXQ6ICcjY2hlY2tvdXQucGxhY2VkJyB9CiAgICAgICAgICB9CiAgICAgICAgfQogICAgICB9LAogICAgICBvbjogeyBjYW5jZWw6IHsgdGFyZ2V0OiAnY2FydCcgfSB9CiAgICB9LAogICAgcGxhY2VkOiB7CiAgICAgIG1ldGE6IHsgJ0BzdGF0ZWx5YWkuY29sb3InOiAnZ3JlZW4nIH0sCiAgICAgIHR5cGU6ICdmaW5hbCcKICAgIH0KICB9Cn0pOw&amp;format=xstate&amp;mode=Simulate&amp;expanded=1">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/checkout-dark.png">
-    <img src=".github/readme/checkout-light.png" width="336" alt="Checkout is at payment. Cancel returns to the cart and submit places the order.">
+    <img src=".github/readme/checkout-light.png" width="378" alt="Checkout is at payment. Cancel returns to the cart and submit places the order.">
   </picture>
 </a>
 
@@ -255,6 +402,7 @@ import { createMachine, types } from 'xstate';
 const checkoutMachine = createMachine({
   id: 'checkout',
   schemas: {
+    meta: types<{ '@statelyai.color': string }>(),
     events: {
       checkout: types<{}>(),
       next: types<{}>(),
@@ -265,12 +413,19 @@ const checkoutMachine = createMachine({
   },
   initial: 'cart',
   states: {
-    cart: { on: { checkout: { target: 'order' } } },
+    cart: {
+      meta: { '@statelyai.color': 'purple' },
+      on: { checkout: { target: 'order' } }
+    },
     order: {
       initial: 'address',
       states: {
-        address: { on: { next: { target: 'payment' } } },
+        address: {
+          meta: { '@statelyai.color': 'blue' },
+          on: { next: { target: 'payment' } }
+        },
         payment: {
+          meta: { '@statelyai.color': 'yellow' },
           on: {
             back: { target: 'address' },
             submit: { target: '#checkout.placed' }
@@ -279,7 +434,10 @@ const checkoutMachine = createMachine({
       },
       on: { cancel: { target: 'cart' } }
     },
-    placed: { type: 'final' }
+    placed: {
+      meta: { '@statelyai.color': 'green' },
+      type: 'final'
+    }
   }
 });
 ```
@@ -289,16 +447,16 @@ const checkoutMachine = createMachine({
 <details>
 <summary>Resume playback after reconnecting with a history state</summary>
 
-The [history state](https://stately.ai/docs/xstate/v6/history-states) remembers which child of `player` was active before the connection dropped. On the first connection, there is no history, so the player starts in `stopped`.
+The [history state](https://stately.ai/docs/xstate/v6/history-states) remembers which child of `player` was active before the connection dropped. On the first connection, the player starts in `stopped`.
 
-<a href="https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgY29ubmVjdGlvbk1hY2hpbmUgPSBjcmVhdGVNYWNoaW5lKHsKICBpZDogJ2Nvbm5lY3Rpb24nLAogIHNjaGVtYXM6IHsKICAgIGV2ZW50czogewogICAgICByZWNvbm5lY3Q6IHR5cGVzPHt9PigpLAogICAgICBkaXNjb25uZWN0OiB0eXBlczx7fT4oKSwKICAgICAgcGxheTogdHlwZXM8e30-KCksCiAgICAgIHN0b3A6IHR5cGVzPHt9PigpCiAgICB9CiAgfSwKICBpbml0aWFsOiAnb2ZmbGluZScsCiAgc3RhdGVzOiB7CiAgICBvZmZsaW5lOiB7IG9uOiB7IHJlY29ubmVjdDogeyB0YXJnZXQ6ICdwbGF5ZXIuaGlzdCcgfSB9IH0sCiAgICBwbGF5ZXI6IHsKICAgICAgaW5pdGlhbDogJ3N0b3BwZWQnLAogICAgICBzdGF0ZXM6IHsKICAgICAgICBzdG9wcGVkOiB7IG9uOiB7IHBsYXk6IHsgdGFyZ2V0OiAncGxheWluZycgfSB9IH0sCiAgICAgICAgcGxheWluZzogeyBvbjogeyBzdG9wOiB7IHRhcmdldDogJ3N0b3BwZWQnIH0gfSB9LAogICAgICAgIGhpc3Q6IHsgdHlwZTogJ2hpc3RvcnknLCB0YXJnZXQ6ICdzdG9wcGVkJyB9CiAgICAgIH0sCiAgICAgIG9uOiB7IGRpc2Nvbm5lY3Q6IHsgdGFyZ2V0OiAnb2ZmbGluZScgfSB9CiAgICB9CiAgfQp9KTs&amp;format=xstate&amp;mode=Simulate&amp;expanded=1">
+<a href="https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgY29ubmVjdGlvbk1hY2hpbmUgPSBjcmVhdGVNYWNoaW5lKHsKICBpZDogJ2Nvbm5lY3Rpb24nLAogIHNjaGVtYXM6IHsKICAgIG1ldGE6IHR5cGVzPHsgJ0BzdGF0ZWx5YWkuY29sb3InOiBzdHJpbmcgfT4oKSwKICAgIGV2ZW50czogewogICAgICBjb25uZWN0OiB0eXBlczx7fT4oKSwKICAgICAgZGlzY29ubmVjdDogdHlwZXM8e30-KCksCiAgICAgIHBsYXk6IHR5cGVzPHt9PigpLAogICAgICBzdG9wOiB0eXBlczx7fT4oKQogICAgfQogIH0sCiAgaW5pdGlhbDogJ29mZmxpbmUnLAogIHN0YXRlczogewogICAgb2ZmbGluZTogewogICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ29yYW5nZScgfSwKICAgICAgb246IHsgY29ubmVjdDogeyB0YXJnZXQ6ICdwbGF5ZXIuaGlzdCcgfSB9CiAgICB9LAogICAgcGxheWVyOiB7CiAgICAgIGluaXRpYWw6ICdzdG9wcGVkJywKICAgICAgc3RhdGVzOiB7CiAgICAgICAgc3RvcHBlZDogewogICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdwdXJwbGUnIH0sCiAgICAgICAgICBvbjogeyBwbGF5OiB7IHRhcmdldDogJ3BsYXlpbmcnIH0gfQogICAgICAgIH0sCiAgICAgICAgcGxheWluZzogewogICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdncmVlbicgfSwKICAgICAgICAgIG9uOiB7IHN0b3A6IHsgdGFyZ2V0OiAnc3RvcHBlZCcgfSB9CiAgICAgICAgfSwKICAgICAgICBoaXN0OiB7IHR5cGU6ICdoaXN0b3J5JywgdGFyZ2V0OiAnc3RvcHBlZCcgfQogICAgICB9LAogICAgICBvbjogeyBkaXNjb25uZWN0OiB7IHRhcmdldDogJ29mZmxpbmUnIH0gfQogICAgfQogIH0KfSk7&amp;format=xstate&amp;mode=Simulate&amp;expanded=1">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/connection-dark.png">
-    <img src=".github/readme/connection-light.png" width="450" alt="After reconnecting, the player resumes in playing instead of starting over.">
+    <img src=".github/readme/connection-light.png" width="490" alt="After reconnecting, the player resumes in playing instead of starting over.">
   </picture>
 </a>
 
-[Simulate a lost connection][connection]. Send `reconnect`, `play`, `disconnect`, then `reconnect`.
+[Simulate a lost connection][connection]. Send `connect`, `play`, `disconnect`, then `connect` again.
 
 ```ts
 import { createMachine, types } from 'xstate';
@@ -306,8 +464,9 @@ import { createMachine, types } from 'xstate';
 const connectionMachine = createMachine({
   id: 'connection',
   schemas: {
+    meta: types<{ '@statelyai.color': string }>(),
     events: {
-      reconnect: types<{}>(),
+      connect: types<{}>(),
       disconnect: types<{}>(),
       play: types<{}>(),
       stop: types<{}>()
@@ -315,12 +474,21 @@ const connectionMachine = createMachine({
   },
   initial: 'offline',
   states: {
-    offline: { on: { reconnect: { target: 'player.hist' } } },
+    offline: {
+      meta: { '@statelyai.color': 'orange' },
+      on: { connect: { target: 'player.hist' } }
+    },
     player: {
       initial: 'stopped',
       states: {
-        stopped: { on: { play: { target: 'playing' } } },
-        playing: { on: { stop: { target: 'stopped' } } },
+        stopped: {
+          meta: { '@statelyai.color': 'purple' },
+          on: { play: { target: 'playing' } }
+        },
+        playing: {
+          meta: { '@statelyai.color': 'green' },
+          on: { stop: { target: 'stopped' } }
+        },
         hist: { type: 'history', target: 'stopped' }
       },
       on: { disconnect: { target: 'offline' } }
@@ -333,56 +501,62 @@ const connectionMachine = createMachine({
 
 ## Edit a machine in Stately Studio
 
-Select **Edit a copy** when available to open a separate machine in your local workspace. Editing requires sign-in and permission to edit. The shared example stays unchanged.
+[Open the publishing machine][publish] and select **Edit a copy**. Sign in if prompted. Open **Code** to see the TypeScript beside your diagram.
 
-To visualize your own code, select **New machine** in Stately Studio and paste your machine definition. You can also open machines from the [Stately VS Code extension](https://marketplace.visualstudio.com/items?itemName=statelyai.stately-vscode).
+<a href="https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlQWN0b3IsIGNyZWF0ZU1hY2hpbmUsIHR5cGVzIH0gZnJvbSAneHN0YXRlJzsKCmNvbnN0IHB1Ymxpc2hNYWNoaW5lID0gY3JlYXRlTWFjaGluZSh7CiAgaWQ6ICdwdWJsaXNoJywKICBzY2hlbWFzOiB7CiAgICBtZXRhOiB0eXBlczx7ICdAc3RhdGVseWFpLmNvbG9yJzogc3RyaW5nIH0-KCksCiAgICBldmVudHM6IHsKICAgICAgZmFpbDogdHlwZXM8e30-KCksCiAgICAgIHJldHJ5OiB0eXBlczx7fT4oKSwKICAgICAgZmluaXNoOiB0eXBlczx7fT4oKSwKICAgICAgYXBwcm92ZTogdHlwZXM8e30-KCksCiAgICAgIHJlamVjdDogdHlwZXM8e30-KCksCiAgICAgIHJldmlzZTogdHlwZXM8e30-KCkKICAgIH0KICB9LAogIGluaXRpYWw6ICdwcmVwYXJpbmcnLAogIHN0YXRlczogewogICAgcHJlcGFyaW5nOiB7CiAgICAgIHR5cGU6ICdwYXJhbGxlbCcsCiAgICAgIHN0YXRlczogewogICAgICAgIHVwbG9hZDogewogICAgICAgICAgaW5pdGlhbDogJ3VwbG9hZGluZycsCiAgICAgICAgICBzdGF0ZXM6IHsKICAgICAgICAgICAgdXBsb2FkaW5nOiB7CiAgICAgICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdibHVlJyB9LAogICAgICAgICAgICAgIG9uOiB7CiAgICAgICAgICAgICAgICBmYWlsOiB7IHRhcmdldDogJ2ZhaWxlZCcgfSwKICAgICAgICAgICAgICAgIGZpbmlzaDogeyB0YXJnZXQ6ICd1cGxvYWRlZCcgfQogICAgICAgICAgICAgIH0KICAgICAgICAgICAgfSwKICAgICAgICAgICAgZmFpbGVkOiB7CiAgICAgICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdyZWQnIH0sCiAgICAgICAgICAgICAgb246IHsgcmV0cnk6IHsgdGFyZ2V0OiAndXBsb2FkaW5nJyB9IH0KICAgICAgICAgICAgfSwKICAgICAgICAgICAgdXBsb2FkZWQ6IHsKICAgICAgICAgICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ2dyZWVuJyB9LAogICAgICAgICAgICAgIHR5cGU6ICdmaW5hbCcKICAgICAgICAgICAgfQogICAgICAgICAgfQogICAgICAgIH0sCiAgICAgICAgcmV2aWV3OiB7CiAgICAgICAgICBpbml0aWFsOiAncGVuZGluZycsCiAgICAgICAgICBzdGF0ZXM6IHsKICAgICAgICAgICAgcGVuZGluZzogewogICAgICAgICAgICAgIG1ldGE6IHsgJ0BzdGF0ZWx5YWkuY29sb3InOiAneWVsbG93JyB9LAogICAgICAgICAgICAgIG9uOiB7CiAgICAgICAgICAgICAgICBhcHByb3ZlOiB7IHRhcmdldDogJ2FwcHJvdmVkJyB9LAogICAgICAgICAgICAgICAgcmVqZWN0OiB7IHRhcmdldDogJ2NoYW5nZXMnIH0KICAgICAgICAgICAgICB9CiAgICAgICAgICAgIH0sCiAgICAgICAgICAgIGNoYW5nZXM6IHsKICAgICAgICAgICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ29yYW5nZScgfSwKICAgICAgICAgICAgICBvbjogeyByZXZpc2U6IHsgdGFyZ2V0OiAncGVuZGluZycgfSB9CiAgICAgICAgICAgIH0sCiAgICAgICAgICAgIGFwcHJvdmVkOiB7CiAgICAgICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICd0ZWFsJyB9LAogICAgICAgICAgICAgIHR5cGU6ICdmaW5hbCcKICAgICAgICAgICAgfQogICAgICAgICAgfQogICAgICAgIH0KICAgICAgfSwKICAgICAgb25Eb25lOiB7IHRhcmdldDogJ3B1Ymxpc2hlZCcgfQogICAgfSwKICAgIHB1Ymxpc2hlZDogewogICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ3B1cnBsZScgfSwKICAgICAgdHlwZTogJ2ZpbmFsJwogICAgfQogIH0KfSk7&amp;format=xstate&amp;mode=Simulate&amp;expanded=1">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/studio-dark.png">
+    <img src=".github/readme/studio-light.png" width="960" alt="Stately Studio showing the TypeScript for the publishing machine beside the editable upload and review states.">
+  </picture>
+</a>
 
-[Configuration reference](https://stately.ai/docs/xstate/v6/configuration) · [More examples](https://github.com/statelyai/xstate/tree/next/examples) · [Discord](https://discord.gg/xstate)
+Try renaming `changes` to `needsRevision` in the diagram. Check the target of `reject` in the code. Your edits stay in your copy.
 
-## Choose a package
+You can also paste your own machine into **New machine** or open it with the [Stately VS Code extension](https://marketplace.visualstudio.com/items?itemName=statelyai.stately-vscode).
 
-<!-- Package selection and store example from docs/choose-xstate.md and packages/xstate-store/README.md. -->
+## Type safety and durable execution
 
-Use `xstate` when states determine which events are allowed or when actors coordinate work. For a flat transition table, see [`xstate/fsm`](https://stately.ai/docs/xstate/v6/fsm).
+<!-- Public APIs and experimental contracts from packages/core/src/index.ts, docs/typescript.md, docs/configuration.md, docs/transitions.md and docs/durable-execution.md. -->
 
-If events update shared data without state-dependent rules, start with [`@xstate/store`](https://github.com/statelyai/xstate/tree/next/packages/xstate-store). It works independently of XState.
+Define event payloads and context with [`schemas`](https://stately.ai/docs/xstate/v6/typescript). Use `types<T>()` for TypeScript inference. For [runtime validation](https://stately.ai/docs/xstate/v6/typescript#runtime-validation), use a Standard Schema library such as Zod and enable `standardSchemaValidator()`.
 
-<details>
-<summary>Update a counter with @xstate/store</summary>
+[Invariants](https://stately.ai/docs/xstate/v6/configuration#machine-invariants) check rules after the machine settles. [`ensures`](https://stately.ai/docs/xstate/v6/transitions#postconditions) checks the result of a specific transition.
 
-```ts
-import { createStore } from '@xstate/store';
+[XState Durable](https://stately.ai/docs/xstate/v6/durable-execution) runs machines on a workflow host that persists progress, manages timers, and resumes work after a restart.
 
-const counter = createStore({
-  context: { count: 0 },
-  on: {
-    increment: (context, event: { by: number }) => ({
-      count: context.count + event.by
-    })
-  }
-});
+Runtime validation, invariants, `ensures`, and `xstate/durable` are experimental.
 
-counter.trigger.increment({ by: 2 });
-```
+[Configuration](https://stately.ai/docs/xstate/v6/configuration) · [Inspect actors](https://stately.ai/docs/xstate/v6/inspect-actor-systems) · [More examples](https://github.com/statelyai/xstate/tree/next/examples) · [Discord](https://discord.gg/xstate)
 
-</details>
+## Frameworks
 
-## Frameworks and packages
+<!-- Actor and Store bindings from packages/*/package.json, docs/frameworks.md and packages/xstate-store/docs/frameworks.md. -->
 
-<!-- Framework integrations and companion packages from packages/*/package.json and docs/frameworks.md. -->
+Use an [actor binding](https://stately.ai/docs/xstate/v6/frameworks) to run a machine in a component. Use a [Store binding](https://stately.ai/docs/xstate/v6/store/frameworks) to subscribe to an `@xstate/store` instance.
 
-Use the same machine with [React](https://github.com/statelyai/xstate/tree/next/packages/xstate-react), [Vue](https://github.com/statelyai/xstate/tree/next/packages/xstate-vue), [Svelte](https://github.com/statelyai/xstate/tree/next/packages/xstate-svelte), or [Solid](https://github.com/statelyai/xstate/tree/next/packages/xstate-solid). See the [framework guide](https://stately.ai/docs/xstate/v6/frameworks).
+| Framework | XState actors | XState Store |
+| --- | --- | --- |
+| React | [`@xstate/react`](https://stately.ai/docs/xstate/v6/react/use-machine) | [`@xstate/store-react`](https://github.com/statelyai/xstate/tree/next/packages/xstate-store-react) |
+| Vue | [`@xstate/vue`](https://stately.ai/docs/xstate/v6/vue/use-machine) | [`@xstate/store-vue`](https://github.com/statelyai/xstate/tree/next/packages/xstate-store-vue) |
+| Svelte | [`@xstate/svelte`](https://stately.ai/docs/xstate/v6/svelte/use-machine) | [`@xstate/store-svelte`](https://github.com/statelyai/xstate/tree/next/packages/xstate-store-svelte) |
+| Solid | [`@xstate/solid`](https://stately.ai/docs/xstate/v6/solid/use-machine) | [`@xstate/store-solid`](https://github.com/statelyai/xstate/tree/next/packages/xstate-store-solid) |
+| Angular | Use [`subscribe`](https://stately.ai/docs/xstate/v6/listen-and-subscribe) | [`@xstate/store-angular`](https://github.com/statelyai/xstate/tree/next/packages/xstate-store-angular) |
+| Preact | Use [`subscribe`](https://stately.ai/docs/xstate/v6/listen-and-subscribe) | [`@xstate/store-preact`](https://github.com/statelyai/xstate/tree/next/packages/xstate-store-preact) |
+
+## Packages
+
+<!-- Companion packages from packages/*/package.json. Model-based testing from docs/model-based-testing.md. -->
 
 | Package | Use it for |
 | --- | --- |
 | [`xstate`](#quick-start) | Statecharts, actors, and orchestration |
 | [`xstate/fsm`](https://stately.ai/docs/xstate/v6/fsm) | Flat finite state machines with pure transitions |
-| [`@xstate/store`](https://github.com/statelyai/xstate/tree/next/packages/xstate-store) | Standalone event-based stores and reactive atoms |
+| [`@xstate/store`](https://stately.ai/docs/xstate/v6/store/quick-start) | Standalone event-based stores and reactive atoms |
 | [`@xstate/effect`](https://github.com/statelyai/xstate/tree/next/packages/xstate-effect) | Effect 4 integration for actors, schemas, and streams |
 | [`@xstate/webmcp`](https://github.com/statelyai/xstate/tree/next/packages/xstate-webmcp) | Exposing actors and stores as WebMCP tools |
 | [`@xstate/scxml`](https://stately.ai/docs/xstate/v6/scxml) | Creating machines from SCXML documents |
 | [`@statelyai/sdk/inspect`](https://stately.ai/docs/xstate/v6/migrate-inspector) | Observing actor events and snapshots |
-| [`@statelyai/test`](https://github.com/statelyai/test) | Model-based and property-based testing of apps |
+| [`@statelyai/test`](https://github.com/statelyai/test) | [Model-based testing](https://stately.ai/docs/xstate/v6/model-based-testing) of an app against a machine |
 
 ### Templates
 
@@ -423,8 +597,9 @@ Each integration release updates its peer dependency range to include the latest
 
 <!-- Versioned Studio sources match the TypeScript examples above. See scripts/check-packed-consumer.mjs. -->
 
+[publish]: https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlQWN0b3IsIGNyZWF0ZU1hY2hpbmUsIHR5cGVzIH0gZnJvbSAneHN0YXRlJzsKCmNvbnN0IHB1Ymxpc2hNYWNoaW5lID0gY3JlYXRlTWFjaGluZSh7CiAgaWQ6ICdwdWJsaXNoJywKICBzY2hlbWFzOiB7CiAgICBtZXRhOiB0eXBlczx7ICdAc3RhdGVseWFpLmNvbG9yJzogc3RyaW5nIH0-KCksCiAgICBldmVudHM6IHsKICAgICAgZmFpbDogdHlwZXM8e30-KCksCiAgICAgIHJldHJ5OiB0eXBlczx7fT4oKSwKICAgICAgZmluaXNoOiB0eXBlczx7fT4oKSwKICAgICAgYXBwcm92ZTogdHlwZXM8e30-KCksCiAgICAgIHJlamVjdDogdHlwZXM8e30-KCksCiAgICAgIHJldmlzZTogdHlwZXM8e30-KCkKICAgIH0KICB9LAogIGluaXRpYWw6ICdwcmVwYXJpbmcnLAogIHN0YXRlczogewogICAgcHJlcGFyaW5nOiB7CiAgICAgIHR5cGU6ICdwYXJhbGxlbCcsCiAgICAgIHN0YXRlczogewogICAgICAgIHVwbG9hZDogewogICAgICAgICAgaW5pdGlhbDogJ3VwbG9hZGluZycsCiAgICAgICAgICBzdGF0ZXM6IHsKICAgICAgICAgICAgdXBsb2FkaW5nOiB7CiAgICAgICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdibHVlJyB9LAogICAgICAgICAgICAgIG9uOiB7CiAgICAgICAgICAgICAgICBmYWlsOiB7IHRhcmdldDogJ2ZhaWxlZCcgfSwKICAgICAgICAgICAgICAgIGZpbmlzaDogeyB0YXJnZXQ6ICd1cGxvYWRlZCcgfQogICAgICAgICAgICAgIH0KICAgICAgICAgICAgfSwKICAgICAgICAgICAgZmFpbGVkOiB7CiAgICAgICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdyZWQnIH0sCiAgICAgICAgICAgICAgb246IHsgcmV0cnk6IHsgdGFyZ2V0OiAndXBsb2FkaW5nJyB9IH0KICAgICAgICAgICAgfSwKICAgICAgICAgICAgdXBsb2FkZWQ6IHsKICAgICAgICAgICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ2dyZWVuJyB9LAogICAgICAgICAgICAgIHR5cGU6ICdmaW5hbCcKICAgICAgICAgICAgfQogICAgICAgICAgfQogICAgICAgIH0sCiAgICAgICAgcmV2aWV3OiB7CiAgICAgICAgICBpbml0aWFsOiAncGVuZGluZycsCiAgICAgICAgICBzdGF0ZXM6IHsKICAgICAgICAgICAgcGVuZGluZzogewogICAgICAgICAgICAgIG1ldGE6IHsgJ0BzdGF0ZWx5YWkuY29sb3InOiAneWVsbG93JyB9LAogICAgICAgICAgICAgIG9uOiB7CiAgICAgICAgICAgICAgICBhcHByb3ZlOiB7IHRhcmdldDogJ2FwcHJvdmVkJyB9LAogICAgICAgICAgICAgICAgcmVqZWN0OiB7IHRhcmdldDogJ2NoYW5nZXMnIH0KICAgICAgICAgICAgICB9CiAgICAgICAgICAgIH0sCiAgICAgICAgICAgIGNoYW5nZXM6IHsKICAgICAgICAgICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ29yYW5nZScgfSwKICAgICAgICAgICAgICBvbjogeyByZXZpc2U6IHsgdGFyZ2V0OiAncGVuZGluZycgfSB9CiAgICAgICAgICAgIH0sCiAgICAgICAgICAgIGFwcHJvdmVkOiB7CiAgICAgICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICd0ZWFsJyB9LAogICAgICAgICAgICAgIHR5cGU6ICdmaW5hbCcKICAgICAgICAgICAgfQogICAgICAgICAgfQogICAgICAgIH0KICAgICAgfSwKICAgICAgb25Eb25lOiB7IHRhcmdldDogJ3B1Ymxpc2hlZCcgfQogICAgfSwKICAgIHB1Ymxpc2hlZDogewogICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ3B1cnBsZScgfSwKICAgICAgdHlwZTogJ2ZpbmFsJwogICAgfQogIH0KfSk7&format=xstate&mode=Simulate&expanded=1
 [player]: https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlQWN0b3IsIGNyZWF0ZU1hY2hpbmUsIHR5cGVzIH0gZnJvbSAneHN0YXRlJzsKCmNvbnN0IHBsYXllck1hY2hpbmUgPSBjcmVhdGVNYWNoaW5lKHsKICBpZDogJ3BsYXllcicsCiAgc2NoZW1hczogewogICAgZXZlbnRzOiB7CiAgICAgIHBsYXk6IHR5cGVzPHt9PigpLAogICAgICBwYXVzZTogdHlwZXM8e30-KCksCiAgICAgIHN0b3A6IHR5cGVzPHt9PigpCiAgICB9CiAgfSwKICBpbml0aWFsOiAnc3RvcHBlZCcsCiAgc3RhdGVzOiB7CiAgICBzdG9wcGVkOiB7CiAgICAgIG9uOiB7IHBsYXk6IHsgdGFyZ2V0OiAncGxheWluZycgfSB9CiAgICB9LAogICAgcGxheWluZzogewogICAgICBvbjogewogICAgICAgIHBhdXNlOiB7IHRhcmdldDogJ3BhdXNlZCcgfSwKICAgICAgICBzdG9wOiB7IHRhcmdldDogJ3N0b3BwZWQnIH0KICAgICAgfQogICAgfSwKICAgIHBhdXNlZDogewogICAgICBvbjogewogICAgICAgIHBsYXk6IHsgdGFyZ2V0OiAncGxheWluZycgfSwKICAgICAgICBzdG9wOiB7IHRhcmdldDogJ3N0b3BwZWQnIH0KICAgICAgfQogICAgfQogIH0KfSk7&format=xstate&mode=Simulate&expanded=1
-[upload]: https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlQXN5bmNMb2dpYywgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgdXBsb2FkID0gY3JlYXRlQXN5bmNMb2dpYyh7CiAgcnVuOiBhc3luYyAoeyBzaWduYWwgfSkgPT4gewogICAgY29uc3QgcmVzcG9uc2UgPSBhd2FpdCBmZXRjaCgnL3VwbG9hZCcsIHsKICAgICAgbWV0aG9kOiAnUE9TVCcsCiAgICAgIGJvZHk6IG5ldyBCbG9iKFsnSGVsbG8nXSksCiAgICAgIHNpZ25hbAogICAgfSk7CiAgICBpZiAoIXJlc3BvbnNlLm9rKSB0aHJvdyBuZXcgRXJyb3IoJ1VwbG9hZCBmYWlsZWQnKTsKICB9Cn0pOwoKY29uc3QgdXBsb2FkTWFjaGluZSA9IGNyZWF0ZU1hY2hpbmUoewogIGlkOiAndXBsb2FkJywKICBzY2hlbWFzOiB7CiAgICBjb250ZXh0OiB0eXBlczx7IHJldHJpZXM6IG51bWJlciB9PigpLAogICAgZXZlbnRzOiB7CiAgICAgIHJldHJ5OiB0eXBlczx7fT4oKQogICAgfQogIH0sCiAgY29udGV4dDogeyByZXRyaWVzOiAwIH0sCiAgaW5pdGlhbDogJ3VwbG9hZGluZycsCiAgc3RhdGVzOiB7CiAgICB1cGxvYWRpbmc6IHsKICAgICAgaW52b2tlOiB7CiAgICAgICAgc3JjOiB1cGxvYWQsCiAgICAgICAgb25Eb25lOiB7IHRhcmdldDogJ2NvbXBsZXRlJyB9LAogICAgICAgIG9uRXJyb3I6IHsgdGFyZ2V0OiAnZmFpbGVkJyB9CiAgICAgIH0KICAgIH0sCiAgICBmYWlsZWQ6IHsKICAgICAgb246IHsKICAgICAgICByZXRyeTogKHsgY29udGV4dCB9KSA9PiAoewogICAgICAgICAgdGFyZ2V0OiAndXBsb2FkaW5nJywKICAgICAgICAgIGNvbnRleHQ6IHsgcmV0cmllczogY29udGV4dC5yZXRyaWVzICsgMSB9LAogICAgICAgICAgZW5zdXJlczogewogICAgICAgICAgICBjb3VudGVkT25jZTogKHsgYmVmb3JlLCBhZnRlciB9KSA9PgogICAgICAgICAgICAgIGFmdGVyLmNvbnRleHQucmV0cmllcyA9PT0gYmVmb3JlLmNvbnRleHQucmV0cmllcyArIDEKICAgICAgICAgIH0KICAgICAgICB9KQogICAgICB9CiAgICB9LAogICAgY29tcGxldGU6IHsgdHlwZTogJ2ZpbmFsJyB9CiAgfQp9KTs&format=xstate&mode=Simulate&expanded=1
-[call]: https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgY2FsbE1hY2hpbmUgPSBjcmVhdGVNYWNoaW5lKHsKICBpZDogJ2NhbGwnLAogIHNjaGVtYXM6IHsKICAgIGV2ZW50czogewogICAgICBtdXRlOiB0eXBlczx7fT4oKSwKICAgICAgdW5tdXRlOiB0eXBlczx7fT4oKSwKICAgICAgZW5hYmxlOiB0eXBlczx7fT4oKSwKICAgICAgZGlzYWJsZTogdHlwZXM8e30-KCkKICAgIH0KICB9LAogIHR5cGU6ICdwYXJhbGxlbCcsCiAgc3RhdGVzOiB7CiAgICBtaWNyb3Bob25lOiB7CiAgICAgIGluaXRpYWw6ICdsaXZlJywKICAgICAgc3RhdGVzOiB7CiAgICAgICAgbGl2ZTogeyBvbjogeyBtdXRlOiB7IHRhcmdldDogJ211dGVkJyB9IH0gfSwKICAgICAgICBtdXRlZDogeyBvbjogeyB1bm11dGU6IHsgdGFyZ2V0OiAnbGl2ZScgfSB9IH0KICAgICAgfQogICAgfSwKICAgIGNhbWVyYTogewogICAgICBpbml0aWFsOiAnb2ZmJywKICAgICAgc3RhdGVzOiB7CiAgICAgICAgb2ZmOiB7IG9uOiB7IGVuYWJsZTogeyB0YXJnZXQ6ICdvbicgfSB9IH0sCiAgICAgICAgb246IHsgb246IHsgZGlzYWJsZTogeyB0YXJnZXQ6ICdvZmYnIH0gfSB9CiAgICAgIH0KICAgIH0KICB9Cn0pOw&format=xstate&mode=Simulate&expanded=1
-[checkout]: https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgY2hlY2tvdXRNYWNoaW5lID0gY3JlYXRlTWFjaGluZSh7CiAgaWQ6ICdjaGVja291dCcsCiAgc2NoZW1hczogewogICAgZXZlbnRzOiB7CiAgICAgIGNoZWNrb3V0OiB0eXBlczx7fT4oKSwKICAgICAgbmV4dDogdHlwZXM8e30-KCksCiAgICAgIGJhY2s6IHR5cGVzPHt9PigpLAogICAgICBzdWJtaXQ6IHR5cGVzPHt9PigpLAogICAgICBjYW5jZWw6IHR5cGVzPHt9PigpCiAgICB9CiAgfSwKICBpbml0aWFsOiAnY2FydCcsCiAgc3RhdGVzOiB7CiAgICBjYXJ0OiB7IG9uOiB7IGNoZWNrb3V0OiB7IHRhcmdldDogJ29yZGVyJyB9IH0gfSwKICAgIG9yZGVyOiB7CiAgICAgIGluaXRpYWw6ICdhZGRyZXNzJywKICAgICAgc3RhdGVzOiB7CiAgICAgICAgYWRkcmVzczogeyBvbjogeyBuZXh0OiB7IHRhcmdldDogJ3BheW1lbnQnIH0gfSB9LAogICAgICAgIHBheW1lbnQ6IHsKICAgICAgICAgIG9uOiB7CiAgICAgICAgICAgIGJhY2s6IHsgdGFyZ2V0OiAnYWRkcmVzcycgfSwKICAgICAgICAgICAgc3VibWl0OiB7IHRhcmdldDogJyNjaGVja291dC5wbGFjZWQnIH0KICAgICAgICAgIH0KICAgICAgICB9CiAgICAgIH0sCiAgICAgIG9uOiB7IGNhbmNlbDogeyB0YXJnZXQ6ICdjYXJ0JyB9IH0KICAgIH0sCiAgICBwbGFjZWQ6IHsgdHlwZTogJ2ZpbmFsJyB9CiAgfQp9KTs&format=xstate&mode=Simulate&expanded=1
-[connection]: https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgY29ubmVjdGlvbk1hY2hpbmUgPSBjcmVhdGVNYWNoaW5lKHsKICBpZDogJ2Nvbm5lY3Rpb24nLAogIHNjaGVtYXM6IHsKICAgIGV2ZW50czogewogICAgICByZWNvbm5lY3Q6IHR5cGVzPHt9PigpLAogICAgICBkaXNjb25uZWN0OiB0eXBlczx7fT4oKSwKICAgICAgcGxheTogdHlwZXM8e30-KCksCiAgICAgIHN0b3A6IHR5cGVzPHt9PigpCiAgICB9CiAgfSwKICBpbml0aWFsOiAnb2ZmbGluZScsCiAgc3RhdGVzOiB7CiAgICBvZmZsaW5lOiB7IG9uOiB7IHJlY29ubmVjdDogeyB0YXJnZXQ6ICdwbGF5ZXIuaGlzdCcgfSB9IH0sCiAgICBwbGF5ZXI6IHsKICAgICAgaW5pdGlhbDogJ3N0b3BwZWQnLAogICAgICBzdGF0ZXM6IHsKICAgICAgICBzdG9wcGVkOiB7IG9uOiB7IHBsYXk6IHsgdGFyZ2V0OiAncGxheWluZycgfSB9IH0sCiAgICAgICAgcGxheWluZzogeyBvbjogeyBzdG9wOiB7IHRhcmdldDogJ3N0b3BwZWQnIH0gfSB9LAogICAgICAgIGhpc3Q6IHsgdHlwZTogJ2hpc3RvcnknLCB0YXJnZXQ6ICdzdG9wcGVkJyB9CiAgICAgIH0sCiAgICAgIG9uOiB7IGRpc2Nvbm5lY3Q6IHsgdGFyZ2V0OiAnb2ZmbGluZScgfSB9CiAgICB9CiAgfQp9KTs&format=xstate&mode=Simulate&expanded=1
+[upload]: https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlQXN5bmNMb2dpYywgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgdXBsb2FkID0gY3JlYXRlQXN5bmNMb2dpYyh7CiAgcnVuOiBhc3luYyAoeyBzaWduYWwgfSkgPT4gewogICAgY29uc3QgcmVzcG9uc2UgPSBhd2FpdCBmZXRjaCgnL3VwbG9hZCcsIHsKICAgICAgbWV0aG9kOiAnUE9TVCcsCiAgICAgIGJvZHk6IG5ldyBCbG9iKFsnSGVsbG8nXSksCiAgICAgIHNpZ25hbAogICAgfSk7CiAgICBpZiAoIXJlc3BvbnNlLm9rKSB0aHJvdyBuZXcgRXJyb3IoJ1VwbG9hZCBmYWlsZWQnKTsKICB9Cn0pOwoKY29uc3QgdXBsb2FkTWFjaGluZSA9IGNyZWF0ZU1hY2hpbmUoewogIGlkOiAndXBsb2FkJywKICBzY2hlbWFzOiB7CiAgICBtZXRhOiB0eXBlczx7ICdAc3RhdGVseWFpLmNvbG9yJzogc3RyaW5nIH0-KCksCiAgICBjb250ZXh0OiB0eXBlczx7IHJldHJpZXM6IG51bWJlciB9PigpLAogICAgZXZlbnRzOiB7CiAgICAgIGNhbmNlbDogdHlwZXM8e30-KCksCiAgICAgIHJldHJ5OiB0eXBlczx7fT4oKQogICAgfQogIH0sCiAgY29udGV4dDogeyByZXRyaWVzOiAwIH0sCiAgaW5pdGlhbDogJ3VwbG9hZGluZycsCiAgc3RhdGVzOiB7CiAgICB1cGxvYWRpbmc6IHsKICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdibHVlJyB9LAogICAgICBpbnZva2U6IHsKICAgICAgICBpZDogJ3VwbG9hZEZpbGUnLAogICAgICAgIHNyYzogdXBsb2FkLAogICAgICAgIG9uRG9uZTogeyB0YXJnZXQ6ICdjb21wbGV0ZScgfSwKICAgICAgICBvbkVycm9yOiB7IHRhcmdldDogJ2ZhaWxlZCcgfQogICAgICB9LAogICAgICBvbjogeyBjYW5jZWw6IHsgdGFyZ2V0OiAnY2FuY2VsbGVkJyB9IH0KICAgIH0sCiAgICBjYW5jZWxsZWQ6IHsKICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdvcmFuZ2UnIH0sCiAgICAgIHR5cGU6ICdmaW5hbCcKICAgIH0sCiAgICBmYWlsZWQ6IHsKICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdyZWQnIH0sCiAgICAgIG9uOiB7CiAgICAgICAgcmV0cnk6ICh7IGNvbnRleHQgfSkgPT4gKHsKICAgICAgICAgIHRhcmdldDogJ3VwbG9hZGluZycsCiAgICAgICAgICBjb250ZXh0OiB7IHJldHJpZXM6IGNvbnRleHQucmV0cmllcyArIDEgfSwKICAgICAgICAgIGVuc3VyZXM6IHsKICAgICAgICAgICAgY291bnRlZE9uY2U6ICh7IGJlZm9yZSwgYWZ0ZXIgfSkgPT4KICAgICAgICAgICAgICBhZnRlci5jb250ZXh0LnJldHJpZXMgPT09IGJlZm9yZS5jb250ZXh0LnJldHJpZXMgKyAxCiAgICAgICAgICB9CiAgICAgICAgfSkKICAgICAgfQogICAgfSwKICAgIGNvbXBsZXRlOiB7CiAgICAgIG1ldGE6IHsgJ0BzdGF0ZWx5YWkuY29sb3InOiAnZ3JlZW4nIH0sCiAgICAgIHR5cGU6ICdmaW5hbCcKICAgIH0KICB9Cn0pOw&format=xstate&mode=Simulate&expanded=1
+[call]: https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgY2FsbE1hY2hpbmUgPSBjcmVhdGVNYWNoaW5lKHsKICBpZDogJ2NhbGwnLAogIHNjaGVtYXM6IHsKICAgIG1ldGE6IHR5cGVzPHsgJ0BzdGF0ZWx5YWkuY29sb3InOiBzdHJpbmcgfT4oKSwKICAgIGV2ZW50czogewogICAgICBtdXRlOiB0eXBlczx7fT4oKSwKICAgICAgdW5tdXRlOiB0eXBlczx7fT4oKSwKICAgICAgZW5hYmxlOiB0eXBlczx7fT4oKSwKICAgICAgZGlzYWJsZTogdHlwZXM8e30-KCkKICAgIH0KICB9LAogIHR5cGU6ICdwYXJhbGxlbCcsCiAgc3RhdGVzOiB7CiAgICBtaWNyb3Bob25lOiB7CiAgICAgIGluaXRpYWw6ICdsaXZlJywKICAgICAgc3RhdGVzOiB7CiAgICAgICAgbGl2ZTogewogICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICd0ZWFsJyB9LAogICAgICAgICAgb246IHsgbXV0ZTogeyB0YXJnZXQ6ICdtdXRlZCcgfSB9CiAgICAgICAgfSwKICAgICAgICBtdXRlZDogewogICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdvcmFuZ2UnIH0sCiAgICAgICAgICBvbjogeyB1bm11dGU6IHsgdGFyZ2V0OiAnbGl2ZScgfSB9CiAgICAgICAgfQogICAgICB9CiAgICB9LAogICAgY2FtZXJhOiB7CiAgICAgIGluaXRpYWw6ICdvZmYnLAogICAgICBzdGF0ZXM6IHsKICAgICAgICBvZmY6IHsKICAgICAgICAgIG1ldGE6IHsgJ0BzdGF0ZWx5YWkuY29sb3InOiAncHVycGxlJyB9LAogICAgICAgICAgb246IHsgZW5hYmxlOiB7IHRhcmdldDogJ29uJyB9IH0KICAgICAgICB9LAogICAgICAgIG9uOiB7CiAgICAgICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ2dyZWVuJyB9LAogICAgICAgICAgb246IHsgZGlzYWJsZTogeyB0YXJnZXQ6ICdvZmYnIH0gfQogICAgICAgIH0KICAgICAgfQogICAgfQogIH0KfSk7&format=xstate&mode=Simulate&expanded=1
+[checkout]: https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgY2hlY2tvdXRNYWNoaW5lID0gY3JlYXRlTWFjaGluZSh7CiAgaWQ6ICdjaGVja291dCcsCiAgc2NoZW1hczogewogICAgbWV0YTogdHlwZXM8eyAnQHN0YXRlbHlhaS5jb2xvcic6IHN0cmluZyB9PigpLAogICAgZXZlbnRzOiB7CiAgICAgIGNoZWNrb3V0OiB0eXBlczx7fT4oKSwKICAgICAgbmV4dDogdHlwZXM8e30-KCksCiAgICAgIGJhY2s6IHR5cGVzPHt9PigpLAogICAgICBzdWJtaXQ6IHR5cGVzPHt9PigpLAogICAgICBjYW5jZWw6IHR5cGVzPHt9PigpCiAgICB9CiAgfSwKICBpbml0aWFsOiAnY2FydCcsCiAgc3RhdGVzOiB7CiAgICBjYXJ0OiB7CiAgICAgIG1ldGE6IHsgJ0BzdGF0ZWx5YWkuY29sb3InOiAncHVycGxlJyB9LAogICAgICBvbjogeyBjaGVja291dDogeyB0YXJnZXQ6ICdvcmRlcicgfSB9CiAgICB9LAogICAgb3JkZXI6IHsKICAgICAgaW5pdGlhbDogJ2FkZHJlc3MnLAogICAgICBzdGF0ZXM6IHsKICAgICAgICBhZGRyZXNzOiB7CiAgICAgICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ2JsdWUnIH0sCiAgICAgICAgICBvbjogeyBuZXh0OiB7IHRhcmdldDogJ3BheW1lbnQnIH0gfQogICAgICAgIH0sCiAgICAgICAgcGF5bWVudDogewogICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICd5ZWxsb3cnIH0sCiAgICAgICAgICBvbjogewogICAgICAgICAgICBiYWNrOiB7IHRhcmdldDogJ2FkZHJlc3MnIH0sCiAgICAgICAgICAgIHN1Ym1pdDogeyB0YXJnZXQ6ICcjY2hlY2tvdXQucGxhY2VkJyB9CiAgICAgICAgICB9CiAgICAgICAgfQogICAgICB9LAogICAgICBvbjogeyBjYW5jZWw6IHsgdGFyZ2V0OiAnY2FydCcgfSB9CiAgICB9LAogICAgcGxhY2VkOiB7CiAgICAgIG1ldGE6IHsgJ0BzdGF0ZWx5YWkuY29sb3InOiAnZ3JlZW4nIH0sCiAgICAgIHR5cGU6ICdmaW5hbCcKICAgIH0KICB9Cn0pOw&format=xstate&mode=Simulate&expanded=1
+[connection]: https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlTWFjaGluZSwgdHlwZXMgfSBmcm9tICd4c3RhdGUnOwoKY29uc3QgY29ubmVjdGlvbk1hY2hpbmUgPSBjcmVhdGVNYWNoaW5lKHsKICBpZDogJ2Nvbm5lY3Rpb24nLAogIHNjaGVtYXM6IHsKICAgIG1ldGE6IHR5cGVzPHsgJ0BzdGF0ZWx5YWkuY29sb3InOiBzdHJpbmcgfT4oKSwKICAgIGV2ZW50czogewogICAgICBjb25uZWN0OiB0eXBlczx7fT4oKSwKICAgICAgZGlzY29ubmVjdDogdHlwZXM8e30-KCksCiAgICAgIHBsYXk6IHR5cGVzPHt9PigpLAogICAgICBzdG9wOiB0eXBlczx7fT4oKQogICAgfQogIH0sCiAgaW5pdGlhbDogJ29mZmxpbmUnLAogIHN0YXRlczogewogICAgb2ZmbGluZTogewogICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ29yYW5nZScgfSwKICAgICAgb246IHsgY29ubmVjdDogeyB0YXJnZXQ6ICdwbGF5ZXIuaGlzdCcgfSB9CiAgICB9LAogICAgcGxheWVyOiB7CiAgICAgIGluaXRpYWw6ICdzdG9wcGVkJywKICAgICAgc3RhdGVzOiB7CiAgICAgICAgc3RvcHBlZDogewogICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdwdXJwbGUnIH0sCiAgICAgICAgICBvbjogeyBwbGF5OiB7IHRhcmdldDogJ3BsYXlpbmcnIH0gfQogICAgICAgIH0sCiAgICAgICAgcGxheWluZzogewogICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdncmVlbicgfSwKICAgICAgICAgIG9uOiB7IHN0b3A6IHsgdGFyZ2V0OiAnc3RvcHBlZCcgfSB9CiAgICAgICAgfSwKICAgICAgICBoaXN0OiB7IHR5cGU6ICdoaXN0b3J5JywgdGFyZ2V0OiAnc3RvcHBlZCcgfQogICAgICB9LAogICAgICBvbjogeyBkaXNjb25uZWN0OiB7IHRhcmdldDogJ29mZmxpbmUnIH0gfQogICAgfQogIH0KfSk7&format=xstate&mode=Simulate&expanded=1
