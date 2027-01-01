@@ -7,7 +7,14 @@ import {
   StoreLogic,
   StoreSnapshot
 } from './types.ts';
-import { assertNoInternalEventTypeCollisions } from './store.ts';
+import {
+  assertNoInternalEventTypeCollisions,
+  createTransitionResult,
+  PERSIST_INTERNALS,
+  PERSIST_REVISION,
+  PERSIST_REDO,
+  PERSIST_REHYDRATE_EVENT_TYPE
+} from './store.ts';
 
 /**
  * Storage interface compatible with `localStorage`, `sessionStorage`, and async
@@ -22,6 +29,11 @@ export interface StateStorage {
 /** The envelope persisted to storage for snapshot strategy. @public */
 export interface PersistStorageValue<TContext> {
   context: Partial<TContext>;
+  /**
+   * Context keys whose value is `undefined`. JSON omits these keys from
+   * `context`, so they are listed here to be restored on hydration.
+   */
+  undefinedKeys?: string[];
   version: string | number;
 }
 
@@ -117,16 +129,25 @@ export type PersistOptions<
   | PersistEventOptions<TContext, TEvent>;
 
 // Internal helpers
-const PERSIST_INTERNALS: unique symbol = Symbol.for('xstate-store-persist');
-const PERSIST_REVISION: unique symbol = Symbol('xstate-store-persist-revision');
 const PERSIST_HISTORY_VERSION: unique symbol = Symbol(
   'xstate-store-persist-history-version'
+);
+const PERSIST_UPDATE_PENDING_WRITE: unique symbol = Symbol(
+  'xstate-store-persist-update-pending-write'
 );
 
 interface PersistInternals<TContext, TEvent extends EventObject = EventObject> {
   options: PersistOptions<TContext, TEvent>;
   storage: StateStorage;
   pendingContext: Partial<TContext> | null;
+  /**
+   * The value this store last read from or wrote to storage. Undefined while
+   * storage was empty, null after `clearStorage`.
+   */
+  lastStored?: string | null;
+  latestRead?: object;
+  /** Whether a read value has the same data as `lastStored` (snapshots only). */
+  isUnchanged?: (raw: string) => boolean;
   pendingEvents: TEvent[] | null;
   pendingCheckpoint: unknown;
   flushTimeoutId: ReturnType<typeof setTimeout> | null;
@@ -137,7 +158,8 @@ interface PersistInternals<TContext, TEvent extends EventObject = EventObject> {
   flush: () => void | Promise<void>;
 }
 
-const PERSIST_REHYDRATE_EVENT_TYPE = '__persist.rehydrate';
+// Context before stored data is applied, read by `reset`
+const PERSIST_DEFAULT_CONTEXT = Symbol.for('xstate-store-default-context');
 const noopStorage: StateStorage = {
   getItem: () => null,
   setItem: () => {},
@@ -176,6 +198,37 @@ function mergeContext<TContext>(
   return options.merge
     ? options.merge(persistedContext, currentContext)
     : { ...currentContext, ...persistedContext };
+}
+
+// A custom codec may restore cyclic structures.
+function isEqual(
+  a: any,
+  b: any,
+  seen = new WeakMap<object, WeakSet<object>>()
+): boolean {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const prototype = Object.getPrototypeOf(a);
+  if (prototype !== Object.getPrototypeOf(b)) return false;
+  if (a instanceof Date) return a.getTime() === b.getTime();
+  const matches = seen.get(a);
+  if (matches?.has(b)) return true;
+  if (matches) matches.add(b);
+  else seen.set(a, new WeakSet([b]));
+  if (a instanceof Map || a instanceof Set)
+    return isEqual([...a], [...b], seen);
+  if (Array.isArray(a) ? a.length !== b.length : prototype !== Object.prototype)
+    return false;
+  try {
+    return (
+      Object.keys(a).length === Object.keys(b).length &&
+      Object.keys(a).every(
+        (key) => Object.hasOwn(b, key) && isEqual(a[key], b[key], seen)
+      )
+    );
+  } catch {
+    return false;
+  }
 }
 
 function migrateIfNeeded<T>(
@@ -224,10 +277,14 @@ function writeToStorage<T>(
       const result = storage.setItem(options.name, serialized);
       if (result instanceof Promise) {
         return result
-          .then(() => options.onDone?.(donePayload))
+          .then(() => {
+            internals.lastStored = serialized;
+            return options.onDone?.(donePayload);
+          })
           .catch((err) => options.onError?.(err));
       }
 
+      internals.lastStored = serialized;
       options.onDone?.(donePayload);
     } catch (err) {
       options.onError?.(err);
@@ -241,15 +298,22 @@ function writeSnapshotToStorage<TContext>(
 ): void | Promise<void> {
   const options = internals.options as PersistSnapshotOptions<TContext, any>;
   const contextToPersist = options.pick ? options.pick(context) : context;
-
-  return writeToStorage(
-    internals,
-    {
-      context: contextToPersist,
-      version: options.version ?? 0
-    },
-    contextToPersist
+  const value: PersistStorageValue<TContext> = {
+    context: contextToPersist,
+    version: options.version ?? 0
+  };
+  // A key that only `pick` sets to `undefined` is not listed.
+  const undefinedKeys = Object.keys(contextToPersist as object).filter(
+    (key) =>
+      contextToPersist[key as keyof TContext] === undefined &&
+      Object.hasOwn(context as object, key) &&
+      context[key as keyof TContext] === undefined
   );
+  if (undefinedKeys.length) {
+    value.undefinedKeys = undefinedKeys;
+  }
+
+  return writeToStorage(internals, value, contextToPersist);
 }
 
 function writeEventsToStorage<TEvent extends EventObject>(
@@ -312,11 +376,15 @@ function createInternals<TContext, TEvent extends EventObject>(
 
 // Undefined means hydration is deferred. Null means the read completed
 // without a value, so subsequent changes can be persisted.
-function readInitialState({ options, storage }: PersistInternals<any, any>) {
+function readInitialState(internals: PersistInternals<any, any>) {
+  const { options, storage } = internals;
   if (options.skipHydration) return undefined;
   try {
     const value = storage.getItem(options.name);
-    if (!(value instanceof Promise)) return value;
+    if (!(value instanceof Promise)) {
+      internals.lastStored ??= value ?? undefined;
+      return value;
+    }
     void value.catch((error) => options.onError?.(error));
   } catch (error) {
     options.onError?.(error);
@@ -349,17 +417,89 @@ function persistSnapshotFromLogic<
   function restoreContext(raw: string, snapshot: StoreSnapshot<TContext>) {
     try {
       const parsed = deserializeValue(options, raw);
+      let persistedContext = parsed.context;
+      if (parsed.undefinedKeys?.length) {
+        // A custom serializer can store these keys itself, so `context` wins.
+        persistedContext = {
+          ...Object.fromEntries(
+            parsed.undefinedKeys.map((key) => [key, undefined])
+          ),
+          ...persistedContext
+        };
+      }
       const persisted = migrateIfNeeded(
         options,
-        parsed.context,
+        persistedContext,
         parsed.version
       );
-      return { context: mergeContext(options, persisted, snapshot.context) };
+      return mergeContext(options, persisted, snapshot.context);
     } catch (error) {
       options.onError?.(error);
       return undefined;
     }
   }
+
+  // The context as it would be read back after writing it
+  function comparisonContext(context: Partial<TContext>, keys?: string[]) {
+    if (!keys?.length) return context;
+    return {
+      ...Object.fromEntries(keys.map((key) => [key, undefined])),
+      ...context
+    };
+  }
+
+  function readBack(context: TContext) {
+    const { pick, version = 0 } = options;
+    const selected = pick ? pick(context) : context;
+    const cleared = Object.keys(selected).filter(
+      (key) =>
+        selected[key] === undefined &&
+        Object.hasOwn(context, key) &&
+        context[key] === undefined
+    );
+    const decoded = deserializeValue(
+      options,
+      serializeValue(options, { context: selected, version })
+    );
+    return comparisonContext(decoded.context, cleared);
+  }
+
+  // The stored context in the shape of the current version
+  function readStored(raw: string) {
+    const { migrate, version = 0 } = options;
+    const stored = deserializeValue(options, raw);
+    const context = comparisonContext(
+      stored.context,
+      (stored as { undefinedKeys?: string[] }).undefinedKeys
+    );
+    return migrate && stored.version !== version
+      ? readBack(migrate(context, stored.version))
+      : context;
+  }
+
+  // Whether writing the context would leave the stored data as it is
+  function isStored(context: TContext, raw: string) {
+    try {
+      // Read again, because `merge` may have changed the first copy
+      return isEqual(readBack(context), readStored(raw));
+    } catch {
+      return false;
+    }
+  }
+
+  internals.isUnchanged = (raw) => {
+    const { lastStored } = internals;
+    if (lastStored === raw) return true;
+    if (lastStored === null) return false;
+    if (lastStored === undefined) {
+      return isStored(logic.getInitialSnapshot().context, raw);
+    }
+    try {
+      return isEqual(readStored(lastStored), readStored(raw));
+    } catch {
+      return false;
+    }
+  };
 
   const enhancedLogic: AnyStoreLogic = {
     ...logic,
@@ -369,8 +509,9 @@ function persistSnapshotFromLogic<
       const raw = readInitialState(internals);
       const restored = raw == null ? undefined : restoreContext(raw, base);
       return {
+        [PERSIST_DEFAULT_CONTEXT]: base.context,
         ...base,
-        ...restored,
+        context: restored ?? base.context,
         _persist: { hydrated: raw !== undefined },
         [PERSIST_INTERNALS]: internals
       };
@@ -381,18 +522,35 @@ function persistSnapshotFromLogic<
         const restored = event.state
           ? restoreContext(event.state, snapshot)
           : undefined;
+        const revision = internals.lastScheduledRevision;
+        // A throttled write from before this read would overwrite newer data.
+        // Write only what the merge kept from this store: writing the stored
+        // data back would make other tabs reload it over their own changes.
+        const updatePendingWrite = () => {
+          if (
+            restored &&
+            internals.pendingContext &&
+            internals.lastScheduledRevision === revision
+          ) {
+            internals.pendingContext = isStored(restored, event.state)
+              ? null
+              : restored;
+          }
+        };
         return [
           {
             ...snapshot,
-            ...restored,
-            _persist: { ...snapshot._persist, hydrated: true }
+            context: restored ?? snapshot.context,
+            _persist: { ...snapshot._persist, hydrated: true },
+            [PERSIST_UPDATE_PENDING_WRITE]: updatePendingWrite
           },
-          []
+          [updatePendingWrite]
         ];
       }
 
       // Delegate to wrapped logic
-      const [nextSnapshot, effects] = logic.transition(snapshot, event);
+      const result = logic.transition(snapshot, event);
+      const [nextSnapshot, effects] = result;
 
       const revision = (snapshot[PERSIST_REVISION] ?? 0) + 1;
 
@@ -406,12 +564,20 @@ function persistSnapshotFromLogic<
 
       // Don't write to storage until hydrated
       if (!snapshotWithMeta._persist?.hydrated) {
-        return [snapshotWithMeta, effects];
+        return createTransitionResult(
+          snapshotWithMeta,
+          effects,
+          result._allowed
+        );
       }
 
       // Check filter
       if (options.filter && !options.filter(event as TEvent)) {
-        return [snapshotWithMeta, effects];
+        return createTransitionResult(
+          snapshotWithMeta,
+          effects,
+          result._allowed
+        );
       }
 
       // Commit before wrapped effects can trigger another event. Subscribers can
@@ -426,7 +592,11 @@ function persistSnapshotFromLogic<
           void writeSnapshotToStorage(internals as any, nextSnapshot.context);
         }
       };
-      return [snapshotWithMeta, [persistEffect, ...effects]];
+      return createTransitionResult(
+        snapshotWithMeta,
+        [persistEffect, ...effects],
+        result._allowed
+      );
     }
   };
 
@@ -486,6 +656,7 @@ function persistEventFromLogic<
       const raw = readInitialState(internals);
       const restored = raw == null ? undefined : restoreEvents(raw, base);
       return {
+        [PERSIST_DEFAULT_CONTEXT]: base.context,
         ...(restored ?? base),
         _persistEvents: restored?._persistEvents ?? [],
         _persistCheckpoint: restored?._persistCheckpoint ?? null,
@@ -509,20 +680,39 @@ function persistEventFromLogic<
             []
           ];
         }
+        const revision = internals.lastScheduledRevision;
+        // A throttled write from before this read would overwrite newer data
+        const dropPendingWrite = () => {
+          if (internals.lastScheduledRevision === revision) {
+            internals.pendingEvents = null;
+            internals.pendingCheckpoint = null;
+          }
+        };
         return [
           {
             ...restored,
             [PERSIST_REVISION]: snapshot[PERSIST_REVISION],
             [PERSIST_HISTORY_VERSION]: snapshot[PERSIST_HISTORY_VERSION],
             _persist,
-            [PERSIST_INTERNALS]: internals
+            [PERSIST_INTERNALS]: internals,
+            [PERSIST_UPDATE_PENDING_WRITE]: dropPendingWrite
           },
-          []
+          [dropPendingWrite]
         ];
       }
 
+      const redo = snapshot[PERSIST_REDO];
+      if (redo) {
+        snapshot = { ...snapshot };
+        delete snapshot[PERSIST_REDO];
+      }
       // Delegate to wrapped logic
-      const [nextSnapshot, effects] = logic.transition(snapshot, event);
+      const result = logic.transition(snapshot, event);
+      const [nextSnapshot, effects] = result;
+      // Skipped edits can change the result without clearing the redo stack.
+      let synced = redo?.compare(nextSnapshot.context, redo.expected)
+        ? redo.history
+        : undefined;
       let prevEvents: TEvent[] = snapshot._persistEvents ?? [];
       let prevCheckpoint: unknown = snapshot._persistCheckpoint ?? null;
       const historyVersion = internals.historyVersion;
@@ -532,6 +722,7 @@ function persistEventFromLogic<
         // Only a committed, hydrated snapshot adopts the new history. Pure
         // evaluations leave the live snapshot unchanged; pre-hydration events
         // become part of the checkpoint when hydration finishes.
+        synced = undefined;
         prevEvents = [];
         prevCheckpoint = snapshot.context;
       }
@@ -541,7 +732,7 @@ function persistEventFromLogic<
 
       // Don't write to storage until hydrated
       if (!persistMeta.hydrated) {
-        return [
+        return createTransitionResult(
           {
             ...nextSnapshot,
             [PERSIST_REVISION]: revision,
@@ -551,20 +742,23 @@ function persistEventFromLogic<
             _persist: persistMeta,
             [PERSIST_INTERNALS]: internals
           },
-          effects
-        ];
+          effects,
+          result._allowed
+        );
       }
 
       // Append event to persisted list
-      let nextEvents = [...prevEvents, event as TEvent];
-      let nextCheckpoint = prevCheckpoint;
+      let nextEvents = synced
+        ? synced._persistEvents
+        : [...prevEvents, event as TEvent];
+      let nextCheckpoint = synced ? synced._persistCheckpoint : prevCheckpoint;
 
       if (nextEvents.length > maxEvents) {
         // Compute checkpoint by replaying dropped events from previous checkpoint
         const droppedEvents = nextEvents.slice(0, -maxEvents);
         nextCheckpoint = replayEvents(
           logic.getInitialSnapshot(),
-          prevCheckpoint,
+          nextCheckpoint,
           droppedEvents
         ).context;
         nextEvents = nextEvents.slice(-maxEvents);
@@ -595,7 +789,11 @@ function persistEventFromLogic<
           void writeEventsToStorage(internals, nextEvents, nextCheckpoint);
         }
       };
-      return [snapshotWithEvents, [persistEffect, ...effects]];
+      return createTransitionResult(
+        snapshotWithEvents,
+        [persistEffect, ...effects],
+        result._allowed
+      );
     }
   };
 
@@ -801,6 +999,7 @@ export function clearStorage(store: {
   internals.pendingContext = null;
   internals.pendingEvents = null;
   internals.pendingCheckpoint = null;
+  internals.lastStored = null;
   if (isEventStrategy(internals.options)) {
     internals.historyVersion++;
   }
@@ -828,7 +1027,11 @@ export function clearStorage(store: {
 export function flushStorage(store: {
   getSnapshot: () => any;
 }): void | Promise<void> {
-  return drain(getPersistInternals(store, 'flushStorage'));
+  const internals = getPersistInternals(store, 'flushStorage');
+  // Subscribers run before effects, so a rehydration may not have updated the
+  // pending write yet
+  store.getSnapshot()[PERSIST_UPDATE_PENDING_WRITE]?.();
+  return drain(internals);
 }
 
 // Callbacks such as `onDone` may send events that queue more writes; wait
@@ -876,12 +1079,45 @@ export function isHydrated(store: { getSnapshot: () => any }): boolean {
  * await rehydrateStore(store);
  * ```
  */
-export async function rehydrateStore(store: {
+export function rehydrateStore(store: {
   getSnapshot: () => any;
   send: (event: any) => void;
 }): Promise<void> {
+  return readAndRehydrate(store);
+}
+
+async function readAndRehydrate(
+  store: { getSnapshot: () => any; send: (event: any) => void },
+  fromBroadcast?: boolean
+): Promise<void> {
   const internals = getPersistInternals(store, 'rehydrateStore');
-  const data = await internals.storage.getItem(internals.options.name);
+  const { options, storage } = internals;
+  const { merge, pick = (context: any) => context } =
+    options as PersistSnapshotOptions;
+  const { lastStored, lastScheduledRevision: revision } = internals;
+  const { context } = store.getSnapshot();
+  const read = (internals.latestRead = {});
+  const data = await storage.getItem(options.name);
+  if (read !== internals.latestRead) return;
+  // Another tab may save without changing the data. Keep a pending change then.
+  const keepPending =
+    fromBroadcast &&
+    data &&
+    internals.pendingContext &&
+    internals.isUnchanged?.(data);
+  // A write that finished during the read is newer
+  if (internals.lastStored === lastStored) {
+    internals.lastStored = data ?? undefined;
+  }
+  if (keepPending) return;
+  if (
+    !merge &&
+    internals.lastScheduledRevision !== revision &&
+    !isEqual(pick(context), pick(store.getSnapshot().context))
+  ) {
+    // A change saved during the read is newer than the data that was read
+    return;
+  }
   store.send({ type: PERSIST_REHYDRATE_EVENT_TYPE, state: data });
 }
 
@@ -962,6 +1198,8 @@ export function subscribeToBroadcastStorage(store: {
   }
 
   const storeName = internals.options.name;
+  const rehydrateStore = (source: typeof store) =>
+    readAndRehydrate(source, true);
   const handler = (event: MessageEvent) => {
     const data = event.data;
 
@@ -970,7 +1208,9 @@ export function subscribeToBroadcastStorage(store: {
       data.type === 'xstate-store-update' &&
       data.name === storeName
     ) {
-      void rehydrateStore(store);
+      rehydrateStore(store).catch((error) => {
+        internals.options.onError?.(error);
+      });
     }
   };
 

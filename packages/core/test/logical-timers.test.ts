@@ -496,3 +496,393 @@ it('keeps anonymous timer keys stable when named timers are also scheduled', () 
   expect(snapshot.timers[1].seq).toBe(0);
   expect(snapshot.timers.map((timer) => timer.occurrence)).toEqual([0, 1]);
 });
+
+it('does not record duplicate sent events when a transition supersedes a timer under the same id', () => {
+  const clock = new SimulatedClock();
+  const machine = createMachine({
+    on: {
+      GO: (_, enq) => {
+        enq.raise({ type: 'FIRST' }, { id: 'shared', delay: 100 });
+        enq.raise({ type: 'SECOND' }, { id: 'shared', delay: 5000 });
+      }
+    }
+  });
+  const sent: Array<{ type: string; delay?: number; id?: string }> = [];
+  const actor = createActor(machine, {
+    clock,
+    inspect: (ev) => {
+      if (ev.type === '@xstate.transition' && ev.eventType === 'GO') {
+        for (const item of ev.sent) {
+          sent.push({
+            type: item.event.type,
+            delay: item.delay,
+            id: item.id
+          });
+        }
+      }
+    }
+  }).start();
+
+  actor.send({ type: 'GO' });
+  expect(sent).toEqual([{ type: 'SECOND', delay: 5000, id: 'shared' }]);
+  actor.stop();
+});
+
+it('clears scheduled runtime timers when cancelling by a partial { event } TimerKey', () => {
+  const clock = new SimulatedClock();
+  const partialKey = {
+    event: { type: 'xstate.after', stateId: 'm.waiting' }
+  };
+  const machine = createMachine({
+    id: 'm',
+    initial: 'waiting',
+    states: {
+      waiting: {
+        after: { 1000: { target: 'done' }, 2000: { target: 'late' } },
+        on: {
+          CANCEL: (_, enq) => {
+            enq.cancel(partialKey);
+          }
+        }
+      },
+      done: {},
+      late: {}
+    }
+  });
+  const actor = createActor(machine, { clock }).start();
+  expect(actor.getSnapshot().timers).toHaveLength(2);
+  expect(Object.keys(actor.system.getSnapshot()._scheduledTimers)).toHaveLength(
+    2
+  );
+
+  actor.send({ type: 'CANCEL' });
+  expect(actor.getSnapshot().timers).toEqual([]);
+  expect(actor.system.getSnapshot()._scheduledTimers).toEqual({});
+
+  clock.increment(2000);
+  expect(actor.getSnapshot().value).toBe('waiting');
+  actor.stop();
+});
+
+it('cancels an invocation timeout only when a full { event } key matches its sessionId', () => {
+  const clock = new SimulatedClock();
+  const worker = createCallbackLogic(() => {});
+  const machine = createMachine({
+    id: 'm',
+    actors: { worker },
+    initial: 'working',
+    states: {
+      working: {
+        invoke: {
+          id: 'worker',
+          src: 'worker',
+          timeout: 1000,
+          onTimeout: { target: 'timedOut' }
+        },
+        on: {
+          CANCEL_WRONG: (_, enq) => {
+            const wrongKey = {
+              event: {
+                type: 'xstate.timeout.actor',
+                actorId: 'worker',
+                sessionId: 'wrong:session'
+              }
+            };
+            enq.cancel(wrongKey);
+          },
+          CANCEL_LIVE: ({ children }, enq) => {
+            const liveKey = {
+              event: {
+                type: 'xstate.timeout.actor',
+                actorId: 'worker',
+                sessionId: children.worker.sessionId
+              }
+            };
+            enq.cancel(liveKey);
+          }
+        }
+      },
+      timedOut: {}
+    }
+  });
+
+  const actorA = createActor(machine, { clock }).start();
+  actorA.send({ type: 'CANCEL_WRONG' });
+  expect(actorA.getSnapshot().timers).toHaveLength(1);
+  expect(
+    Object.keys(actorA.system.getSnapshot()._scheduledTimers)
+  ).toHaveLength(1);
+  clock.increment(1000);
+  expect(actorA.getSnapshot().value).toBe('timedOut');
+  actorA.stop();
+
+  const actorB = createActor(machine, { clock }).start();
+  actorB.send({ type: 'CANCEL_LIVE' });
+  expect(actorB.getSnapshot().timers).toEqual([]);
+  expect(actorB.system.getSnapshot()._scheduledTimers).toEqual({});
+  clock.increment(1000);
+  expect(actorB.getSnapshot().value).toBe('working');
+  actorB.stop();
+});
+
+it('replaces only the exact timer key when rescheduling an { event } timer', () => {
+  const clock = new SimulatedClock();
+  const machine = createMachine({ id: 'm' });
+  const actor = createActor(machine, { clock }).start();
+  const baseKey = { event: { type: 'PING' } };
+  const payloadKey = { event: { type: 'PING', payload: 1 } };
+
+  actor.system.scheduleTimer(actor, baseKey, 100);
+  actor.system.scheduleTimer(actor, payloadKey, 200);
+  expect(Object.keys(actor.system.getSnapshot()._scheduledTimers)).toHaveLength(
+    2
+  );
+
+  // Rescheduling `baseKey` must not cancel `payloadKey` even though `baseKey` is a prefix pattern.
+  actor.system.scheduleTimer(actor, baseKey, 300);
+  expect(Object.keys(actor.system.getSnapshot()._scheduledTimers)).toHaveLength(
+    2
+  );
+
+  actor.stop();
+});
+
+it('handles non-JSON event fields without throwing on unmatched cancels and cancels reconstructed nested direct keys', () => {
+  const clock = new SimulatedClock();
+  const cyclic: Record<string, unknown> = { type: 'CYCLIC' };
+  cyclic.self = cyclic;
+
+  const machine = createMachine({
+    id: 'm',
+    initial: 'waiting',
+    states: {
+      waiting: {
+        entry: (_, enq) => {
+          enq.raise({ type: 'PENDING', big: 1n } as any, { delay: 500 });
+        },
+        after: { 1000: { target: 'done' } },
+        on: {
+          CANCEL_BIGINT: (_, enq) => {
+            const key = { event: { type: 'OTHER', big: 2n } };
+            enq.cancel(key);
+          },
+          CANCEL_AFTER_EXTRA_BIGINT: (_, enq) => {
+            const key = {
+              event: {
+                type: 'xstate.after',
+                stateId: 'm.waiting',
+                delay: 1000,
+                extra: 3n
+              }
+            };
+            enq.cancel(key);
+          },
+          CANCEL_CYCLIC: (_, enq) => {
+            enq.cancel({ event: cyclic as any });
+          }
+        }
+      },
+      done: {}
+    }
+  });
+
+  const actor = createActor(machine, { clock }).start();
+  expect(() => actor.send({ type: 'CANCEL_BIGINT' })).not.toThrow();
+  expect(() => actor.send({ type: 'CANCEL_AFTER_EXTRA_BIGINT' })).not.toThrow();
+  expect(() => actor.send({ type: 'CANCEL_CYCLIC' })).not.toThrow();
+  expect(actor.getSnapshot().timers).toHaveLength(2);
+  expect(Object.keys(actor.system.getSnapshot()._scheduledTimers)).toHaveLength(
+    2
+  );
+
+  actor.system.scheduleTimer(
+    actor,
+    { event: { type: 'DIRECT', meta: { a: 1 } } as any },
+    100
+  );
+  expect(Object.keys(actor.system.getSnapshot()._scheduledTimers)).toHaveLength(
+    3
+  );
+  actor.system.cancelTimer(actor, {
+    event: { type: 'DIRECT', meta: { a: 1 } } as any
+  });
+  expect(Object.keys(actor.system.getSnapshot()._scheduledTimers)).toHaveLength(
+    2
+  );
+
+  actor.stop();
+});
+
+it('preserves original invocation timeout sessionId for direct core scheduler cancellation', () => {
+  const clock = new SimulatedClock();
+  const worker = createCallbackLogic(() => {});
+  const machine = createMachine({
+    id: 'm',
+    actors: { worker },
+    initial: 'working',
+    states: {
+      working: {
+        invoke: {
+          id: 'worker',
+          src: 'worker',
+          timeout: 1000,
+          onTimeout: { target: 'timedOut' }
+        }
+      },
+      timedOut: {}
+    }
+  });
+
+  const actorA = createActor(machine, { clock }).start();
+  expect(
+    Object.keys(actorA.system.getSnapshot()._scheduledTimers)
+  ).toHaveLength(1);
+  const wrongKey = {
+    event: {
+      type: 'xstate.timeout.actor',
+      actorId: 'worker',
+      sessionId: 'wrong:session'
+    }
+  };
+  actorA.system.cancelTimer(actorA, wrongKey);
+  expect(
+    Object.keys(actorA.system.getSnapshot()._scheduledTimers)
+  ).toHaveLength(1);
+  clock.increment(1000);
+  expect(actorA.getSnapshot().value).toBe('timedOut');
+  actorA.stop();
+
+  const actorB = createActor(machine, { clock }).start();
+  const liveSessionId = actorB.getSnapshot().children.worker!.sessionId;
+  const liveKey = {
+    event: {
+      type: 'xstate.timeout.actor',
+      actorId: 'worker',
+      sessionId: liveSessionId
+    }
+  };
+  actorB.system.cancelTimer(actorB, liveKey);
+  expect(actorB.system.getSnapshot()._scheduledTimers).toEqual({});
+  clock.increment(1000);
+  expect(actorB.getSnapshot().value).toBe('working');
+  actorB.stop();
+});
+
+it('distinguishes JSON-colliding values while matching reconstructed nested payloads in direct core cancellation', () => {
+  const clock = new SimulatedClock();
+  const received: unknown[] = [];
+  const logic = {
+    initialTransition: (): [
+      {
+        status: 'active';
+        context: undefined;
+        output: undefined;
+        error: undefined;
+      },
+      never[]
+    ] => [
+      {
+        status: 'active',
+        context: undefined,
+        output: undefined,
+        error: undefined
+      },
+      []
+    ],
+    transition: (snapshot: any, event: any): [any, never[]] => {
+      received.push(event);
+      return [snapshot, []];
+    },
+    getInitialSnapshot: () => ({
+      status: 'active' as const,
+      context: undefined,
+      output: undefined,
+      error: undefined
+    }),
+    getPersistedSnapshot: (snapshot: any) => snapshot
+  };
+
+  const cases = [
+    {
+      scheduled: { type: 'PING', v: Number.NaN },
+      cancel: { type: 'PING', v: null }
+    },
+    {
+      scheduled: { type: 'PING', v: Number.POSITIVE_INFINITY },
+      cancel: { type: 'PING', v: null }
+    },
+    {
+      scheduled: { type: 'PING', meta: { v: Number.NaN } },
+      cancel: { type: 'PING', meta: { v: null } }
+    },
+    {
+      scheduled: { type: 'PING', meta: { v: Number.POSITIVE_INFINITY } },
+      cancel: { type: 'PING', meta: { v: null } }
+    },
+    {
+      scheduled: { type: 'PING', list: [Number.NaN] },
+      cancel: { type: 'PING', list: [null] }
+    }
+  ];
+
+  for (const { scheduled, cancel } of cases) {
+    received.length = 0;
+    const actor = createActor(logic, { clock }).start();
+    actor.system.scheduleTimer(actor, { event: scheduled as any }, 100);
+    expect(
+      Object.keys(actor.system.getSnapshot()._scheduledTimers)
+    ).toHaveLength(1);
+
+    actor.system.cancelTimer(actor, { event: cancel as any });
+    expect(
+      Object.keys(actor.system.getSnapshot()._scheduledTimers)
+    ).toHaveLength(1);
+
+    clock.increment(100);
+    expect(received).toHaveLength(1);
+    expect((received[0] as any).type).toBe('xstate.timer');
+    actor.stop();
+  }
+
+  received.length = 0;
+  const actor = createActor(logic, { clock }).start();
+  actor.system.scheduleTimer(
+    actor,
+    { event: { type: 'DIRECT', meta: { a: 1, b: [2, 3] } } as any },
+    100
+  );
+  actor.system.cancelTimer(actor, {
+    event: { type: 'DIRECT', meta: { b: [2, 3], a: 1 } } as any
+  });
+  expect(actor.system.getSnapshot()._scheduledTimers).toEqual({});
+  clock.increment(100);
+  expect(received).toEqual([]);
+  actor.stop();
+});
+
+it('cancels a timer when both transitions are computed before executing effects', () => {
+  vi.useFakeTimers();
+  try {
+    const machine = createMachine({
+      initial: 'idle',
+      states: {
+        idle: { on: { START: { target: 'waiting' } } },
+        waiting: {
+          after: { 1000: { target: 'done' } },
+          on: { CANCEL: { target: 'done' } }
+        },
+        done: {}
+      }
+    });
+    const [idle] = initialTransition(machine);
+    const [waiting, schedule] = transition(machine, idle, { type: 'START' });
+    const [, cancel] = transition(machine, waiting, { type: 'CANCEL' });
+    const count = vi.getTimerCount();
+    schedule.forEach((effect) => void effect.exec());
+    expect(vi.getTimerCount()).toBe(count + 1);
+    cancel.forEach((effect) => void effect.exec());
+    expect(vi.getTimerCount()).toBe(count);
+  } finally {
+    vi.useRealTimers();
+  }
+});

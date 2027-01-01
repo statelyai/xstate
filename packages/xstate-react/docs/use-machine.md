@@ -46,7 +46,7 @@ const [snapshot, send, actorRef] = useActor(playerMachine);
 
 ## Options
 
-The second argument accepts the same [actor options](../create-actor.md#actor-options) as `createActor(...)`: `input`, `snapshot`, `id`, `inspect`, `clock`, `logger` and `registryKey`. It is required when the logic requires input.
+The second argument accepts the same [actor options](../create-actor.md#actor-options) as `createActor(...)`: `input`, `id`, `inspect`, `clock`, `logger` and `registryKey`. It is required when the logic requires input. To resume a persisted actor, pass an actor created with `restoreActor(...)` instead; see [restoring a persisted snapshot](input-and-snapshots.md#restoring-a-persisted-snapshot).
 
 ```tsx
 const [snapshot, send] = useActor(uploadMachine, {
@@ -83,13 +83,13 @@ const actorRef = useActorRef(checkoutMachine, undefined, onSnapshot);
 
 If the actor reaches an `error` snapshot, `useActor` throws the error during render, so an error boundary can catch it. `useActorRef` does not.
 
-> **Warning:** `useActor` takes actor *logic*, not an actor reference. Passing an existing `actorRef` throws in development. Read from an existing actor with [`useSelector`](selectors.md).
+> **Warning:** `useActor` takes actor logic or an actor created for this component, such as one from `restoreActor(...)`. The component owns that actor and stops it on unmount. To read an actor owned elsewhere, use [`useSelector`](selectors.md).
 
 ## Actor lifecycle
 
 One actor is created per component instance. It starts in an effect after mount and is stopped on unmount.
 
-React StrictMode disconnects and immediately reconnects effects in development. `useActor` and `useActorRef` defer cleanup by one microtask, so that immediate reconnect cancels the pending stop and preserves the actor and its children. A real unmount still stops the actor. If an actor was stopped externally before an effect reconnects, the hooks create a fresh actor from the same logic and options; an actor that completed naturally (`done` or `error`) is left alone.
+React StrictMode disconnects and immediately reconnects effects in development. `useActor` and `useActorRef` defer cleanup by one microtask, so that immediate reconnect cancels the pending stop and preserves the actor and its children. A real unmount still stops the actor. If an actor was stopped externally before an effect reconnects, the hooks create a fresh actor from the same logic and options; an actor that completed naturally (`done` or `error`) is left alone. The fresh actor does not keep the stopped actor's progress: an actor from `restoreActor(...)` starts again from its original persisted snapshot, and any other actor starts from its initial state.
 
 The logic passed on the first render is used for the component's lifetime, like a `useState` initializer. Passing a different machine on a later render does not replace the actor, so a machine created in the component body needs no `useMemo`. Implementations swapped with `machine.provide({ ... })` in the component body keep the same config and update the running actor in place, so a guard or action defined in render always sees the latest props. To vary a running actor, pass `input` or send an event. To switch to a different machine, remount the component with a `key`:
 
@@ -112,6 +112,8 @@ The hooks start a fresh actor from the edited machine instead when:
 Production builds never switch machines.
 
 `useMachine(...)` is a deprecated alias for `useActor(machine, options)`. It accepts state machines only. Use `useActor(...)`.
+
+When React hides an `<Activity>` boundary long enough for cleanup to stop the actor, showing it again creates a replacement. To keep live progress, call `useActorRef` above the boundary and pass the reference to `useSelector` inside it.
 
 ## TypeScript
 

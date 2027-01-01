@@ -2,8 +2,8 @@
 
 This package contains utilities for using [XState](https://github.com/statelyai/xstate) with [Svelte](https://github.com/sveltejs/svelte).
 
-- [Read the full documentation in the XState docs](https://stately.ai/docs/xstate-svelte).
-- [Read our contribution guidelines](https://github.com/statelyai/xstate/blob/main/CONTRIBUTING.md).
+- [Read the full documentation in the XState docs](https://stately.ai/docs/xstate/v6/svelte/use-machine).
+- [Read our contribution guidelines](https://github.com/statelyai/xstate/blob/next/CONTRIBUTING.md).
 
 ## Quick Start
 
@@ -12,14 +12,6 @@ This package contains utilities for using [XState](https://github.com/statelyai/
 ```bash
 npm i xstate@beta @xstate/svelte@beta
 ```
-
-**Via CDN**
-
-```html
-<script src="https://unpkg.com/@xstate/svelte/dist/xstate-svelte.min.js"></script>
-```
-
-By using the global variable `XStateSvelte`
 
 2. Import `useMachine`
 
@@ -41,11 +33,11 @@ By using the global variable `XStateSvelte`
     }
   });
 
-  const { state, send } = useMachine(toggleMachine);
+  const { snapshot, send } = useMachine(toggleMachine);
 </script>
 
-<button on:click={() => send('TOGGLE')}>
-  {$state.value === 'inactive'
+<button on:click={() => send({ type: 'TOGGLE' })}>
+  {$snapshot.value === 'inactive'
     ? 'Click to activate'
     : 'Active! Click to deactivate'}
 </button>

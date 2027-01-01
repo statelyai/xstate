@@ -4913,9 +4913,11 @@ type StateTransitionObjectConfig<
       context?: StateTransitionContext<
         TAllowContextMapper,
         TContext,
-        TContextShape,
-        RootContext<TContextShape>,
-        Cast<RootContext<TContext>, MachineContext>,
+        ContextPatch<
+          TContextShape,
+          RootContext<TContextShape>,
+          Cast<RootContext<TContext>, MachineContext>
+        >,
         TExpressionEvent,
         TChildren,
         TEmitted,
@@ -4951,9 +4953,7 @@ type RemovedTransitionKeys = {
 
 type StateTransitionContextMapper<
   TContext extends MachineContext,
-  TContextShape,
-  TTargetContextShape,
-  TResolvedTargetContext extends MachineContext,
+  TPatch,
   TExpressionEvent extends EventObject,
   TChildren extends Record<string, AnyActorRef | undefined>,
   TEmitted extends EventObject,
@@ -4989,13 +4989,11 @@ type StateTransitionContextMapper<
     guards: TGuardMap;
     delays: TDelayMap;
   } & OutputArg<TExpressionEvent>
-) => ContextPatch<TContextShape, TTargetContextShape, TResolvedTargetContext>;
+) => TPatch;
 
 type StateTransitionContextOrMapper<
   TContext extends MachineContext,
-  TContextShape,
-  TTargetContextShape,
-  TResolvedTargetContext extends MachineContext,
+  TPatch,
   TExpressionEvent extends EventObject,
   TChildren extends Record<string, AnyActorRef | undefined>,
   TEmitted extends EventObject,
@@ -5005,12 +5003,10 @@ type StateTransitionContextOrMapper<
   TDelayMap extends Sources['delays'],
   TSystemRegistry extends SystemRegistry
 > =
-  | ContextPatch<TContextShape, TTargetContextShape, TResolvedTargetContext>
+  | TPatch
   | StateTransitionContextMapper<
       TContext,
-      TContextShape,
-      TTargetContextShape,
-      TResolvedTargetContext,
+      TPatch,
       TExpressionEvent,
       TChildren,
       TEmitted,
@@ -5024,9 +5020,7 @@ type StateTransitionContextOrMapper<
 type StateTransitionContext<
   TAllowMapper extends boolean,
   TContext extends MachineContext,
-  TContextShape,
-  TTargetContextShape,
-  TResolvedTargetContext extends MachineContext,
+  TPatch,
   TExpressionEvent extends EventObject,
   TChildren extends Record<string, AnyActorRef | undefined>,
   TEmitted extends EventObject,
@@ -5038,9 +5032,7 @@ type StateTransitionContext<
 > = TAllowMapper extends true
   ? StateTransitionContextOrMapper<
       TContext,
-      TContextShape,
-      TTargetContextShape,
-      TResolvedTargetContext,
+      TPatch,
       TExpressionEvent,
       TChildren,
       TEmitted,
@@ -5050,7 +5042,7 @@ type StateTransitionContext<
       TDelayMap,
       TSystemRegistry
     >
-  : ContextPatch<TContextShape, TTargetContextShape, TResolvedTargetContext>;
+  : TPatch;
 
 type StateTransitionFunction<
   TStateSchemas extends Record<string, SetupStateSchema>,
@@ -5160,9 +5152,7 @@ type StateTransitionResult<
       context?: StateTransitionContext<
         TAllowContextMapper,
         TContext,
-        TContextShape,
-        TContextShape,
-        TContext,
+        SameContextPatch<TContext>,
         TExpressionEvent,
         TChildren,
         TEmitted,
@@ -5197,9 +5187,11 @@ type StateTransitionResult<
               context?: StateTransitionContext<
                 TAllowContextMapper,
                 TContext,
-                TContextShape,
-                SetupStateContextAtTarget<TStateSchemas, K, TContextShape>,
-                SetupStateContextAtTarget<TStateSchemas, K, TContext>,
+                ContextPatch<
+                  TContextShape,
+                  SetupStateContextAtTarget<TStateSchemas, K, TContextShape>,
+                  SetupStateContextAtTarget<TStateSchemas, K, TContext>
+                >,
                 TExpressionEvent,
                 TChildren,
                 TEmitted,
@@ -5214,9 +5206,11 @@ type StateTransitionResult<
               context: StateTransitionContext<
                 TAllowContextMapper,
                 TContext,
-                TContextShape,
-                SetupStateContextAtTarget<TStateSchemas, K, TContextShape>,
-                SetupStateContextAtTarget<TStateSchemas, K, TContext>,
+                ContextPatch<
+                  TContextShape,
+                  SetupStateContextAtTarget<TStateSchemas, K, TContextShape>,
+                  SetupStateContextAtTarget<TStateSchemas, K, TContext>
+                >,
                 TExpressionEvent,
                 TChildren,
                 TEmitted,
@@ -5235,9 +5229,7 @@ type StateTransitionResult<
       context?: StateTransitionContext<
         TAllowContextMapper,
         TContext,
-        TContextShape,
-        TContextShape,
-        TContext,
+        SameContextPatch<TContext>,
         TExpressionEvent,
         TChildren,
         TEmitted,
@@ -5251,20 +5243,29 @@ type StateTransitionResult<
       meta?: TMeta;
     };
 
+// A partial update to one union member could leave another member's discriminator in place.
+type SameContextPatch<TContext, TAll = TContext> = TContext extends unknown
+  ? [TAll] extends [TContext]
+    ? PartialContextPatch<TContext>
+    : TContext
+  : never;
+
+type PartialContextPatch<TContext> = Partial<TContext> & {
+  call?: never;
+  apply?: never;
+  bind?: never;
+};
+
 type ContextPatch<
   TCurrentContext,
   TTargetContext,
   TResolvedTargetContext extends MachineContext
 > = Compute<
-  Partial<TResolvedTargetContext> &
+  PartialContextPatch<TResolvedTargetContext> &
     Pick<
       TResolvedTargetContext,
       Extract<RequiredContextKeys<TCurrentContext, TTargetContext>, string>
-    > & {
-      call?: never;
-      apply?: never;
-      bind?: never;
-    }
+    >
 >;
 
 type RequiredContextKeys<TCurrentContext, TTargetContext> = {

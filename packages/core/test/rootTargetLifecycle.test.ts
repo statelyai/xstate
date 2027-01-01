@@ -161,3 +161,27 @@ it('runs root initial content only when the transition selects it', () => {
   expect(reset.nodes).toContain(machine.states.child);
   expect(effects.map((effect) => effect.args[0])).toEqual(['entry child']);
 });
+
+it('runs retained initial content once with the updated context', () => {
+  const seen: number[] = [];
+  const machine = createMachine({
+    context: { count: 0 },
+    initial: 'form',
+    states: {
+      form: {
+        initial: 'step',
+        states: { step: {} },
+        on: { RESET: () => ({ target: 'form', context: { count: 1 } }) }
+      }
+    }
+  });
+  machine.states.form.initial.to = ({ context }) => {
+    seen.push(context.count);
+    return { target: '.step' };
+  };
+  const [initial] = initialTransition(machine);
+  seen.length = 0;
+  const [reset] = transition(machine, initial, { type: 'RESET' });
+  expect(reset.value).toEqual({ form: 'step' });
+  expect(seen).toEqual([1]);
+});

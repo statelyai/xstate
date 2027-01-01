@@ -4,7 +4,15 @@ Expose XState actors and `@xstate/store` stores as [WebMCP](https://webmachinele
 
 ## Installation
 
-`@xstate/webmcp` is available in the XState source repository. It has no npm release yet. To try it from source, follow the [TodoMVC workspace example](https://github.com/statelyai/xstate/blob/next/examples/todomvc-webmcp-react/README.md#run-it).
+Install the WebMCP beta and the dependencies for the store example:
+
+```sh
+pnpm add @xstate/webmcp@beta @xstate/store zod
+```
+
+If TypeScript checks dependency declarations, `@xstate/store` 4 needs the types from its optional peer `xstate@5`.
+
+To try WebMCP from source, follow the [TodoMVC workspace example](https://github.com/statelyai/xstate/blob/next/examples/todomvc-webmcp-react/README.md#run-it).
 
 The package has no runtime dependencies. It works with any `xstate` actor or `@xstate/store` store.
 

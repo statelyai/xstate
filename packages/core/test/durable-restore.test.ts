@@ -542,4 +542,52 @@ describe('durable checkpoint restoration', () => {
     await expect(resumed.run()).rejects.toThrow(/fresh/);
     expect(resumed.nextTransitionIndex).toBe(0);
   });
+
+  it('does not let a superseded timer occurrence stamp the replacement timer deadline on retry', async () => {
+    const machine = createMachine({
+      id: 'replace',
+      on: {
+        GO: (_, enq) => {
+          enq.raise({ type: 'FIRST' }, { id: 'shared', delay: 100 });
+          enq.raise({ type: 'SECOND' }, { id: 'shared', delay: 5000 });
+        }
+      }
+    });
+
+    let currentTime = 0;
+    let failSecond = true;
+    const calls: Array<{ occurrence?: number; delay: number }> = [];
+    const execution = createDurable(
+      machine,
+      adapter({
+        now: () => currentTime,
+        scheduleTimer: (_source, timer, delay) => {
+          calls.push({ occurrence: timer.occurrence, delay });
+          if (timer.occurrence === 1 && failSecond) {
+            failSecond = false;
+            throw new Error('transient scheduler outage');
+          }
+        }
+      })
+    );
+
+    const [s0, e0] = execution.initialTransition();
+    await execution.executeEffects(e0);
+    const [s1, e1] = execution.transition(s0, { type: 'GO' });
+    expect(s1.timers).toHaveLength(1);
+
+    await expect(execution.executeEffects(e1)).rejects.toThrow(
+      'transient scheduler outage'
+    );
+
+    currentTime = 1000;
+    await execution.executeEffects(e1);
+
+    expect(calls).toEqual([
+      { occurrence: 0, delay: 100 },
+      { occurrence: 1, delay: 5000 },
+      { occurrence: 0, delay: 100 },
+      { occurrence: 1, delay: 5000 }
+    ]);
+  });
 });

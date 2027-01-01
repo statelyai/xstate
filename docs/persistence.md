@@ -73,7 +73,9 @@ An actor's address is the `/`-joined path of actor ids from the root, such as `o
 
 ## Persist timers
 
-With the default actor clock, a timer persisted from a running actor includes its start time (`scheduledAt`). `restoreActor(...).start()` schedules the remaining duration toward the original deadline, including time while the application was offline. A timer past its deadline is scheduled with a zero delay. Its event is delivered asynchronously by the clock, rather than synchronously during restoration. Timer delivery can occur later if the event loop is busy.
+With the default actor clock, a timer persisted from a running actor includes its start time (`scheduledAt`). `restoreActor(...).start()` schedules the remaining duration toward the original deadline, including time while the application was offline. A timer past its deadline is scheduled with a zero delay. Its event is delivered asynchronously by the clock, rather than synchronously during restoration. When several timers of the same actor are overdue, XState schedules them earliest deadline first. Overdue timers of the same actor with equal deadlines keep their snapshot order. Ordering across actors, such as a parent and its children, is not guaranteed. Timer delivery can occur later if the event loop is busy.
+
+If you save the actor again before the overdue timers fire, their saved deadlines become the time of the first restore. The next restore can deliver them in snapshot order because the original deadlines are no longer available.
 
 For a 10-second timer started at t=0, saved and stopped at t=4, and restored at t=7:
 
@@ -216,7 +218,7 @@ This policy requires a pause checkpoint before shutdown. A crash before that che
 
 Ordinary actors distinguish clocks by whether they expose `now()`. With the default clock, XState compares persisted deadlines with `Date.now()`. A custom clock without `now()` must schedule delays in the same wall-clock time domain for that comparison to be meaningful.
 
-With a clock that exposes `now()`, including `SimulatedClock`, ordinary actor restoration restarts each timer's full declared delay. It does not preserve elapsed time or implement pause/resume, even when both clock instances share a time origin. Results from simulated-clock restoration therefore do not establish default wall-clock behavior. Avoid changing clock domains between saving and restoring. With the default clock, a backward wall-clock adjustment can extend the remaining time, capped at the declared delay.
+With a clock that exposes `now()`, including `SimulatedClock`, ordinary actor restoration restarts each timer's full declared delay in snapshot order. It does not preserve elapsed time or implement pause/resume, even when both clock instances share a time origin. Results from simulated-clock restoration therefore do not establish default wall-clock behavior. Avoid changing clock domains between saving and restoring. With the default clock, a backward wall-clock adjustment can extend the remaining time, capped at the declared delay.
 
 A snapshot produced only by pure transitions has no timer start timestamp. Restoring it starts each timer with its declared delay. A [durable execution](durable-execution.md#durable-timers) records timer starts when scheduling effects succeed. Await `executeEffects()` before persisting its checkpoint to preserve deadlines. Durable adapter clocks use `now()` for deadline restoration and must share a time origin across executions. This adapter contract differs from ordinary actor clocks.
 
@@ -225,6 +227,8 @@ A snapshot produced only by pure transitions has no timer start timestamp. Resto
 A persisted snapshot is a plain JSON-shaped object. Restoring one is lenient: XState reads the fields it knows and does not check a format marker.
 
 These envelope fields are stable across 6.x releases: `status`, `value`, `context`, `output`, `error`, `historyValue`, `stateInputs`, `children`, `timers` and `machine`. The [persisted snapshot JSON Schema](https://github.com/statelyai/xstate/blob/next/packages/core/src/persistedSnapshot.schema.json) (draft 2020-12) describes them. Nested machine children carry their own envelope in `children[id].snapshot`. A child entry's `src` is the registered source key the child restores from. A child invoked with inline logic has no `src`; it restores through the invoke definition with its id among the restored active states, and restoring fails when no active state, or more than one, invokes that id. `nextTimerId` and `nextActorIds` are private. They round-trip verbatim; do not read or write them. No field name in the envelope starts with `$` or `_`, so it can be stored in document databases such as Convex and MongoDB that reserve those prefixes.
+
+Preserve the optional `parallelRegionOutputs` field when storing or migrating a snapshot. It carries outputs from regions that finished before the checkpoint. Older checkpoints without this field cannot recover outputs that depended on the event or context at the time the region completed.
 
 `timers` is a list of pending timers in scheduling order. A delayed `enq.raise(...)` or `enq.sendTo(...)` entry carries its `id`, or a `seq` number when scheduled without one. Built-in `after` and `timeout` timers have neither; their `event` (`xstate.after`, `xstate.timeout.state` or `xstate.timeout.actor`) identifies them.
 
@@ -255,6 +259,8 @@ In development builds, `getPersistedSnapshot()` warns once per call with the pat
 `Date` values are not reported. `JSON.stringify` writes them as ISO strings, and `JSON.parse` does not turn them back into `Date` objects. Convert them on restore if your context needs `Date` instances.
 
 Actor refs in `context` persist as `{ '@actor': address }` and are not reported. A ref that names one of the snapshot's children restores to that child.
+
+Active `enq.listen()`, `enq.subscribeTo()`, and `enq.ask()` helpers cannot be persisted because their mapper functions cannot be serialized. Calling `getPersistedSnapshot()` on an actor that owns an active helper throws [error `E84`](errors.md#e84). See [listen and subscribe persistence](listen-and-subscribe.md#persistence).
 
 `@actor` is a reserved key in persisted context. On restore, any object in `context` whose keys are exactly `@actor` (and optionally `incarnation`) is read as a serialized actor ref: without an `incarnation`, it becomes the live child at that address, if there is one. Objects with other keys alongside `@actor` stay plain data. Do not store application data as an object with only an `@actor` key.
 

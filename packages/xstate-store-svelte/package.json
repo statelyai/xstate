@@ -15,7 +15,6 @@
     ".": "./dist/xstate-store-svelte.js",
     "./package.json": "./package.json"
   },
-  "types": "dist/xstate-store-svelte.cjs.d.ts",
   "sideEffects": false,
   "files": [
     "dist"

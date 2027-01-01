@@ -16,7 +16,6 @@
     ".": "./dist/xstate-store-solid.js",
     "./package.json": "./package.json"
   },
-  "types": "dist/xstate-store-solid.cjs.d.ts",
   "sideEffects": false,
   "files": [
     "dist"

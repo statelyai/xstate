@@ -1,6 +1,10 @@
 import { ProcessingStatus } from './createActor.ts';
 import { createMachineSnapshot } from './State.ts';
-import { getAllStateNodes, getStateNodes } from './stateUtils.ts';
+import {
+  getAllStateNodes,
+  getStateNodes,
+  getInvokeOwners
+} from './stateUtils.ts';
 import type {
   AnyActor,
   AnyActorLogic,
@@ -12,6 +16,21 @@ import type {
 } from './types.ts';
 import { isActorRefLike, resolveInvokedActorLogic } from './utils.ts';
 
+function resolveInvokeOwner(
+  nodes: AnyStateNode[],
+  owner: readonly string[],
+  childId: string
+) {
+  const candidates = nodes.filter(
+    (node) =>
+      owner.every((key, index) => node.path[index] === key) &&
+      node.invoke.some((definition) => definition.id === childId)
+  );
+  return candidates.length === 1
+    ? candidates[0]
+    : candidates.find((node) => node.path.length === owner.length);
+}
+
 /**
  * Switches a running machine actor to another version of its machine, for
  * development hot reloading. The live snapshot is carried over in memory and
@@ -22,9 +41,11 @@ import { isActorRefLike, resolveInvokedActorLogic } from './utils.ts';
  * are stopped and restarted from the new machine's logic. Returns `false`,
  * leaving the actor unchanged, when the actor is not a running machine actor
  * with the same machine id, a state or history id does not exist on the new
- * machine, a child's logic cannot be resolved statically, context or a pending
- * timer references a child that would restart, or the new machine's validator
- * rejects the snapshot.
+ * machine, a live invocation has no unambiguous owner at or below its old
+ * path, retaining a child would change its owner in an earlier snapshot of
+ * the target machine, a child's logic cannot be resolved statically, context or a
+ * pending timer references a child that would restart, or the new machine's
+ * validator rejects the snapshot.
  *
  * @experimental Used by framework integrations; not part of the stable API.
  */
@@ -66,12 +87,21 @@ export function hotSwapActorLogic(
   }
   const children: Record<string, AnyActor | undefined> = {};
   const restarts: Array<[string, AnyActor, AnyActorLogic]> = [];
+  const owners = new Map<string, readonly string[] | null>();
   const relayRejections = new Map<string, boolean>();
   for (const [childId, child] of Object.entries(
     snapshot.children as Record<string, AnyActor | undefined>
   )) {
     if (!child) {
       continue;
+    }
+    const owner = getInvokeOwners(snapshot.machine).get(child);
+    if (owner === null) {
+      owners.set(childId, null);
+    } else if (owner !== undefined) {
+      const updated = resolveInvokeOwner(nodes, owner, childId);
+      if (!updated) return false;
+      owners.set(childId, updated.path);
     }
     const invoked =
       typeof child.src !== 'string' &&
@@ -118,12 +148,31 @@ export function hotSwapActorLogic(
     }
   }
 
+  // Earlier snapshots of this machine still use the same child as their key.
+  const targetOwners = getInvokeOwners(machine);
+  for (const [childId, owner] of owners) {
+    const retained = children[childId];
+    if (!retained) continue;
+    const previous = targetOwners.get(retained);
+    if (previous !== undefined && previous !== owner) return false;
+  }
+
   // Context is user-owned and timers were scheduled against the old refs, so
   // neither can be rebound to a restarted child.
   const restarting = new Set<unknown>(restarts.map(([, child]) => child));
   if (
     restarting.size &&
-    ((snapshot.timers ?? []).some((timer) => restarting.has(timer.target)) ||
+    ((snapshot.timers ?? []).some((timer) => {
+      if (restarting.has(timer.target)) return true;
+      if (timer.event.type !== 'xstate.timeout.actor') return false;
+      const { actorId, sessionId } = timer.event as {
+        actorId?: string;
+        sessionId?: string;
+      };
+      return restarts.some(
+        ([id, child]) => id === actorId && child.sessionId === sessionId
+      );
+    }) ||
       holdsActorRef(snapshot.context, restarting))
   ) {
     return false;
@@ -160,7 +209,7 @@ export function hotSwapActorLogic(
   // children, and the old refs would reject it as stale.
   for (const [childId, child, logic] of restarts) {
     actor._stopChild(child);
-    children[childId] = actor.system.createActorRef(logic, {
+    const replacement = actor.system.createActorRef(logic, {
       id: childId,
       parent: actor,
       syncSnapshot: (child as { _syncSnapshot?: boolean })._syncSnapshot,
@@ -169,7 +218,8 @@ export function hotSwapActorLogic(
       input: (child as { options?: { input?: unknown } }).options?.input,
       _relayRejections: relayRejections.get(childId)
     });
-    (children[childId] as { _invoked?: boolean })._invoked = (
+    children[childId] = replacement;
+    (replacement as { _invoked?: boolean })._invoked = (
       child as { _invoked?: boolean }
     )._invoked;
   }
@@ -192,6 +242,9 @@ export function hotSwapActorLogic(
     }
   }
   const next = buildSnapshot();
+  for (const [childId, owner] of owners) {
+    targetOwners.set(children[childId]!, owner);
+  }
   actor._setSnapshot(next);
   actor._next(next);
   for (const [childId] of restarts) {

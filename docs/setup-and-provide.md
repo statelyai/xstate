@@ -279,8 +279,8 @@ const s = setup({
   states: { loading: { schemas: { input: z.object({ id: z.string() }) } } }
 });
 
-const state = s.createStateConfig({ on: { go: { target: 'loading' } } });
-const machine = s.createMachine({ context: { n: 0 }, initial: 'idle' });
+const state = s.createStateConfig({ on: { go: { target: 'loading', input: { id: 'u1' } } } });
+const machine = s.createMachine({ context: { n: 0 }, initial: 'idle', states: { idle: state, loading: {} } });
 const provided = machine.provide({ actors: { fetchUser: fakeFetchUser } });
 ```
 

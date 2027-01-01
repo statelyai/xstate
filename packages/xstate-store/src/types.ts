@@ -208,7 +208,25 @@ export type Snapshot<TOutput> =
       error: undefined;
     };
 
+/**
+ * A snapshot of a store at a point in time.
+ *
+ * - `context` is the current store data.
+ * - `status` is `'active'` for a store created with `createStore(...)`, and
+ *   it stays `'active'` as the store updates. The shared snapshot type also
+ *   allows `'done'`, `'error'` and `'stopped'`, matching other XState
+ *   actors, but a configuration-created store does not enter those statuses
+ *   on its own. Custom store logic can return them.
+ * - `output` is the final output of a finished actor. A store does not
+ *   produce output, so this is `undefined`.
+ * - `error` stays `undefined` for a store created with `createStore(config)`.
+ *   If a transition throws, `store.send(event)` propagates the exception to
+ *   the caller. With `createActor(fromStore(config))`, the actor catches the
+ *   exception and records it in `snapshot.error` with `status: 'error'`.
+ *   Custom store logic can also return an error snapshot.
+ */
 export type StoreSnapshot<TContext> = Snapshot<undefined> & {
+  /** The current store data. */
   context: TContext;
 };
 

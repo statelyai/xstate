@@ -5,11 +5,13 @@ import {
   SnapshotFrom
 } from '../index.ts';
 import {
+  AdjacencyMap,
   SerializedEvent,
   SerializedSnapshot,
   StatePath,
   Steps,
   EventCaseOptionsArgs,
+  EventFromTraversal,
   EventListOptions,
   TraversalEvent,
   TraversalOptions,
@@ -21,10 +23,7 @@ import { alterPath } from './alterPath.ts';
 import { createMockActorScope } from './actorScope.ts';
 
 /** @public */
-export function getSimplePaths<TLogic extends AnyActorLogic>(
-  logic: TLogic,
-  ...[options]: EventCaseOptionsArgs<NoInfer<TLogic>>
-): Array<StatePath<SnapshotFrom<TLogic>, EventFromLogic<TLogic>>>;
+// Event lists come first: a case map with only optional keys accepts them too.
 export function getSimplePaths<
   TLogic extends AnyActorLogic,
   const TEvents extends readonly TraversalEvent<
@@ -34,7 +33,32 @@ export function getSimplePaths<
 >(
   logic: TLogic,
   options: EventListOptions<NoInfer<TLogic>, TEvents>
+): Array<
+  StatePath<
+    SnapshotFrom<TLogic>,
+    EventFromTraversal<SnapshotFrom<TLogic>, EventFromLogic<TLogic>, TEvents>
+  >
+>;
+export function getSimplePaths<TLogic extends AnyActorLogic>(
+  logic: TLogic,
+  ...[options]: EventCaseOptionsArgs<NoInfer<TLogic>>
 ): Array<StatePath<SnapshotFrom<TLogic>, EventFromLogic<TLogic>>>;
+// Repeated last so that TypeScript reports event errors against this overload.
+export function getSimplePaths<
+  TLogic extends AnyActorLogic,
+  const TEvents extends readonly TraversalEvent<
+    SnapshotFrom<NoInfer<TLogic>>,
+    EventFromLogic<NoInfer<TLogic>>
+  >[]
+>(
+  logic: TLogic,
+  options: EventListOptions<NoInfer<TLogic>, TEvents>
+): Array<
+  StatePath<
+    SnapshotFrom<TLogic>,
+    EventFromTraversal<SnapshotFrom<TLogic>, EventFromLogic<TLogic>, TEvents>
+  >
+>;
 export function getSimplePaths<TLogic extends AnyActorLogic>(
   logic: TLogic,
   options?: TraversalOptions<
@@ -54,7 +78,10 @@ export function getSimplePaths<TLogic extends AnyActorLogic>(
   const serializeState = resolvedOptions.serializeState as (
     ...args: Parameters<typeof resolvedOptions.serializeState>
   ) => SerializedSnapshot;
-  const adjacency = getAdjacencyMap(logic, { ...resolvedOptions, fromState });
+  const adjacency = getAdjacencyMap(logic, {
+    ...resolvedOptions,
+    fromState
+  }) as AdjacencyMap<TState, TEvent>;
   const stateMap = new Map<SerializedSnapshot, TState>();
   const visitCtx: VisitedContext<TState, TEvent> = {
     vertices: new Set(),

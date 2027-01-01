@@ -56,35 +56,31 @@ export type ObservableActorLogic<
 >;
 
 /**
- * Represents an actor created by `createObservableLogic` or
+ * The `ActorRef` type for actors created by `createObservableLogic` or
  * `createEventObservableLogic`.
  *
- * The type of `self` within the actor's logic.
+ * Both `createActor(logic, ...)` and `self` inside the actor's logic satisfy
+ * this type.
  *
  * @example
  *
  * ```ts
- * import { createObservableLogic, createActor } from 'xstate';
+ * import {
+ *   createActor,
+ *   createObservableLogic,
+ *   type ObservableActorRef
+ * } from 'xstate';
  * import { interval } from 'rxjs';
  *
- * // The type of the value observed by the actor's logic.
  * type Context = number;
- * // The actor's input.
  * type Input = { period?: number };
  *
- * // Actor logic that observes a number incremented every `input.period`
- * // milliseconds (default: 1_000).
- * const logic = createObservableLogic<Context, Input>(
- *   ({ input, self }) => {
- *     self;
- *     // ^? ObservableActor<Event, Input>
- *
- *     return interval(input.period ?? 1_000);
- *   }
- * );
+ * const logic = createObservableLogic<Context, Input>(({ input }) => {
+ *   return interval(input.period ?? 1_000);
+ * });
  *
  * const actor = createActor(logic, { input: { period: 2_000 } });
- * //    ^? ObservableActor<Event, Input>
+ * const actorRef: ObservableActorRef<Context> = actor;
  * ```
  *
  * @see {@link createObservableLogic}
@@ -199,7 +195,7 @@ export interface EventObservableLogicConfig<
  *   one argument, an object with the following properties:
  *
  *   - `input` - Data that was provided to the observable actor
- *   - `self` - The parent actor
+ *   - `self` - The observable actor itself
  *   - `system` - The actor system to which the observable actor belongs
  *
  *   It should return a {@link Subscribable}, which is compatible with an RxJS
@@ -347,10 +343,12 @@ export function createObservableLogic<
  *
  * Event observable actor logic is described by an observable stream of
  * {@link https://stately.ai/docs/transitions#event-objects | event objects}.
- * Actors created from event observable logic (“event observable actors”) can:
+ * Actors created from event observable logic ("event observable actors") can:
  *
- * - Implicitly send events to its parent actor
- * - Emit snapshots of its emitted event objects
+ * - Send each event emitted by the observable to their parent actor
+ *
+ * Unlike {@link createObservableLogic}, event observable actors do not store
+ * emitted events in snapshot `context`.
  *
  * Sending events to event observable actors will have no effect.
  *
@@ -386,7 +384,7 @@ export function createObservableLogic<
  *   properties:
  *
  *   - `input` - Data that was provided to the event observable actor
- *   - `self` - The parent actor
+ *   - `self` - The event observable actor itself
  *   - `system` - The actor system to which the event observable actor belongs.
  *
  *   It should return a {@link Subscribable}, which is compatible with an RxJS

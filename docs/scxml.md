@@ -55,6 +55,8 @@ Both use XState's macrostep bound, which is unbounded unless the machine sets `o
 
 Imported machines finish all state exits before running selected transition content in document order, then enter states. Transition content sees context changes from exit handlers. The `In(...)` condition during transition content reflects the active states after exits and before entry. Initial and history-default transition content runs during entry, after the parent state's entry content.
 
+A parallel state’s `done.state.<id>` event has no data payload. A compound state’s completion event carries its final state’s `<donedata>` in `_event.data`.
+
 ECMAScript `<assign>` locations can use dot notation, bracket notation, or both. For example, if `scores` is `[0, 0]` and `index` is `1`, the first assignment updates `scores` to `[0, 5]`. The second reads that updated value.
 
 ```xml

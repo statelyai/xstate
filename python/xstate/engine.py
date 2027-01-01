@@ -350,6 +350,10 @@ class _Turn:
             return _Move(source, result, [], set())
         targets = self.chart.targets(source, result["target"])
         reenter = result.get("reenter", False)
+        if not reenter and targets == [source] and not self.chart.children[source]:
+            # An atomic self-target neither exits nor enters a state, so it
+            # must not enter the source again if another move exits it.
+            return _Move(source, result, [], set())
         if all(under(t, source) for t in targets):
             domain = source
             # A local target in one region leaves sibling regions active.

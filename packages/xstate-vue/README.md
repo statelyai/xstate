@@ -2,8 +2,8 @@
 
 This package contains utilities for using [XState](https://github.com/statelyai/xstate) with [Vue](https://github.com/vuejs/vue).
 
-- [Read the full documentation in the XState docs](https://stately.ai/docs/xstate-vue).
-- [Read our contribution guidelines](https://github.com/statelyai/xstate/blob/main/CONTRIBUTING.md).
+- [Read the full documentation in the XState docs](https://stately.ai/docs/xstate/v6/vue/use-machine).
+- [Read our contribution guidelines](https://github.com/statelyai/xstate/blob/next/CONTRIBUTING.md).
 
 ## :warning: Vue 2 Notice:
 
@@ -22,14 +22,6 @@ Vue 3.2 or later is required. Actors stop when their owning effect scope is disp
 ```bash
 npm i xstate@beta @xstate/vue@beta
 ```
-
-**Via CDN**
-
-```html
-<script src="https://unpkg.com/@xstate/vue/dist/xstate-vue.min.js"></script>
-```
-
-By using the global variable `XStateVue`
 
 2. Import the `useMachine` composition function:
 

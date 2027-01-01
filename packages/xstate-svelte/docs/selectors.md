@@ -68,12 +68,64 @@ Dropping to zero subscribers unsubscribes from the actor but does not stop it. T
 
 ## Selecting from child actors
 
+```ts
+// uploadMachine.ts
+import { createMachine } from 'xstate';
+
+export const uploadChildMachine = createMachine({
+  context: { progress: 0 },
+  initial: 'running',
+  states: {
+    running: {}
+  }
+});
+
+export const uploadMachine = createMachine({
+  initial: 'idle',
+  states: {
+    idle: {
+      on: { start: { target: 'uploading' } }
+    },
+    uploading: {
+      invoke: {
+        id: 'upload',
+        src: uploadChildMachine
+      }
+    }
+  }
+});
+```
+
 ```svelte
+<!-- UploadPanel.svelte -->
 <script lang="ts">
+  import { useActor } from '@xstate/svelte';
+  import { uploadMachine } from './uploadMachine';
+  import UploadProgress from './UploadProgress.svelte';
+
   const { snapshot } = useActor(uploadMachine);
-  const uploadRef = $snapshot.children.upload;
+</script>
+
+{#if $snapshot.children.upload}
+  {#key $snapshot.children.upload.sessionId}
+    <UploadProgress uploadRef={$snapshot.children.upload} />
+  {/key}
+{/if}
+```
+
+```svelte
+<!-- UploadProgress.svelte -->
+<script lang="ts">
+  import { useSelector } from '@xstate/svelte';
+  import type { ActorRefFrom } from 'xstate';
+  import type { uploadChildMachine } from './uploadMachine';
+
+  export let uploadRef: ActorRefFrom<typeof uploadChildMachine>;
+
   const progress = useSelector(uploadRef, (s) => s.context.progress);
 </script>
+
+<progress value={$progress}></progress>
 ```
 
 Children exist only while the state that invokes them is active, so read the child inside a block that renders only in that state, and pass it to a child component that calls `useSelector(...)` on it.
