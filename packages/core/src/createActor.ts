@@ -19,6 +19,7 @@ import {
   type ReplyFromLogic
 } from './ask.ts';
 import { isMachineSnapshot } from './State.ts';
+import type { EmissionRelay } from './stateUtils.ts';
 import {
   XSTATE_REJECTION,
   XSTATE_SPAWN,
@@ -437,6 +438,26 @@ function reportRejections(
   }
 }
 
+function relayEmission(a: any, emitted: EventObject): void {
+  const relay: EmissionRelay | undefined = a.options._relayEmissions;
+  if (
+    a._parent &&
+    emitted.type !== XSTATE_REJECTION &&
+    a._processingStatus === ProcessingStatus.Running &&
+    relay?.types.includes(emitted.type)
+  ) {
+    safeCall(() => {
+      relayChildLifecycleEvent(a, a._parent, {
+        type: 'xstate.emit.actor',
+        actorId: a.id,
+        sessionId: a.sessionId,
+        stateId: relay.stateId,
+        emitted
+      });
+    });
+  }
+}
+
 function updateActor(a: any, snapshot: any, event: EventObject): void {
   a._setSnapshot(snapshot);
   const deferred = a._deferred;
@@ -763,23 +784,6 @@ function startActorImpl(a: any): any {
         : xstateError(48, a.id)
     );
   }
-  if (a._parent && a.options._relayEmissions) {
-    a.on('*', (emitted: EventObject) => {
-      if (
-        Object.prototype.hasOwnProperty.call(
-          a.options._relayEmissions,
-          emitted.type
-        )
-      ) {
-        relayChildLifecycleEvent(a, a._parent, {
-          type: 'xstate.emit.actor',
-          actorId: a.id,
-          sessionId: a.sessionId,
-          emitted
-        });
-      }
-    });
-  }
   if (a._syncSnapshot) {
     a.subscribe({
       next: (snapshot: Snapshot<unknown>) => {
@@ -1027,8 +1031,9 @@ export interface InternalActorOptions<
   parent?: AnyActor;
   /** Reserve an invoke reference before its parent entry computes input. */
   _deferInitialization?: boolean;
+  /** Relay this child's emitted events to its parent's invoke `onEmit`. */
+  _relayEmissions?: EmissionRelay;
   /** Relay this child's rejections to its parent's invoke `onRejection`. */
-  _relayEmissions?: Record<string, unknown>;
   _relayRejections?: boolean;
 }
 
@@ -1471,19 +1476,18 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   /** @internal */
   public _emit(event: EmittedFrom<TLogic>): void {
     const map = this.eventListeners;
-    if (!map) {
-      return;
-    }
     // Wildcard listeners only see the actor's own emitted events; the built-in
     // `xstate.rejection` event must be listened to by name.
-    const wildcard = event.type === XSTATE_REJECTION ? undefined : map.get('*');
-    for (const listeners of [map.get(event.type), wildcard]) {
+    const wildcard =
+      event.type === XSTATE_REJECTION ? undefined : map?.get('*');
+    for (const listeners of [map?.get(event.type), wildcard]) {
       if (listeners) {
         for (const handler of listeners) {
           safeCall(handler, event);
         }
       }
     }
+    relayEmission(this, event);
   }
 
   /** @internal */

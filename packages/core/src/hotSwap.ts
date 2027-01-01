@@ -3,7 +3,9 @@ import { createMachineSnapshot } from './State.ts';
 import {
   getAllStateNodes,
   getStateNodes,
-  getInvokeOwners
+  getEmissionRelay,
+  getInvokeOwners,
+  type EmissionRelay
 } from './stateUtils.ts';
 import type {
   AnyActor,
@@ -89,6 +91,7 @@ export function hotSwapActorLogic(
   const restarts: Array<[string, AnyActor, AnyActorLogic]> = [];
   const owners = new Map<string, readonly string[] | null>();
   const relayRejections = new Map<string, boolean>();
+  const relayEmissions = new Map<string, EmissionRelay | undefined>();
   for (const [childId, child] of Object.entries(
     snapshot.children as Record<string, AnyActor | undefined>
   )) {
@@ -96,10 +99,10 @@ export function hotSwapActorLogic(
       continue;
     }
     const owner = getInvokeOwners(snapshot.machine).get(child);
+    const updated = resolveInvokeOwner(nodes, owner ?? [], childId);
     if (owner === null) {
       owners.set(childId, null);
     } else if (owner !== undefined) {
-      const updated = resolveInvokeOwner(nodes, owner, childId);
       if (!updated) return false;
       owners.set(childId, updated.path);
     }
@@ -141,6 +144,12 @@ export function hotSwapActorLogic(
         )
       );
     relayRejections.set(childId, relays);
+    relayEmissions.set(
+      childId,
+      (child as { _invoked?: boolean })._invoked === true
+        ? getEmissionRelay(updated, childId)
+        : undefined
+    );
     if (logic === (child as { logic?: unknown }).logic) {
       children[childId] = child;
     } else {
@@ -216,6 +225,7 @@ export function hotSwapActorLogic(
       src: typeof child.src === 'string' ? child.src : undefined,
       registryKey: child.registryKey,
       input: (child as { options?: { input?: unknown } }).options?.input,
+      _relayEmissions: relayEmissions.get(childId),
       _relayRejections: relayRejections.get(childId)
     });
     children[childId] = replacement;
@@ -230,15 +240,13 @@ export function hotSwapActorLogic(
   actor.logic = machine;
   const restarted = new Set(restarts.map(([childId]) => childId));
   for (const [childId, relays] of relayRejections) {
-    const child = children[childId] as
-      | { options?: { _relayRejections?: boolean } }
-      | undefined;
-    if (
-      child &&
-      !restarted.has(childId) &&
-      (child.options?._relayRejections === true) !== relays
-    ) {
-      child.options = { ...child.options, _relayRejections: relays };
+    const child = children[childId] as { options?: object } | undefined;
+    if (child && !restarted.has(childId)) {
+      child.options = {
+        ...child.options,
+        _relayEmissions: relayEmissions.get(childId),
+        _relayRejections: relays
+      };
     }
   }
   const next = buildSnapshot();

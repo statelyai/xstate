@@ -908,6 +908,9 @@ export function getPersistedSnapshot<
       syncSnapshot: child._syncSnapshot,
       ...(child.options?._relayRejections === true
         ? { relayRejections: true }
+        : {}),
+      ...(embed && child.options?._relayEmissions
+        ? { relayEmissions: child.options._relayEmissions.stateId }
         : {})
     });
   }

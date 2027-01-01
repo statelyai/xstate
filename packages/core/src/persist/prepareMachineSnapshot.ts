@@ -103,6 +103,7 @@ export function prepareMachineSnapshot(
       invoked?: true;
       syncSnapshot?: boolean;
       relayRejections?: true;
+      relayEmissions?: string;
       registryKey?: string;
     }
   >;

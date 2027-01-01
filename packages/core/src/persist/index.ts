@@ -26,6 +26,7 @@ import {
 import { cloneMachineSnapshot, createMachineSnapshot } from '../State.ts';
 import { StateMachine } from '../StateMachine.ts';
 import { StateNode } from '../StateNode.ts';
+import { getEmissionRelay, getInvokeOwners } from '../stateUtils.ts';
 import { encodeAddressSegment, parseGeneratedActorId } from '../system.ts';
 import type {
   ActorOptions,
@@ -247,18 +248,17 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
 
     let contractViolation: ContractViolationError | undefined;
     const invoked = src === undefined || actorData.invoked === true;
-    let onEmit;
-    if (invoked) {
-      for (const node of nodes) {
-        const definition = node.invoke.find((def) => def.id === actorId);
-        if (definition) {
-          onEmit = definition.onEmit;
-          break;
-        }
-      }
-    }
+    // Active states can share an invoke ID. Without a recorded owner, only an
+    // unambiguous one counts.
+    const candidates = invoked
+      ? nodes.filter((node) => node.invoke.some(({ id }) => id === actorId))
+      : [];
+    const owner =
+      candidates.length === 1
+        ? candidates[0]
+        : candidates.find((node) => node.id === actorData.relayEmissions);
     const actor = resolvedActorScope.system.createActorRef(logic, {
-      _relayEmissions: onEmit,
+      _relayEmissions: getEmissionRelay(owner, actorId),
       id: actorId,
       parent: resolvedActorScope.self,
       _sessionId: checkpoint?.sessions.get(
@@ -287,6 +287,9 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     (actor as any)._rehydrated = true;
     if (invoked) {
       (actor as any)._invoked = true;
+    }
+    if (owner && owner.id === actorData.relayEmissions) {
+      getInvokeOwners(machine).set(actor, owner.path);
     }
 
     // defineProperty keeps ids like `__proto__` as own data properties.

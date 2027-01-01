@@ -65,6 +65,12 @@ export interface SystemActorState {
   readonly syncSnapshot?: boolean;
   /** Set when the parent's invoke `onRejection` observes this actor. */
   readonly relayRejections?: true;
+  /** Set when the parent's invoke `onEmit` observes this actor. */
+  readonly relayEmissions?: {
+    /** The state that invoked this actor. */
+    readonly stateId: string;
+    readonly types: readonly string[];
+  };
   readonly started: boolean;
   readonly input: unknown;
   readonly snapshot: Readonly<Record<string, any>>;
@@ -801,6 +807,8 @@ class SystemReduction {
       registryKey: options.registryKey,
       syncSnapshot: options.syncSnapshot,
       ...(options._relayRejections && parent && { relayRejections: true }),
+      ...(options._relayEmissions &&
+        parent && { relayEmissions: options._relayEmissions }),
       started: false,
       input: this.encode(options.input),
       snapshot: { status: 'active', output: undefined, error: undefined }
@@ -914,17 +922,27 @@ class SystemReduction {
     this.relayAttachments(ref, value.event);
     const actor = this.current(ref);
     if (
-      value.event.type === XSTATE_REJECTION &&
-      actor?.relayRejections &&
-      actor.parent &&
-      this.current(actor.parent)?.snapshot.status === 'active'
+      !actor?.parent ||
+      this.current(actor.parent)?.snapshot.status !== 'active'
     ) {
+      return;
+    }
+    const child = { actorId: actor.id, sessionId: actor.incarnation };
+    if (value.event.type === XSTATE_REJECTION) {
+      if (actor.relayRejections) {
+        this.enqueue(ref, actor.parent, {
+          type: 'xstate.rejection.actor',
+          ...child,
+          event: value.event.event,
+          rejections: value.event.rejections
+        });
+      }
+    } else if (actor.relayEmissions?.types.includes(value.event.type)) {
       this.enqueue(ref, actor.parent, {
-        type: 'xstate.rejection.actor',
-        actorId: actor.id,
-        sessionId: actor.incarnation,
-        event: value.event.event,
-        rejections: value.event.rejections
+        type: 'xstate.emit.actor',
+        ...child,
+        stateId: actor.relayEmissions.stateId,
+        emitted: value.event
       });
     }
   }

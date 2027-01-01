@@ -43,6 +43,7 @@ export function relayChildLifecycleEvent(
         type: 'xstate.emit.actor';
         actorId: string;
         sessionId: string;
+        stateId: string;
         emitted: EventObject;
       }
 ): void | PromiseLike<void> {
