@@ -1,7 +1,18 @@
-use std::any::Any;
-use std::fmt;
-use std::sync::Arc;
-use std::time::Duration;
+#[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+
+use alloc::sync::Arc;
+use core::any::Any;
+use core::fmt;
+use core::time::Duration;
 
 use crate::child::{Child, Spawn};
 

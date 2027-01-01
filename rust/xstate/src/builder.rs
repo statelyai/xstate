@@ -1,6 +1,17 @@
-use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::Duration;
+#[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+
+use crate::Map as HashMap;
+use alloc::sync::Arc;
+use core::time::Duration;
 
 use crate::child::Child;
 use crate::effect::Enqueue;
@@ -10,7 +21,14 @@ use crate::machine::{
     NodeKind, Transition,
 };
 
-static NEXT_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+#[cfg(target_has_atomic = "64")]
+type Serial = core::sync::atomic::AtomicU64;
+/// Small processors have no 64-bit atomic number. Theirs wraps after four
+/// billion machines, far more than such a program builds.
+#[cfg(not(target_has_atomic = "64"))]
+type Serial = core::sync::atomic::AtomicUsize;
+
+static NEXT_SERIAL: Serial = Serial::new(1);
 
 pub(crate) enum RawHandler<C, E> {
     Forbidden,
@@ -589,7 +607,8 @@ impl<C, E: EventType> StateBuilder<C, E> {
                 context,
                 has_always: !joins.is_empty() || nodes.iter().any(|node| !node.always.is_empty()),
                 joins,
-                serial: NEXT_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                #[allow(clippy::unnecessary_cast)]
+                serial: NEXT_SERIAL.fetch_add(1, core::sync::atomic::Ordering::Relaxed) as u64,
                 nodes,
                 ids,
                 output,

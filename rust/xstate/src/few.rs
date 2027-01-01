@@ -1,7 +1,18 @@
 //! A list that is nearly always empty or one long, such as the transitions
 //! one event takes. It only allocates from the second element on.
 
-use std::ops::{Deref, DerefMut};
+#[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+
+use core::ops::{Deref, DerefMut};
 
 pub(crate) enum Few<T> {
     None,
@@ -15,7 +26,7 @@ impl<T> Few<T> {
     }
 
     pub fn push(&mut self, value: T) {
-        match std::mem::replace(self, Self::None) {
+        match core::mem::replace(self, Self::None) {
             Self::None => *self = Self::One(value),
             Self::One(first) => {
                 let mut all = Vec::with_capacity(8);
@@ -37,7 +48,7 @@ impl<T> Deref for Few<T> {
     fn deref(&self) -> &[T] {
         match self {
             Self::None => &[],
-            Self::One(value) => std::slice::from_ref(value),
+            Self::One(value) => core::slice::from_ref(value),
             Self::Many(all) => all,
         }
     }
@@ -47,7 +58,7 @@ impl<T> DerefMut for Few<T> {
     fn deref_mut(&mut self) -> &mut [T] {
         match self {
             Self::None => &mut [],
-            Self::One(value) => std::slice::from_mut(value),
+            Self::One(value) => core::slice::from_mut(value),
             Self::Many(all) => all,
         }
     }
@@ -55,7 +66,7 @@ impl<T> DerefMut for Few<T> {
 
 impl<T> IntoIterator for Few<T> {
     type Item = T;
-    type IntoIter = std::iter::Chain<std::option::IntoIter<T>, std::vec::IntoIter<T>>;
+    type IntoIter = core::iter::Chain<core::option::IntoIter<T>, alloc::vec::IntoIter<T>>;
 
     fn into_iter(self) -> Self::IntoIter {
         let (one, many) = match self {

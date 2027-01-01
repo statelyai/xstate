@@ -1,3 +1,14 @@
+#[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+
 /// An event a machine can receive.
 ///
 /// Derive it for an enum with one variant per event:

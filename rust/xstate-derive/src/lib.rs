@@ -224,11 +224,11 @@ fn expand_state_key(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream>
             }
         }
 
-        impl #impl_generics ::core::convert::From<#ident #ty_generics> for ::std::string::String
+        impl #impl_generics ::core::convert::From<#ident #ty_generics> for ::xstate::__private::String
         #where_clause
         {
             fn from(state: #ident #ty_generics) -> Self {
-                ::xstate::StateKey::key(&state).to_owned()
+                ::xstate::__private::String::from(::xstate::StateKey::key(&state))
             }
         }
 
@@ -358,7 +358,7 @@ fn read_functions(stream: proc_macro2::TokenStream) -> proc_macro2::TokenStream 
             let mut found = Found::default();
             found.read(group.stream());
             let (targets, complete) = (found.targets, found.complete);
-            out.extend(quote! { .__targets(::std::vec![#(#targets),*], #complete) });
+            out.extend(quote! { .__targets(::xstate::__private::vec![#(#targets),*], #complete) });
         }
     }
     out
@@ -414,13 +414,15 @@ impl Found {
                     match (method.as_str(), arguments) {
                         ("stay", Some(_)) => {}
                         ("to", Some(arguments)) => match target(arguments) {
-                            Some(target) => self.targets.push(quote! { ::std::vec![#target] }),
+                            Some(target) => self
+                                .targets
+                                .push(quote! { ::xstate::__private::vec![#target] }),
                             None => self.complete = false,
                         },
                         ("to_all", Some(arguments)) => match list(arguments) {
-                            Some(targets) => {
-                                self.targets.push(quote! { ::std::vec![#(#targets),*] })
-                            }
+                            Some(targets) => self
+                                .targets
+                                .push(quote! { ::xstate::__private::vec![#(#targets),*] }),
                             None => self.complete = false,
                         },
                         _ => self.complete = false,
@@ -444,7 +446,7 @@ fn target(argument: proc_macro2::TokenStream) -> Option<proc_macro2::TokenStream
         return literal
             .to_string()
             .starts_with('"')
-            .then(|| quote! { ::std::string::String::from(#literal) });
+            .then(|| quote! { ::xstate::__private::String::from(#literal) });
     }
     let is_path = tokens.len() >= 4
         && tokens.iter().all(|token| match token {
@@ -452,7 +454,8 @@ fn target(argument: proc_macro2::TokenStream) -> Option<proc_macro2::TokenStream
             TokenTree::Punct(p) => p.as_char() == ':',
             _ => false,
         });
-    is_path.then(|| quote! { ::std::string::String::from(::xstate::StateKey::key(&#argument)) })
+    is_path
+        .then(|| quote! { ::xstate::__private::String::from(::xstate::StateKey::key(&#argument)) })
 }
 
 /// The targets of a `Transition::to_all([a, b])` argument.

@@ -2,15 +2,27 @@
 //! transitions exits and enters from a given set of active states. A
 //! transition that was taken before looks its answer up here.
 
-use std::collections::{BTreeSet, HashMap};
-use std::hash::{BuildHasherDefault, Hasher};
-use std::sync::{Arc, RwLock};
+#[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+
+use alloc::collections::BTreeSet;
+use alloc::sync::Arc;
+use core::hash::Hasher;
 
 use crate::set::NodeSet;
 use crate::snapshot::StateValue;
 
 /// The most plans a machine keeps. A machine with more combinations of
 /// active states and transitions than this works the rest out each time.
+#[cfg(feature = "std")]
 const LIMIT: usize = 4096;
 /// The most transitions in one step, and targets in one transition, that a
 /// plan is kept for.
@@ -26,7 +38,7 @@ pub(crate) struct Key {
     pub edges: [(u32, [u32; TARGETS], u8, bool); EDGES],
 }
 
-impl std::hash::Hash for Key {
+impl core::hash::Hash for Key {
     fn hash<H: Hasher>(&self, state: &mut H) {
         state.write_u64(self.config[0]);
         state.write_u64(self.config[1]);
@@ -52,14 +64,25 @@ pub(crate) struct Shape {
     pub tags: Arc<BTreeSet<String>>,
 }
 
+#[cfg(feature = "std")]
+type Kept = std::sync::RwLock<
+    std::collections::HashMap<Key, Arc<Plan>, core::hash::BuildHasherDefault<Mix>>,
+>;
+/// Without the standard library there is no lock to share the plans
+/// under, so none are kept and each step is worked out.
+#[cfg(not(feature = "std"))]
+type Kept = ();
+
 #[derive(Default)]
-pub(crate) struct Plans(RwLock<HashMap<Key, Arc<Plan>, BuildHasherDefault<Mix>>>);
+pub(crate) struct Plans(Kept);
 
 impl Plans {
+    #[cfg(feature = "std")]
     pub fn get(&self, key: &Key) -> Option<Arc<Plan>> {
         self.0.read().ok()?.get(key).cloned()
     }
 
+    #[cfg(feature = "std")]
     pub fn keep(&self, key: Key, plan: Arc<Plan>) {
         if let Ok(mut plans) = self.0.write() {
             if plans.len() < LIMIT {
@@ -67,20 +90,31 @@ impl Plans {
             }
         }
     }
+
+    #[cfg(not(feature = "std"))]
+    pub fn get(&self, _: &Key) -> Option<Arc<Plan>> {
+        None
+    }
+
+    #[cfg(not(feature = "std"))]
+    pub fn keep(&self, _: Key, _: Arc<Plan>) {}
 }
 
 /// A small, fast hash for keys made of a few integers. The keys come from
 /// the machine's own states, not from outside, so it need not resist
 /// chosen collisions.
+#[cfg(feature = "std")]
 #[derive(Default)]
 pub(crate) struct Mix(u64);
 
+#[cfg(feature = "std")]
 impl Mix {
     fn add(&mut self, word: u64) {
         self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
 }
 
+#[cfg(feature = "std")]
 impl Hasher for Mix {
     fn finish(&self) -> u64 {
         self.0

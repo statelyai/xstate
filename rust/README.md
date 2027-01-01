@@ -474,6 +474,18 @@ When several parallel regions handle the same event, each transition function se
 
 Not in this version: exporting a machine to JSON (a diagram can be exported, see [Diagrams](#diagrams)), expressions in JSON definitions, route states, state input, the ask pattern, inspection, persisting child actors, and an SCXML import. Choice, fork and join states, `timeout` and `onTimeout` exist for machines loaded from JSON; in Rust code, write an `always` or `after` transition, and target several regions in one transition.
 
+## Without the standard library
+
+Turn the default features off and the crate is `no_std`. It needs a heap (`alloc`) and atomics, as `Arc` does:
+
+```toml
+xstate = { git = "https://github.com/statelyai/xstate", branch = "next", default-features = false, features = ["derive"] }
+```
+
+What remains is everything that is a pure function: building a machine, the derives and `machine!`, `initial`, `transition`, `can`, snapshots (with `serde` too) and `to_mermaid`. `transition` returns the timers to set and cancel as `Effect` values, so the firmware's own timer runs them and hands each `Signal` back when it is due.
+
+Actors, clocks, child actors and JSON import need the `std` feature. Without it a machine also does not remember its steps, so each one is worked out. CI builds the crate and [a small program](https://github.com/statelyai/xstate/tree/next/rust/no-std) for `thumbv7em-none-eabihf`, a Cortex-M processor with no operating system.
+
 ## Conformance and speed
 
 This crate follows the repository's [guide for language implementations](https://github.com/statelyai/xstate/blob/next/IMPLEMENTATIONS.md).
@@ -484,7 +496,7 @@ This crate follows the repository's [guide for language implementations](https:/
 | 2. Step-by-step comparison with the JavaScript package | 6,625 of 6,625 steps over 59 machines, effects included, match `xstate@6.0.0-beta.16` (`xstate/tests/reference.rs`) |
 | 3. SCXML (W3C tests) | 316 of 316 SCION charts pass, 189 of them the W3C ECMAScript tests: the same pinned set Python runs. A test runner in `scxml/` builds the machines; there is no SCXML import for applications yet |
 
-`cargo run --release --example bench` measures a pure transition. On a shared cloud Linux container it took about 0.4 µs for a two-state toggle, 2.3 µs for an event that four parallel regions each handle, and about 0.5 µs per event through an actor. A transition takes no lock and does no I/O. Its sets of states live on the stack for machines of up to 128 states, and its cost depends on the active states, not on how many states the machine has. What still allocates is the new snapshot's state value.
+`cargo run --release --example bench` measures a pure transition. On a shared cloud Linux container it took about 0.25 µs for a two-state toggle, 0.95 µs for an event that four parallel regions each handle, and about 0.37 µs per event through an actor. A transition does no I/O. Its sets of states live on the stack for machines of up to 128 states, and its cost depends on the active states, not on how many states the machine has. A machine remembers which states each step leaves and enters, so a step it has taken before is not worked out again, and snapshots in the same states share one state value instead of each allocating their own.
 
 What the compiler checks, and what `build()` checks:
 
@@ -517,14 +529,14 @@ The table reads each crate's own documentation, at the versions named, in Decemb
 | Async work | Child actors: futures, callbacks and other machines | Async handlers and actions | Async guards and actions | No |
 | Machines loaded at run time | Yes, XState JSON | No | No | No |
 | Diagrams | Mermaid, from a built machine | No | Graphviz, from the macro | Mermaid, in the generated docs |
-| `no_std` | No. It needs `std` and the heap | Yes, without the heap | Yes | Yes |
-| A transition between two states costs | About 0.3 µs | About a nanosecond | About a nanosecond | About a nanosecond |
+| `no_std` | Yes, with a heap (`alloc`): machines and pure transitions. Actors need `std` | Yes, without the heap | Yes | Yes |
+| A transition between two states costs | About 0.25 µs | About a nanosecond | About a nanosecond | About a nanosecond |
 
 The last row was measured on one cloud Linux machine with each crate's two-state toggle. The three macro crates compile a transition into a `match`, which is as fast as a state machine gets. This crate walks a statechart that exists only at run time, and that is what lets it load JSON.
 
 A different crate is the better fit in these cases:
 
-- **Firmware, or any target without a heap.** statig, smlang and rust-fsm run under `no_std`. This crate does not.
+- **A target without a heap.** statig, smlang and rust-fsm need no allocator. This crate runs under `no_std` but needs one.
 - **A transition on a hot path, millions of times a second.** A generated `match` costs a small fraction of what this crate does.
 - **Every transition checked by the compiler.** The macro crates refuse an unknown state or event when the program is compiled. Here `build()` refuses it when the program starts, see the table under [Conformance and speed](#conformance-and-speed).
 - **Data that exists only in one state.** statig gives a state its own fields. Here the context is one value for the whole machine.

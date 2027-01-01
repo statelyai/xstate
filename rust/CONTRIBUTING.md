@@ -23,6 +23,7 @@ The code blocks in `README.md` are the crate's front page on docs.rs and run as 
 | `xstate/src/set.rs`, `few.rs` | The bit set and short list that keep a transition off the heap |
 | `xstate/src/actor.rs` | `Actor`: the mailbox, running effects, timers, subscriptions |
 | `scxml/` | The SCXML test runner: charts become machines whose functions call a JavaScript datamodel |
+| `no-std/` | A small program built for a bare-metal target, so a `std` path in the crate or in what its macros write fails CI |
 | `xstate/src/json.rs` | `Machine::from_json`: XState's JSON format, loaded onto the builder |
 | `xstate/src/child.rs` | Invoked and spawned children: futures, machines, callbacks |
 | `xstate/src/clock.rs`, `spawner.rs` | `SystemClock`, `SimulatedClock`, `ThreadSpawner`, `TokioSpawner` |

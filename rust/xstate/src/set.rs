@@ -1,6 +1,17 @@
 //! A set of state indices. Machines with up to 128 states use two words on
 //! the stack, so a transition does not allocate for its sets.
 
+#[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+
 const INLINE: usize = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,7 +194,7 @@ impl NodeSet {
             .rev()
             .flat_map(|(at, &word)| {
                 let mut rest = word;
-                std::iter::from_fn(move || {
+                core::iter::from_fn(move || {
                     if rest == 0 {
                         return None;
                     }

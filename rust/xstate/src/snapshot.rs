@@ -1,11 +1,22 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::sync::Arc;
+#[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::sync::Arc;
+use core::fmt;
 
 /// Saves and loads a shared value as the value itself.
 #[cfg(feature = "serde")]
 mod shared {
-    use std::sync::Arc;
+    use alloc::sync::Arc;
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 

@@ -1,8 +1,19 @@
-use std::any::Any;
-use std::collections::HashMap;
-use std::fmt;
-use std::sync::Arc;
-use std::time::Duration;
+#[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+
+use crate::Map as HashMap;
+use alloc::sync::Arc;
+use core::any::Any;
+use core::fmt;
+use core::time::Duration;
 
 use crate::child::Child;
 use crate::effect::Enqueue;
@@ -372,7 +383,7 @@ impl<C, E, O> Machine<C, E, O> {
 /// stays in the segment: a state whose key contains a dot is named with it.
 pub(crate) fn segments(path: &str) -> impl Iterator<Item = &str> {
     let mut rest = Some(path);
-    std::iter::from_fn(move || {
+    core::iter::from_fn(move || {
         let path = rest?;
         let bytes = path.as_bytes();
         let mut at = 0;
@@ -505,4 +516,5 @@ impl fmt::Display for Described<'_> {
     }
 }
 
+#[cfg(feature = "std")]
 impl std::error::Error for BuildError {}

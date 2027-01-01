@@ -1,6 +1,17 @@
 //! A machine drawn as a Mermaid state diagram.
 
-use std::fmt::Write;
+#[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+
+use core::fmt::Write;
 
 use crate::machine::{Handler, Machine, Node, NodeKind};
 

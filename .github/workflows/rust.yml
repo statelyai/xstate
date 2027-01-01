@@ -46,8 +46,13 @@ jobs:
         run: cargo build -p xstate --features serde,json
       - if: matrix.rust == 'stable'
         run: cargo test --all-features
+      # Without the standard library, on a processor that has none.
+      - run: rustup target add thumbv7em-none-eabihf
+      - if: matrix.rust != 'stable'
+        run: cargo build -p xstate --no-default-features --features derive,serde --target thumbv7em-none-eabihf
       - if: matrix.rust == 'stable'
-        run: cargo check --no-default-features
+        run: cargo build --target thumbv7em-none-eabihf && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
+        working-directory: rust/no-std
       - if: matrix.rust == 'stable'
         run: cargo clippy --all-targets --all-features -- -D warnings
       - if: matrix.rust == 'stable'

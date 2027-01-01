@@ -1,9 +1,20 @@
 //! The statechart algorithm: selecting transitions, exiting and entering
 //! states, and settling eventless transitions and raised events.
 
-use std::collections::{BTreeMap, VecDeque};
-use std::fmt;
-use std::sync::Arc;
+#[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::sync::Arc;
+use core::fmt;
 
 use crate::effect::{Effect, Enqueue, Sig, Signal};
 use crate::event::{descriptor_score, EventType};
@@ -27,6 +38,7 @@ impl fmt::Display for RestoreError {
     }
 }
 
+#[cfg(feature = "std")]
 impl std::error::Error for RestoreError {}
 
 /// The mutable state of one macrostep.
@@ -61,7 +73,7 @@ enum Targets<'a> {
     Returned(Few<usize>),
 }
 
-impl std::ops::Deref for Targets<'_> {
+impl core::ops::Deref for Targets<'_> {
     type Target = [usize];
 
     fn deref(&self) -> &[usize] {
@@ -668,7 +680,7 @@ where
                 // The most specific descriptor first; equals in the order
                 // they were declared.
                 let mut all: Vec<_> = [first, second].into_iter().chain(matched).collect();
-                all.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                all.sort_by_key(|(score, _)| core::cmp::Reverse(*score));
                 all.into_iter()
                     .find_map(|(_, handler)| attempt(handler, Some(event)))
                     .unwrap_or(Offer::Nothing)
@@ -854,7 +866,7 @@ where
                     }
                     let known = chosen
                         .iter()
-                        .any(|(other, t)| std::ptr::eq(*other, handler) && t.source == node);
+                        .any(|(other, t)| core::ptr::eq(*other, handler) && t.source == node);
                     if !known {
                         chosen.push((handler, taken));
                     }

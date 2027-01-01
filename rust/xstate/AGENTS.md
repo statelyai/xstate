@@ -67,6 +67,9 @@ This file ships in the crate. `README.md` has the full reference and
 - To show a machine to a person, print `machine.to_mermaid()`: a Mermaid state
   diagram. Wrap the builder in `machine!( .. )` so that the targets written in
   transition functions are drawn and are checked by `build()`.
+- Firmware: `default-features = false, features = ["derive"]` makes the crate
+  `no_std` (it needs `alloc`). Machines and the pure functions remain; `Actor`,
+  clocks, children and JSON import need `std`.
 
 ## Mistakes the compiler or `build()` catches
 
