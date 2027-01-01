@@ -18,14 +18,12 @@ For documentation matching your installed version, open `node_modules/xstate/doc
 npm install xstate@beta
 ```
 
-A video needs both a successful upload and approval before it can go live. If the upload fails, the reviewer can still approve the video.
-
 <a href="https://editor.stately.ai/viz#machine=Ly8geHN0YXRlLXZlcnNpb246IDYKaW1wb3J0IHsgY3JlYXRlQWN0b3IsIGNyZWF0ZU1hY2hpbmUsIHR5cGVzIH0gZnJvbSAneHN0YXRlJzsKCmNvbnN0IHB1Ymxpc2hNYWNoaW5lID0gY3JlYXRlTWFjaGluZSh7CiAgaWQ6ICdwdWJsaXNoJywKICBzY2hlbWFzOiB7CiAgICBtZXRhOiB0eXBlczx7ICdAc3RhdGVseWFpLmNvbG9yJzogc3RyaW5nIH0-KCksCiAgICBldmVudHM6IHsKICAgICAgZmFpbDogdHlwZXM8e30-KCksCiAgICAgIHJldHJ5OiB0eXBlczx7fT4oKSwKICAgICAgZmluaXNoOiB0eXBlczx7fT4oKSwKICAgICAgYXBwcm92ZTogdHlwZXM8e30-KCksCiAgICAgIHJlamVjdDogdHlwZXM8e30-KCksCiAgICAgIHJldmlzZTogdHlwZXM8e30-KCkKICAgIH0KICB9LAogIGluaXRpYWw6ICdwcmVwYXJpbmcnLAogIHN0YXRlczogewogICAgcHJlcGFyaW5nOiB7CiAgICAgIHR5cGU6ICdwYXJhbGxlbCcsCiAgICAgIHN0YXRlczogewogICAgICAgIHVwbG9hZDogewogICAgICAgICAgaW5pdGlhbDogJ3VwbG9hZGluZycsCiAgICAgICAgICBzdGF0ZXM6IHsKICAgICAgICAgICAgdXBsb2FkaW5nOiB7CiAgICAgICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdibHVlJyB9LAogICAgICAgICAgICAgIG9uOiB7CiAgICAgICAgICAgICAgICBmYWlsOiB7IHRhcmdldDogJ2ZhaWxlZCcgfSwKICAgICAgICAgICAgICAgIGZpbmlzaDogeyB0YXJnZXQ6ICd1cGxvYWRlZCcgfQogICAgICAgICAgICAgIH0KICAgICAgICAgICAgfSwKICAgICAgICAgICAgZmFpbGVkOiB7CiAgICAgICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICdyZWQnIH0sCiAgICAgICAgICAgICAgb246IHsgcmV0cnk6IHsgdGFyZ2V0OiAndXBsb2FkaW5nJyB9IH0KICAgICAgICAgICAgfSwKICAgICAgICAgICAgdXBsb2FkZWQ6IHsKICAgICAgICAgICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ2dyZWVuJyB9LAogICAgICAgICAgICAgIHR5cGU6ICdmaW5hbCcKICAgICAgICAgICAgfQogICAgICAgICAgfQogICAgICAgIH0sCiAgICAgICAgcmV2aWV3OiB7CiAgICAgICAgICBpbml0aWFsOiAncGVuZGluZycsCiAgICAgICAgICBzdGF0ZXM6IHsKICAgICAgICAgICAgcGVuZGluZzogewogICAgICAgICAgICAgIG1ldGE6IHsgJ0BzdGF0ZWx5YWkuY29sb3InOiAneWVsbG93JyB9LAogICAgICAgICAgICAgIG9uOiB7CiAgICAgICAgICAgICAgICBhcHByb3ZlOiB7IHRhcmdldDogJ2FwcHJvdmVkJyB9LAogICAgICAgICAgICAgICAgcmVqZWN0OiB7IHRhcmdldDogJ2NoYW5nZXMnIH0KICAgICAgICAgICAgICB9CiAgICAgICAgICAgIH0sCiAgICAgICAgICAgIGNoYW5nZXM6IHsKICAgICAgICAgICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ29yYW5nZScgfSwKICAgICAgICAgICAgICBvbjogeyByZXZpc2U6IHsgdGFyZ2V0OiAncGVuZGluZycgfSB9CiAgICAgICAgICAgIH0sCiAgICAgICAgICAgIGFwcHJvdmVkOiB7CiAgICAgICAgICAgICAgbWV0YTogeyAnQHN0YXRlbHlhaS5jb2xvcic6ICd0ZWFsJyB9LAogICAgICAgICAgICAgIHR5cGU6ICdmaW5hbCcKICAgICAgICAgICAgfQogICAgICAgICAgfQogICAgICAgIH0KICAgICAgfSwKICAgICAgb25Eb25lOiB7IHRhcmdldDogJ3B1Ymxpc2hlZCcgfQogICAgfSwKICAgIHB1Ymxpc2hlZDogewogICAgICBtZXRhOiB7ICdAc3RhdGVseWFpLmNvbG9yJzogJ3B1cnBsZScgfSwKICAgICAgdHlwZTogJ2ZpbmFsJwogICAgfQogIH0KfSk7&amp;format=xstate&amp;mode=Simulate&amp;expanded=1">
   <picture>
     <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/statelyai/xstate/85b09fcbf6c375c36dea6d1291a90af105400b5c/.github/readme/publish-dark.png">
     <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/statelyai/xstate/85b09fcbf6c375c36dea6d1291a90af105400b5c/.github/readme/publish-light.png">
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/statelyai/xstate/85b09fcbf6c375c36dea6d1291a90af105400b5c/.github/readme/publish-dark.gif">
-    <img src="https://raw.githubusercontent.com/statelyai/xstate/85b09fcbf6c375c36dea6d1291a90af105400b5c/.github/readme/publish-light.gif" width="840" alt="Upload and review run in parallel. The upload fails, review finishes, and the upload retries. Publishing waits for both to finish.">
+    <img src="https://raw.githubusercontent.com/statelyai/xstate/85b09fcbf6c375c36dea6d1291a90af105400b5c/.github/readme/publish-light.gif" width="840" alt="A video needs both a successful upload and approval before it can go live. If the upload fails, the reviewer can still approve the video.">
   </picture>
 </a>
 
@@ -141,51 +139,31 @@ An [actor](https://stately.ai/docs/xstate/v6/actors) runs one instance of logic.
 
 Copy a prompt into your coding agent from your project directory.
 
-<details>
+<details open>
 <summary>Replace conflicting flags in an existing app</summary>
 
 ```text
-Find one workflow with
-conflicting status flags.
-Test its current behavior.
+Find a workflow where status flags can conflict. Test its current behavior.
+Use XState v6 and TypeScript. Ask before upgrading XState.
+Read docs/agents.md in the installed xstate package.
 
-Use XState v6 and TypeScript.
-Ask before upgrading XState.
-Read docs/agents.md in the
-installed xstate package.
-
-Replace the flags with a
-machine. Keep the existing
-UI and API. Type the events.
-Test success, failure and
-an ignored event.
-
-Run tests and typecheck.
-Show me the machine in
-Stately Studio.
+Replace the flags with a state machine. Preserve the existing UI and API.
+Type the events. Test success, failure, and an event the machine ignores.
+Run the tests and typecheck. Show me the machine in Stately Studio.
 ```
 
 </details>
 
-<details>
+<details open>
 <summary>Build a file upload in a new project</summary>
 
 ```text
-Install xstate@beta and read
-docs/agents.md in the package.
+Install xstate@beta and read docs/agents.md in the installed package.
+Build a file upload machine in TypeScript with cancel and retry events.
+Invoke an actor for the upload and pass its abort signal to fetch.
 
-Build a typed upload machine.
-Invoke an actor to upload
-the file. Pass its abort
-signal to fetch.
-
-Test that cancel stops the
-request and retry starts
-another one.
-
-Run tests and typecheck.
-Show me the machine in
-Stately Studio.
+Test that cancel stops the request and retry starts a new one.
+Run the tests and typecheck. Show me the machine in Stately Studio.
 ```
 
 </details>
