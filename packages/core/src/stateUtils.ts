@@ -121,6 +121,23 @@ export function getInvokeOwners(machine: AnyStateMachine) {
   return owners;
 }
 
+/** The emitted events that an invoke's `onEmit` handles. */
+export interface EmissionRelay {
+  /** The state that invoked the child. */
+  stateId: string;
+  types: string[];
+}
+
+/** @internal What a child invoked by this state relays to its `onEmit`. */
+export function getEmissionRelay(
+  node: AnyStateNode | undefined,
+  childId: string
+): EmissionRelay | undefined {
+  const onEmit = node?.invoke.find(({ id }) => id === childId)?.onEmit;
+  const types = Object.keys(onEmit ?? {}).filter((type) => onEmit![type]);
+  return types.length ? { stateId: node!.id, types } : undefined;
+}
+
 function getExitingInvocation(
   snapshot: AnyMachineSnapshot,
   exiting: AnyStateNode,
@@ -2185,6 +2202,7 @@ function microstep(
               // The invoke's `onRejection` is a parent transition, not the
               // child's own callback option.
               onRejection: undefined,
+              _relayEmissions: getEmissionRelay(stateNodeToEnter, invokeDef.id),
               _relayRejections: !!invokeDef.onRejection
             });
             getInvokeOwners(nextState.machine).set(

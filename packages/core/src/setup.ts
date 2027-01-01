@@ -62,6 +62,7 @@ import {
   Subscription,
   OutputArg,
   SnapshotEvent,
+  EmittedFrom,
   RejectionActorEvent,
   EventFromLogic,
   AfterEvent,
@@ -4402,7 +4403,10 @@ export type CreateInvokeConfig<
       TSystemRegistry,
       DoneActorEvent<OutputFrom<NoInfer<TLogic>>>,
       ErrorActorEvent<ErrorFrom<NoInfer<TLogic>>>,
-      TRejection
+      TRejection,
+      RejectionActorEvent,
+      TStateInput,
+      EmittedFrom<NoInfer<TLogic>>
     >,
     'id' | 'onDone' | 'onError' | 'onSnapshot' | 'onRejection' | 'onTimeout'
   > & {

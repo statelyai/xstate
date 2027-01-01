@@ -26,6 +26,7 @@ import {
 import { cloneMachineSnapshot, createMachineSnapshot } from '../State.ts';
 import { StateMachine } from '../StateMachine.ts';
 import { StateNode } from '../StateNode.ts';
+import { getEmissionRelay, getInvokeOwners } from '../stateUtils.ts';
 import { encodeAddressSegment, parseGeneratedActorId } from '../system.ts';
 import type {
   ActorOptions,
@@ -246,7 +247,22 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     const logic = childLogics.get(actorId)!;
 
     let contractViolation: ContractViolationError | undefined;
+    // Only invoked children relay rejections, so the relay flag also proves it.
+    const invoked =
+      src === undefined ||
+      actorData.invoked === true ||
+      actorData.relayRejections === true;
+    // Active states can share an invoke ID. Without a recorded owner, only an
+    // unambiguous one counts.
+    const candidates = invoked
+      ? nodes.filter((node) => node.invoke.some(({ id }) => id === actorId))
+      : [];
+    const owner =
+      candidates.length === 1
+        ? candidates[0]
+        : candidates.find((node) => node.id === actorData.relayEmissions);
     const actor = resolvedActorScope.system.createActorRef(logic, {
+      _relayEmissions: getEmissionRelay(owner, actorId),
       id: actorId,
       parent: resolvedActorScope.self,
       _sessionId: checkpoint?.sessions.get(
@@ -273,8 +289,11 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     // Mark so `start()` knows to start this child (freshly invoked/spawned
     // children are started via deferred `@xstate.start` actions instead).
     (actor as any)._rehydrated = true;
-    if (src === undefined || actorData.invoked === true) {
+    if (invoked) {
       (actor as any)._invoked = true;
+    }
+    if (owner && owner.id === actorData.relayEmissions) {
+      getInvokeOwners(machine).set(actor, owner.path);
     }
 
     // defineProperty keeps ids like `__proto__` as own data properties.

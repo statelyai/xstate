@@ -379,6 +379,7 @@ const storedLifecycleEvents = new Set([
   'xstate.done.actor',
   'xstate.error.actor',
   'xstate.timeout.actor',
+  'xstate.emit.actor',
   'xstate.rejection.actor'
 ]);
 

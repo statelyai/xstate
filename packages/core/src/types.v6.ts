@@ -26,6 +26,8 @@ import {
   AnyActorLogic,
   AnyActorRef,
   DoneActorEvent,
+  EmittedFrom,
+  AnyEventObject,
   ErrorFrom,
   ErrorActorEvent,
   EventFromLogic,
@@ -1012,7 +1014,8 @@ export type Next_InvokeConfig<
               RejectionFromLogic<TActorMap[K]>,
               EventFromLogic<TActorMap[K]>
             >,
-            TInput
+            TInput,
+            EmittedFrom<TActorMap[K]>
           > & {
             id?: ChildIdForLogic<TActorMap[K], TChildren>;
             input?:
@@ -1076,8 +1079,26 @@ export interface Next_InvokeConfigBase<
     : ErrorActorEvent<ErrorFrom<TActorMap[keyof TActorMap & string]>>,
   TRejection extends EventObject = EventObject,
   TRejectionEvent extends EventObject = RejectionActorEvent,
-  TInput = undefined
+  TInput = undefined,
+  TChildEmission extends EventObject = AnyEventObject
 > {
+  onEmit?: {
+    [K in TChildEmission['type']]?: TransitionConfigFunction<
+      TContext,
+      ExtractEvent<TChildEmission, K>,
+      TEvent,
+      TEmitted,
+      TActionMap,
+      TActorMap,
+      TGuardMap,
+      TDelayMap,
+      TMeta,
+      TInput,
+      TContext,
+      TChildren,
+      TRejection
+    >;
+  };
   id?: string;
   registryKey?: keyof TSystemRegistry & string;
   onDone?: Next_TransitionConfigOrTarget<

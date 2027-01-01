@@ -34,7 +34,18 @@ const lifecycleDeliveries = new WeakMap<
 export function relayChildLifecycleEvent(
   source: AnyActor,
   target: AnyActor,
-  event: DoneActorEvent | ErrorActorEvent | SnapshotEvent | RejectionActorEvent
+  event:
+    | DoneActorEvent
+    | ErrorActorEvent
+    | SnapshotEvent
+    | RejectionActorEvent
+    | {
+        type: 'xstate.emit.actor';
+        actorId: string;
+        sessionId: string;
+        stateId: string;
+        emitted: EventObject;
+      }
 ): void | PromiseLike<void> {
   // Keep origin off the event payload. Hosts can inspect or serialize the
   // payload, but application sends cannot mint a local delivery.
@@ -211,6 +222,7 @@ function getEventBoundaryError(
   switch (event.type) {
     case 'xstate.done.actor':
     case 'xstate.error.actor':
+    case 'xstate.emit.actor':
     case 'xstate.snapshot.actor':
     case 'xstate.rejection.actor': {
       const origin = lifecycleDeliveries.get(event);

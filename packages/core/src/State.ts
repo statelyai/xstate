@@ -898,13 +898,19 @@ export function getPersistedSnapshot<
             incarnation: isRemoteActorRef(child) ? child.sessionId : undefined
           }),
       ...(invoked ? {} : { src: child.src }),
-      ...(persistInvocation && embed && !invoked && child._invoked === true
+      ...((persistInvocation || child.options?._relayEmissions) &&
+      embed &&
+      !invoked &&
+      child._invoked === true
         ? { invoked: true }
         : {}),
       registryKey: child.registryKey,
       syncSnapshot: child._syncSnapshot,
       ...(child.options?._relayRejections === true
         ? { relayRejections: true }
+        : {}),
+      ...(embed && child.options?._relayEmissions
+        ? { relayEmissions: child.options._relayEmissions.stateId }
         : {})
     });
   }

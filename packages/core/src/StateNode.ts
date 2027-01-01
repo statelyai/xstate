@@ -700,6 +700,34 @@ function formatTransitions<
     };
     addInvoke('onDone', 'xstate.done.actor', true);
     addInvoke('onError', 'xstate.error.actor', true);
+    for (const [type, handler] of Object.entries(invokeDef.onEmit ?? {})) {
+      if (!handler) continue;
+      const descriptor = 'xstate.emit.actor';
+      addTransitions(descriptor, [
+        formatTransition(stateNode, descriptor, {
+          matches: { actorId, stateId: stateNode.id },
+          _eventMatcher: (event: any, snapshot: AnyMachineSnapshot) =>
+            event.emitted?.type === type && matchActor(event, snapshot),
+          to: (args, enq) => {
+            const event = args.event.emitted;
+            const result = handler({ ...args, event }, enq);
+            if (!result || !('ensures' in result) || !result.ensures) {
+              return result;
+            }
+            // Postconditions check the event that the handler received.
+            return {
+              ...result,
+              ensures: Object.fromEntries(
+                Object.entries(result.ensures).map(([name, assertion]) => [
+                  name,
+                  (contract) => assertion({ ...contract, event })
+                ])
+              )
+            };
+          }
+        } as AnyTransitionConfig)
+      ]);
+    }
     addInvoke('onSnapshot', 'xstate.snapshot.actor', false);
     addInvoke('onRejection', 'xstate.rejection.actor', false);
   }

@@ -1877,6 +1877,56 @@ it('resumes a child rejection captured before the checkpoint', async () => {
   expect(restored.value).toBe('blocked');
 });
 
+it.each([undefined, 'pinned'])(
+  'delivers a child emission that is still in the inbox (execution id: %s)',
+  async (executionId) => {
+    const emitter = createMachine({
+      schemas: { emitted: { ready: types<{}>() } },
+      on: { WORK: (_, enq) => enq.emit({ type: 'ready' }) }
+    });
+    const host = createMachine({
+      id: 'host',
+      actors: { emitter },
+      initial: 'working',
+      states: {
+        working: {
+          invoke: {
+            id: 'emitter',
+            src: 'emitter',
+            onEmit: { ready: () => ({ target: 'ready' }) }
+          },
+          on: {
+            GO: ({ children }, enq) =>
+              enq.sendTo(children.emitter, { type: 'WORK' }),
+            RESTART: { target: 'working', reenter: true }
+          }
+        },
+        ready: {}
+      }
+    });
+    const execution = createDurable(host, adapter(executionId));
+    let [snapshot, effects] = execution.initialTransition();
+    await execution.executeEffects(effects);
+    [snapshot, effects] = execution.transition(snapshot, { type: 'GO' });
+    await execution.executeEffects(effects);
+    const checkpoint = roundTrip(execution.checkpoint(snapshot));
+    expect(checkpoint.inbox).toHaveLength(1);
+
+    const resumed = createDurable(host, adapter(executionId));
+    let [restored, restoreEffects] = resumed.restore(checkpoint);
+    await resumed.executeEffects(restoreEffects);
+    const event = await resumed.waitForEvent();
+    expect(event.type).toBe('xstate.emit.actor');
+    [restored] = resumed.transition(restored, event);
+    expect(restored.value).toBe('ready');
+
+    // A replacement child does not inherit the earlier child's emission.
+    [snapshot, effects] = execution.transition(snapshot, { type: 'RESTART' });
+    await execution.executeEffects(effects);
+    expect(execution.checkpoint(snapshot).inbox).toEqual([]);
+  }
+);
+
 it('rejects checkpointing when an active enq.subscribeTo() helper exists in the snapshot system', async () => {
   const host = createMachine({
     id: 'host',

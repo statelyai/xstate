@@ -112,6 +112,10 @@
           "description": "Set when the child relays its rejections to the parent's invoke onRejection.",
           "const": true
         },
+        "relayEmissions": {
+          "description": "Set when the child relays its emitted events to the parent's invoke onEmit. The ID of the state that invoked the child.",
+          "type": "string"
+        },
         "snapshot": {
           "description": "Embedded persisted snapshot of the child's logic. A machine child's snapshot is itself a persisted machine snapshot envelope."
         },
