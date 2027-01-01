@@ -121,7 +121,7 @@ export function getInvokeOwners(machine: AnyStateMachine) {
   return owners;
 }
 
-/** @internal The emitted events that an invoke's `onEmit` handles. */
+/** The emitted events that an invoke's `onEmit` handles. */
 export interface EmissionRelay {
   /** The state that invoked the child. */
   stateId: string;
