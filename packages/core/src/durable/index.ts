@@ -5,6 +5,10 @@ import {
 } from '../persist/prepareMachineSnapshot.ts';
 import { StateMachine } from '../StateMachine.ts';
 import { isSnapshotRecord } from '../persistedSnapshotValidation.ts';
+import {
+  getMissingParts,
+  missingPartsError
+} from '../persistedSnapshotCompleteness.ts';
 import { isMachineSnapshot } from '../State.ts';
 import { getTimerStart, recordTimerStart } from '../timerClock.ts';
 import {
@@ -41,6 +45,7 @@ import type {
   AnyActor,
   AnyActorLogic,
   AnyEventObject,
+  AnyStateMachine,
   CustomExecutableEffect,
   EventFromLogic,
   ExecutableEffectFrom,
@@ -296,7 +301,8 @@ function restoreChildSessions(
     parent: string,
     source: AnyActorLogic,
     original: unknown,
-    ancestorMigrated = false
+    ancestorMigrated = false,
+    path = ''
   ) => {
     if (!(source instanceof StateMachine)) {
       if (ancestorMigrated) retire(original, parent);
@@ -316,6 +322,14 @@ function restoreChildSessions(
       );
     } catch (error) {
       if (parent === root) throw error;
+      // Without the missing parts, the sessions below cannot be matched either.
+      const missing = getMissingParts(error);
+      if (missing) {
+        throw missingPartsError(
+          logic as AnyStateMachine,
+          missing.map((part) => path + part)
+        );
+      }
       // Let the actor's restore hook handle the failure. No descendants will start.
       machines.set(parent, { error });
     }
@@ -357,7 +371,8 @@ function restoreChildSessions(
         address,
         prepared.childLogics.get(id)!,
         retained.get(id),
-        ancestorMigrated || prepared.migrated
+        ancestorMigrated || prepared.migrated,
+        `${path}children.${id}.snapshot.`
       );
     }
   };

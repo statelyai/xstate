@@ -219,6 +219,22 @@ const incomplete: Array<
     shop,
     () => without(saved(shop), 'children.order.snapshot.timers'),
     ['children.order.snapshot.timers']
+  ],
+  [
+    'an unusable history record',
+    checkout,
+    () => ({ ...saved(checkout), historyValue: null }),
+    ['historyValue']
+  ],
+  [
+    'an unusable history record of a saved child',
+    shop,
+    () => {
+      const persisted = saved(shop);
+      persisted.children.order.snapshot.historyValue = null;
+      return persisted;
+    },
+    ['children.order.snapshot.historyValue']
   ]
 ];
 
@@ -689,6 +705,36 @@ describe('strict restoration edge cases', () => {
         undefined
       ]);
     }
+  });
+});
+
+describe('strict restoration of a checkpoint with saved child sessions', () => {
+  const site = createMachine({
+    id: 'site',
+    actors: { shop },
+    invoke: { id: 'shop', src: 'shop' }
+  });
+
+  it.each([
+    'children.shop.snapshot.children',
+    'children.shop.snapshot.children.order.snapshot',
+    'children.shop.snapshot.children.order.snapshot.timers'
+  ])('names the missing %s', (path) => {
+    const source = createDurable(site, { ...adapter(), executionId: 'run' });
+    const [state] = source.initialTransition(undefined as never);
+    const checkpoint = JSON.parse(JSON.stringify(source.checkpoint(state)));
+    expect(Object.keys(checkpoint.childSessions)).toHaveLength(2);
+    const restore = (snapshot: unknown) =>
+      createDurable(site, { ...adapter(), executionId: 'run' }).restore(
+        { ...checkpoint, snapshot },
+        { strict: true }
+      );
+    expect(() => restore(checkpoint.snapshot)).not.toThrow();
+    expect(() => restore(without(checkpoint.snapshot, path))).toThrow(
+      new InvalidSnapshotError(
+        `Persisted snapshot for machine 'site' is missing '${path}'.`
+      )
+    );
   });
 });
 

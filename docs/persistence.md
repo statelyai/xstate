@@ -44,19 +44,23 @@ If the value names a compound state without its active descendants, such as `{ a
 To refuse a snapshot that restoration would have to fill in, pass `strict: true`:
 
 ```ts
-const actor = restoreActor(checkoutMachine, persistedSnapshot, {
-  strict: true
-});
+import { restoreActor } from 'xstate/persist';
+
+const restored = restoreActor(
+  machine,
+  JSON.parse(localStorage.getItem('checkout')!),
+  { strict: true }
+).start();
 ```
 
-With `strict: true`, a snapshot is refused with an `InvalidSnapshotError` that names each missing part by its path, such as `'value.checkout.delivery'` or `'children.payment.snapshot.timers'`, when:
+With `strict: true`, a snapshot is refused with an `InvalidSnapshotError` that names missing parts by their path, such as `'value.checkout.delivery'` or `'children.payment.snapshot.timers'`, when:
 
 - a region of an active parallel state is missing, at any depth;
 - a short form such as `{ active: {} }` or `'active'` leaves out the active child state of a compound state;
 - a field that `getPersistedSnapshot()` always writes is missing: `status`, `value`, `context`, `children`, `timers`, `historyValue` or `nextTimerId`;
 - an embedded child has no `snapshot`.
 
-The same rules apply to the snapshots of embedded children. A migrated snapshot is checked once, after `migrate`. The check runs before any child, timer or effect starts, and the refusal is reported like any other malformed snapshot. Snapshots written by `getPersistedSnapshot()` are always accepted.
+The same rules apply to the snapshots of embedded machine children. For a child with other logic, only the presence of its `snapshot` is checked. The parts missing from the root are reported before those of its children. A migrated snapshot is checked once, after `migrate`. The check runs before any child, timer or effect starts, and the refusal is reported like any other malformed snapshot. Snapshots written by `getPersistedSnapshot()` are always accepted.
 
 `strict: true` cannot notice a single timer missing from `timers` or a single child missing from `children`: both can be gone for good reasons, such as a cancelled delay or a stopped child.
 

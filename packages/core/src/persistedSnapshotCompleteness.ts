@@ -69,14 +69,20 @@ function findMissingStateValue(
   );
 }
 
-export function findMissingParts(
+function findMissingParts(
   machine: AnyStateMachine,
   snapshot: Record<string, unknown>
 ): string[] {
   const missing: string[] = [];
   if (isLiveSnapshot(snapshot)) return missing;
   for (const field of persistedFields) {
-    if (snapshot[field] === undefined) missing.push(field);
+    if (
+      snapshot[field] === undefined ||
+      // Restoration would replace an unusable history record with an empty one.
+      (field === 'historyValue' && !isSnapshotRecord(snapshot[field]))
+    ) {
+      missing.push(field);
+    }
   }
   if (isSnapshotRecord(snapshot.children)) {
     for (const [id, child] of Object.entries(snapshot.children)) {
