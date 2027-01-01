@@ -313,3 +313,171 @@ fn split_words(ident: &str) -> Vec<String> {
     }
     words
 }
+
+/// Reads the transition functions of a machine written with the builder.
+///
+/// Wrap the builder expression in `machine!( .. )`. The macro leaves the
+/// code as it is and adds, after every `on_with`, `always_with`,
+/// `after_with` and `on_done_with`, the targets it finds in that function:
+/// the arguments of `Transition::to(..)` and `Transition::to_all([..])`
+/// that are string literals or `StateKey` paths such as `Light::Green`.
+///
+/// The machine then checks those targets when it is built instead of when
+/// the function first returns one, and `to_mermaid()` draws them as arrows.
+/// A function that makes a transition any other way, for example from a
+/// variable or a helper, is still accepted: what the macro found is drawn
+/// and the diagram keeps a note for the rest.
+#[proc_macro]
+pub fn machine(input: TokenStream) -> TokenStream {
+    read_functions(input.into()).into()
+}
+
+const FUNCTION_METHODS: [&str; 4] = ["on_with", "always_with", "after_with", "on_done_with"];
+
+/// Copies `stream`, adding a `__targets` call after each method that takes
+/// a transition function.
+fn read_functions(stream: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
+    use proc_macro2::{Group, TokenTree};
+
+    let tokens: Vec<TokenTree> = stream.into_iter().collect();
+    let mut out = proc_macro2::TokenStream::new();
+    for (at, token) in tokens.iter().enumerate() {
+        let TokenTree::Group(group) = token else {
+            out.extend([token.clone()]);
+            continue;
+        };
+        let mut copy = Group::new(group.delimiter(), read_functions(group.stream()));
+        copy.set_span(group.span());
+        out.extend([TokenTree::Group(copy)]);
+
+        let is_call = group.delimiter() == proc_macro2::Delimiter::Parenthesis
+            && at >= 2
+            && matches!(&tokens[at - 2], TokenTree::Punct(dot) if dot.as_char() == '.')
+            && matches!(&tokens[at - 1], TokenTree::Ident(name) if FUNCTION_METHODS.iter().any(|m| name == m));
+        if is_call {
+            let mut found = Found::default();
+            found.read(group.stream());
+            let (targets, complete) = (found.targets, found.complete);
+            out.extend(quote! { .__targets(::std::vec![#(#targets),*], #complete) });
+        }
+    }
+    out
+}
+
+/// What one transition function can return, as far as its source shows.
+struct Found {
+    /// One `vec![..]` of target strings for each transition found.
+    targets: Vec<proc_macro2::TokenStream>,
+    /// Whether every transition the function makes was understood.
+    complete: bool,
+}
+
+impl Default for Found {
+    fn default() -> Self {
+        Self {
+            targets: Vec::new(),
+            complete: true,
+        }
+    }
+}
+
+impl Found {
+    fn read(&mut self, stream: proc_macro2::TokenStream) {
+        use proc_macro2::{Delimiter, TokenTree};
+
+        let tokens: Vec<TokenTree> = stream.into_iter().collect();
+        let is_colon =
+            |t: Option<&TokenTree>| matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == ':');
+        let mut at = 0;
+        while at < tokens.len() {
+            match &tokens[at] {
+                TokenTree::Group(group) => self.read(group.stream()),
+                // A transition made by a conversion is not visible here.
+                TokenTree::Ident(name) if name == "into" || name == "from" => self.complete = false,
+                TokenTree::Ident(name) if name == "Transition" => {
+                    let method = match (
+                        is_colon(tokens.get(at + 1)),
+                        is_colon(tokens.get(at + 2)),
+                        tokens.get(at + 3),
+                    ) {
+                        (true, true, Some(TokenTree::Ident(method))) => method.to_string(),
+                        _ => String::new(),
+                    };
+                    let arguments = match tokens.get(at + 4) {
+                        Some(TokenTree::Group(group))
+                            if group.delimiter() == Delimiter::Parenthesis =>
+                        {
+                            Some(group.stream())
+                        }
+                        _ => None,
+                    };
+                    match (method.as_str(), arguments) {
+                        ("stay", Some(_)) => {}
+                        ("to", Some(arguments)) => match target(arguments) {
+                            Some(target) => self.targets.push(quote! { ::std::vec![#target] }),
+                            None => self.complete = false,
+                        },
+                        ("to_all", Some(arguments)) => match list(arguments) {
+                            Some(targets) => {
+                                self.targets.push(quote! { ::std::vec![#(#targets),*] })
+                            }
+                            None => self.complete = false,
+                        },
+                        _ => self.complete = false,
+                    }
+                    at += 4;
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+    }
+}
+
+/// The target a `Transition::to` argument names, when it is a string
+/// literal or a path to a `StateKey`.
+fn target(argument: proc_macro2::TokenStream) -> Option<proc_macro2::TokenStream> {
+    use proc_macro2::TokenTree;
+
+    let tokens: Vec<TokenTree> = argument.clone().into_iter().collect();
+    if let [TokenTree::Literal(literal)] = tokens.as_slice() {
+        return literal
+            .to_string()
+            .starts_with('"')
+            .then(|| quote! { ::std::string::String::from(#literal) });
+    }
+    let is_path = tokens.len() >= 4
+        && tokens.iter().all(|token| match token {
+            TokenTree::Ident(_) => true,
+            TokenTree::Punct(p) => p.as_char() == ':',
+            _ => false,
+        });
+    is_path.then(|| quote! { ::std::string::String::from(::xstate::StateKey::key(&#argument)) })
+}
+
+/// The targets of a `Transition::to_all([a, b])` argument.
+fn list(argument: proc_macro2::TokenStream) -> Option<Vec<proc_macro2::TokenStream>> {
+    use proc_macro2::{Delimiter, TokenTree};
+
+    let mut tokens = argument.into_iter();
+    let (Some(TokenTree::Group(group)), None) = (tokens.next(), tokens.next()) else {
+        return None;
+    };
+    if group.delimiter() != Delimiter::Bracket {
+        return None;
+    }
+    let mut targets = Vec::new();
+    let mut item = proc_macro2::TokenStream::new();
+    for token in group.stream() {
+        match &token {
+            TokenTree::Punct(p) if p.as_char() == ',' => {
+                targets.push(target(std::mem::take(&mut item))?);
+            }
+            _ => item.extend([token]),
+        }
+    }
+    if !item.is_empty() {
+        targets.push(target(item)?);
+    }
+    Some(targets)
+}

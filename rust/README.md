@@ -412,7 +412,38 @@ stateDiagram-v2
     s2 --> s1: Toggle
 ```
 
-Nested and parallel states, history states, joins, final states and delayed transitions are drawn. A machine loaded from JSON draws every transition. In a machine written in Rust, a transition given as a target is an arrow, and a transition function, which picks its target when it runs, is a note on its state that names the event.
+Nested and parallel states, history states, joins, final states and delayed transitions are drawn. A machine loaded from JSON draws every transition.
+
+In a machine written in Rust, a transition given as a target is an arrow. A transition function picks its target when it runs, so by default it is a note on its state that names the event. Wrap the builder in `machine!` and the functions are read when the program is compiled, as source analysis does for XState in JavaScript:
+
+```rust
+use xstate::{machine, EventType, Machine, Transition};
+
+#[derive(EventType)]
+enum Event {
+    Pay(u32),
+}
+
+let checkout = machine!(Machine::<u32, Event>::builder("checkout", 50)
+    .initial("cart")
+    .state("cart", |s| {
+        s.on_with(Event::PAY, |total, amount, _| {
+            if amount >= total {
+                Some(Transition::to("paid"))
+            } else {
+                Some(Transition::to("refused"))
+            }
+        })
+    })
+    .state("paid", |s| s)
+    .state("refused", |s| s)
+    .build())?;
+
+assert!(checkout.to_mermaid().contains("s1 --> s3: Pay"));
+# Ok::<(), xstate::BuildError>(())
+```
+
+The macro changes nothing about how the machine runs. It finds each `Transition::to(..)` and `Transition::to_all([..])` whose argument is a string or a `StateKey`, and tells the machine. Two things follow: the diagram draws those targets as arrows, and `build()` refuses one that does not exist, instead of a panic the first time the function returns it. A function that makes its transition another way, from a variable or a helper function, still works. The diagram keeps a note for it.
 
 ## Features
 
@@ -463,7 +494,8 @@ What the compiler checks, and what `build()` checks:
 | That an event exists, and the payload a handler gets | The compiler, with event keys |
 | That a state name exists | The compiler, with `StateKey` enums |
 | That a target is reachable from the transition, paths and ids written as strings, initial states | `build()` |
-| A target returned from a transition function | The first time that function runs; it panics |
+| A target written in a transition function, inside `machine!` | `build()` |
+| Any other target returned from a transition function | The first time that function runs; it panics |
 | The event type of `enq.send_to(child, event)` | Nothing: an event of the wrong type is dropped |
 
 ## Other Rust state machine libraries

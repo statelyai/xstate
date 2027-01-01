@@ -32,4 +32,4 @@ pub use spawner::TokioSpawner;
 pub use spawner::{BoxFuture, Spawner, ThreadSpawner};
 
 #[cfg(feature = "derive")]
-pub use xstate_derive::{EventType, StateKey};
+pub use xstate_derive::{machine, EventType, StateKey};

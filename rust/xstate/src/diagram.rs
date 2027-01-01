@@ -102,7 +102,8 @@ impl<C, E, O> Machine<C, E, O> {
             for &target in &node.history_default {
                 let _ = writeln!(out, "    s{index} --> s{target}");
             }
-            if !in_code.is_empty() && node.drawn.is_empty() {
+            in_code.retain(|label| !node.read.contains(label));
+            if !in_code.is_empty() {
                 let events = in_code
                     .iter()
                     .map(|e| if e.is_empty() { "always" } else { e })

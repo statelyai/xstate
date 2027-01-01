@@ -273,6 +273,8 @@ pub(crate) struct Node<C, E> {
     /// What a diagram draws for this state's transition functions: a label
     /// and the targets of one branch.
     pub drawn: Vec<(String, Vec<usize>)>,
+    /// The labels of the transition functions that `drawn` covers fully.
+    pub read: Vec<String>,
 }
 
 pub(crate) struct Inner<C, E, O> {

@@ -459,6 +459,7 @@ struct Branch {
 
 /// Notes what a diagram draws for these branches under `label`.
 fn drawn(declared: &mut crate::builder::Declared, label: &str, branches: &[Branch]) {
+    declared.read.push(label.to_owned());
     for branch in branches.iter().filter(|b| b.reject.is_none()) {
         declared
             .drawn
@@ -1308,6 +1309,7 @@ impl<'a> Loader<'a> {
                 )?;
                 let label = format!("{} {id}", if key == "onDone" { "done" } else { "error" });
                 drawn(&mut builder.declared_targets, &label, &branches);
+                builder.declared_targets.read.push(event_type.clone());
                 let take = handler(branches);
                 let actor_id = Value::String(id.clone());
                 let only_this: HandlerFn<Value, JsonEvent> =

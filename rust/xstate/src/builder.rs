@@ -40,6 +40,8 @@ pub struct StateBuilder<C, E> {
     pub(crate) history_default: Vec<String>,
     /// Targets that functions may return, checked when the machine is built.
     pub(crate) declared_targets: Declared,
+    /// The diagram label of the transition function added last.
+    pub(crate) last_function: Option<String>,
     /// Only the machine's own builder has a context.
     pub(crate) context: Option<C>,
 }
@@ -74,6 +76,7 @@ impl<C, E> StateBuilder<C, E> {
             tags: Vec::new(),
             history_default: Vec::new(),
             declared_targets: Declared::default(),
+            last_function: None,
             context: None,
         }
     }
@@ -168,8 +171,36 @@ impl<C, E> StateBuilder<C, E> {
             // A wildcard matches by name; a key also has to match the variant.
             transition(context, narrow(event)?, enq)
         });
+        self.last_function = Some(event.descriptor());
         self.on
             .push((event.descriptor(), RawHandler::Dynamic(handler)));
+        self
+    }
+
+    /// Tells the machine where the transition function added last can
+    /// lead: one list of targets for each `Transition::to` or
+    /// `Transition::to_all` in it. `complete` says that no other target is
+    /// possible. The [`machine!`](crate::machine!) macro writes this call.
+    ///
+    /// The targets are checked when the machine is built, and a diagram
+    /// draws them.
+    #[doc(hidden)]
+    pub fn __targets(mut self, targets: Vec<Vec<String>>, complete: bool) -> Self {
+        let Some(label) = self.last_function.take() else {
+            return self;
+        };
+        for targets in targets {
+            self.declared_targets.all.extend(targets.iter().cloned());
+            if targets.len() > 1 {
+                self.declared_targets
+                    .together
+                    .extend(targets.iter().cloned());
+            }
+            self.declared_targets.drawn.push((label.clone(), targets));
+        }
+        if complete {
+            self.declared_targets.read.push(label);
+        }
         self
     }
 
@@ -194,6 +225,7 @@ impl<C, E> StateBuilder<C, E> {
         F: Fn(&C, &mut Enqueue<'_, C, E>) -> Option<Transition<C>> + Send + Sync + 'static,
     {
         let handler: HandlerFn<C, E> = Arc::new(move |context, _, enq| transition(context, enq));
+        self.last_function = Some(String::new());
         self.always.push(RawHandler::Dynamic(handler));
         self
     }
@@ -212,6 +244,7 @@ impl<C, E> StateBuilder<C, E> {
         F: Fn(&C, &mut Enqueue<'_, C, E>) -> Option<Transition<C>> + Send + Sync + 'static,
     {
         let handler: HandlerFn<C, E> = Arc::new(move |context, _, enq| transition(context, enq));
+        self.last_function = Some(format!("after {delay:?}"));
         self.after.push((delay, RawHandler::Dynamic(handler)));
         self
     }
@@ -229,6 +262,7 @@ impl<C, E> StateBuilder<C, E> {
         F: Fn(&C, &mut Enqueue<'_, C, E>) -> Option<Transition<C>> + Send + Sync + 'static,
     {
         let handler: HandlerFn<C, E> = Arc::new(move |context, _, enq| transition(context, enq));
+        self.last_function = Some("done".into());
         self.on_done = Some(RawHandler::Dynamic(handler));
         self
     }
@@ -474,6 +508,7 @@ impl<C, E: EventType> StateBuilder<C, E> {
 
             let node = &mut nodes[index];
             node.drawn = drawn;
+            node.read = raw.declared_targets.read.clone();
             node.initial = initial;
             node.on = on;
             node.always = always;
@@ -569,6 +604,9 @@ pub(crate) struct Declared {
     /// What a diagram draws for the transitions that are functions: a
     /// label and the targets of one branch.
     pub drawn: Vec<(String, Vec<String>)>,
+    /// The labels of the transition functions whose every target is in
+    /// `drawn`.
+    pub read: Vec<String>,
 }
 
 /// The ancestor of `source`, or `source` itself, that is a region of a
@@ -790,6 +828,7 @@ fn add_waiting_states<C, E>(
                 // Set to the join once every state has its final place.
                 waiting_for: Some(usize::MAX),
                 drawn: Vec::new(),
+                read: Vec::new(),
             },
         );
         nodes[region].children.insert(0, at);
@@ -916,6 +955,7 @@ fn flatten<C, E>(
         history_default: Vec::new(),
         waiting_for: None,
         drawn: Vec::new(),
+        read: Vec::new(),
     });
     raw.push(Raw {
         initial: state.initial,
