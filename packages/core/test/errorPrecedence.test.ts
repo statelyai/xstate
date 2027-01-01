@@ -1000,3 +1000,45 @@ it('retains the child failure when deferred parent work fails with another error
   expect(reported).toHaveBeenCalledWith(boom);
   expect(reported).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  { change: 'sets', patch: { lastError: boom }, handled: true },
+  { change: 'does not change', patch: {}, handled: false }
+])(
+  'observes child errors when custom parent logic $change a snapshot field',
+  async ({ patch, handled }) => {
+    const snapshot = {
+      status: 'active' as const,
+      output: undefined,
+      error: undefined,
+      lastError: undefined as unknown
+    };
+    const parent = createActor({
+      getInitialSnapshot: () => snapshot,
+      initialTransition: () => [snapshot, []],
+      transition: (state, event) => [
+        event.type === 'xstate.error.actor' ? { ...state, ...patch } : state,
+        []
+      ],
+      getPersistedSnapshot: (value: typeof snapshot) => value
+    }).start();
+    const child = (parent as AnyActor).system.createActorRef(
+      createMachine({
+        on: {
+          FAIL: () => {
+            throw boom;
+          }
+        }
+      }),
+      { parent: parent as AnyActor }
+    );
+    child.subscribe({ passive: true, error: () => {} });
+    child.start();
+    child.send({ type: 'FAIL' });
+    await sleep(10);
+    expect(parent.getSnapshot()).not.toBe(snapshot);
+    if (handled) expect(reported).not.toHaveBeenCalled();
+    else expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
+    parent.stop();
+  }
+);

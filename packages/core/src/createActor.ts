@@ -764,8 +764,10 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
       ) ||
         ('machine' in prev
           ? next !== prev
-          : !Object.is(next.context, prev.context) ||
-            next.status !== prev.status))
+          : // Ignored events can return fresh but equal snapshots.
+            Object.keys({ ...prev, ...next }).some(
+              (key) => !Object.is(next[key], prev[key])
+            )))
     ) {
       delegatedErrors.get(event)?.();
       delegatedErrors.delete(event);
