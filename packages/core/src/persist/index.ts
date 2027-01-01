@@ -247,7 +247,11 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     const logic = childLogics.get(actorId)!;
 
     let contractViolation: ContractViolationError | undefined;
-    const invoked = src === undefined || actorData.invoked === true;
+    // Only invoked children relay rejections, so the relay flag also proves it.
+    const invoked =
+      src === undefined ||
+      actorData.invoked === true ||
+      actorData.relayRejections === true;
     // Active states can share an invoke ID. Without a recorded owner, only an
     // unambiguous one counts.
     const candidates = invoked

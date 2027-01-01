@@ -370,6 +370,51 @@ describe('invoke.onEmit', () => {
       actor.stop();
     });
 
+    it.each(['retained', 'restarted'])(
+      'keeps handlers added to a restored, %s child with onRejection',
+      (mode) => {
+        const makeRejecting = (handlers: Array<'ping'>, child = pinger) =>
+          createMachine({
+            id: 'parent',
+            actors: { pinger: child },
+            invoke: {
+              id: 'child',
+              src: 'pinger',
+              onRejection: () => {},
+              ...(handlers.length && {
+                onEmit: {
+                  ping: (_: unknown, enq: any) => enq(received, 'ping')
+                }
+              })
+            }
+          });
+        const restore = (actor: any, machine: any) => {
+          const snapshot = actor.getPersistedSnapshot();
+          actor.stop();
+          return restoreActor(machine, snapshot).start();
+        };
+        const initial = makeRejecting([]);
+        const updated = makeRejecting(
+          ['ping'],
+          mode === 'retained'
+            ? pinger
+            : (pinger.provide({}) as unknown as typeof pinger)
+        );
+
+        let actor = restore(createActor(initial).start(), initial);
+        const child = actor.getSnapshot().children.child;
+        expect(_hotSwapActorLogic(actor, updated)).toBe(true);
+        expect(actor.getSnapshot().children.child === child).toBe(
+          mode === 'retained'
+        );
+        expect(emitBoth(actor)).toEqual(['ping']);
+
+        actor = restore(actor, updated);
+        expect(emitBoth(actor)).toEqual(['ping']);
+        actor.stop();
+      }
+    );
+
     it('relays startup and later emissions of a restarted child', () => {
       const actor = createActor(make(['ping'])).start();
       const replacement = createMachine({
