@@ -9,7 +9,7 @@
 
 XState is a JavaScript and TypeScript library for state machines, statecharts, and actors.
 
-XState v6 is in beta. [v6 documentation](https://stately.ai/docs/xstate/v6/quick-start) · [Migrate from v5](https://stately.ai/docs/xstate/v6/xstate-v5-to-v6) · [Stable v5 docs](https://stately.ai/docs)
+XState v6 is in beta. [v6 documentation](https://stately.ai/docs/xstate/v6/quick-start) · [Migrate from v5](https://stately.ai/docs/xstate/v6/xstate-v5-to-v6) · [Stable v5 docs](https://stately.ai/docs/xstate/v5/quick-start)
 
 [Quick start](#quick-start) · [Coding agents](#start-with-a-coding-agent) · [Examples](#interactive-examples) · [Frameworks](#frameworks)
 
@@ -136,7 +136,7 @@ A [state machine](https://stately.ai/docs/xstate/v6/states-events-transitions) d
 
 ### Actors
 
-An [actor](https://stately.ai/docs/xstate/v6/actors) runs one instance of logic. It receives events and publishes snapshots of its state. Create one actor per video so each upload has its own progress. A state can also [invoke a child actor](https://stately.ai/docs/xstate/v6/invoke) to do work while that state is active. Leaving the state stops the child.
+An [actor](https://stately.ai/docs/xstate/v6/actors) runs one instance of logic. It receives events and publishes snapshots of its state. Create one actor per video so that `publisher.send({ type: 'retry' })` retries only that video's upload. A state can also [invoke a child actor](https://stately.ai/docs/xstate/v6/invoke) to do work while that state is active. Leaving the state stops the child.
 
 ## Start with a coding agent
 
@@ -148,21 +148,24 @@ Copy a prompt into your coding agent from your project directory.
 <summary>Replace conflicting flags in an existing app</summary>
 
 ```text
-Find one workflow with conflicting
-status flags. Test its behavior
-before changing it.
+Find one workflow with
+conflicting status flags.
+Test its current behavior.
 
 Use XState v6 and TypeScript.
 Ask before upgrading XState.
 Read docs/agents.md in the
 installed xstate package.
 
-Replace those flags with a machine.
-Preserve the UI and public API.
-Type the events. Test success,
-failure and an ignored event.
-Run the tests and typecheck.
-Show me the chart in Stately Studio.
+Replace the flags with a
+machine. Keep the existing
+UI and API. Type the events.
+Test success, failure and
+an ignored event.
+
+Run tests and typecheck.
+Show me the machine in
+Stately Studio.
 ```
 
 </details>
@@ -173,16 +176,19 @@ Show me the chart in Stately Studio.
 ```text
 Install xstate@beta and read
 docs/agents.md in the package.
+
 Build a typed upload machine.
+Invoke an actor to upload
+the file. Pass its abort
+signal to fetch.
 
-Invoke an actor for the request.
-Support cancel and retry. Pass
-the abort signal to fetch.
+Test that cancel stops the
+request and retry starts
+another one.
 
-Test that cancel stops the request
-and retry starts another one.
-Run the tests and typecheck.
-Show me the chart in Stately Studio.
+Run tests and typecheck.
+Show me the machine in
+Stately Studio.
 ```
 
 </details>
@@ -510,7 +516,7 @@ const connectionMachine = createMachine({
   </picture>
 </a>
 
-Try renaming `changes` to `needsRevision` in the diagram. Check the target of `reject` in the code. Your edits stay in your copy.
+In the `review` state, change `initial: 'pending'` to `initial: 'changes'` in **Code**. Select **Simulate**. The review now starts in `changes`, so you need to send `revise` before you can approve the video.
 
 You can also paste your own machine into **New machine** or open it with the [Stately VS Code extension](https://marketplace.visualstudio.com/items?itemName=statelyai.stately-vscode).
 
