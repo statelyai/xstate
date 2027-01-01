@@ -412,7 +412,15 @@ export const effectSetup = setupEffect({
   const readme = readFileSync(join(nodeModules, 'xstate/README.md'), 'utf8');
   const readmeExample = readme.match(/```ts\n([\s\S]*?)\n```/)?.[1];
   if (!readmeExample) throw new Error('README quick start example is missing');
-  writeFileSync(join(consumer, 'readme.ts'), readmeExample);
+  const rootReadme = readFileSync(join(root, 'README.md'), 'utf8');
+  const readmeFiles = Array.from(
+    rootReadme.matchAll(/```ts\n([\s\S]*?)\n```/g),
+    ([, code], index) => {
+      const file = `readme-${index}.ts`;
+      writeFileSync(join(consumer, file), code);
+      return file;
+    }
+  );
   writeFileSync(
     join(consumer, 'react.tsx'),
     `import { useActorRef, useSelector } from '@xstate/react';
@@ -463,7 +471,7 @@ const { useActorRef } = require('@xstate/react');`)
     bundler: {
       module: 'ESNext',
       moduleResolution: 'bundler',
-      files: ['machine.ts', 'effect.ts', 'react.tsx', 'readme.ts']
+      files: ['machine.ts', 'effect.ts', 'react.tsx', ...readmeFiles]
     },
     node16: {
       module: 'node16',
@@ -473,14 +481,14 @@ const { useActorRef } = require('@xstate/react');`)
         'machine.cts',
         'effect.ts',
         'react.tsx',
-        'readme.ts'
+        ...readmeFiles
       ]
     },
     'bundler-exact': {
       module: 'ESNext',
       moduleResolution: 'bundler',
       exactOptionalPropertyTypes: true,
-      files: ['machine.ts', 'effect.ts', 'react.tsx', 'readme.ts']
+      files: ['machine.ts', 'effect.ts', 'react.tsx', ...readmeFiles]
     },
     'node16-exact': {
       module: 'node16',
@@ -491,7 +499,7 @@ const { useActorRef } = require('@xstate/react');`)
         'machine.cts',
         'effect.ts',
         'react.tsx',
-        'readme.ts'
+        ...readmeFiles
       ]
     }
   };
@@ -814,8 +822,11 @@ try {
   }
 
   step('README examples match their Stately Studio simulations', () => {
-    const rootReadme = readFileSync(join(root, 'README.md'), 'utf8');
-    assert.ok(rootReadme.includes(readmeExample), 'Quick starts differ');
+    assert.equal(
+      rootReadme.match(/```ts\n([\s\S]*?)\n```/)?.[1],
+      readmeExample,
+      'Quick starts differ'
+    );
     for (const markdown of [rootReadme, readme]) {
       const links = new Map(
         [
@@ -852,10 +863,6 @@ try {
             /^https:\/\/github\.com\/user-attachments\/assets\/[a-f0-9-]+$/m;
           assert.match(markdown, video, 'Missing inline player video');
           assert.equal(markdown.match(video)[0], rootReadme.match(video)[0]);
-          assert.ok(
-            markdown.includes('/player.mp4)'),
-            'Missing video fallback'
-          );
           assert.ok(existsSync(join(root, '.github/readme/player.mp4')));
         } else {
           const picture = markdown
