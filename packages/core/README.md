@@ -127,7 +127,8 @@ actors. See [pure system transitions](https://github.com/statelyai/xstate/blob/n
 
 The `xstate/persist` entry point provides `restoreActor(logic, persistedSnapshot, options?)`
 to resume any actor from a persisted snapshot, and `snapshotSchema(machine)` for the
-persisted snapshot contract. See [persistence](https://github.com/statelyai/xstate/blob/next/docs/persistence.md).
+persisted snapshot contract. Pass `{ strict: true }` to either to refuse a snapshot
+with a missing part, such as a region of a parallel state. See [persistence](https://github.com/statelyai/xstate/blob/next/docs/persistence.md).
 
 <!-- durable execution and checkpoint restoration from packages/core/src/durable/index.ts -->
 

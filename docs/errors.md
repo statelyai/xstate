@@ -900,3 +900,13 @@ Cannot persist an actor with an active enq.ask() helper because its mapper funct
 ```
 
 The error identifies the active helper. Its mapper functions cannot be saved in a snapshot. Stop the helper with `enq.stop(ref)` before persisting, or wait for a pending `enq.ask()` to settle. See [listen and subscribe persistence](listen-and-subscribe.md#persistence) for alternatives.
+
+## E85
+
+```text
+Persisted snapshot for machine '{machineId}' is missing {paths}.
+```
+
+Values: the path of each missing part, such as `value.checkout.delivery` or `children.payment.snapshot.timers`.
+
+The snapshot was restored with `strict: true`, and restoring it would have to fill these parts in: a region of an active parallel state, the active child state of a compound state, a field that `getPersistedSnapshot()` always writes, or the snapshot of an embedded child. Restore a snapshot written by `getPersistedSnapshot()`, or restore without `strict: true`. See [persistence](persistence.md).

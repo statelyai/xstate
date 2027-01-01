@@ -155,7 +155,8 @@ function restoreChildSessions(
   checkpoint: DurableCheckpoint,
   executionId: string,
   root: string,
-  logic: AnyActorLogic
+  logic: AnyActorLogic,
+  strict?: boolean
 ) {
   const { childSessions, nextSessionId } = checkpoint;
   if (childSessions === undefined) return;
@@ -306,8 +307,12 @@ function restoreChildSessions(
       : savedChildren(original);
     let prepared;
     try {
-      prepared = prepareMachineSnapshot(source, state, (snapshot) =>
-        saved.length ? migrationInput(snapshot, parent) : snapshot
+      prepared = prepareMachineSnapshot(
+        source,
+        state,
+        (snapshot) =>
+          saved.length ? migrationInput(snapshot, parent) : snapshot,
+        strict
       );
     } catch (error) {
       if (parent === root) throw error;
@@ -581,9 +586,13 @@ export interface DurableExecution<TLogic extends AnyActorLogic> {
    * processing the next event. Does not send a machine event, replay entry
    * actions, or advance the transition index. Restoration effect IDs use
    * `restore:<index>:<effect>`.
+   *
+   * With `strict: true`, throws an `InvalidSnapshotError` if restoration would
+   * have to fill in a missing part of the snapshot.
    */
   restore(
-    checkpoint: DurableCheckpoint | Snapshot<unknown>
+    checkpoint: DurableCheckpoint | Snapshot<unknown>,
+    options?: { strict?: boolean }
   ): [
     snapshot: DurableSnapshot<TLogic>,
     effects: DurableEffect<ExecutableEffectFrom<TLogic>>[]
@@ -1184,7 +1193,7 @@ export function createDurable<TLogic extends AnyActorLogic>(
         inbox
       };
     },
-    restore(checkpointOrSnapshot) {
+    restore(checkpointOrSnapshot, options) {
       const checkpoint = isCheckpoint(checkpointOrSnapshot)
         ? checkpointOrSnapshot
         : undefined;
@@ -1234,7 +1243,8 @@ export function createDurable<TLogic extends AnyActorLogic>(
             checkpoint,
             executionIdentity.executionId,
             rootAddress,
-            logic
+            logic,
+            options?.strict
           );
         }
         nextTransitionIndex = checkpoint.nextTransitionIndex;
@@ -1270,7 +1280,8 @@ export function createDurable<TLogic extends AnyActorLogic>(
             logic,
             persistedSnapshot,
             scope,
-            prepared
+            prepared,
+            options?.strict
           );
           return {
             snapshot: installSystemRuntime(

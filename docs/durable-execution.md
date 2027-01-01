@@ -207,6 +207,13 @@ adapter also sets `transitionIndex`, it must equal the checkpoint's
 `nextTransitionIndex`. `restore()` also accepts a bare persisted snapshot; pass
 `transitionIndex` to `createDurable` in that case.
 
+Pass `{ strict: true }` as the second argument to refuse a snapshot that
+restoration would have to fill in, such as one without a region of an active
+parallel state or without `timers`. `restore()` then throws an
+`InvalidSnapshotError` that names the missing parts, and returns no effects.
+The rules are those of `restoreActor(..., { strict: true })`; see
+[persistence](persistence.md).
+
 `restore()` rehydrates the snapshot and attaches the adapter across the actor
 tree. It returns effects that start active embedded children and re-arm pending
 root timers. Nothing starts until `executeEffects()` runs. Completed children

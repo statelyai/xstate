@@ -41,6 +41,25 @@ If a snapshot is malformed, inspect the snapshot of the actor that owns the inva
 
 If the value names a compound state without its active descendants, such as `{ active: {} }`, restoration enters the initial descendants and includes them in the restored value.
 
+To refuse a snapshot that restoration would have to fill in, pass `strict: true`:
+
+```ts
+const actor = restoreActor(checkoutMachine, persistedSnapshot, {
+  strict: true
+});
+```
+
+With `strict: true`, a snapshot is refused with an `InvalidSnapshotError` that names each missing part by its path, such as `'value.checkout.delivery'` or `'children.payment.snapshot.timers'`, when:
+
+- a region of an active parallel state is missing, at any depth;
+- a short form such as `{ active: {} }` or `'active'` leaves out the active child state of a compound state;
+- a field that `getPersistedSnapshot()` always writes is missing: `status`, `value`, `context`, `children`, `timers`, `historyValue` or `nextTimerId`;
+- an embedded child has no `snapshot`.
+
+The same rules apply to the snapshots of embedded children. A migrated snapshot is checked once, after `migrate`. The check runs before any child, timer or effect starts, and the refusal is reported like any other malformed snapshot. Snapshots written by `getPersistedSnapshot()` are always accepted.
+
+`strict: true` cannot notice a single timer missing from `timers` or a single child missing from `children`: both can be gone for good reasons, such as a cancelled delay or a stopped child.
+
 Persisted snapshots may include child actor state. Keep the actor logic compatible with snapshots already stored by your application.
 
 Persistence is useful for a checkout resumed after a refresh and a backend order workflow resumed by a later request.
@@ -366,7 +385,11 @@ reconstructed from the state value, so `nodes` itself is not persisted. A
 versioned machine's generated `snapshotSchema(machine)` validates this durable shape,
 its state value, child entries and local child sources, timer entries and its configured context schema. Local children must name a provided actor source or match an inline invoke in the active states. Child ids may be arbitrary when a provided source is recorded. Remote children require an address and a source key, which may belong to another runtime. Unknown extra fields remain allowed. It normalizes an omitted
 `historyValue` to an empty record and omitted `timers` to an empty list,
-matching restoration behavior.
+matching restoration behavior. `snapshotSchema(machine, { strict: true })`
+refuses the same incomplete snapshots as `restoreActor(..., { strict: true })`,
+including those of embedded children. It checks only snapshots saved with the
+machine's own version: a snapshot saved with another version, at the root or in
+a child, is checked by the restore after its migration.
 
 Use `'*'` to handle any snapshot that cannot use an exact retained version. The
 snapshot is `unknown`, so the migration can inspect its shape or load an old
