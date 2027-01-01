@@ -415,6 +415,49 @@ describe('invoke.onEmit', () => {
       }
     );
 
+    it.each(['parent', 'nested'] as const)(
+      'refuses to add %s handlers to a restored child that two active states could have invoked',
+      (handling) => {
+        const makeShared = (handlingState?: 'parent' | 'nested') => {
+          const invoke = (state: 'parent' | 'nested') => ({
+            id: 'child',
+            src: 'pinger' as const,
+            ...(state === 'nested' && { onRejection: () => {} }),
+            ...(state === handlingState && {
+              onEmit: { ping: (_: unknown, enq: any) => enq(received, 'ping') }
+            })
+          });
+          return createMachine({
+            id: 'parent',
+            actors: { pinger },
+            invoke: invoke('parent'),
+            on: { halt: ({ children }, enq) => enq.stop(children.child) },
+            initial: 'idle',
+            states: {
+              idle: { on: { start: { target: 'nested' } } },
+              nested: { invoke: invoke('nested') }
+            }
+          });
+        };
+        const machine = makeShared();
+        const original = createActor(machine).start();
+        original.send({ type: 'halt' });
+        original.send({ type: 'start' });
+        const saved = original.getPersistedSnapshot();
+        original.stop();
+        const actor = restoreActor(machine, saved).start();
+        const snapshot = actor.getSnapshot();
+
+        expect(_hotSwapActorLogic(actor, makeShared(handling))).toBe(false);
+        expect(actor.getSnapshot()).toBe(snapshot);
+        expect(actor.logic).toBe(machine);
+        expect(emitBoth(actor)).toEqual([]);
+        // Without handlers to connect, the invoking state does not matter.
+        expect(_hotSwapActorLogic(actor, makeShared())).toBe(true);
+        actor.stop();
+      }
+    );
+
     it('relays startup and later emissions of a restarted child', () => {
       const actor = createActor(make(['ping'])).start();
       const replacement = createMachine({

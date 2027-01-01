@@ -20,17 +20,18 @@ import { isActorRefLike, resolveInvokedActorLogic } from './utils.ts';
 
 function resolveInvokeOwner(
   nodes: AnyStateNode[],
-  owner: readonly string[],
+  owner: readonly string[] | null | undefined,
   childId: string
 ) {
   const candidates = nodes.filter(
     (node) =>
-      owner.every((key, index) => node.path[index] === key) &&
+      (!owner || owner.every((key, index) => node.path[index] === key)) &&
       node.invoke.some((definition) => definition.id === childId)
   );
+  // Without a known owner, only an unambiguous candidate counts.
   return candidates.length === 1
     ? candidates[0]
-    : candidates.find((node) => node.path.length === owner.length);
+    : candidates.find((node) => node.path.length === owner?.length);
 }
 
 /**
@@ -47,8 +48,8 @@ function resolveInvokeOwner(
  * path, retaining a child would change its owner in an earlier snapshot of
  * the target machine, a child's logic cannot be resolved statically, context or a
  * pending timer references a child that would restart, the new machine handles
- * emissions of a restored child whose invoking state is unknown, or the new
- * machine's validator rejects the snapshot.
+ * emissions of a restored child whose invoking state is unknown or ambiguous,
+ * or the new machine's validator rejects the snapshot.
  *
  * @experimental Used by framework integrations; not part of the stable API.
  */
@@ -100,7 +101,7 @@ export function hotSwapActorLogic(
       continue;
     }
     const owner = getInvokeOwners(snapshot.machine).get(child);
-    const updated = resolveInvokeOwner(nodes, owner ?? [], childId);
+    const updated = resolveInvokeOwner(nodes, owner, childId);
     if (owner === null) {
       owners.set(childId, null);
     } else if (owner !== undefined) {
