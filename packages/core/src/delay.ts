@@ -77,11 +77,7 @@ export function parseDurationToMilliseconds(
   }
   const secMatch = /^(\d*)(\.?)(\d*)s$/i.exec(s);
   if (secMatch && (secMatch[1] || secMatch[3])) {
-    const ms =
-      (secMatch[1] ? parseInt(secMatch[1], 10) : 0) * 1e3 +
-      (secMatch[2] && secMatch[3]
-        ? parseInt(secMatch[3].padEnd(3, '0').slice(0, 3), 10)
-        : 0);
+    const ms = toMilliseconds(s.slice(0, -1), 1e3);
     return Number.isFinite(ms) ? ms : undefined;
   }
   const iso =
