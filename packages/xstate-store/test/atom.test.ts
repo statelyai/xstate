@@ -298,6 +298,33 @@ it('recovers on the first read when only the cause outside the atoms changed', (
   expect(log).not.toHaveBeenCalled();
 });
 
+it('notifies subscribers after an error even if the value is the same', () => {
+  const store = createStore({
+    context: { user: { name: 'Ann' } as { name: string } | null },
+    on: {
+      logout: () => ({ user: null }),
+      login: (_, event: { name: string }) => ({ user: { name: event.name } })
+    }
+  });
+  const name = store.select((context) => context.user!.name);
+  let view = '';
+  const render = () => {
+    try {
+      view = name.get();
+    } catch {
+      view = 'signed out';
+    }
+  };
+  name.subscribe(render);
+
+  expect(() => store.trigger.logout()).toThrow(TypeError);
+  render();
+  expect(view).toBe('signed out');
+
+  store.trigger.login({ name: 'Ann' });
+  expect(view).toBe('Ann');
+});
+
 it('runs a failing getter once per change', () => {
   const source = createAtom(1);
   const getter = vi.fn(() => {
