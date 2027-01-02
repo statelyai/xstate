@@ -232,6 +232,35 @@ it('notifies subscribers of a refreshed source when the getter that read it thro
   subscription.unsubscribe();
 });
 
+it('reads again after a source failed while another source refreshed', () => {
+  const source = externalSource(1);
+  let isAvailable = false;
+  const fallback = createSourceAtom({
+    getSnapshot: () => {
+      if (!isAvailable) {
+        throw new Error('unavailable');
+      }
+      return 2;
+    },
+    subscribe: () => () => {}
+  });
+  const tick = createAtom(0);
+  const derived = createAtom(() =>
+    source.atom.get() === 1 ? 1 : fallback.get()
+  );
+  const label = createAtom(
+    () => `${tick.get()} ${derived.get()} ${source.atom.get()}`
+  );
+  expect(label.get()).toBe('0 1 1');
+
+  source.set(2);
+  tick.set(1);
+  expect(() => label.get()).toThrow('unavailable');
+  isAvailable = true;
+
+  expect(label.get()).toBe('1 2 2');
+});
+
 it('finishes reading a source that is different every time', () => {
   let value = 0;
   const clock = createSourceAtom({

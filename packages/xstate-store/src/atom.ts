@@ -215,10 +215,12 @@ let evaluationDepth = 0;
 // again always ends, even if every snapshot is different.
 let evaluationId = 0;
 let refreshCount = 0;
+let evaluationRefreshCount = 0;
 
 function startEvaluation(): void {
   if (!evaluationDepth++) {
     ++evaluationId;
+    evaluationRefreshCount = refreshCount;
   }
 }
 
@@ -291,6 +293,7 @@ function evaluateComputed(atom: SignalNode): boolean {
   atom.depsTail = undefined;
   atom.flags = ReactiveFlags.Mutable | ReactiveFlags.RecursedCheck;
   let changed = false;
+  let didThrow = true;
   try {
     const oldValue = atom._value;
     // Call user callbacks through locals so `this` stays undefined.
@@ -306,10 +309,18 @@ function evaluateComputed(atom: SignalNode): boolean {
       atom._value = newValue;
       changed = true;
     }
+    didThrow = false;
   } finally {
     activeSub = prevSub;
     atom.flags &= ~ReactiveFlags.RecursedCheck;
-    if (atom._value === UNINITIALIZED) {
+    if (
+      atom._value === UNINITIALIZED ||
+      // Without observers nothing else evaluates an atom again that failed
+      // while a source refreshed.
+      (didThrow &&
+        refreshCount !== evaluationRefreshCount &&
+        !observedMeta.get(atom)?.observers)
+    ) {
       atom.flags |= ReactiveFlags.Dirty;
     }
     const depsTail = (atom as ReactiveNode).depsTail;
