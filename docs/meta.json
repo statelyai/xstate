@@ -16,6 +16,7 @@
     "statecharts",
     "how-xstate-runs-machines",
     "modeling",
+    "state-data",
     "async-requests",
     "retries-and-timeouts",
     "cancellation",

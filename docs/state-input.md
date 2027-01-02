@@ -129,6 +129,8 @@ Use state input for data that belongs to one state rather than to the whole mach
 - a media player `buffering` state that needs the track being loaded
 - a form `submitting` state that needs the validated values
 
+State input cannot change while its state stays active. To compare it with context, typestates and invoked machines, see [Choose where data lives](state-data.md).
+
 > **Warning:** State input is not [actor input](input-output.md), which is passed once when an actor is created, and it is not action `params`, which belong to a named action call. State input belongs to a state and is provided by whichever transition enters it.
 
 ## TypeScript

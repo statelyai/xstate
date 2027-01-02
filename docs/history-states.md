@@ -148,8 +148,13 @@ playerSetup.createMachine({
 History defaults have no `input` field. A setup history target therefore cannot
 be a state with required input. Target a compound or parallel state instead;
 its normal initial transitions must provide input for any newly entered child
-states. When history has a remembered configuration, the existing state inputs
-are restored with that configuration.
+states. History remembers which states were active, not their
+[inputs](state-input.md#input-lifetime). A state restored from history has no
+input.
+
+> **Warning:** TypeScript does not catch this. If history restores a state with a
+> required `schemas.input`, its functions receive `undefined`, and reading a field
+> such as `input.id` throws. Keep that data in context instead.
 
 ## History states cheatsheet
 
