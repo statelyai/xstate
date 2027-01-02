@@ -16,10 +16,6 @@ interface WaitForOptions {
   signal?: AbortSignal;
 }
 
-const defaultWaitForOptions: WaitForOptions = {
-  timeout: Infinity // much more than 10 seconds
-};
-
 /**
  * Subscribes to an actor ref and waits for its emitted value to satisfy a
  * predicate, and then resolves with that value. Will throw if the desired state
@@ -47,36 +43,33 @@ export function waitFor<TActorRef extends AnyActorRef>(
   predicate: (emitted: SnapshotFrom<TActorRef>) => boolean,
   options?: Partial<WaitForOptions>
 ): Promise<SnapshotFrom<TActorRef>> {
-  const resolvedOptions: WaitForOptions = {
-    ...defaultWaitForOptions,
-    ...options
-  };
+  // The destructuring default also covers an explicit `undefined`
+  const { timeout = Infinity, signal } = options ?? {};
   return new Promise((res, rej) => {
-    const { signal } = resolvedOptions;
     if (signal?.aborted) {
       // oxlint-disable-next-line typescript/prefer-promise-reject-errors
       rej(signal.reason);
       return;
     }
     let done = false;
-    if (isDevelopment && resolvedOptions.timeout < 0) {
+    if (isDevelopment && timeout < 0) {
       console.error(
         '`timeout` passed to `waitFor` is negative and it will reject its internal promise immediately.'
       );
     }
     const handle =
-      resolvedOptions.timeout === Infinity
+      timeout === Infinity
         ? undefined
         : defaultClock.setTimeout(() => {
             dispose();
             rej(
               new Error(
                 isDevelopment
-                  ? `Timeout of ${resolvedOptions.timeout} ms exceeded`
-                  : xstateError(75, resolvedOptions.timeout)
+                  ? `Timeout of ${timeout} ms exceeded`
+                  : xstateError(75, timeout)
               )
             );
-          }, resolvedOptions.timeout);
+          }, timeout);
 
     const dispose = () => {
       defaultClock.clearTimeout(handle);

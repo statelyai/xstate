@@ -73,6 +73,27 @@ describe('waitFor', () => {
     service.stop();
   });
 
+  it('should not reject immediately when passing undefined as timeout', async () => {
+    const machine = createMachine({
+      initial: 'a',
+      states: {
+        a: {
+          on: { NEXT: { target: 'b' } }
+        },
+        b: {}
+      }
+    });
+    const service = createActor(machine).start();
+
+    setTimeout(() => service.send({ type: 'NEXT' }), 10);
+
+    const state = await waitFor(service, (s) => s.matches('b'), {
+      timeout: undefined
+    });
+
+    expect(state.value).toEqual('b');
+  });
+
   it('should throw an error when reaching a final state that does not match the predicate', async () => {
     const machine = createMachine({
       initial: 'a',
