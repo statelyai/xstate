@@ -171,6 +171,53 @@ describe('persistence lifecycle regressions', () => {
     expect(stored.checkpoint).toEqual({ count: 2 });
   });
 
+  it.each([0, 100])(
+    'does not restore a snapshot when a subscriber clears storage (throttle %i)',
+    async (throttle) => {
+      const storage = createMockStorage();
+      const store = createStore({
+        context: { count: 0 },
+        on: { inc: (context) => ({ count: context.count + 1 }) }
+      }).with(persist({ name: 'counter', storage, throttle }));
+      store.trigger.inc();
+      await flushStorage(store);
+
+      const subscription = store.subscribe(() => clearStorage(store));
+      store.trigger.inc();
+      subscription.unsubscribe();
+      await flushStorage(store);
+      expect(storage.getItem('counter')).toBeNull();
+      expect(store.getSnapshot().context.count).toBe(2);
+
+      store.trigger.inc();
+      await flushStorage(store);
+      expect(JSON.parse(storage.getItem('counter') as string).context).toEqual({
+        count: 3
+      });
+    }
+  );
+
+  it('keeps the live state when a subscriber clears storage during a read', async () => {
+    const storage = createMockStorage();
+    storage.setItem(
+      'counter',
+      JSON.stringify({ context: { count: 1 }, version: 0 })
+    );
+    const store = createStore({
+      context: { count: 0 },
+      on: { inc: (context) => ({ count: context.count + 1 }) }
+    }).with(persist({ name: 'counter', storage }));
+
+    const read = rehydrateStore(store);
+    const subscription = store.subscribe(() => clearStorage(store));
+    store.trigger.inc();
+    subscription.unsubscribe();
+    await read;
+
+    expect(store.getSnapshot().context.count).toBe(2);
+    expect(storage.getItem('counter')).toBeNull();
+  });
+
   it.each(['effect', 'subscriber'] as const)(
     'keeps nested events in the new history after clearing (%s)',
     async (nestedFrom) => {

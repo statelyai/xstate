@@ -153,7 +153,7 @@ interface PersistInternals<TContext, TEvent extends EventObject = EventObject> {
   flushTimeoutId: ReturnType<typeof setTimeout> | null;
   pendingWrite: Promise<void> | null;
   lastScheduledRevision: number;
-  /** Incremented by `clearStorage`; committed snapshots track their history. */
+  /** Incremented by `clearStorage` to invalidate older persistence effects. */
   historyVersion: number;
   flush: () => void | Promise<void>;
 }
@@ -553,6 +553,7 @@ function persistSnapshotFromLogic<
       const [nextSnapshot, effects] = result;
 
       const revision = (snapshot[PERSIST_REVISION] ?? 0) + 1;
+      const historyVersion = internals.historyVersion;
 
       // Preserve _persist metadata
       const snapshotWithMeta = {
@@ -585,6 +586,8 @@ function persistSnapshotFromLogic<
       const persistEffect = () => {
         if (revision <= internals.lastScheduledRevision) return;
         internals.lastScheduledRevision = revision;
+        // A subscriber cleared the storage after this event was handled
+        if (historyVersion !== internals.historyVersion) return;
         if (throttleMs > 0) {
           internals.pendingContext = nextSnapshot.context;
           scheduleFlush(internals, throttleMs);
@@ -1000,9 +1003,7 @@ export function clearStorage(store: {
   internals.pendingEvents = null;
   internals.pendingCheckpoint = null;
   internals.lastStored = null;
-  if (isEventStrategy(internals.options)) {
-    internals.historyVersion++;
-  }
+  internals.historyVersion++;
   return enqueueWrite(internals, () =>
     internals.storage.removeItem(internals.options.name)
   );
