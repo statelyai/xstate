@@ -344,10 +344,8 @@ describe('transition rejection', () => {
     expect(() =>
       machineFromJSON({
         on: {
-          go: {
-            // @ts-expect-error Invalid runtime JSON has an empty reasons array
-            reject: []
-          }
+          // @ts-expect-error Rejecting transitions require at least one reason.
+          go: { reject: [] }
         }
       })
     ).toThrow('nonempty');
