@@ -245,3 +245,29 @@ export function createSystem<T extends ActorSystemInfo>(
 
   return system;
 }
+
+/**
+ * Custom actor logic can have anything under `children` in its snapshot, and a
+ * child is `undefined` when its source isn't implemented, so this only returns
+ * the actors that were created by the given actor.
+ */
+export function getOwnChildren(actorRef: AnyActorRef): AnyActorRef[] {
+  const children = actorRef.getSnapshot()?.children as
+    | Record<string, AnyActorRef | undefined>
+    | null
+    | undefined;
+  return Object.values(children ?? {}).filter(
+    (child): child is AnyActorRef => child?._parent === actorRef
+  );
+}
+
+export function unregisterRecursively(
+  system: AnyActorSystem,
+  actorRef: AnyActorRef
+) {
+  // unregister children first (depth-first)
+  for (const child of getOwnChildren(actorRef)) {
+    unregisterRecursively(system, child);
+  }
+  system._unregister(actorRef);
+}
