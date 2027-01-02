@@ -566,3 +566,105 @@ it('does not change data already sent in an event', () => {
   expect(user.name).toBe(1);
   actor.stop();
 });
+
+it('isolates a second mutation through an ancestor of an earlier write', () => {
+  const actor = start(
+    '<assign location="user.name" expr="(cursor.index++, box.list.push(2))"/>',
+    '<data id="box" expr="({ cursor, list: [1] })"/>'
+  );
+  const before = actor.getSnapshot().context;
+  actor.send({ type: 'GO' });
+  const after = actor.getSnapshot().context;
+  expect(after.box.cursor).toBe(after.cursor);
+  expect(after.box.list).toEqual([1, 2]);
+  expect(before.box.list).toEqual([1]);
+  actor.stop();
+});
+
+it('keeps aliases added after an expression in the same block', () => {
+  const actor = start(`
+    <assign location="user.tag" expr="1"/>
+    <assign location="cursor.index" expr="(1)"/>
+    <assign location="user.copy" expr="scores"/>
+    <assign location="scores[0]" expr="9"/>
+  `);
+  actor.send({ type: 'GO' });
+  const { user, scores } = actor.getSnapshot().context;
+  expect(user.copy).toBe(scores);
+  expect(scores[0]).toBe(9);
+  actor.stop();
+});
+
+it('indexes unchanged branches only once across repeated writes', () => {
+  let reads = 0;
+  const rows = Array.from(
+    { length: 100 },
+    () =>
+      new Proxy(
+        {},
+        {
+          ownKeys: () => {
+            reads++;
+            return [];
+          }
+        }
+      )
+  );
+  const actor = createActor(
+    createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="a">
+      <datamodel><data id="rows"/><data id="stats" expr="({ count: 0 })"/></datamodel>
+      <state id="a">
+        <transition event="GO"><assign location="stats.count" expr="stats.count + 1"/></transition>
+      </state>
+    </scxml>
+  `),
+    { input: { rows } }
+  ).start();
+  reads = 0;
+  for (let i = 0; i < 20; i++) actor.send({ type: 'GO' });
+  expect(actor.getSnapshot().context.stats.count).toBe(20);
+  expect(reads).toBeLessThanOrEqual(rows.length);
+  actor.stop();
+});
+
+it('preserves aliases across later writes through another branch', () => {
+  const actor = start(
+    '<assign location="cursor.index" expr="cursor.index + 1"/>',
+    '<data id="links" expr="[{nested:{cursor}}]"/>'
+  );
+  for (let i = 0; i < 3; i++) {
+    const before = actor.getSnapshot().context;
+    actor.send({ type: 'GO' });
+    const after = actor.getSnapshot().context;
+    expect(after.links[0].nested.cursor).toBe(after.cursor);
+    expect(before.links[0].nested.cursor.index).toBe(i);
+    expect(after.cursor.index).toBe(i + 1);
+  }
+  actor.stop();
+});
+
+it('isolates a setter that writes through another property', () => {
+  const actor = start(
+    '<assign location="box.checked" expr="5"/>',
+    '<data id="box" expr="({ list: [1], set checked(n) { this.list.push(n); } })"/>'
+  );
+  const before = actor.getSnapshot().context;
+  actor.send({ type: 'GO' });
+  expect(actor.getSnapshot().context.box.list).toEqual([1, 5]);
+  expect(before.box.list).toEqual([1]);
+  actor.stop();
+});
+
+it('evaluates a nested computed key once and preserves quoted delimiters', () => {
+  const actor = start(`
+    <assign location="user [ ['a]b'][cursor.index++] ]" expr="cursor.index"/>
+    <assign location="user . items[0][\`key]\`]" expr="7"/>
+  `);
+  actor.send({ type: 'GO' });
+  const { user, cursor } = actor.getSnapshot().context;
+  expect(user['a]b']).toBe(1);
+  expect(user.items[0]['key]']).toBe(7);
+  expect(cursor.index).toBe(1);
+  actor.stop();
+});

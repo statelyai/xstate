@@ -1,4 +1,3 @@
-import { parseExpressionAt, type MemberExpression, type Node } from 'acorn';
 import {
   _parseDelayToMilliseconds as parseDelayToMilliseconds,
   _createMachineFromCompiledConfig as createMachineFromCompiledConfig,
@@ -875,9 +874,11 @@ function getFunctionDeclarations(code: string): string[] {
 }
 
 function createDataScope(context: MachineContext): MachineContext {
-  return Object.fromEntries(
-    Object.entries(context).filter(([key]) => !SCXML_SYSTEM_VARIABLES.has(key))
-  );
+  const scope = { ...context };
+  for (const key of SCXML_SYSTEM_VARIABLES) {
+    if (Object.hasOwn(scope, key)) delete scope[key];
+  }
+  return scope;
 }
 
 /** Evaluates an SCXML expression with context variables available via `with`. */
@@ -887,7 +888,8 @@ function evaluateScxmlExpression(
   event: AnyEventObject | null,
   parallelStateIds: ReadonlySet<string>,
   self?: AnyActorRef,
-  dataContext = createDataScope(context)
+  dataContext = createDataScope(context),
+  compiled?: Map<string, (...args: unknown[]) => unknown>
 ): unknown {
   const normalizedExpr = expr.replace(/;+\s*$/, '');
   const sessionId = (self as any)?.sessionId ?? 'session_scxml';
@@ -899,16 +901,24 @@ with (context) {
   );
 }
   `.trim();
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval
-  const fn = new Function(
-    'context',
-    '_event',
-    '_sessionid',
-    '_name',
-    '_ioprocessors',
-    'In',
-    fnBody
-  );
+  // A script can add declarations to the expression environment. Cache
+  // only the static bodies of assignment expressions.
+  const cache =
+    self && scxmlScriptEnvironments.has(self) ? undefined : compiled;
+  let fn = cache?.get(expr);
+  if (!fn) {
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    fn = new Function(
+      'context',
+      '_event',
+      '_sessionid',
+      '_name',
+      '_ioprocessors',
+      'In',
+      fnBody
+    ) as (...args: unknown[]) => unknown;
+    cache?.set(expr, fn);
+  }
   const In = (stateId: string) => {
     if (!self) return false;
     const sanitized = stateId.replace(/\./g, '$');
@@ -996,99 +1006,58 @@ with (context) {
   return result;
 }
 
-const MUTATING_ARRAY_METHODS = new Set([
-  'copyWithin',
-  'fill',
-  'pop',
-  'push',
-  'reverse',
-  'shift',
-  'sort',
-  'splice',
-  'unshift'
-]);
+// The root and dotted segments must be identifiers. A bracket can contain
+// any ECMAScript expression, including nested brackets or quoted ']'.
+const identifier = /^[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*/u;
 
-/** A computed method name can be any method, unless it is a literal. */
-function mayMutateReceiver({ computed, property }: Record<string, any>) {
-  return computed && property.type !== 'Literal'
-    ? true
-    : MUTATING_ARRAY_METHODS.has(computed ? property.value : property.name);
-}
+function parseAssign({ location, expr }: ScxmlAssignJSON) {
+  const invalid = () => new Error(`Invalid assign location: ${location}`);
+  let rest = location.trim();
+  function readName() {
+    const name = identifier.exec(rest)?.[0];
+    if (!name || name === '__proto__') throw invalid();
+    rest = rest.slice(name.length).trimStart();
+    return name;
+  }
 
-/**
- * Returns the variables an expression mentions if it can mutate an object, as
- * in `cursor.index++` or `scores.push(1)`.
- */
-function getMutationNames(source: string): string[] {
-  const names = new Set<string>();
-  let mutates = false;
-  const visit = (node: Node & Record<string, any>) => {
-    if (node.type === 'Identifier') names.add(node.name);
-    const target =
-      node.type === 'AssignmentExpression'
-        ? node.left
-        : node.type === 'UpdateExpression' ||
-            (node.type === 'UnaryExpression' && node.operator === 'delete')
-          ? node.argument
-          : undefined;
-    mutates ||=
-      (target && target.type !== 'Identifier') ||
-      (node.type === 'CallExpression' &&
-        node.callee.type === 'MemberExpression' &&
-        mayMutateReceiver(node.callee));
-    for (const [name, value] of Object.entries(node)) {
-      if (
-        name === 'property' &&
-        node.type === 'MemberExpression' &&
-        !node.computed
-      ) {
-        continue;
-      }
-      for (const child of [value].flat()) {
-        if (typeof child?.type === 'string') visit(child);
+  const root = readName();
+  if (SCXML_SYSTEM_VARIABLES.has(root)) throw invalid();
+  const keys: Array<{ name: string } | { expr: string }> = [];
+  while (rest) {
+    if (rest.startsWith('.')) {
+      rest = rest.slice(1).trimStart();
+      keys.push({ name: readName() });
+      continue;
+    }
+    if (!rest.startsWith('[')) throw invalid();
+    let end = rest.indexOf(']');
+    while (end !== -1) {
+      const key = rest.slice(1, end);
+      try {
+        // Only compile the expression here. Evaluating it to find the
+        // boundary would run side effects twice.
+        // eslint-disable-next-line @typescript-eslint/no-implied-eval
+        new Function(`return (\n${key}\n)`);
+        keys.push({ expr: key });
+        break;
+      } catch {
+        end = rest.indexOf(']', end + 1);
       }
     }
-  };
-  try {
-    visit(parseExpressionAt(source, 0, { ecmaVersion: 'latest' }));
-  } catch {
-    // Evaluating the expression reports the syntax error.
-    return [];
+    if (end === -1) throw invalid();
+    rest = rest.slice(end + 1).trimStart();
   }
-  return mutates ? [...names] : [];
-}
 
-// Keep the parsed action out of the serializable SCXML config. The receiver
-// must start at a datamodel identifier.
-function parseAssign({ location, expr }: ScxmlAssignJSON) {
-  const source = location.trim();
-  let node = parseExpressionAt(source, 0, { ecmaVersion: 'latest' });
-  const path: MemberExpression[] = [];
-  if (node.end !== source.length)
-    throw new Error(`Invalid assign location: ${location}`);
-  while (node.type === 'MemberExpression' && node.object.type !== 'Super') {
-    path.unshift(node);
-    node = node.object;
-  }
-  if (
-    node.type !== 'Identifier' ||
-    node.name === '__proto__' ||
-    SCXML_SYSTEM_VARIABLES.has(node.name)
-  ) {
-    throw new Error(`Invalid assign location: ${location}`);
-  }
-  const keys = path.map(({ computed, property }) => {
-    const text = source.slice(property.start, property.end);
-    return computed
-      ? { expr: text }
-      : { name: property.type === 'Identifier' ? property.name : text };
-  });
+  // Plain reads and arithmetic do not need isolated data. For calls and
+  // mutation operators, copy the variables the expression actually reads.
+  const mayWrite = (code: string) =>
+    /[=(`]|\+\+|--|\b(?:delete|new)\b/.test(code);
   return {
-    root: node.name,
+    root,
     keys,
-    mutated: [expr, ...keys.map((key) => key.expr)].flatMap((source) =>
-      source === undefined ? [] : getMutationNames(source)
-    )
+    compiled: new Map<string, (...args: unknown[]) => unknown>(),
+    mayWrite:
+      mayWrite(expr) || keys.some((key) => 'expr' in key && mayWrite(key.expr))
   };
 }
 
@@ -1120,6 +1089,31 @@ function copyObject(value: object): object {
   return copy;
 }
 
+type References = Map<object, Array<[object, PropertyKey]>>;
+
+// Cache incoming edges of immutable subtrees. Weak keys let a subtree and
+// its index go away together when the last snapshot drops the subtree.
+const referenceIndexes = new WeakMap<object, References>();
+
+function indexReferences(
+  from: object[],
+  include: (value: unknown) => value is object,
+  descend?: (value: object) => boolean
+) {
+  const references: References = new Map(from.map((root) => [root, []]));
+  for (const holder of references.keys()) {
+    if (descend && !descend(holder)) continue;
+    for (const key of Reflect.ownKeys(holder)) {
+      const value = Object.getOwnPropertyDescriptor(holder, key)?.value;
+      if (!include(value)) continue;
+      const known = references.get(value);
+      if (known) known.push([holder, key]);
+      else references.set(value, [[holder, key]]);
+    }
+  }
+  return references;
+}
+
 function assignLocation(
   context: MachineContext,
   action: ScxmlAssignJSON,
@@ -1137,7 +1131,8 @@ function assignLocation(
     parsedAssigns.set(action, parsed);
   }
   // A failed assignment must not leave its mutations in shared copies.
-  if (parsed.mutated.length) owned = new WeakSet();
+  const blockOwned = owned;
+  if (parsed.mayWrite) owned = new WeakSet();
   // Expressions share one scope, so `scores[++index]` updates `index`.
   const scope = createDataScope(context);
   // The objects along the location, then the assigned value. These references
@@ -1151,59 +1146,89 @@ function assignLocation(
     path.has(value as object) ||
     owned.has(value as object);
 
-  /** Maps each object that the given objects lead to to its references. */
-  function findReferences(from: object[]) {
-    const references = new Map<object, Array<[object, PropertyKey]>>(
-      from.map((object) => [object, []])
-    );
-    for (const holder of references.keys()) {
-      for (const key of Reflect.ownKeys(holder)) {
-        const value = Object.getOwnPropertyDescriptor(holder, key)!.value;
-        if (!canCopy(value)) continue;
-        const known = references.get(value);
-        if (known) known.push([holder, key]);
-        else references.set(value, [[holder, key]]);
+  function referencesFrom(holder: object) {
+    let index = referenceIndexes.get(holder);
+    if (!index) {
+      index = indexReferences([holder], isPlainObject);
+      // Objects still editable by this block cannot be cached.
+      if (
+        ![...index.keys()].some(
+          (value) => owned.has(value) || blockOwned.has(value)
+        )
+      ) {
+        referenceIndexes.set(holder, index);
       }
     }
-    return references;
+    return index;
   }
 
-  /**
-   * Replaces objects with copies everywhere the datamodel refers to them.
-   * Copies only those objects and the objects that lead to them, so earlier
-   * snapshots and unrelated data stay as they are.
-   */
+  // A direct write to a data variable's object needs only a shallow copy
+  // if no other variable or child points back to it.
+  function hasAlias(receiver: object, root: string) {
+    const pointsBack = (value: unknown) =>
+      value === receiver ||
+      (isPlainObject(value) && referencesFrom(value).has(receiver));
+    for (const key of Reflect.ownKeys(scope)) {
+      if (key !== root && pointsBack(Reflect.get(scope, key))) return true;
+    }
+    for (const key of Reflect.ownKeys(receiver)) {
+      if (pointsBack(Object.getOwnPropertyDescriptor(receiver, key)?.value))
+        return true;
+    }
+    return false;
+  }
+
+  // Follow incoming edges from the changed objects to their ancestors.
+  // A change to a sibling of a large array must not visit every array item.
   function own(targets: object[]) {
     targets = targets.filter((target) => canCopy(target) && !owned.has(target));
     if (!targets.length) return;
-    const references = findReferences(roots);
-    const copies = new Map(
-      targets
-        .filter((target) => references.has(target))
-        .map((target) => [target, copyObject(target)])
-    );
-    for (const original of copies.keys()) {
-      for (const [holder] of references.get(original)!) {
-        if (!owned.has(holder) && !copies.has(holder)) {
-          copies.set(holder, copyObject(holder));
+    const branches = new Set<References>();
+    let largest: References | undefined;
+    const current = indexReferences(roots, canCopy, (holder) => {
+      if (owned.has(holder) || path.has(holder)) return true;
+      // A foreach item can already be in its array's index.
+      if (largest?.has(holder)) return false;
+      const index = referencesFrom(holder);
+      if (!largest || largest.size < index.size) largest = index;
+      if (targets.some((value) => index.has(value))) branches.add(index);
+      return false;
+    });
+    branches.add(current);
+    const copies = new Map(targets.map((value) => [value, copyObject(value)]));
+    const edges: Array<[object, PropertyKey, object]> = [];
+    for (const [original, copy] of copies) {
+      for (const branch of branches) {
+        for (const [holder, key] of branch.get(original) ?? []) {
+          if (!owned.has(holder) && !copies.has(holder)) {
+            copies.set(holder, copyObject(holder));
+          }
+          edges.push([holder, key, copy]);
         }
       }
     }
-    for (const [original, copy] of copies) {
-      for (const [holder, key] of references.get(original)!) {
-        Reflect.set(copies.get(holder) ?? holder, key, copy);
-      }
+    for (const [holder, key, copy] of edges) {
+      Reflect.set(copies.get(holder) ?? holder, key, copy);
     }
     for (const copy of copies.values()) owned.add(copy);
   }
 
-  // Copy everything an expression could mutate before evaluating any of it, so
-  // the expression runs unmodified and sees one version of the data.
-  own([
-    ...findReferences(
-      parsed.mutated.map((name) => scope[name]).filter(canCopy)
-    ).keys()
-  ]);
+  let data = scope;
+  if (parsed.mayWrite) {
+    // A shallow copy made to redirect an alias can still share children
+    // with the input. Isolate the whole branch before exposing it to code.
+    const isolated = new WeakSet();
+    data = new Proxy(scope, {
+      get(target, key) {
+        const value = Reflect.get(target, key);
+        if (!isPlainObject(value) || isolated.has(value)) return value;
+        own([...indexReferences([value], isPlainObject).keys()]);
+        const copy = Reflect.get(target, key);
+        isolated.add(copy);
+        return copy;
+      }
+    });
+  }
   const evaluate = (expr: string) =>
     evaluateScxmlExpression(
       context,
@@ -1211,7 +1236,8 @@ function assignLocation(
       event,
       parallelStateIds,
       self,
-      scope
+      data,
+      parsed.compiled
     );
   const accessors: Array<[index: number, key: PropertyKey]> = [];
   let key: PropertyKey = parsed.root;
@@ -1230,7 +1256,7 @@ function assignLocation(
     if (descriptor!.get) accessors.push([held.length - 1, key]);
     path.add(child as object);
     held.push(child);
-    if (segment.expr === undefined) {
+    if ('name' in segment) {
       key = segment.name;
     } else {
       // An object literal converts the value to a property key.
@@ -1246,7 +1272,25 @@ function assignLocation(
   if (accessors.length || target?.get || target?.set || key === 'length') {
     owned = new WeakSet(roots);
   }
-  own([held[value - 1]]);
+  const object = held[value - 1];
+  if (target?.set) {
+    // A setter can change nested values on the receiver or its argument.
+    const inputs = [object, held[value]].filter(canCopy);
+    own([...indexReferences(inputs, isPlainObject).keys()]);
+  } else if (
+    value === 2 &&
+    !loops.length &&
+    !parsed.mayWrite &&
+    !owned.has(object) &&
+    !isPlainObject(held[value]) &&
+    !hasAlias(object, parsed.root)
+  ) {
+    held[1] = copyObject(object);
+    scope[parsed.root] = held[1];
+    owned.add(held[1]);
+  } else {
+    own([object]);
+  }
   // A getter can keep returning the original instead of the copy.
   if (accessors.some(([index, name]) => held[index][name] !== held[index + 1]))
     throw new Error(`Invalid assign location: ${action.location}`);
