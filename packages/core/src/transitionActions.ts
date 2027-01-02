@@ -806,7 +806,8 @@ export async function executeEffects(
 export function resolveActionsWithContext(
   currentSnapshot: AnyMachineSnapshot,
   actorScope: AnyActorScope,
-  actions: AnyAction[]
+  actions: AnyAction[],
+  emptySlotsAfterShutdown?: AnyMachineSnapshot['children']
 ): [AnyMachineSnapshot, ExecutableEffect[]] {
   let snap = currentSnapshot;
   const effects: ExecutableEffect[] = [];
@@ -889,10 +890,19 @@ export function resolveActionsWithContext(
     const childUpdate = childUpdates.get(raw as object);
     if (childUpdate) {
       if (!ownsChildren) {
-        snap = { ...snap, children: { ...snap.children } };
+        snap = {
+          ...snap,
+          children: emptySlotsAfterShutdown ?? { ...snap.children }
+        };
         ownsChildren = true;
       }
-      applyChildUpdate(snap, childUpdate, actorScope);
+      if (emptySlotsAfterShutdown) {
+        // cleanupResources stops every child from this snapshot. Scanning
+        // the remaining keys for each ref would make shutdown quadratic.
+        actorScope.system._unregister(childUpdate.actor);
+      } else {
+        applyChildUpdate(snap, childUpdate, actorScope);
+      }
     }
 
     if (effect.kind === 'builtin' && effect.type === '@xstate.cancel') {
