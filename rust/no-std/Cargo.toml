@@ -1,0 +1,11 @@
+[package]
+name = "xstate-no-std-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Checks that xstate and its macros build without the standard library."
+
+[workspace]
+
+[dependencies]
+xstate = { path = "../xstate", default-features = false, features = ["derive"] }

@@ -1,12 +1,12 @@
-# Compatibility with XState 6.0.0-beta.12
+# Compatibility with XState 6.0.0-beta.16
 
-[The comparison test](../tests/test_reference.py) sends the same event sequences to Python and the published JavaScript package. It compares state value, context, status, output, and tags after initialization and each event. It also saves and restores the Python snapshot after each step.
+[The comparison test](../tests/test_reference.py) runs the machines in [`conformance/reference`](../../conformance/README.md), which every implementation of XState runs. It sends the same event sequences that were recorded from the published JavaScript package and compares state value, context, status, output, and tags after initialization and each event. It also saves and restores the Python snapshot after each step.
 
 The cases cover flat and parallel states, wildcard events, eventless transitions, deep history, final output, state guards, assignments, raised events, escaped state keys, choice, rejection, and reentry. They cover the supplied events through four steps. They do not establish full parity.
 
 | Area | Python behavior |
 | --- | --- |
-| Statecharts | Compound and parallel states, choice, shallow and deep history, multiple targets, routes, reentry, state input, final output, context patches, tags, and rejection reasons. |
+| Statecharts | Compound and parallel states, choice, fork and join, shallow and deep history, multiple targets, routes, reentry, state input, final output, context patches, tags, and rejection reasons. |
 | Event checks | `snapshot.check(event)` reports accepted, partial, rejected, or unhandled. `can` accepts the first two. Both can run transition functions. |
 | Validation | Use `Machine(..., validate=fn)`. The function receives a kind and a value and raises on failure. Kinds are input, event, context, and output. JSON schemas are metadata. |
 | Definitions | The importer accepts data-only MachineJSON with named Python implementations. It requires transition objects, rejects executable expressions, and does not import TypeScript, arbitrary closures, or embedded actor implementations. |

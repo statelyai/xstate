@@ -283,6 +283,7 @@ These implementations follow XState v6 semantics and release on their own schedu
 | ----------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------- |
 | [🐍 Python](https://github.com/statelyai/xstate/tree/next/python) | [`xstate` on PyPI](https://pypi.org/project/xstate/)    | Statecharts and actors for Python                              |
 | [🟣 C# / .NET](https://github.com/statelyai/xstate/tree/next/csharp) | [`XState` on NuGet](https://www.nuget.org/packages/XState) | Statecharts and actors for .NET, with an SCXML package          |
+| [🦀 Rust](https://github.com/statelyai/xstate/tree/next/rust) | Not published yet (alpha) | Statecharts and actors for Rust |
 
 ## Finite State Machines
 

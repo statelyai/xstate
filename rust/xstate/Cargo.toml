@@ -1,0 +1,48 @@
+[package]
+name = "xstate"
+description = "State machines, statecharts and actors, following XState v6 semantics"
+readme = "../README.md"
+keywords = ["statechart", "state-machine", "fsm", "actor", "xstate"]
+categories = ["algorithms", "asynchronous", "data-structures"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[features]
+default = ["std", "derive"]
+# Actors, clocks, child actors and the plans a machine keeps between
+# transitions. Without it the crate is `no_std` and needs `alloc`: machines,
+# `initial`, `transition`, `can`, snapshots and diagrams.
+std = ["serde?/std"]
+# `#[derive(EventType)]` for event enums.
+derive = ["dep:xstate-derive"]
+# `Serialize` and `Deserialize` for snapshots and state values.
+serde = ["dep:serde"]
+# `Machine::from_json`: machines loaded from XState's JSON format.
+json = ["std", "dep:serde_json"]
+# `TokioSpawner`, which runs invoked futures on a Tokio runtime.
+tokio = ["std", "dep:tokio"]
+
+[dependencies]
+xstate-derive = { version = "=1.0.0-alpha.0", path = "../xstate-derive", optional = true }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }
+# `preserve_order` keeps states in the order the definition declares them,
+# which decides the order of entry actions and which transition wins.
+serde_json = { version = "1", optional = true, features = ["preserve_order"] }
+tokio = { version = "1", features = ["rt"], optional = true }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time"] }
+
+[package.metadata.docs.rs]
+all-features = true
+
+
+[[example]]
+name = "checkout"
+required-features = ["tokio"]

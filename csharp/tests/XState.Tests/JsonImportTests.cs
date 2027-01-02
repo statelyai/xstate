@@ -689,9 +689,6 @@ public class JsonImportTests
     // Known v6 keys this port cannot honour are named, with their path, instead of being dropped.
     [InlineData("""{ "id": "m", "route": { "guard": "g" }, "initial": "a", "states": { "a": {} } }""", "route", "$")]
     [InlineData(
-        """{ "id": "m", "initial": "a", "states": { "a": { "on": { "GO": { "matches": { "x": 1 } } } } } }""",
-        "matches", "$.states.a.on.GO")]
-    [InlineData(
         """{ "id": "m", "initial": "a", "states": { "a": { "invoke": { "src": "s", "registryKey": "k" } } } }""",
         "registryKey", "$.states.a.invoke")]
     [InlineData("""{ "id": "m", "schemas": { "context": {} }, "initial": "a", "states": { "a": {} } }""", "schemas", "$")]
@@ -708,22 +705,167 @@ public class JsonImportTests
     }
 
     [Fact]
-    public void Choice_states_are_rejected_with_the_builder_alternative()
+    public void A_choice_state_takes_its_first_branch_that_applies()
     {
-        var error = Assert.Throws<NotSupportedException>(() => MachineConfig.FromJson(
+        var machine = MachineConfig.FromJson(
             """
             {
               "id": "routing",
-              "initial": "pick",
+              "initial": "idle",
+              "context": { "vip": false },
               "states": {
-                "pick": { "type": "choice", "choice": [{ "target": "a" }] },
-                "a": {}
+                "idle": { "on": { "GO": { "target": "pick" }, "UPGRADE": { "context": { "vip": true } } } },
+                "pick": {
+                  "type": "choice",
+                  "choice": [
+                    { "when": { "type": "isVip" }, "target": "lounge" },
+                    { "target": "hall" }
+                  ]
+                },
+                "lounge": {},
+                "hall": {}
               }
             }
-            """));
+            """,
+            new MachineImplementations<JsonElement>().Guard(
+                "isVip", args => args.Context.GetProperty("vip").GetBoolean()));
 
-        Assert.Contains("$.states.pick", error.Message);
-        Assert.Contains(".Choice(", error.Message);
+        var idle = machine.GetInitialState().State;
+        Assert.True(machine.Transition(idle, Ev("GO")).State.Matches("hall"));
+
+        var upgraded = machine.Transition(idle, Ev("UPGRADE")).State;
+        Assert.True(machine.Transition(upgraded, Ev("GO")).State.Matches("lounge"));
+    }
+
+    [Fact]
+    public void A_choice_state_whose_branches_all_decline_fails()
+    {
+        var machine = MachineConfig.FromJson(
+            """
+            {
+              "id": "routing",
+              "initial": "idle",
+              "states": {
+                "idle": { "on": { "GO": { "target": "pick" } } },
+                "pick": { "type": "choice", "choice": [{ "when": { "type": "never" }, "target": "idle" }] }
+              }
+            }
+            """,
+            new MachineImplementations<JsonElement>().Guard("never", _ => false));
+
+        var error = Assert.ThrowsAny<Exception>(
+            () => machine.Transition(machine.GetInitialState().State, Ev("GO")));
+        Assert.Contains("$.states.pick", error.ToString());
+    }
+
+    [Fact]
+    public void A_fork_enters_one_state_in_each_region()
+    {
+        var machine = MachineConfig.FromJson(
+            """
+            {
+              "initial": "cart",
+              "states": {
+                "cart": { "on": { "CHECKOUT": { "target": "begin" } } },
+                "begin": { "type": "fork", "target": ["checkout.payment.card", "checkout.stock.reserved"] },
+                "checkout": {
+                  "type": "parallel",
+                  "states": {
+                    "payment": { "initial": "choosing", "states": { "choosing": {}, "card": {} } },
+                    "stock": { "initial": "checking", "states": { "checking": {}, "reserved": {} } },
+                    "notice": { "initial": "shown", "states": { "shown": {} } }
+                  }
+                }
+              }
+            }
+            """);
+
+        var state = machine.Transition(machine.GetInitialState().State, Ev("CHECKOUT")).State;
+
+        Assert.True(state.Matches("checkout.payment.card"));
+        Assert.True(state.Matches("checkout.stock.reserved"));
+        Assert.True(state.Matches("checkout.notice.shown"));
+    }
+
+    [Theory]
+    [InlineData("""{ "type": "fork", "target": ["p.l.b"] }""")]
+    [InlineData("""{ "type": "fork", "target": "p.l.b" }""")]
+    [InlineData("""{ "type": "fork", "target": ["p.l.b", "p.r.y"], "entry": [] }""")]
+    public void A_fork_needs_several_targets_and_no_behavior(string fork)
+    {
+        var config = $$"""
+            {
+              "initial": "a",
+              "states": {
+                "a": {},
+                "fk": {{fork}},
+                "p": {
+                  "type": "parallel",
+                  "states": {
+                    "l": { "initial": "a", "states": { "a": {}, "b": {} } },
+                    "r": { "initial": "x", "states": { "x": {}, "y": {} } }
+                  }
+                }
+              }
+            }
+            """;
+
+        var error = Assert.Throws<InvalidOperationException>(() => MachineConfig.FromJson(config));
+        Assert.Contains("$.states.fk", error.Message);
+    }
+
+    private static string Joined(string join = """{ "id": "j", "type": "join", "target": "end" }""", string end = "{}", string left = """{ "target": "#j" }""") => $$"""
+        {
+          "initial": "p",
+          "states": {
+            "p": {
+              "type": "parallel",
+              "states": {
+                "l": { "initial": "a", "states": { "a": { "on": { "L": {{left}} } } } },
+                "r": {
+                  "initial": "a",
+                  "states": {
+                    "a": { "on": { "R": { "target": "b" } } },
+                    "b": { "always": { "target": "#j" }, "on": { "R": { "target": "a" } } }
+                  }
+                }
+              }
+            },
+            "j": {{join}},
+            "end": {{end}}
+          }
+        }
+        """;
+
+    [Fact]
+    public void A_join_is_taken_once_every_region_is_ready()
+    {
+        var machine = MachineConfig.FromJson(Joined());
+        var start = machine.GetInitialState().State;
+
+        // An event leaves the state: the region waits at the join.
+        var waiting = machine.Transition(start, Ev("L")).State;
+        Assert.True(waiting.Matches("p.l.j"));
+        Assert.True(waiting.Matches("p.r.a"));
+        Assert.True(machine.Transition(waiting, Ev("R")).State.Matches("end"));
+
+        // `always` holds the region in its state, where it still handles events.
+        var held = machine.Transition(start, Ev("R")).State;
+        Assert.True(held.Matches("p.r.b"));
+        Assert.True(machine.Transition(held, Ev("R")).State.Matches("p.r.a"));
+        Assert.True(machine.Transition(held, Ev("L")).State.Matches("end"));
+    }
+
+    [Theory]
+    [InlineData("""{ "id": "j", "type": "join" }""", "{}", """{ "target": "#j" }""")]
+    [InlineData("""{ "id": "j", "type": "join", "target": "end", "entry": [] }""", "{}", """{ "target": "#j" }""")]
+    [InlineData("""{ "id": "j", "type": "join", "target": "end" }""", """{ "on": { "X": { "target": "#j" } } }""", """{ "target": "#j" }""")]
+    [InlineData("""{ "id": "j", "type": "join", "target": "end" }""", "{}", """{ "target": ["#j", "#end"] }""")]
+    [InlineData("""{ "id": "j", "type": "join", "target": "end" }""", "{}", """{ "target": "#end" }""")]
+    public void Join_rules(string join, string end, string left)
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => MachineConfig.FromJson(Joined(join, end, left)));
+        Assert.Contains("join", error.Message);
     }
 
     [Fact]
@@ -1551,12 +1693,43 @@ public class JsonImportTests
             {
               "id": "m",
               "initial": "a",
-              "states": { "a": { "on": { "GO": { "target": "b", "matches": { "x": 1 } } } }, "b": {} }
+              "states": { "a": { "input": 1, "on": { "GO": { "target": "b" } } }, "b": {} }
             }
             """,
             options: new JsonConfigOptions { IgnoreUnknownKeys = true }));
 
-        Assert.Contains("'matches'", error.Message);
+        Assert.Contains("input", error.Message);
+    }
+
+    [Fact]
+    public void Matches_selects_a_transition_by_the_fields_of_the_event()
+    {
+        var machine = MachineConfig.FromJson(
+            """
+            {
+              "id": "m",
+              "initial": "a",
+              "states": {
+                "a": {
+                  "on": {
+                    "GO": [
+                      { "matches": { "to": "b", "fast": true }, "target": "b" },
+                      { "matches": { "to": "c" }, "target": "c" }
+                    ]
+                  }
+                },
+                "b": {},
+                "c": {}
+              }
+            }
+            """);
+        var start = machine.GetInitialState().State;
+        MachineEvent Go(string json) => new NamedEvent("GO", JsonDocument.Parse(json).RootElement.Clone());
+
+        Assert.True(machine.Transition(start, Go("""{ "type": "GO", "to": "b", "fast": true }""")).State.Matches("b"));
+        Assert.True(machine.Transition(start, Go("""{ "type": "GO", "to": "c", "fast": true }""")).State.Matches("c"));
+        Assert.True(machine.Transition(start, Go("""{ "type": "GO", "to": "b" }""")).State.Matches("a"));
+        Assert.True(machine.Transition(start, Ev("GO")).State.Matches("a"));
     }
 
     [Fact]

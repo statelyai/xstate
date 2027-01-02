@@ -1,0 +1,15 @@
+[package]
+name = "xstate-scxml-tests"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Runs the SCION and W3C SCXML test charts on XState for Rust."
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+xstate = { path = "../xstate" }
+boa_engine = "0.20"
+roxmltree = "0.20"
+serde_json = "1"

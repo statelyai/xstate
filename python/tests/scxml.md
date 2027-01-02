@@ -1,28 +1,9 @@
-# Upstream conformance tests
+# SCXML tests
 
-The reference is [XState 6.0.0-beta.12](https://github.com/statelyai/xstate/tree/d5fd5cc4bbc0774454b154c5bf0100c071c224e3/packages/core/test).
-Run the [development checks](../../CONTRIBUTING.md#compare-with-xstate) from the repository root.
-
-## Core
-
-Each JSON file contains the machine and transition table from the matching
-`packages/core/test/*.test.ts` file. The two tables from example 6.17 use
-separate files. Each row stores the source state string, the resolved start
-value, comma-separated event names and the expected result. Python restores
-the complete start value because its checkpoint API requires all active regions.
-An upstream `undefined` expectation means the state value stays unchanged.
-Example 6.16 uses the serialized state membership guard for its callback.
-
-With `XSTATE_JS` set, `check.cjs` checks all 110 rows against the published
-JavaScript runtime, including its resolution of partial start values.
-`test_upstream.py` also covers the history sequence from example 6.8, ID and
-path resolution, and the four cases from `parallelConformance.test.ts`.
-This covers part of the core suite. It excludes TypeScript type checks.
-
-## SCXML
+The transition tables and the reference cases that used to be described here are shared by every implementation and live in [`conformance/`](../../conformance/README.md).
 
 The [upstream SCXML runner](https://github.com/statelyai/xstate/blob/d5fd5cc4bbc0774454b154c5bf0100c071c224e3/packages/xstate-scxml/test/scxml.test.ts)
-uses `@scion-scxml/test-framework@2.0.16`. The fetch script checks the SHA-512
+uses `@scion-scxml/test-framework@2.0.16`. The [fetch script](../../conformance/scxml/fetch.sh) checks the SHA-512
 digest from XState's lockfile. CI discovers 316 XML and JSON pairs.
 All 127 supplemental and 189 W3C fixtures run. The JavaScript suite skips
 `w3c-ecma/test201.txml`. Python runs this optional Basic HTTP case with one

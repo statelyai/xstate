@@ -93,7 +93,11 @@ def milliseconds(value) -> int | float:
 
 
 def timers(state, name):
-    for delay in state.get("after", {}):
+    # The order of a JavaScript object: delays written as whole numbers first,
+    # shortest first, then named delays as written.
+    after = state.get("after", {})
+    whole = sorted((d for d in after if str(d).isdigit() and str(int(d)) == str(d)), key=int)
+    for delay in [*whole, *(d for d in after if d not in whole)]:
         key = int(delay) if str(delay).isdigit() else delay
         yield f"after:{name}:{key}", delay, {"type": "xstate.after", "stateId": name, "delay": key}
     if "timeout" in state:
@@ -119,10 +123,10 @@ class Effects:
                 starts[effect.data["id"]] = index
             elif effect.kind == "stop" and effect.data["id"] in starts:
                 skipped.update((starts.pop(effect.data["id"]), index))
-        if not skipped:
-            result = self.pending
-        else:
-            result = [effect for i, effect in enumerate(self.pending) if i not in skipped]
+        kept = [effect for i, effect in enumerate(self.pending) if i not in skipped]
+        # As in JavaScript, children start once everything else in the step is done.
+        result = [item for item in kept if item.effect.kind != "spawn"]
+        result += [item for item in kept if item.effect.kind == "spawn"]
         return result if owned else [item.effect for item in result]
 
     def delay(self, value, scope):
@@ -152,9 +156,13 @@ class Effects:
                 "enter",
             )
 
-    def exit(self, state, name, invokes):
-        for key, _, _ in reversed(list(timers(state, name))):
+    # As in JavaScript, a state that is exited cancels its timers, then runs
+    # its exit actions, then stops its children.
+    def cancel_timers(self, state, name):
+        for key, _, _ in timers(state, name):
             self.append(Effect("cancel", {"id": key}), name, "exit")
+
+    def stop_children(self, name, invokes):
         for key in invokes:
             self.append(Effect("stop", {"id": key}), name, "exit")
 

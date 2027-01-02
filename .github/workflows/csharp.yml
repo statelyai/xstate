@@ -1,6 +1,6 @@
 name: C#
 
-# XState for .NET (csharp/). Runs only when csharp/ or this workflow changes.
+# XState for .NET (csharp/). Runs only when csharp/, the shared tests in conformance/ or this workflow change.
 
 permissions:
   contents: read
@@ -10,10 +10,12 @@ on:
     branches: [next]
     paths:
       - 'csharp/**'
+      - 'conformance/**'
       - '.github/workflows/csharp.yml'
   pull_request:
     paths:
       - 'csharp/**'
+      - 'conformance/**'
       - '.github/workflows/csharp.yml'
 
 concurrency:

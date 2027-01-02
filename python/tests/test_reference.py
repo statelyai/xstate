@@ -1,237 +1,166 @@
-"""Cross-runtime checks against the published JavaScript package."""
+"""The shared reference cases: the same JSON, compared step by step with JavaScript.
+
+`conformance/reference` at the repository root holds machines in XState's JSON
+format and what the pinned JavaScript package does with them. Every
+implementation of XState runs these files. See conformance/README.md.
+"""
 
 import json
-import os
-import subprocess
-from itertools import product
 from pathlib import Path
 
 import pytest
 
+from xstate import Machine
 
-def cases():
-    region = {
-        "initial": "off",
-        "states": {
-            "off": {"on": {"toggle": {"target": "on"}}},
-            "on": {"tags": ["enabled"], "on": {"toggle": {"target": "off"}}},
-        },
-    }
-    yield region, ["toggle", "unknown"]
-    yield (
-        {
-            "id": "p",
-            "type": "parallel",
-            "states": {"left": region, "right": region},
-            "on": {
-                "LEFT": {"target": "#p.left.on"},
-                "RIGHT": {"target": "#p.right.on"},
-                "RESET": {"target": "#p.left.off", "reenter": True},
-            },
-        },
-        ["LEFT", "RIGHT", "RESET", "toggle"],
-    )
-    yield (
-        {
-            "id": "lights",
-            "type": "parallel",
-            "states": {"a": region, "b": region, "c": {}},
-        },
-        ["toggle", "unknown"],
-    )
-    yield (
-        {
-            "initial": "idle",
-            "states": {
-                "idle": {"on": {"start": {"target": "busy"}}},
-                "busy": {"always": {"target": "ready"}},
-                "ready": {"on": {"result.*": {"target": "end"}, "reset": {"target": "idle"}}},
-                "end": {"type": "final", "output": {"ok": True}},
-            },
-        },
-        ["start", "reset", "result.ok"],
-    )
-    yield (
-        {
-            "id": "resume",
-            "initial": "active",
-            "states": {
-                "active": {
-                    "initial": "inner",
-                    "states": {
-                        "inner": region,
-                        "hist": {"type": "history", "history": "deep", "target": "inner"},
-                    },
-                    "on": {"pause": {"target": "paused"}},
-                },
-                "paused": {"on": {"resume": {"target": "active.hist"}}},
-            },
-        },
-        ["toggle", "pause", "resume"],
-    )
-    yield (
-        {
-            "id": "order",
-            "initial": "pending",
-            "context": {"paid": False},
-            "states": {
-                "pending": {
-                    "on": {
-                        "pay": {
-                            "context": {"paid": True},
-                            "actions": [{"type": "@xstate.raise", "event": {"type": "ready"}}],
-                        },
-                        "ready": {"target": "dispatch"},
-                    }
-                },
-                "dispatch": {
-                    "entry": [{"type": "@xstate.assign", "context": {"sent": True}}],
-                    "on": {"finish": {"target": "complete"}},
-                },
-                "complete": {"type": "final", "output": "ok"},
-            },
-        },
-        ["pay", "finish"],
-    )
-    yield (
-        {
-            "initial": "first",
-            "states": {
-                "first": {
-                    "on": {
-                        "go": [
-                            {
-                                "guard": {
-                                    "type": "@xstate.stateIn",
-                                    "params": {"stateId": "#second"},
-                                },
-                                "target": "last",
-                            },
-                            {"target": "second"},
-                        ]
-                    }
-                },
-                "second": {"id": "second", "on": {"go": {"target": "last"}}},
-                "last": {"type": "final"},
-            },
-        },
-        ["go", "skip"],
+REFERENCE = Path(__file__).parents[2] / "conformance" / "reference"
+CASES = json.loads((REFERENCE / "cases.json").read_text())
+EXPECTED = json.loads((REFERENCE / "expected.json").read_text())
+
+# Shared cases where Python does not match JavaScript yet, each with the reason.
+# A case listed here that starts matching fails, so the list cannot go stale.
+KNOWN_DIFFERENCES: dict[str, str] = {}
+
+
+def named(id):
+    """An id is the machine's own only if the definition gave it."""
+    return None if id is None or id.startswith(("after:", "xstate.")) else id
+
+
+def describe(effect):
+    """One effect in the shared form of conformance/README.md."""
+    data = effect.data
+    match effect.kind:
+        case "action":
+            return dict(
+                type="action", name=data["type"], params=data["args"][0] if data["args"] else None
+            )
+        case "emit":
+            return dict(type="emit", event=data["event"])
+        case "schedule":
+            return dict(type="schedule", delay=data["delay"], id=named(data["id"]))
+        case "cancel":
+            return dict(type="cancel", id=named(data["id"]))
+        case "spawn":
+            return dict(type="start", id=data["id"])
+        case "stop":
+            return dict(type="stop", id=data["id"])
+    raise AssertionError(f"No shared form for the effect {effect.kind!r}")
+
+
+def load(case):
+    """The names a case lists under `sources` do nothing: only the request is compared."""
+    sources = case.get("sources", {})
+    return Machine.from_json(
+        case["definition"],
+        actions={name: lambda *args, **kwargs: None for name in sources.get("actions", [])},
+        actors={name: object() for name in sources.get("actors", [])},
     )
 
-    yield (
-        {
-            "initial": "a",
-            "states": {
-                "a": {"on": {"go": {"target": r"a\.b"}}},
-                r"a\.b": {"on": {"reset": {"target": "a"}}},
-            },
-        },
-        ["go", "reset"],
-    )
-    yield (
-        {
-            "initial": "a",
-            "states": {
-                "a": {"on": {"go": {"target": "choose"}}},
-                "choose": {"type": "choice", "choice": [{"target": "end"}]},
-                "end": {"type": "final", "output": 7},
-            },
-        },
-        ["go", "skip"],
-    )
-    yield (
-        {
-            "initial": "a",
-            "states": {
-                "a": {"on": {"go": {"reject": [{"type": "denied"}]}, "next": {"target": "b"}}},
-                "b": {"on": {"reset": {"target": "a"}}},
-            },
-        },
-        ["go", "next", "reset"],
-    )
-    yield (
-        {
-            "initial": "a",
-            "states": {
-                "a": {
-                    "on": {"go": {"target": "a", "reenter": True}},
-                    "exit": {"type": "@xstate.assign", "context": {"left": True}},
-                },
-            },
-        },
-        ["go", "skip"],
-    )
-    for target in ["#app.signedOut", "#app.session.form.filled"]:
-        yield (
-            {
-                "id": "app",
-                "initial": "session",
-                "states": {
-                    "session": {
-                        "type": "parallel",
-                        "states": {
-                            "form": {
-                                "initial": "empty",
-                                "states": {
-                                    "empty": {
-                                        "tags": ["editing"],
-                                        "on": {"logout": {"target": "empty"}},
-                                    },
-                                    "filled": {},
-                                },
-                            },
-                            "auth": {
-                                "initial": "signedIn",
-                                "states": {
-                                    "signedIn": {
-                                        "tags": ["authenticated"],
-                                        "on": {"logout": {"target": target}},
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    "signedOut": {"tags": ["anonymous"], "on": {"login": {"target": "session"}}},
-                },
-            },
-            ["logout", "login"],
+
+def follow(host, effects):
+    """The timers that are set and the children that are running after a step."""
+    timers, children = list(host[0]), list(host[1])
+    for effect in effects:
+        data = effect.data
+        match effect.kind:
+            case "schedule":
+                if data["id"] is not None:
+                    timers = [timer for timer in timers if timer["id"] != data["id"]]
+                timers.append(data)
+            case "cancel":
+                timers = [timer for timer in timers if timer["id"] != data["id"]]
+            case "spawn":
+                children.append(data["id"])
+            case "stop":
+                children = [child for child in children if child != data["id"]]
+    return timers, children
+
+
+def step(entry, host):
+    """The name of a step, its event and the host after it, or None if it cannot happen."""
+    timers, children = host
+    if entry == "@timer":
+        if not timers:
+            return None
+        # The first of the timers with the shortest delay.
+        first = min(timers, key=lambda timer: timer["delay"])
+        return "@timer", first["event"], ([t for t in timers if t is not first], children)
+    if isinstance(entry, str):
+        return entry, entry, host
+    kind = "done" if "done" in entry else "error" if "error" in entry else None
+    if kind is None:
+        return entry["type"], entry, host
+    id = entry[kind]
+    if id not in children:
+        return None
+    event = {"type": f"xstate.{kind}.actor", "actorId": id}
+    event |= {"output": entry.get("output")} if kind == "done" else {"error": entry.get("data")}
+    return f"@{kind}:{id}", event, (timers, [child for child in children if child != id])
+
+
+def record(state, effects):
+    return json.loads(
+        json.dumps(
+            dict(
+                effects=[describe(effect) for effect in effects],
+                value=state.value,
+                context=state.context,
+                status=state.status,
+                output=state.output,
+                tags=sorted(state.tags),
+            )
         )
-
-
-def bundles():
-    return [
-        {"definition": definition, "traces": list(product(events, repeat=4))}
-        for definition, events in cases()
-    ]
-
-
-@pytest.mark.skipif(
-    not os.getenv("XSTATE_JS"), reason="Set XSTATE_JS to the beta.12 package directory"
-)
-def test_beta_reference():
-    from xstate import Machine
-
-    fixtures = bundles()
-    result = subprocess.run(
-        ["node", str(Path(__file__).with_name("reference.cjs"))],
-        input=json.dumps(fixtures),
-        text=True,
-        capture_output=True,
     )
-    assert result.returncode == 0, result.stderr
-    for case, results in zip(fixtures, json.loads(result.stdout), strict=True):
-        machine = Machine.from_json(case["definition"])
-        for events, trace in zip(case["traces"], results, strict=True):
-            state, _ = machine.initial()
-            for index, expected in enumerate(trace):
-                if index:
-                    state, _ = machine.transition(state, events[index - 1])
-                actual = dict(
-                    value=state.value,
-                    context=state.context,
-                    status=state.status,
-                    output=state.output,
-                    tags=sorted(state.tags),
-                )
-                assert actual == expected, (case["definition"], events[:index])
-                state = machine.restore(json.loads(json.dumps(state.to_dict())))
+
+
+def differences(case, steps):
+    """Send every sequence of events and list the steps that differ."""
+    found = []
+    checked = 0
+    machine = load(case)
+
+    def visit(state, effects, prefix, host):
+        nonlocal checked
+        key = ",".join(prefix)
+        checked += 1
+        actual = record(state, effects)
+        if actual != steps.get(key):
+            found.append(f"after [{key}]\n  expected {steps.get(key)}\n  actual   {actual}")
+            return
+        host = follow(host, effects)
+        if len(prefix) == EXPECTED["depth"]:
+            return
+        # A snapshot that went through JSON has to behave the same.
+        state = machine.restore(json.loads(json.dumps(state.to_dict())))
+        for entry in case["events"]:
+            if (next := step(entry, host)) is not None:
+                label, event, after = next
+                visit(*machine.transition(state, event), [*prefix, label], after)
+
+    visit(*machine.initial(), [], ([], []))
+    return found, checked
+
+
+def test_the_files_agree():
+    assert [case["name"] for case in CASES] == [case["name"] for case in EXPECTED["cases"]]
+    assert KNOWN_DIFFERENCES.keys() <= {case["name"] for case in CASES}
+
+
+@pytest.mark.parametrize(
+    "case,steps",
+    [
+        pytest.param(case, recorded["steps"], id=case["name"])
+        for case, recorded in zip(CASES, EXPECTED["cases"], strict=True)
+    ],
+)
+def test_matches_the_javascript_reference(case, steps):
+    name = case["name"]
+    try:
+        found, checked = differences(case, steps)
+    except Exception as error:  # a definition that does not load is a difference too
+        found, checked = [f"{type(error).__name__}: {error}"], 0
+    if name in KNOWN_DIFFERENCES:
+        assert found, f"{name!r} now matches. Remove it from KNOWN_DIFFERENCES."
+        return
+    assert not found, f"{name!r} differs from {EXPECTED['reference']}:\n" + "\n".join(found[:5])
+    assert checked == len(steps)

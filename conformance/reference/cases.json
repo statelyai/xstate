@@ -1,0 +1,3844 @@
+[
+  {
+    "name": "toggle",
+    "definition": {
+      "initial": "off",
+      "states": {
+        "off": {
+          "on": {
+            "toggle": {
+              "target": "on"
+            }
+          }
+        },
+        "on": {
+          "tags": [
+            "enabled"
+          ],
+          "on": {
+            "toggle": {
+              "target": "off"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "toggle",
+      "unknown"
+    ]
+  },
+  {
+    "name": "parallel-targets",
+    "definition": {
+      "id": "p",
+      "type": "parallel",
+      "states": {
+        "left": {
+          "initial": "off",
+          "states": {
+            "off": {
+              "on": {
+                "toggle": {
+                  "target": "on"
+                }
+              }
+            },
+            "on": {
+              "tags": [
+                "enabled"
+              ],
+              "on": {
+                "toggle": {
+                  "target": "off"
+                }
+              }
+            }
+          }
+        },
+        "right": {
+          "initial": "off",
+          "states": {
+            "off": {
+              "on": {
+                "toggle": {
+                  "target": "on"
+                }
+              }
+            },
+            "on": {
+              "tags": [
+                "enabled"
+              ],
+              "on": {
+                "toggle": {
+                  "target": "off"
+                }
+              }
+            }
+          }
+        }
+      },
+      "on": {
+        "LEFT": {
+          "target": "#p.left.on"
+        },
+        "RIGHT": {
+          "target": "#p.right.on"
+        },
+        "RESET": {
+          "target": "#p.left.off",
+          "reenter": true
+        }
+      }
+    },
+    "events": [
+      "LEFT",
+      "RIGHT",
+      "RESET",
+      "toggle"
+    ]
+  },
+  {
+    "name": "parallel-atomic-region",
+    "definition": {
+      "id": "lights",
+      "type": "parallel",
+      "states": {
+        "a": {
+          "initial": "off",
+          "states": {
+            "off": {
+              "on": {
+                "toggle": {
+                  "target": "on"
+                }
+              }
+            },
+            "on": {
+              "tags": [
+                "enabled"
+              ],
+              "on": {
+                "toggle": {
+                  "target": "off"
+                }
+              }
+            }
+          }
+        },
+        "b": {
+          "initial": "off",
+          "states": {
+            "off": {
+              "on": {
+                "toggle": {
+                  "target": "on"
+                }
+              }
+            },
+            "on": {
+              "tags": [
+                "enabled"
+              ],
+              "on": {
+                "toggle": {
+                  "target": "off"
+                }
+              }
+            }
+          }
+        },
+        "c": {}
+      }
+    },
+    "events": [
+      "toggle",
+      "unknown"
+    ]
+  },
+  {
+    "name": "always-wildcard-final",
+    "definition": {
+      "initial": "idle",
+      "states": {
+        "idle": {
+          "on": {
+            "start": {
+              "target": "busy"
+            }
+          }
+        },
+        "busy": {
+          "always": {
+            "target": "ready"
+          }
+        },
+        "ready": {
+          "on": {
+            "result.*": {
+              "target": "end"
+            },
+            "reset": {
+              "target": "idle"
+            }
+          }
+        },
+        "end": {
+          "type": "final",
+          "output": {
+            "ok": true
+          }
+        }
+      }
+    },
+    "events": [
+      "start",
+      "reset",
+      "result.ok"
+    ]
+  },
+  {
+    "name": "deep-history",
+    "definition": {
+      "id": "resume",
+      "initial": "active",
+      "states": {
+        "active": {
+          "initial": "inner",
+          "states": {
+            "inner": {
+              "initial": "off",
+              "states": {
+                "off": {
+                  "on": {
+                    "toggle": {
+                      "target": "on"
+                    }
+                  }
+                },
+                "on": {
+                  "tags": [
+                    "enabled"
+                  ],
+                  "on": {
+                    "toggle": {
+                      "target": "off"
+                    }
+                  }
+                }
+              }
+            },
+            "hist": {
+              "type": "history",
+              "history": "deep",
+              "target": "inner"
+            }
+          },
+          "on": {
+            "pause": {
+              "target": "paused"
+            }
+          }
+        },
+        "paused": {
+          "on": {
+            "resume": {
+              "target": "active.hist"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "toggle",
+      "pause",
+      "resume"
+    ]
+  },
+  {
+    "name": "shallow-history",
+    "definition": {
+      "id": "h",
+      "initial": "on",
+      "states": {
+        "on": {
+          "initial": "first",
+          "states": {
+            "first": {
+              "on": {
+                "next": {
+                  "target": "second"
+                }
+              }
+            },
+            "second": {
+              "initial": "a",
+              "states": {
+                "a": {
+                  "on": {
+                    "next": {
+                      "target": "b"
+                    }
+                  }
+                },
+                "b": {}
+              }
+            },
+            "hist": {
+              "type": "history",
+              "target": "first"
+            }
+          },
+          "on": {
+            "power": {
+              "target": "off"
+            }
+          }
+        },
+        "off": {
+          "on": {
+            "power": {
+              "target": "on.hist"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "next",
+      "power"
+    ]
+  },
+  {
+    "name": "context-raise-assign",
+    "definition": {
+      "id": "order",
+      "initial": "pending",
+      "context": {
+        "paid": false
+      },
+      "states": {
+        "pending": {
+          "on": {
+            "pay": {
+              "context": {
+                "paid": true
+              },
+              "actions": [
+                {
+                  "type": "@xstate.raise",
+                  "event": {
+                    "type": "ready"
+                  }
+                }
+              ]
+            },
+            "ready": {
+              "target": "dispatch"
+            }
+          }
+        },
+        "dispatch": {
+          "entry": [
+            {
+              "type": "@xstate.assign",
+              "context": {
+                "sent": true
+              }
+            }
+          ],
+          "on": {
+            "finish": {
+              "target": "complete"
+            }
+          }
+        },
+        "complete": {
+          "type": "final",
+          "output": "ok"
+        }
+      }
+    },
+    "events": [
+      "pay",
+      "finish"
+    ]
+  },
+  {
+    "name": "state-in-guard",
+    "definition": {
+      "initial": "first",
+      "states": {
+        "first": {
+          "on": {
+            "go": [
+              {
+                "guard": {
+                  "type": "@xstate.stateIn",
+                  "params": {
+                    "stateId": "#second"
+                  }
+                },
+                "target": "last"
+              },
+              {
+                "target": "second"
+              }
+            ]
+          }
+        },
+        "second": {
+          "id": "second",
+          "on": {
+            "go": {
+              "target": "last"
+            }
+          }
+        },
+        "last": {
+          "type": "final"
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
+  },
+  {
+    "name": "escaped-key",
+    "definition": {
+      "initial": "a",
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "target": "a\\.b"
+            }
+          }
+        },
+        "a\\.b": {
+          "on": {
+            "reset": {
+              "target": "a"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "reset"
+    ]
+  },
+  {
+    "name": "choice",
+    "definition": {
+      "initial": "a",
+      "context": {
+        "n": 0
+      },
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "target": "choose"
+            },
+            "mark": {
+              "context": {
+                "n": 1
+              }
+            }
+          }
+        },
+        "choose": {
+          "type": "choice",
+          "choice": [
+            {
+              "when": {
+                "type": "isMarked"
+              },
+              "target": "end",
+              "context": {
+                "n": 2
+              }
+            },
+            {
+              "target": "a"
+            }
+          ]
+        },
+        "end": {
+          "type": "final",
+          "output": 7
+        },
+        "never": {
+          "id": "never"
+        }
+      },
+      "guards": {
+        "isMarked": {
+          "when": {
+            "type": "@xstate.not",
+            "params": {
+              "guard": {
+                "type": "@xstate.stateIn",
+                "params": {
+                  "stateId": "#never"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "mark"
+    ]
+  },
+  {
+    "name": "reject",
+    "definition": {
+      "initial": "a",
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "reject": [
+                {
+                  "type": "denied"
+                }
+              ]
+            },
+            "next": {
+              "target": "b"
+            }
+          }
+        },
+        "b": {
+          "on": {
+            "reset": {
+              "target": "a"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "next",
+      "reset"
+    ]
+  },
+  {
+    "name": "reenter-exit-assign",
+    "definition": {
+      "initial": "a",
+      "context": {
+        "count": 0
+      },
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "target": "a",
+              "reenter": true
+            },
+            "stay": {
+              "target": "a"
+            }
+          },
+          "entry": {
+            "type": "@xstate.assign",
+            "context": {
+              "entered": true
+            }
+          },
+          "exit": {
+            "type": "@xstate.assign",
+            "context": {
+              "left": true
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "stay",
+      "skip"
+    ]
+  },
+  {
+    "name": "final-region-alone",
+    "definition": {
+      "type": "parallel",
+      "states": {
+        "A": {
+          "type": "final"
+        },
+        "B": {
+          "initial": "B1",
+          "states": {
+            "B1": {
+              "on": {
+                "go": {
+                  "target": "B2"
+                }
+              }
+            },
+            "B2": {
+              "type": "final"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
+  },
+  {
+    "name": "nested-parallel-done",
+    "definition": {
+      "id": "m",
+      "initial": "outer",
+      "states": {
+        "outer": {
+          "id": "outer",
+          "type": "parallel",
+          "states": {
+            "inner": {
+              "type": "parallel",
+              "states": {
+                "x": {
+                  "initial": "working",
+                  "states": {
+                    "working": {
+                      "on": {
+                        "X": {
+                          "target": "finished"
+                        }
+                      }
+                    },
+                    "finished": {
+                      "type": "final"
+                    }
+                  }
+                },
+                "y": {
+                  "initial": "working",
+                  "states": {
+                    "working": {
+                      "on": {
+                        "Y": {
+                          "target": "finished"
+                        }
+                      }
+                    },
+                    "finished": {
+                      "type": "final"
+                    }
+                  }
+                }
+              }
+            },
+            "z": {
+              "initial": "working",
+              "states": {
+                "working": {
+                  "on": {
+                    "Z": {
+                      "target": "finished"
+                    }
+                  }
+                },
+                "finished": {
+                  "type": "final"
+                }
+              }
+            }
+          },
+          "on": {
+            "xstate.done.state": {
+              "matches": {
+                "stateId": "outer"
+              },
+              "target": "after"
+            }
+          }
+        },
+        "after": {}
+      }
+    },
+    "events": [
+      "X",
+      "Y",
+      "Z"
+    ]
+  },
+  {
+    "name": "done-state-output",
+    "definition": {
+      "id": "m",
+      "initial": "a",
+      "context": {},
+      "states": {
+        "a": {
+          "id": "A",
+          "initial": "b",
+          "states": {
+            "b": {
+              "on": {
+                "go": {
+                  "target": "c"
+                }
+              }
+            },
+            "c": {
+              "type": "final",
+              "output": 5
+            }
+          },
+          "on": {
+            "xstate.done.state": {
+              "matches": {
+                "stateId": "A"
+              },
+              "target": "z",
+              "context": {
+                "done": true
+              }
+            }
+          }
+        },
+        "z": {
+          "on": {
+            "go": {
+              "target": "a"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
+  },
+  {
+    "name": "region-reset",
+    "definition": {
+      "type": "parallel",
+      "on": {
+        "RESET_FROM_PARENT": {
+          "target": "#left"
+        }
+      },
+      "states": {
+        "left": {
+          "id": "left",
+          "initial": "a",
+          "states": {
+            "a": {
+              "on": {
+                "ADVANCE": {
+                  "target": "b"
+                }
+              }
+            },
+            "b": {
+              "on": {
+                "RESET": {
+                  "target": "#left"
+                }
+              }
+            }
+          }
+        },
+        "right": {
+          "initial": "x",
+          "states": {
+            "x": {
+              "on": {
+                "ADVANCE": {
+                  "target": "y"
+                }
+              }
+            },
+            "y": {}
+          }
+        }
+      }
+    },
+    "events": [
+      "ADVANCE",
+      "RESET",
+      "RESET_FROM_PARENT"
+    ]
+  },
+  {
+    "name": "cross-region",
+    "definition": {
+      "id": "c",
+      "initial": "p",
+      "states": {
+        "p": {
+          "type": "parallel",
+          "entry": {
+            "type": "@xstate.assign",
+            "context": {
+              "entered": true
+            }
+          },
+          "states": {
+            "l": {
+              "initial": "a",
+              "states": {
+                "a": {
+                  "on": {
+                    "jump": {
+                      "target": "#ry"
+                    },
+                    "next": {
+                      "target": "b"
+                    }
+                  }
+                },
+                "b": {}
+              }
+            },
+            "r": {
+              "initial": "x",
+              "states": {
+                "x": {
+                  "on": {
+                    "next": {
+                      "target": "y"
+                    }
+                  }
+                },
+                "y": {
+                  "id": "ry"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "jump",
+      "next"
+    ]
+  },
+  {
+    "name": "fork",
+    "definition": {
+      "initial": "a",
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "target": "fk"
+            }
+          }
+        },
+        "fk": {
+          "type": "fork",
+          "target": [
+            "p.l.b",
+            "p.r.y"
+          ]
+        },
+        "p": {
+          "type": "parallel",
+          "states": {
+            "l": {
+              "initial": "a",
+              "states": {
+                "a": {},
+                "b": {
+                  "on": {
+                    "back": {
+                      "target": "a"
+                    }
+                  }
+                }
+              }
+            },
+            "r": {
+              "initial": "x",
+              "states": {
+                "x": {},
+                "y": {}
+              }
+            }
+          },
+          "on": {
+            "out": {
+              "target": "a"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "back",
+      "out"
+    ]
+  },
+  {
+    "name": "wildcard-priority",
+    "definition": {
+      "initial": "a",
+      "context": {
+        "hit": "none"
+      },
+      "states": {
+        "a": {
+          "on": {
+            "*": {
+              "context": {
+                "hit": "any"
+              }
+            },
+            "pointer.*": {
+              "context": {
+                "hit": "pointer"
+              }
+            },
+            "pointer.down": [
+              {
+                "guard": {
+                  "type": "@xstate.stateIn",
+                  "params": {
+                    "stateId": "#never"
+                  }
+                },
+                "context": {
+                  "hit": "exact"
+                }
+              }
+            ],
+            "key": {
+              "context": {
+                "hit": "key"
+              }
+            }
+          }
+        },
+        "never": {
+          "id": "never"
+        }
+      }
+    },
+    "events": [
+      "pointer.down",
+      "pointer.up",
+      "key",
+      "other"
+    ]
+  },
+  {
+    "name": "parallel-context",
+    "definition": {
+      "type": "parallel",
+      "context": {
+        "log": "start"
+      },
+      "states": {
+        "one": {
+          "initial": "a",
+          "states": {
+            "a": {
+              "on": {
+                "go": {
+                  "target": "b",
+                  "context": {
+                    "one": true
+                  }
+                }
+              }
+            },
+            "b": {
+              "on": {
+                "go": {
+                  "target": "a",
+                  "context": {
+                    "one": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "two": {
+          "initial": "a",
+          "states": {
+            "a": {
+              "on": {
+                "go": {
+                  "target": "b",
+                  "context": {
+                    "two": true
+                  }
+                }
+              }
+            },
+            "b": {}
+          }
+        },
+        "three": {
+          "on": {
+            "go": {
+              "actions": [
+                {
+                  "type": "@xstate.assign",
+                  "context": {
+                    "log": "three"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
+  },
+  {
+    "name": "always-chain",
+    "definition": {
+      "initial": "a",
+      "context": {
+        "n": 0
+      },
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "target": "b"
+            }
+          }
+        },
+        "b": {
+          "entry": {
+            "type": "@xstate.assign",
+            "context": {
+              "n": 1
+            }
+          },
+          "always": [
+            {
+              "guard": {
+                "type": "@xstate.stateIn",
+                "params": {
+                  "stateId": "#never"
+                }
+              },
+              "target": "never"
+            },
+            {
+              "target": "c"
+            }
+          ]
+        },
+        "c": {
+          "always": {
+            "target": "d",
+            "context": {
+              "n": 2
+            }
+          }
+        },
+        "d": {
+          "on": {
+            "go": {
+              "target": "a"
+            }
+          }
+        },
+        "never": {
+          "id": "never"
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
+  },
+  {
+    "name": "child-first",
+    "definition": {
+      "id": "cf",
+      "initial": "outer",
+      "context": {
+        "by": "none"
+      },
+      "states": {
+        "outer": {
+          "initial": "inner",
+          "on": {
+            "go": {
+              "target": "other",
+              "context": {
+                "by": "outer"
+              }
+            },
+            "up": {
+              "target": "other"
+            }
+          },
+          "states": {
+            "inner": {
+              "on": {
+                "go": {
+                  "context": {
+                    "by": "inner"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "other": {
+          "on": {
+            "go": {
+              "target": "outer"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "up"
+    ]
+  },
+  {
+    "name": "exit-then-transition-assign",
+    "definition": {
+      "initial": "a",
+      "context": {
+        "order": "start",
+        "n": 0
+      },
+      "states": {
+        "a": {
+          "exit": {
+            "type": "@xstate.assign",
+            "context": {
+              "order": "exit",
+              "left": true
+            }
+          },
+          "on": {
+            "go": {
+              "target": "b",
+              "context": {
+                "moved": true
+              },
+              "actions": [
+                {
+                  "type": "@xstate.assign",
+                  "context": {
+                    "order": "transition"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "b": {
+          "entry": {
+            "type": "@xstate.assign",
+            "context": {
+              "order": "entry",
+              "arrived": true
+            }
+          },
+          "on": {
+            "go": {
+              "target": "a",
+              "actions": [
+                {
+                  "type": "@xstate.assign",
+                  "context": {
+                    "n": 1
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
+  },
+  {
+    "name": "parallel-exit-assign",
+    "definition": {
+      "type": "parallel",
+      "context": {},
+      "states": {
+        "l": {
+          "initial": "a",
+          "states": {
+            "a": {
+              "exit": {
+                "type": "@xstate.assign",
+                "context": {
+                  "la": "exit"
+                }
+              },
+              "on": {
+                "go": {
+                  "target": "b",
+                  "context": {
+                    "l": "moved"
+                  }
+                }
+              }
+            },
+            "b": {}
+          }
+        },
+        "r": {
+          "initial": "x",
+          "states": {
+            "x": {
+              "exit": {
+                "type": "@xstate.assign",
+                "context": {
+                  "rx": "exit"
+                }
+              },
+              "on": {
+                "go": {
+                  "target": "y",
+                  "context": {
+                    "r": "moved",
+                    "la": "transition"
+                  }
+                }
+              }
+            },
+            "y": {}
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
+  },
+  {
+    "name": "exit-when-done",
+    "definition": {
+      "initial": "a",
+      "context": {
+        "log": "start"
+      },
+      "exit": {
+        "type": "@xstate.assign",
+        "context": {
+          "root": "left"
+        }
+      },
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "target": "end"
+            },
+            "deep": {
+              "target": "b"
+            }
+          }
+        },
+        "b": {
+          "initial": "c",
+          "exit": {
+            "type": "@xstate.assign",
+            "context": {
+              "b": "left",
+              "log": "b"
+            }
+          },
+          "states": {
+            "c": {
+              "on": {
+                "go": {
+                  "target": "d"
+                }
+              }
+            },
+            "d": {
+              "type": "final",
+              "exit": {
+                "type": "@xstate.assign",
+                "context": {
+                  "d": "left",
+                  "log": "d"
+                }
+              }
+            }
+          },
+          "on": {
+            "xstate.done.state": {
+              "target": "end"
+            }
+          }
+        },
+        "end": {
+          "type": "final",
+          "exit": {
+            "type": "@xstate.assign",
+            "context": {
+              "end": "left",
+              "log": "end"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "deep"
+    ]
+  },
+  {
+    "name": "done-at-start",
+    "definition": {
+      "initial": "end",
+      "context": {},
+      "states": {
+        "end": {
+          "type": "final",
+          "entry": {
+            "type": "@xstate.assign",
+            "context": {
+              "in": true
+            }
+          },
+          "exit": {
+            "type": "@xstate.assign",
+            "context": {
+              "out": true
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go"
+    ]
+  },
+  {
+    "name": "region-conflict",
+    "definition": {
+      "id": "m",
+      "initial": "p",
+      "context": {},
+      "states": {
+        "p": {
+          "type": "parallel",
+          "on": {
+            "go": {
+              "target": ".a"
+            }
+          },
+          "states": {
+            "a": {
+              "tags": [
+                "a"
+              ],
+              "entry": {
+                "type": "@xstate.assign",
+                "context": {
+                  "entered": "a"
+                }
+              },
+              "on": {
+                "later": {
+                  "target": "#m.off"
+                }
+              }
+            },
+            "b": {
+              "on": {
+                "go": {
+                  "target": "#m.off"
+                }
+              }
+            }
+          }
+        },
+        "off": {
+          "on": {
+            "go": {
+              "target": "p"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "later"
+    ]
+  },
+  {
+    "name": "target-active-region",
+    "definition": {
+      "id": "m",
+      "context": {
+        "n": 0
+      },
+      "initial": "p",
+      "states": {
+        "p": {
+          "type": "parallel",
+          "on": {
+            "go": {
+              "target": ".a"
+            },
+            "deep": {
+              "target": ".c.y"
+            }
+          },
+          "states": {
+            "a": {
+              "exit": {
+                "type": "@xstate.assign",
+                "context": {
+                  "leftA": true
+                }
+              },
+              "entry": {
+                "type": "@xstate.assign",
+                "context": {
+                  "enteredA": true
+                }
+              }
+            },
+            "b": {
+              "exit": {
+                "type": "@xstate.assign",
+                "context": {
+                  "leftB": true
+                }
+              }
+            },
+            "c": {
+              "initial": "x",
+              "exit": {
+                "type": "@xstate.assign",
+                "context": {
+                  "leftC": true
+                }
+              },
+              "states": {
+                "x": {},
+                "y": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "deep"
+    ]
+  },
+  {
+    "name": "implicit-ids-under-an-id",
+    "definition": {
+      "id": "m",
+      "initial": "w",
+      "states": {
+        "w": {
+          "id": "flow",
+          "initial": "s",
+          "states": {
+            "s": {
+              "on": {
+                "a": {
+                  "target": "#m.w.t"
+                }
+              }
+            },
+            "t": {
+              "on": {
+                "a": {
+                  "target": "#flow"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "a"
+    ]
+  },
+  {
+    "name": "implicit-ids-without-machine-id",
+    "definition": {
+      "initial": "w",
+      "states": {
+        "w": {
+          "id": "flow",
+          "initial": "s",
+          "states": {
+            "s": {
+              "on": {
+                "a": {
+                  "target": "#w.t"
+                }
+              }
+            },
+            "t": {
+              "on": {
+                "a": {
+                  "target": "#flow"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "a"
+    ]
+  },
+  {
+    "name": "history-as-initial",
+    "definition": {
+      "initial": "a",
+      "states": {
+        "a": {
+          "initial": "h",
+          "states": {
+            "x": {
+              "on": {
+                "n": {
+                  "target": "y"
+                }
+              }
+            },
+            "y": {
+              "on": {
+                "n": {
+                  "target": "x"
+                },
+                "out": {
+                  "target": "#o"
+                }
+              }
+            },
+            "h": {
+              "type": "history",
+              "target": "y"
+            }
+          }
+        },
+        "o": {
+          "id": "o",
+          "on": {
+            "back": {
+              "target": "a"
+            },
+            "n": {
+              "target": "a.x"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "n",
+      "out",
+      "back"
+    ]
+  },
+  {
+    "name": "raise-with-id-is-immediate",
+    "definition": {
+      "initial": "a",
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "actions": [
+                {
+                  "type": "@xstate.raise",
+                  "event": {
+                    "type": "NEXT"
+                  },
+                  "id": "next"
+                }
+              ]
+            },
+            "NEXT": {
+              "target": "b"
+            }
+          }
+        },
+        "b": {
+          "on": {
+            "go": {
+              "target": "a"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "NEXT"
+    ]
+  },
+  {
+    "name": "reject-stops-the-event",
+    "definition": {
+      "initial": "a",
+      "context": {},
+      "on": {
+        "go": {
+          "context": {
+            "root": true
+          }
+        },
+        "other": {
+          "target": ".b"
+        }
+      },
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "reject": [
+                {
+                  "type": "denied"
+                }
+              ]
+            }
+          }
+        },
+        "b": {}
+      }
+    },
+    "events": [
+      "go",
+      "other"
+    ]
+  },
+  {
+    "name": "final-machine",
+    "definition": {
+      "type": "final",
+      "context": {
+        "n": 1
+      }
+    },
+    "events": [
+      "go"
+    ]
+  },
+  {
+    "name": "declaration-order",
+    "definition": {
+      "type": "parallel",
+      "context": {},
+      "states": {
+        "z": {
+          "entry": {
+            "type": "@xstate.assign",
+            "context": {
+              "last": "z"
+            }
+          },
+          "initial": "one",
+          "states": {
+            "one": {
+              "on": {
+                "go": {
+                  "target": "two",
+                  "context": {
+                    "won": "z"
+                  }
+                }
+              }
+            },
+            "two": {}
+          }
+        },
+        "m": {
+          "entry": {
+            "type": "@xstate.assign",
+            "context": {
+              "last": "m"
+            }
+          },
+          "on": {
+            "go": {
+              "context": {
+                "won": "m"
+              }
+            }
+          }
+        },
+        "a": {
+          "entry": {
+            "type": "@xstate.assign",
+            "context": {
+              "last": "a"
+            }
+          },
+          "exit": {
+            "type": "@xstate.assign",
+            "context": {
+              "left": "a"
+            }
+          },
+          "initial": "one",
+          "states": {
+            "one": {
+              "on": {
+                "go": {
+                  "target": "two",
+                  "context": {
+                    "won": "a"
+                  }
+                }
+              }
+            },
+            "two": {}
+          }
+        }
+      }
+    },
+    "events": [
+      "go"
+    ]
+  },
+  {
+    "name": "matches-on-type",
+    "definition": {
+      "initial": "a",
+      "states": {
+        "a": {
+          "on": {
+            "*": [
+              {
+                "matches": {
+                  "type": "GO"
+                },
+                "target": "b"
+              },
+              {
+                "matches": {
+                  "type": "OTHER"
+                },
+                "target": "c"
+              }
+            ]
+          }
+        },
+        "b": {},
+        "c": {}
+      }
+    },
+    "events": [
+      "GO",
+      "OTHER",
+      "NONE"
+    ]
+  },
+  {
+    "name": "parallel-machine-output",
+    "definition": {
+      "type": "parallel",
+      "states": {
+        "left": {
+          "initial": "working",
+          "states": {
+            "working": {
+              "on": {
+                "go": {
+                  "target": "ok"
+                }
+              }
+            },
+            "ok": {
+              "type": "final",
+              "output": "PAY"
+            }
+          }
+        },
+        "right": {
+          "initial": "working",
+          "states": {
+            "working": {
+              "on": {
+                "go": {
+                  "target": "ok"
+                }
+              }
+            },
+            "ok": {
+              "type": "final",
+              "output": "SHIP"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
+  },
+  {
+    "name": "parallel-machine-declared-output",
+    "definition": {
+      "type": "parallel",
+      "output": {
+        "done": true
+      },
+      "states": {
+        "left": {
+          "initial": "working",
+          "states": {
+            "working": {
+              "on": {
+                "go": {
+                  "target": "ok"
+                }
+              }
+            },
+            "ok": {
+              "type": "final",
+              "output": "PAY"
+            }
+          }
+        },
+        "right": {
+          "initial": "working",
+          "states": {
+            "working": {
+              "on": {
+                "go": {
+                  "target": "ok"
+                }
+              }
+            },
+            "ok": {
+              "type": "final",
+              "output": "SHIP"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
+  },
+  {
+    "name": "reenter-runs-exit",
+    "definition": {
+      "initial": "a",
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "target": "a",
+              "reenter": true
+            }
+          },
+          "exit": {
+            "type": "@xstate.assign",
+            "context": {
+              "left": true
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "skip"
+    ]
+  },
+  {
+    "name": "history-true-is-shallow",
+    "definition": {
+      "initial": "A",
+      "states": {
+        "A": {
+          "initial": "B",
+          "on": {
+            "out": {
+              "target": "F"
+            }
+          },
+          "states": {
+            "B": {
+              "on": {
+                "next": {
+                  "target": "C"
+                }
+              }
+            },
+            "C": {},
+            "hist": {
+              "history": true,
+              "target": "B"
+            }
+          }
+        },
+        "F": {
+          "on": {
+            "back": {
+              "target": "A.hist"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "next",
+      "out",
+      "back"
+    ]
+  },
+  {
+    "name": "effects-entry-exit-order",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "a",
+      "entry": [
+        {
+          "type": "log",
+          "params": "enter m"
+        }
+      ],
+      "exit": [
+        {
+          "type": "log",
+          "params": "exit m"
+        }
+      ],
+      "states": {
+        "a": {
+          "initial": "a1",
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter a"
+            }
+          ],
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit a"
+            }
+          ],
+          "on": {
+            "out": {
+              "target": "b",
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "a to b"
+                }
+              ]
+            }
+          },
+          "states": {
+            "a1": {
+              "entry": [
+                {
+                  "type": "log",
+                  "params": "enter a1"
+                }
+              ],
+              "exit": [
+                {
+                  "type": "log",
+                  "params": "exit a1"
+                }
+              ],
+              "on": {
+                "next": {
+                  "target": "a2",
+                  "actions": [
+                    {
+                      "type": "log",
+                      "params": "a1 to a2"
+                    }
+                  ]
+                }
+              }
+            },
+            "a2": {
+              "entry": [
+                {
+                  "type": "log",
+                  "params": "enter a2"
+                }
+              ],
+              "exit": [
+                {
+                  "type": "log",
+                  "params": "exit a2"
+                }
+              ],
+              "on": {
+                "next": {
+                  "target": "a1"
+                },
+                "self": {
+                  "target": "a2",
+                  "reenter": true,
+                  "actions": [
+                    {
+                      "type": "log",
+                      "params": "a2 again"
+                    }
+                  ]
+                },
+                "stay": {
+                  "actions": [
+                    {
+                      "type": "log",
+                      "params": "stay"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "b": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter b"
+            }
+          ],
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit b"
+            }
+          ],
+          "on": {
+            "out": {
+              "target": "a.a2"
+            },
+            "end": {
+              "target": "done"
+            }
+          }
+        },
+        "done": {
+          "type": "final",
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter done"
+            }
+          ]
+        }
+      }
+    },
+    "events": [
+      "next",
+      "out",
+      "self",
+      "stay",
+      "end"
+    ]
+  },
+  {
+    "name": "effects-parallel-order",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "p",
+      "states": {
+        "p": {
+          "type": "parallel",
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter p"
+            }
+          ],
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit p"
+            }
+          ],
+          "on": {
+            "leave": {
+              "target": "off",
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "leave"
+                }
+              ]
+            }
+          },
+          "states": {
+            "x": {
+              "initial": "x1",
+              "entry": [
+                {
+                  "type": "log",
+                  "params": "enter x"
+                }
+              ],
+              "exit": [
+                {
+                  "type": "log",
+                  "params": "exit x"
+                }
+              ],
+              "states": {
+                "x1": {
+                  "entry": [
+                    {
+                      "type": "log",
+                      "params": "enter x1"
+                    }
+                  ],
+                  "exit": [
+                    {
+                      "type": "log",
+                      "params": "exit x1"
+                    }
+                  ],
+                  "on": {
+                    "go": {
+                      "target": "x2",
+                      "actions": [
+                        {
+                          "type": "log",
+                          "params": "x go"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "x2": {
+                  "entry": [
+                    {
+                      "type": "log",
+                      "params": "enter x2"
+                    }
+                  ],
+                  "exit": [
+                    {
+                      "type": "log",
+                      "params": "exit x2"
+                    }
+                  ],
+                  "on": {
+                    "go": {
+                      "target": "x1"
+                    }
+                  }
+                }
+              }
+            },
+            "y": {
+              "initial": "y1",
+              "entry": [
+                {
+                  "type": "log",
+                  "params": "enter y"
+                }
+              ],
+              "exit": [
+                {
+                  "type": "log",
+                  "params": "exit y"
+                }
+              ],
+              "states": {
+                "y1": {
+                  "entry": [
+                    {
+                      "type": "log",
+                      "params": "enter y1"
+                    }
+                  ],
+                  "exit": [
+                    {
+                      "type": "log",
+                      "params": "exit y1"
+                    }
+                  ],
+                  "on": {
+                    "go": {
+                      "target": "y2",
+                      "actions": [
+                        {
+                          "type": "log",
+                          "params": "y go"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "y2": {
+                  "entry": [
+                    {
+                      "type": "log",
+                      "params": "enter y2"
+                    }
+                  ],
+                  "exit": [
+                    {
+                      "type": "log",
+                      "params": "exit y2"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "off": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter off"
+            }
+          ],
+          "on": {
+            "leave": {
+              "target": "p"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "leave"
+    ]
+  },
+  {
+    "name": "effects-after-timers",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "waiting",
+      "states": {
+        "waiting": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter waiting"
+            }
+          ],
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit waiting"
+            }
+          ],
+          "after": {
+            "100": {
+              "target": "late"
+            },
+            "500": {
+              "target": "gone"
+            }
+          },
+          "on": {
+            "again": {
+              "target": "waiting",
+              "reenter": true
+            },
+            "skip": {
+              "target": "late"
+            },
+            "noop": {
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "noop"
+                }
+              ]
+            }
+          }
+        },
+        "late": {
+          "after": {
+            "50": {
+              "target": "waiting"
+            }
+          },
+          "on": {
+            "skip": {
+              "target": "gone"
+            }
+          }
+        },
+        "gone": {
+          "type": "final"
+        }
+      }
+    },
+    "events": [
+      "again",
+      "skip",
+      "noop"
+    ]
+  },
+  {
+    "name": "effects-delayed-raise-and-cancel",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "a",
+      "context": {
+        "n": 0
+      },
+      "states": {
+        "a": {
+          "on": {
+            "arm": {
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "arming"
+                },
+                {
+                  "type": "@xstate.raise",
+                  "event": {
+                    "type": "fire"
+                  },
+                  "delay": 200,
+                  "id": "alarm"
+                },
+                {
+                  "type": "log",
+                  "params": "armed"
+                }
+              ]
+            },
+            "disarm": {
+              "actions": [
+                {
+                  "type": "@xstate.cancel",
+                  "id": "alarm"
+                },
+                {
+                  "type": "log",
+                  "params": "disarmed"
+                }
+              ]
+            },
+            "soon": {
+              "actions": [
+                {
+                  "type": "@xstate.raise",
+                  "event": {
+                    "type": "fire"
+                  },
+                  "delay": 10
+                }
+              ]
+            },
+            "fire": {
+              "target": "b"
+            }
+          }
+        },
+        "b": {
+          "on": {
+            "arm": {
+              "target": "a"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "arm",
+      "disarm",
+      "soon",
+      "fire"
+    ]
+  },
+  {
+    "name": "effects-emit-order",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "a",
+      "context": {
+        "count": 0
+      },
+      "states": {
+        "a": {
+          "exit": [
+            {
+              "type": "@xstate.emit",
+              "event": {
+                "type": "left",
+                "from": "a"
+              }
+            }
+          ],
+          "on": {
+            "go": {
+              "target": "b",
+              "context": {
+                "count": 1
+              },
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "before"
+                },
+                {
+                  "type": "@xstate.emit",
+                  "event": {
+                    "type": "moved",
+                    "step": 1
+                  }
+                },
+                {
+                  "type": "log",
+                  "params": "after"
+                }
+              ]
+            },
+            "ping": {
+              "actions": [
+                {
+                  "type": "@xstate.emit",
+                  "event": {
+                    "type": "pinged"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "b": {
+          "entry": [
+            {
+              "type": "@xstate.emit",
+              "event": {
+                "type": "arrived",
+                "at": "b"
+              }
+            },
+            {
+              "type": "@xstate.raise",
+              "event": {
+                "type": "auto"
+              }
+            }
+          ],
+          "on": {
+            "auto": {
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "auto handled"
+                }
+              ]
+            },
+            "go": {
+              "target": "a"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go",
+      "ping"
+    ]
+  },
+  {
+    "name": "effects-invoke-lifecycle",
+    "sources": {
+      "actions": [
+        "log"
+      ],
+      "actors": [
+        "worker",
+        "helper"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "idle",
+      "states": {
+        "idle": {
+          "on": {
+            "start": {
+              "target": "busy"
+            }
+          }
+        },
+        "busy": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter busy"
+            }
+          ],
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit busy"
+            }
+          ],
+          "invoke": {
+            "src": "worker",
+            "id": "job",
+            "input": {
+              "n": 1
+            }
+          },
+          "initial": "first",
+          "states": {
+            "first": {
+              "invoke": {
+                "src": "helper",
+                "id": "aid"
+              },
+              "exit": [
+                {
+                  "type": "log",
+                  "params": "exit first"
+                }
+              ],
+              "on": {
+                "next": {
+                  "target": "second"
+                }
+              }
+            },
+            "second": {
+              "entry": [
+                {
+                  "type": "log",
+                  "params": "enter second"
+                }
+              ],
+              "after": {
+                "30": {
+                  "target": "first"
+                }
+              }
+            }
+          },
+          "on": {
+            "stop": {
+              "target": "idle"
+            },
+            "restart": {
+              "target": "busy",
+              "reenter": true
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "start",
+      "next",
+      "stop",
+      "restart"
+    ]
+  },
+  {
+    "name": "effects-always-and-raise-order",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "a",
+      "context": {
+        "ready": false
+      },
+      "states": {
+        "a": {
+          "on": {
+            "go": {
+              "target": "b",
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "go"
+                },
+                {
+                  "type": "@xstate.raise",
+                  "event": {
+                    "type": "raised"
+                  }
+                },
+                {
+                  "type": "log",
+                  "params": "after raise"
+                }
+              ]
+            }
+          }
+        },
+        "b": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter b"
+            }
+          ],
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit b"
+            }
+          ],
+          "always": {
+            "target": "c",
+            "actions": [
+              {
+                "type": "log",
+                "params": "always b to c"
+              }
+            ]
+          },
+          "on": {
+            "raised": {
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "b saw raised"
+                }
+              ]
+            }
+          }
+        },
+        "c": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter c"
+            }
+          ],
+          "on": {
+            "raised": {
+              "target": "d",
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "c saw raised"
+                }
+              ]
+            },
+            "go": {
+              "target": "a"
+            }
+          }
+        },
+        "d": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter d"
+            }
+          ],
+          "on": {
+            "go": {
+              "target": "a"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "go"
+    ]
+  },
+  {
+    "name": "effects-done-and-final",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "work",
+      "exit": [
+        {
+          "type": "log",
+          "params": "exit m"
+        }
+      ],
+      "states": {
+        "work": {
+          "initial": "one",
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit work"
+            }
+          ],
+          "states": {
+            "one": {
+              "on": {
+                "next": {
+                  "target": "two"
+                }
+              }
+            },
+            "two": {
+              "type": "final",
+              "entry": [
+                {
+                  "type": "log",
+                  "params": "enter two"
+                }
+              ],
+              "exit": [
+                {
+                  "type": "log",
+                  "params": "exit two"
+                }
+              ]
+            }
+          },
+          "on": {
+            "xstate.done.state": {
+              "target": "finished",
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "work done"
+                }
+              ]
+            }
+          }
+        },
+        "finished": {
+          "type": "final",
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter finished"
+            }
+          ],
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit finished"
+            }
+          ],
+          "output": {
+            "ok": true
+          }
+        }
+      }
+    },
+    "events": [
+      "next"
+    ]
+  },
+  {
+    "name": "effects-history-reentry",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "on",
+      "states": {
+        "on": {
+          "initial": "low",
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter on"
+            }
+          ],
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit on"
+            }
+          ],
+          "on": {
+            "off": {
+              "target": "off"
+            }
+          },
+          "states": {
+            "low": {
+              "entry": [
+                {
+                  "type": "log",
+                  "params": "enter low"
+                }
+              ],
+              "exit": [
+                {
+                  "type": "log",
+                  "params": "exit low"
+                }
+              ],
+              "after": {
+                "1000": {
+                  "target": "high"
+                }
+              },
+              "on": {
+                "up": {
+                  "target": "high"
+                }
+              }
+            },
+            "high": {
+              "entry": [
+                {
+                  "type": "log",
+                  "params": "enter high"
+                }
+              ],
+              "exit": [
+                {
+                  "type": "log",
+                  "params": "exit high"
+                }
+              ],
+              "on": {
+                "up": {
+                  "target": "low"
+                }
+              }
+            },
+            "hist": {
+              "type": "history",
+              "history": "shallow",
+              "target": "low"
+            }
+          }
+        },
+        "off": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter off"
+            }
+          ],
+          "on": {
+            "on": {
+              "target": "on.hist",
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "back on"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "up",
+      "off",
+      "on"
+    ]
+  },
+  {
+    "name": "timers-fire",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "waiting",
+      "context": {
+        "n": 0
+      },
+      "states": {
+        "waiting": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter waiting"
+            }
+          ],
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit waiting"
+            }
+          ],
+          "after": {
+            "100": {
+              "target": "late",
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "100 passed"
+                }
+              ]
+            },
+            "500": {
+              "target": "gone"
+            }
+          },
+          "on": {
+            "again": {
+              "target": "waiting",
+              "reenter": true
+            },
+            "skip": {
+              "target": "late"
+            }
+          }
+        },
+        "late": {
+          "after": {
+            "50": {
+              "target": "waiting",
+              "context": {
+                "n": 1
+              }
+            },
+            "20": {
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "20 passed"
+                }
+              ]
+            }
+          },
+          "on": {
+            "skip": {
+              "target": "gone"
+            }
+          }
+        },
+        "gone": {
+          "type": "final"
+        }
+      }
+    },
+    "events": [
+      "@timer",
+      "again",
+      "skip"
+    ]
+  },
+  {
+    "name": "timers-shortest-first",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "type": "parallel",
+      "states": {
+        "slow": {
+          "initial": "a",
+          "states": {
+            "a": {
+              "after": {
+                "300": {
+                  "target": "b"
+                }
+              }
+            },
+            "b": {
+              "entry": [
+                {
+                  "type": "log",
+                  "params": "slow done"
+                }
+              ],
+              "after": {
+                "300": {
+                  "target": "a"
+                }
+              }
+            }
+          }
+        },
+        "fast": {
+          "initial": "a",
+          "states": {
+            "a": {
+              "after": {
+                "10": {
+                  "target": "b"
+                }
+              }
+            },
+            "b": {
+              "entry": [
+                {
+                  "type": "log",
+                  "params": "fast done"
+                }
+              ],
+              "on": {
+                "reset": {
+                  "target": "a"
+                }
+              }
+            }
+          }
+        },
+        "same": {
+          "initial": "a",
+          "states": {
+            "a": {
+              "after": {
+                "300": {
+                  "target": "b"
+                }
+              }
+            },
+            "b": {
+              "entry": [
+                {
+                  "type": "log",
+                  "params": "same done"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "@timer",
+      "reset"
+    ]
+  },
+  {
+    "name": "delayed-raise-fires",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "a",
+      "states": {
+        "a": {
+          "on": {
+            "arm": {
+              "actions": [
+                {
+                  "type": "@xstate.raise",
+                  "event": {
+                    "type": "fire",
+                    "level": 2
+                  },
+                  "delay": 200,
+                  "id": "alarm"
+                }
+              ]
+            },
+            "soon": {
+              "actions": [
+                {
+                  "type": "@xstate.raise",
+                  "event": {
+                    "type": "fire",
+                    "level": 1
+                  },
+                  "delay": 10
+                }
+              ]
+            },
+            "disarm": {
+              "actions": [
+                {
+                  "type": "@xstate.cancel",
+                  "id": "alarm"
+                }
+              ]
+            },
+            "fire": [
+              {
+                "matches": {
+                  "level": 2
+                },
+                "target": "b",
+                "actions": [
+                  {
+                    "type": "log",
+                    "params": "alarm"
+                  }
+                ]
+              },
+              {
+                "actions": [
+                  {
+                    "type": "log",
+                    "params": "soon"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "b": {
+          "on": {
+            "arm": {
+              "target": "a"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "arm",
+      "soon",
+      "disarm",
+      "@timer"
+    ]
+  },
+  {
+    "name": "child-finishes",
+    "sources": {
+      "actions": [
+        "log"
+      ],
+      "actors": [
+        "worker"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "idle",
+      "context": {
+        "result": null
+      },
+      "states": {
+        "idle": {
+          "on": {
+            "start": {
+              "target": "busy"
+            }
+          }
+        },
+        "busy": {
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit busy"
+            }
+          ],
+          "invoke": {
+            "src": "worker",
+            "id": "job",
+            "onDone": {
+              "target": "finished",
+              "context": {
+                "result": "ok"
+              },
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "job done"
+                }
+              ]
+            },
+            "onError": {
+              "target": "failed",
+              "actions": [
+                {
+                  "type": "log",
+                  "params": "job failed"
+                }
+              ]
+            }
+          },
+          "on": {
+            "stop": {
+              "target": "idle"
+            }
+          }
+        },
+        "finished": {
+          "on": {
+            "start": {
+              "target": "busy"
+            }
+          }
+        },
+        "failed": {
+          "type": "final"
+        }
+      }
+    },
+    "events": [
+      "start",
+      "stop",
+      {
+        "done": "job",
+        "output": {
+          "n": 1
+        }
+      },
+      {
+        "error": "job",
+        "data": "boom"
+      }
+    ]
+  },
+  {
+    "name": "child-and-timer",
+    "sources": {
+      "actions": [
+        "log"
+      ],
+      "actors": [
+        "worker",
+        "helper"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "busy",
+      "states": {
+        "busy": {
+          "invoke": [
+            {
+              "src": "worker",
+              "id": "job",
+              "onDone": {
+                "target": "rest"
+              }
+            },
+            {
+              "src": "helper",
+              "id": "aid",
+              "onDone": {
+                "actions": [
+                  {
+                    "type": "log",
+                    "params": "aid done"
+                  }
+                ]
+              }
+            }
+          ],
+          "after": {
+            "1000": {
+              "target": "timedOut"
+            }
+          }
+        },
+        "rest": {
+          "after": {
+            "50": {
+              "target": "busy"
+            }
+          }
+        },
+        "timedOut": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "timed out"
+            }
+          ],
+          "on": {
+            "retry": {
+              "target": "busy"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "@timer",
+      {
+        "done": "job",
+        "output": null
+      },
+      {
+        "done": "aid",
+        "output": null
+      },
+      "retry"
+    ]
+  },
+  {
+    "name": "join",
+    "definition": {
+      "initial": "cart",
+      "states": {
+        "cart": {
+          "on": {
+            "CHECKOUT": {
+              "target": "begin"
+            }
+          }
+        },
+        "begin": {
+          "type": "fork",
+          "target": [
+            "checkout.payment.card",
+            "checkout.stock.checking"
+          ]
+        },
+        "checkout": {
+          "type": "parallel",
+          "on": {
+            "CANCEL": {
+              "target": "cancelled"
+            }
+          },
+          "states": {
+            "payment": {
+              "initial": "choosing",
+              "states": {
+                "choosing": {},
+                "card": {
+                  "on": {
+                    "PAID": {
+                      "target": "paid"
+                    }
+                  }
+                },
+                "paid": {
+                  "on": {
+                    "REFUND": {
+                      "target": "card"
+                    }
+                  },
+                  "always": {
+                    "target": "#ready"
+                  }
+                }
+              }
+            },
+            "stock": {
+              "initial": "checking",
+              "states": {
+                "checking": {
+                  "on": {
+                    "RESERVED": {
+                      "target": "#ready"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ready": {
+          "id": "ready",
+          "type": "join",
+          "target": "shipping"
+        },
+        "shipping": {
+          "on": {
+            "CHECKOUT": {
+              "target": "begin"
+            }
+          }
+        },
+        "cancelled": {}
+      }
+    },
+    "events": [
+      "CHECKOUT",
+      "PAID",
+      "REFUND",
+      "RESERVED",
+      "CANCEL"
+    ]
+  },
+  {
+    "name": "join-several",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "doc",
+      "initial": "review",
+      "context": {
+        "votes": 0,
+        "result": null
+      },
+      "states": {
+        "review": {
+          "type": "parallel",
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter review"
+            }
+          ],
+          "exit": [
+            {
+              "type": "log",
+              "params": "exit review"
+            }
+          ],
+          "states": {
+            "legal": {
+              "initial": "reading",
+              "states": {
+                "reading": {
+                  "exit": [
+                    {
+                      "type": "log",
+                      "params": "exit legal.reading"
+                    }
+                  ],
+                  "on": {
+                    "LEGAL_OK": {
+                      "target": "#approved",
+                      "context": {
+                        "votes": 1
+                      }
+                    },
+                    "LEGAL_NO": {
+                      "target": "#rejected"
+                    }
+                  }
+                }
+              }
+            },
+            "finance": {
+              "initial": "reading",
+              "states": {
+                "reading": {
+                  "on": {
+                    "FIN_OK": {
+                      "target": "ok"
+                    },
+                    "FIN_NO": {
+                      "target": "no"
+                    }
+                  }
+                },
+                "ok": {
+                  "exit": [
+                    {
+                      "type": "log",
+                      "params": "exit finance.ok"
+                    }
+                  ],
+                  "always": {
+                    "target": "#approved",
+                    "context": {
+                      "result": "approved"
+                    }
+                  },
+                  "on": {
+                    "FIN_NO": {
+                      "target": "no"
+                    }
+                  }
+                },
+                "no": {
+                  "always": {
+                    "target": "#rejected",
+                    "context": {
+                      "result": "rejected"
+                    }
+                  },
+                  "on": {
+                    "FIN_OK": {
+                      "target": "ok"
+                    }
+                  }
+                }
+              }
+            },
+            "audit": {
+              "initial": "watching",
+              "states": {
+                "watching": {
+                  "exit": [
+                    {
+                      "type": "log",
+                      "params": "exit audit.watching"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "approved": {
+          "id": "approved",
+          "type": "join",
+          "target": "publishing"
+        },
+        "rejected": {
+          "id": "rejected",
+          "type": "join",
+          "target": "editing"
+        },
+        "publishing": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter publishing"
+            }
+          ]
+        },
+        "editing": {
+          "entry": [
+            {
+              "type": "log",
+              "params": "enter editing"
+            }
+          ],
+          "on": {
+            "LEGAL_OK": {
+              "target": "review"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "LEGAL_OK",
+      "LEGAL_NO",
+      "FIN_OK",
+      "FIN_NO"
+    ]
+  },
+  {
+    "name": "join-done-history-reenter",
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "definition": {
+      "id": "m",
+      "initial": "work",
+      "context": {
+        "rounds": 0
+      },
+      "states": {
+        "work": {
+          "type": "parallel",
+          "on": {
+            "PAUSE": {
+              "target": "paused"
+            }
+          },
+          "states": {
+            "hist": {
+              "type": "history",
+              "history": "deep",
+              "target": "a"
+            },
+            "a": {
+              "initial": "one",
+              "states": {
+                "one": {
+                  "on": {
+                    "A": {
+                      "target": "two"
+                    }
+                  }
+                },
+                "two": {
+                  "type": "final"
+                }
+              },
+              "on": {
+                "xstate.done.state": {
+                  "target": "#again",
+                  "actions": [
+                    {
+                      "type": "log",
+                      "params": "a done"
+                    }
+                  ]
+                }
+              }
+            },
+            "b": {
+              "initial": "one",
+              "states": {
+                "one": {
+                  "on": {
+                    "B": {
+                      "target": "#again"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "again": {
+          "id": "again",
+          "type": "join",
+          "target": "work"
+        },
+        "paused": {
+          "on": {
+            "PAUSE": {
+              "target": "work.hist"
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      "A",
+      "B",
+      "PAUSE"
+    ]
+  },
+  {
+    "name": "join-nested",
+    "definition": {
+      "id": "m",
+      "initial": "outer",
+      "states": {
+        "outer": {
+          "type": "parallel",
+          "states": {
+            "left": {
+              "initial": "inner",
+              "states": {
+                "inner": {
+                  "type": "parallel",
+                  "states": {
+                    "x": {
+                      "initial": "go",
+                      "states": {
+                        "go": {
+                          "on": {
+                            "X": {
+                              "target": "#innerDone"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "y": {
+                      "initial": "go",
+                      "states": {
+                        "go": {
+                          "on": {
+                            "Y": {
+                              "target": "#innerDone"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "innerDone": {
+                  "id": "innerDone",
+                  "type": "join",
+                  "target": "#outerDone"
+                }
+              }
+            },
+            "right": {
+              "initial": "go",
+              "states": {
+                "go": {
+                  "on": {
+                    "R": {
+                      "target": "held"
+                    }
+                  }
+                },
+                "held": {
+                  "always": {
+                    "target": "#outerDone"
+                  },
+                  "on": {
+                    "R": {
+                      "target": "go"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "outerDone": {
+          "id": "outerDone",
+          "type": "join",
+          "target": "end"
+        },
+        "end": {
+          "type": "final"
+        }
+      }
+    },
+    "events": [
+      "X",
+      "Y",
+      "R"
+    ]
+  },
+  {
+    "name": "self-target-atomic",
+    "definition": {
+      "id": "m",
+      "initial": "session",
+      "states": {
+        "session": {
+          "type": "parallel",
+          "states": {
+            "form": {
+              "initial": "empty",
+              "states": {
+                "empty": {
+                  "entry": [
+                    {
+                      "type": "log",
+                      "params": "enter empty"
+                    }
+                  ],
+                  "exit": [
+                    {
+                      "type": "log",
+                      "params": "exit empty"
+                    }
+                  ],
+                  "on": {
+                    "self": {
+                      "target": "empty"
+                    },
+                    "again": {
+                      "target": "empty",
+                      "reenter": true
+                    },
+                    "fill": {
+                      "target": "empty"
+                    },
+                    "leave": {
+                      "target": "empty"
+                    }
+                  }
+                },
+                "filled": {
+                  "on": {
+                    "self": {
+                      "target": "empty"
+                    }
+                  }
+                }
+              }
+            },
+            "auth": {
+              "initial": "in",
+              "states": {
+                "in": {
+                  "on": {
+                    "fill": {
+                      "target": "#m.session.form.filled"
+                    },
+                    "leave": {
+                      "target": "#m.out"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "out": {
+          "on": {
+            "fill": {
+              "target": "session"
+            }
+          }
+        }
+      }
+    },
+    "sources": {
+      "actions": [
+        "log"
+      ]
+    },
+    "events": [
+      "self",
+      "again",
+      "fill",
+      "leave"
+    ]
+  }
+]

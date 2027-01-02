@@ -57,7 +57,9 @@ internal sealed class JsonMachineReader<TContext>
             ? contextElement.Clone()
             : JsonConfig.EmptyObject;
 
-        var builder = new MachineBuilder<TContext>(_machineId).Context(contextFactorySelector(context));
+        // A machine without an `id` has the empty id, as in JavaScript: its states' implicit ids
+        // are their key paths ("a.b"), not "machine.a.b". `_machineId` only names it in messages.
+        var builder = new MachineBuilder<TContext>(JsonConfig.GetString(root, "id") ?? "").Context(contextFactorySelector(context));
 
         if (JsonConfig.GetString(root, "version") is { } version)
         {
@@ -133,16 +135,31 @@ internal sealed class JsonMachineReader<TContext>
                 state.HistoryDefaultTarget = JsonConfig.GetString(node, "target");
                 break;
             case "choice":
-                throw new NotSupportedException(
-                    $"Choice states at {path} in machine '{_machineId}' are not supported: a JSON " +
-                    "`choice` is a function (`@code`), and this port has no expression evaluator. " +
-                    "Build the machine with `.Choice(...)` instead.");
+                // Read below, from the `choice` list.
+                break;
+            case "fork":
+                ReadFork(state, node, path, isRoot);
+                break;
+            case "join":
+                ReadJoin(state, node, path, isRoot);
+                break;
             case var other:
                 throw new NotSupportedException(
                     $"State type '{other}' at {path} in machine '{_machineId}' is not supported.");
         }
 
-        if (JsonConfig.GetString(node, "history") is { } historyType && state.Type is not StateNodeType.History)
+        var stateType = JsonConfig.GetString(node, "type");
+        if (JsonConfig.TryProp(node, "choice", out var choice) || stateType == "choice")
+        {
+            ReadChoice(state, choice, stateType, path);
+        }
+
+        // `history: true` is a shallow history state, as in JavaScript.
+        var historyType = JsonConfig.TryProp(node, "history", out var historyProp) &&
+            historyProp.ValueKind is JsonValueKind.True
+                ? "shallow"
+                : JsonConfig.GetString(node, "history");
+        if (historyType is not null && state.Type is not StateNodeType.History)
         {
             // `history` without `type: "history"` is still a history state in the schema.
             state.Type = StateNodeType.History;
@@ -256,7 +273,15 @@ internal sealed class JsonMachineReader<TContext>
 
         if (JsonConfig.TryProp(node, "after", out var after) && after.ValueKind is JsonValueKind.Object)
         {
-            foreach (var entry in after.EnumerateObject())
+            // The order of a JavaScript object: delays written as whole numbers first, shortest
+            // first, then named delays as written.
+            static (int Group, uint Number) JavaScriptOrder(string key) =>
+                uint.TryParse(key, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number)
+                && number.ToString(System.Globalization.CultureInfo.InvariantCulture) == key
+                    ? (0, number)
+                    : (1, 0);
+
+            foreach (var entry in after.EnumerateObject().OrderBy(entry => JavaScriptOrder(entry.Name)))
             {
                 var delayPath = $"{path}.after.{entry.Name}";
                 var delay = ResolveDelay(entry.Name, delayPath);
@@ -320,13 +345,6 @@ internal sealed class JsonMachineReader<TContext>
                 "Build the machine with `.Route(...)` instead.");
         }
 
-        if (JsonConfig.TryProp(node, "choice", out _))
-        {
-            throw new NotSupportedException(
-                $"'choice' at {path} in machine '{_machineId}' is not supported: a JSON `choice` is a " +
-                "function (`@code`), and this port has no expression evaluator. Build the machine " +
-                "with `.Choice(...)` instead.");
-        }
 
         if (JsonConfig.TryProp(node, "input", out _))
         {
@@ -435,11 +453,17 @@ internal sealed class JsonMachineReader<TContext>
 
         JsonSchemaKeys.Validate(element, path, JsonSchemaKeys.TransitionObject, _machineId, _options);
 
-        if (JsonConfig.TryProp(element, "matches", out _))
+        if (JsonConfig.TryProp(element, "matches", out var matches))
         {
-            throw new NotSupportedException(
-                $"'matches' at {path} in machine '{_machineId}' is not supported: this port selects " +
-                "transitions by event type and guard, not by event-payload matching.");
+            if (matches.ValueKind is not JsonValueKind.Object)
+            {
+                throw new InvalidOperationException(
+                    $"'matches' at {path} in machine '{_machineId}' must be an object of event fields.");
+            }
+
+            JsonConfig.RejectExpression(matches, $"{path}.matches", _machineId);
+            var expected = matches.Clone();
+            draft.Matches = evt => EventMatches(evt, expected);
         }
 
         // An explicit `reject: null` is malformed, not absent: read the raw property.
@@ -566,6 +590,182 @@ internal sealed class JsonMachineReader<TContext>
     /// predicate as <see cref="GuardArgs{TContext}.Params"/>); the built-ins and the machine's own
     /// <c>guards</c> definitions compile to a closure.
     /// </summary>
+    /// <summary>
+    /// The JSON format's <c>matches</c>: every listed field of the event equals the given value
+    /// (machineFromJSON.ts). <c>type</c> is a field like any other.
+    /// </summary>
+    private static bool EventMatches(MachineEvent evt, JsonElement expected)
+    {
+        foreach (var field in expected.EnumerateObject())
+        {
+            var actual = EventField(evt, field.Name);
+            if (actual is null ||
+                !System.Text.Json.Nodes.JsonNode.DeepEquals(actual, JsonSerializer.SerializeToNode(field.Value)))
+            {
+                // JSON null never equals a missing field, as in JavaScript.
+                if (actual is null && field.Value.ValueKind is JsonValueKind.Null && HasField(evt, field.Name))
+                {
+                    continue;
+                }
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasField(MachineEvent evt, string name) =>
+        evt is NamedEvent { Data: JsonElement { ValueKind: JsonValueKind.Object } data }
+            ? data.TryGetProperty(name, out _)
+            : evt.GetType().GetProperty(char.ToUpperInvariant(name[0]) + name[1..]) is not null;
+
+    /// <summary>
+    /// A field of an event as JSON: a property of a JSON event's payload, or the matching
+    /// property of a built-in event (<c>stateId</c> is <c>StateId</c>).
+    /// </summary>
+    private static System.Text.Json.Nodes.JsonNode? EventField(MachineEvent evt, string name)
+    {
+        if (name == "type")
+        {
+            return evt.Type;
+        }
+
+        if (evt is NamedEvent { Data: JsonElement { ValueKind: JsonValueKind.Object } data })
+        {
+            return data.TryGetProperty(name, out var value) ? JsonSerializer.SerializeToNode(value) : null;
+        }
+
+        if (name.Length == 0 || evt is NamedEvent)
+        {
+            return null;
+        }
+
+        var property = evt.GetType().GetProperty(char.ToUpperInvariant(name[0]) + name[1..]);
+        return property?.GetValue(evt) is { } found ? JsonSerializer.SerializeToNode(found, found.GetType()) : null;
+    }
+
+    /// <summary>
+    /// A fork: a state the machine never rests in, which leads to one state in each of several
+    /// regions of a parallel state. It is kept as a history state that never remembers, so its
+    /// targets are always its default.
+    /// </summary>
+    private void ReadFork(StateBuilder<TContext> state, JsonElement node, string path, bool isRoot)
+    {
+        if (isRoot ||
+            !JsonConfig.TryProp(node, "target", out var target) ||
+            target.ValueKind is not JsonValueKind.Array ||
+            target.GetArrayLength() < 2 ||
+            target.EnumerateArray().Any(item => item.ValueKind is not JsonValueKind.String))
+        {
+            throw new InvalidOperationException(
+                $"The fork at {path} in machine '{_machineId}' needs a `target` list with one state in each region it enters, and cannot be the machine itself.");
+        }
+
+        foreach (var property in node.EnumerateObject())
+        {
+            if (property.Name is not ("type" or "target" or "id" or "description" or "meta" or "order"))
+            {
+                throw new InvalidOperationException(
+                    $"The fork at {path} in machine '{_machineId}' cannot declare `{property.Name}`.");
+            }
+        }
+
+        var draft = new Builder.TransitionDraft<TContext>();
+        draft.TargetIds.AddRange(target.EnumerateArray().Select(item => item.GetString()!));
+        state.Type = StateNodeType.History;
+        state.IsFork = true;
+        state.HistoryDefaultTarget = draft.TargetIds[0];
+        state.HistoryDefaultDraft = draft;
+    }
+
+    /// <summary>
+    /// A join: a state the machine never rests in, beside a parallel state. Like a fork it is kept
+    /// as a history state that never remembers; the transitions that lead to it are set up once
+    /// the whole machine is known.
+    /// </summary>
+    private void ReadJoin(StateBuilder<TContext> state, JsonElement node, string path, bool isRoot)
+    {
+        if (isRoot || JsonConfig.GetString(node, "target") is not { Length: > 0 } target)
+        {
+            throw new InvalidOperationException(
+                $"The join at {path} in machine '{_machineId}' needs one `target`, and cannot be the machine itself. To enter several regions, target a fork.");
+        }
+
+        foreach (var property in node.EnumerateObject())
+        {
+            if (property.Name is not ("type" or "target" or "id" or "description" or "meta" or "order"))
+            {
+                throw new InvalidOperationException(
+                    $"The join at {path} in machine '{_machineId}' cannot declare `{property.Name}`.");
+            }
+        }
+
+        state.Type = StateNodeType.History;
+        state.IsJoin = true;
+        state.JoinTarget = target;
+    }
+
+    /// <summary>
+    /// A JSON choice state: a list of branches, each a transition whose guard is called
+    /// <c>when</c>. The state takes the first branch that applies as soon as it is entered, so it
+    /// is never seen in a settled snapshot. A function (<c>@code</c>) has no evaluator here.
+    /// </summary>
+    private void ReadChoice(
+        StateBuilder<TContext> state,
+        JsonElement choice,
+        string? type,
+        string path)
+    {
+        if (type != "choice" || choice.ValueKind is JsonValueKind.Undefined)
+        {
+            throw new InvalidOperationException(
+                $"The state at {path} in machine '{_machineId}' needs both `type: \"choice\"` and a `choice` list.");
+        }
+
+        JsonConfig.RejectExpression(choice, $"{path}.choice", _machineId);
+        if (choice.ValueKind is not JsonValueKind.Array || choice.GetArrayLength() == 0)
+        {
+            throw new InvalidOperationException(
+                $"'choice' at {path} in machine '{_machineId}' must be a nonempty list of branches.");
+        }
+
+        var index = 0;
+        foreach (var branch in choice.EnumerateArray())
+        {
+            var branchPath = $"{path}.choice[{index++}]";
+            if (System.Text.Json.Nodes.JsonNode.Parse(branch.GetRawText()) is not System.Text.Json.Nodes.JsonObject transition)
+            {
+                throw new InvalidOperationException(
+                    $"The branch at {branchPath} in machine '{_machineId}' must be an object with a `target`.");
+            }
+
+            if (!transition.ContainsKey("target"))
+            {
+                throw new InvalidOperationException(
+                    $"The branch at {branchPath} in machine '{_machineId}' needs a `target`.");
+            }
+
+            if (transition.Remove("when", out var when))
+            {
+                transition["guard"] = when;
+            }
+
+            using var document = JsonDocument.Parse(transition.ToJsonString());
+            state.AlwaysTransitions.Add(ReadTransition(document.RootElement.Clone(), branchPath, null));
+        }
+
+        state.IsChoiceList = true;
+
+        // No branch applied: a choice state must lead somewhere.
+        var id = path;
+        state.AlwaysTransitions.Add(new TransitionDraft<TContext>
+        {
+            Guard = _ => throw new InvalidOperationException(
+                $"No branch of the choice state at {id} in machine '{_machineId}' applies."),
+        });
+    }
+
     private void ReadGuard(TransitionDraft<TContext> draft, JsonElement element, string path)
     {
         var (name, @params) = ReadReference(element, "Guard", path);

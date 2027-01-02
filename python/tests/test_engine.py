@@ -114,7 +114,8 @@ def test_parallel_output_after_checkpoint():
     assert snapshot.status == "active"
     final, _ = machine.transition(machine.restore(snapshot.to_dict()), "SHIP")
     assert final.status == "done"
-    assert final.output == {"left": "PAY", "right": "SHIP"}
+    # As in JavaScript: a parallel machine has no output unless it declares one.
+    assert final.output is None
 
 
 def test_region_preempts_ancestor_only_when_exit_sets_overlap():
@@ -197,11 +198,12 @@ def test_timer_and_invoke_read_entry_update_and_cleanup():
         delays={"retry": lambda s: s.context["size"] * 100},
     )
     snapshot, effects = machine.initial()
-    assert effects[0].data == {"id": "upload.pending:0", "input": 5, "src": "send"}
-    assert [e.data["delay"] for e in effects[1:]] == [500, 60000]
+    # Timers are set as the state is entered and children start last, as in JavaScript.
+    assert [e.data["delay"] for e in effects[:2]] == [500, 60000]
+    assert effects[2].data == {"id": "upload.pending:0", "input": 5, "src": "send"}
     for event in [
+        effects[0].data["event"],
         effects[1].data["event"],
-        effects[2].data["event"],
         {"type": "xstate.done.actor", "actorId": "upload.pending:0"},
     ]:
         done, cleanup = machine.transition(snapshot, event)
@@ -607,11 +609,10 @@ def test_parallel_region_input_and_timer_lifetime(target):
     )
     start, _ = machine.initial()
     result, effects = machine.transition(start, "reset")
-    assert result.inputs == {"p" + target: {"n": 2}}
-    if target == ".work":
-        assert [effect.kind for effect in effects] == ["cancel", "schedule"]
-    else:
-        assert not effects
+    # As in JavaScript, targeting an active region does not restart it: its
+    # timer keeps running, and input goes only to a state that is entered.
+    assert result.inputs == ({} if target == ".work" else {"p.work.idle": {"n": 2}})
+    assert not effects
 
 
 @pytest.mark.parametrize(
@@ -667,3 +668,98 @@ def test_atomic_self_target_does_not_reenter_after_sibling_region_exits_it(targe
         result, _ = machine.transition(result, "login")
         assert result.value == {"session": {"form": "empty", "auth": "signedIn"}}
         assert sorted(result.tags) == ["authenticated", "editing"]
+
+
+FORK = {
+    "initial": "a",
+    "states": {
+        "a": {"on": {"go": {"target": "fk"}}},
+        "fk": {"type": "fork", "target": ["p.l.b", "p.r.y"]},
+        "p": {
+            "type": "parallel",
+            "states": {
+                "l": {"initial": "a", "states": {"a": {}, "b": {}}},
+                "r": {"initial": "x", "states": {"x": {}, "y": {}}},
+                "s": {"initial": "m", "states": {"m": {}}},
+            },
+        },
+    },
+}
+
+
+def test_a_fork_enters_one_state_in_each_region():
+    machine = Machine.from_json(FORK)
+    state, _ = machine.transition(machine.initial()[0], "go")
+    assert state.value == {"p": {"l": "b", "r": "y", "s": "m"}}
+
+
+@pytest.mark.parametrize(
+    "fork",
+    [
+        {"type": "fork", "target": ["p.l.b"]},
+        {"type": "fork", "target": "p.l.b"},
+        {"type": "fork", "target": ["p.l.a", "p.l.b"]},
+        {"type": "fork", "target": ["p.l.b", "p.r.y"], "entry": []},
+    ],
+)
+def test_a_fork_needs_targets_in_different_regions_and_no_behavior(fork):
+    with pytest.raises(ValueError):
+        Machine.from_json({**FORK, "states": {**FORK["states"], "fk": fork}})
+
+
+def joined(**changes):
+    states = {
+        "p": {
+            "type": "parallel",
+            "states": {
+                "l": {"initial": "a", "states": {"a": {"on": {"L": {"target": "#j"}}}}},
+                "r": {
+                    "initial": "a",
+                    "states": {
+                        "a": {"on": {"R": {"target": "b"}}},
+                        "b": {"always": {"target": "#j"}, "on": {"R": {"target": "a"}}},
+                    },
+                },
+            },
+        },
+        "j": {"id": "j", "type": "join", "target": "end"},
+        "end": {},
+    }
+    return {"initial": "p", "states": {**states, **changes}}
+
+
+def test_a_join_is_taken_once_every_region_is_ready():
+    machine = Machine.from_json(joined())
+    state, _ = machine.transition(machine.initial()[0], "L")
+    assert state.value == {"p": {"l": "j", "r": "a"}}
+    held, _ = machine.transition(machine.initial()[0], "R")
+    assert held.value == {"p": {"l": "a", "r": "b"}}
+    assert machine.transition(held, "L")[0].value == "end"
+    assert machine.transition(state, "R")[0].value == "end"
+    # A waiting region is part of the value, so a snapshot keeps it.
+    restored = machine.restore(json.loads(json.dumps(state.to_dict())))
+    assert machine.transition(restored, "R")[0].value == "end"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"j": {"id": "j", "type": "join"}},
+        {"j": {"id": "j", "type": "join", "target": "end", "entry": []}},
+        {"j": {"id": "j", "type": "join", "target": ["end", "p"]}},
+        {"end": {"on": {"X": {"target": "#j"}}}},
+        {"other": {"initial": "j2", "states": {"j2": {"type": "join", "target": "#j"}}}},
+    ],
+)
+def test_join_rules(changes):
+    with pytest.raises(ValueError):
+        Machine.from_json(joined(**changes))
+
+
+def test_a_function_cannot_return_a_join():
+    config = joined()
+    config["states"]["p"]["states"]["l"]["states"]["a"]["on"]["L"] = lambda s, enq: {"target": "#j"}
+    config["states"]["p"]["states"]["l"]["states"]["a"]["on"]["L2"] = {"target": "#j"}
+    machine = Machine(config)
+    with pytest.raises(ValueError, match="join"):
+        machine.transition(machine.initial()[0], "L")

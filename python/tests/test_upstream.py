@@ -1,24 +1,15 @@
-"""Port of packages/core/test/utils.ts testAll. See tests/upstream/README.md."""
+"""The shared transition tables. See conformance/README.md."""
 
 import json
-import os
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from xstate import Actor, Machine
 
-TABLES = {
-    p.stem: json.loads(p.read_text()) for p in Path(__file__).with_name("upstream").glob("*.json")
-}
+SHARED = Path(__file__).parents[2] / "conformance" / "tables"
 
-
-@pytest.mark.skipif(
-    not os.getenv("XSTATE_JS"), reason="Set XSTATE_JS to the beta.12 package directory"
-)
-def test_upstream_tables_against_javascript():
-    subprocess.run(["node", Path(__file__).with_name("upstream") / "check.cjs"], check=True)
+TABLES = {p.stem: json.loads(p.read_text()) for p in sorted(SHARED.glob("*.json"))}
 
 
 @pytest.mark.parametrize(
