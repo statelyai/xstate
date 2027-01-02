@@ -1,5 +1,20 @@
 # Changelog
 
+## 7.0.0-beta.2
+
+### Patch Changes
+
+- b0e3c35: When React shows a hidden `Activity` again, `useActor` and `useActorRef` now replace stopped actors even if their snapshots still say `active`. Previously, restarting an actor created with `createFSM` or `fromStore` could throw.
+  
+  ```tsx
+  const logic = createFSM({ initial: 'idle', states: { idle: {} } });
+  
+  function Panel() {
+    const [snapshot] = useActor(logic);
+    return <span>{snapshot.value}</span>;
+  }
+  ```
+
 ## 7.0.0-beta.1
 
 ### Patch Changes
