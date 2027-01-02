@@ -328,6 +328,30 @@ it('finishes reading a source that is different every time', () => {
   expect(label.get()).toBe(0);
 });
 
+it('reads many changed sources without exhausting the call stack', () => {
+  let value = 1;
+  const pairs = Array.from({ length: 20_000 }, () => {
+    const source = createSourceAtom({
+      getSnapshot: () => value,
+      subscribe: () => () => {}
+    });
+    return [createAtom(() => source.get()), source];
+  });
+  pairs.forEach(([cached]) => cached.get());
+  value = 2;
+
+  // Every run finds one more outdated atom, so it has to run again.
+  let index = 0;
+  const last = createAtom(() => {
+    const [cached, source] = pairs[index];
+    index = Math.min(index + 1, pairs.length - 1);
+    return [cached.get(), source.get()];
+  });
+
+  expect(last.get()).toEqual([2, 2]);
+  expect(index).toBe(pairs.length - 1);
+});
+
 it('does not activate through unobserved derived reads', () => {
   const source = externalSource(1);
   const derived = createAtom(() => source.atom.get() * 2);

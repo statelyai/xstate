@@ -260,66 +260,70 @@ function isOutdatedAfterRun(atom: SignalNode, oldValue: unknown): boolean {
 }
 
 function updateComputed(atom: SignalNode): boolean {
-  const previousRefreshCount = refreshCount;
   const oldValue = atom._value;
   const prevSub = activeSub;
-  activeSub = atom;
-  ++cycle;
-  atom.depsTail = undefined;
-  atom.flags = ReactiveFlags.Mutable | ReactiveFlags.RecursedCheck;
-  let changed = false;
-  let didThrow = false;
+  let previousRefreshCount: number;
+  let changed: boolean;
+  let didThrow: boolean;
   let error: unknown;
-  try {
-    // Call user callbacks through locals so `this` stays undefined.
-    const getter: (prev?: any) => any = atom._fn;
-    const compare: ((a: any, b: any) => boolean) | undefined = atom._compare;
-    const newValue = getter(oldValue === UNINITIALIZED ? undefined : oldValue);
-    if (
-      oldValue === UNINITIALIZED ||
-      (compare === undefined
-        ? !Object.is(oldValue, newValue)
-        : !compare(oldValue, newValue))
-    ) {
-      atom._value = newValue;
-      changed = true;
+  // Runs again when a source that refreshed in the getter changed what it
+  // already read. Every source can ask for that once, so this must not recurse.
+  do {
+    previousRefreshCount = refreshCount;
+    atom._value = oldValue;
+    changed = didThrow = false;
+    activeSub = atom;
+    ++cycle;
+    atom.depsTail = undefined;
+    atom.flags = ReactiveFlags.Mutable | ReactiveFlags.RecursedCheck;
+    try {
+      // Call user callbacks through locals so `this` stays undefined.
+      const getter: (prev?: any) => any = atom._fn;
+      const compare: ((a: any, b: any) => boolean) | undefined = atom._compare;
+      const newValue = getter(
+        oldValue === UNINITIALIZED ? undefined : oldValue
+      );
+      if (
+        oldValue === UNINITIALIZED ||
+        (compare === undefined
+          ? !Object.is(oldValue, newValue)
+          : !compare(oldValue, newValue))
+      ) {
+        atom._value = newValue;
+        changed = true;
+      }
+    } catch (err) {
+      didThrow = true;
+      error = err;
+    } finally {
+      activeSub = prevSub;
+      atom.flags &= ~ReactiveFlags.RecursedCheck;
+      if (
+        atom._value === UNINITIALIZED ||
+        // Without observers nothing else evaluates an atom again that failed
+        // while a source refreshed.
+        (didThrow &&
+          refreshCount !== evaluationRefreshCount &&
+          !observedMeta.get(atom)?.observers)
+      ) {
+        atom.flags |= ReactiveFlags.Dirty;
+      }
+      const depsTail = (atom as ReactiveNode).depsTail;
+      if (
+        depsTail !== undefined
+          ? depsTail.nextDep !== undefined
+          : atom.deps !== undefined
+      ) {
+        purgeDeps(atom);
+      } else if (scheduleObservedNode !== undefined) {
+        scheduleObservedNode(atom);
+      }
     }
-  } catch (err) {
-    didThrow = true;
-    error = err;
-  } finally {
-    activeSub = prevSub;
-    atom.flags &= ~ReactiveFlags.RecursedCheck;
-    if (
-      atom._value === UNINITIALIZED ||
-      // Without observers nothing else evaluates an atom again that failed
-      // while a source refreshed.
-      (didThrow &&
-        refreshCount !== evaluationRefreshCount &&
-        !observedMeta.get(atom)?.observers)
-    ) {
-      atom.flags |= ReactiveFlags.Dirty;
-    }
-    const depsTail = (atom as ReactiveNode).depsTail;
-    if (
-      depsTail !== undefined
-        ? depsTail.nextDep !== undefined
-        : atom.deps !== undefined
-    ) {
-      purgeDeps(atom);
-    } else if (scheduleObservedNode !== undefined) {
-      scheduleObservedNode(atom);
-    }
-  }
-  // A source that refreshed in the getter can change what it already read.
-  if (
+  } while (
     refreshCount !== previousRefreshCount &&
     atom.flags & (ReactiveFlags.Dirty | ReactiveFlags.Pending) &&
     isOutdatedAfterRun(atom, oldValue)
-  ) {
-    atom._value = oldValue;
-    return updateComputed(atom);
-  }
+  );
   if (didThrow) {
     throw error;
   }
