@@ -7,8 +7,8 @@ contact_links:
     url: https://github.com/statelyai/xstate/discussions/new?category=q-a
     about: Need help with XState? Ask your questions and get support from the community.
   - name: 📖 Documentation
-    url: https://github.com/statelyai/docs/issues/new
-    about: Found a problem or have suggestions for improving our documentation? Let us know here.
+    url: https://github.com/statelyai/xstate/issues/new?template=blank&title=Docs%3A%20
+    about: Report an XState documentation issue. Include the page URL and the version you use.
   - name: 🛠️ Stately Studio
     url: https://github.com/statelyai/studio-issues/issues/new/choose
     about: Report issues or request features specific to Stately Studio.
