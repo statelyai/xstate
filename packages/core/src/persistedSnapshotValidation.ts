@@ -45,7 +45,7 @@ function isActorLogic(value: unknown): value is AnyActorLogic {
   );
 }
 
-function validatePersistedStateValue(
+export function validatePersistedStateValue(
   machine: AnyStateMachine,
   stateValue: unknown,
   node: AnyStateNode,

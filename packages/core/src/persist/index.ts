@@ -20,6 +20,10 @@ import { defineOwnProperty } from '../utils.ts';
 import { xstateError } from '../xstateError.ts';
 import { InvalidSnapshotError } from '../persistedSnapshotValidation.ts';
 import {
+  getMissingParts,
+  missingPartsError
+} from '../persistedSnapshotCompleteness.ts';
+import {
   createRemoteActorRef,
   isSerializedActorRef
 } from '../remoteActorRef.ts';
@@ -60,6 +64,11 @@ export type RestoreActorOptions<TLogic extends AnyActorLogic> = Omit<
 > & {
   /** Restores the actor into this system (from `createSystem()`). */
   system?: { createActor: (logic: any, options?: any) => AnyActor };
+  /**
+   * Refuses a snapshot that restoration would have to fill in. The
+   * `InvalidSnapshotError` names each missing part.
+   */
+  strict?: boolean;
 };
 
 /**
@@ -87,11 +96,17 @@ export function restoreActor<TLogic extends AnyActorLogic>(
     Partial<RestorablePersistedSnapshotFor<NoInfer<TLogic>>>,
   options?: RestoreActorOptions<TLogic>
 ): Actor<TLogic> {
-  const { system, ...actorOptions } = options ?? {};
+  const { system, strict, ...actorOptions } = options ?? {};
   diagnoseActorOptions(actorOptions);
   const resolvedOptions = {
     ...actorOptions,
-    _restore: createRestoreHook(logic, persistedSnapshot)
+    _restore: createRestoreHook(
+      logic,
+      persistedSnapshot,
+      undefined,
+      undefined,
+      strict
+    )
   } as ActorOptions<TLogic>;
   return system
     ? (system.createActor(logic, resolvedOptions) as Actor<TLogic>)
@@ -107,14 +122,16 @@ export function restoreLogicSnapshot<TLogic extends AnyActorLogic>(
   logic: TLogic,
   persisted: unknown,
   actorScope?: AnyActorScope,
-  checkpoint?: CheckpointRestore
+  checkpoint?: CheckpointRestore,
+  strict?: boolean
 ): SnapshotFrom<TLogic> {
   if (logic instanceof StateMachine) {
     return restoreMachineSnapshot(
       logic,
       persisted as Snapshot<unknown>,
       actorScope,
-      checkpoint
+      checkpoint,
+      strict
     ) as SnapshotFrom<TLogic>;
   }
   // Only `undefined` means "no snapshot": an explicit `null` (or another
@@ -133,14 +150,20 @@ function createRestoreHook(
   logic: AnyActorLogic,
   persisted: unknown,
   onContractViolation?: (error: ContractViolationError) => void,
-  checkpoint?: CheckpointRestore
+  checkpoint?: CheckpointRestore,
+  strict?: boolean,
+  onMissingParts?: (paths: string[]) => void
 ): ActorRestoreHook {
   return {
     restore: (actorScope) =>
-      restoreLogicSnapshot(logic, persisted, actorScope, checkpoint),
+      restoreLogicSnapshot(logic, persisted, actorScope, checkpoint, strict),
     error: (error) => {
       if (error instanceof ContractViolationError) {
         onContractViolation?.(error);
+      }
+      const missingParts = getMissingParts(error);
+      if (missingParts) {
+        onMissingParts?.(missingParts);
       }
       return logic instanceof StateMachine
         ? createRestoreErrorSnapshot(logic, persisted, error)
@@ -184,13 +207,14 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
   source: TMachine,
   persisted: Snapshot<unknown>,
   actorScope?: AnyActorScope,
-  checkpoint?: CheckpointRestore
+  checkpoint?: CheckpointRestore,
+  strict?: boolean
 ): SnapshotFrom<TMachine> {
   const prepared =
     actorScope && checkpoint?.machines.get(actorScope.self.address);
   if (prepared && 'error' in prepared) throw prepared.error;
   const { machine, snapshot, snapshotChildren, nodes, childLogics } =
-    prepared ?? prepareMachineSnapshot(source, persisted);
+    prepared ?? prepareMachineSnapshot(source, persisted, undefined, strict);
   const snapshotData = snapshot as any;
   const usesInertScope = !actorScope;
   const resolvedActorScope = (actorScope ??
@@ -246,6 +270,7 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     const logic = childLogics.get(actorId)!;
 
     let contractViolation: ContractViolationError | undefined;
+    let missingChildParts: string[] | undefined;
     const actor = resolvedActorScope.system.createActorRef(logic, {
       id: actorId,
       parent: resolvedActorScope.self,
@@ -261,7 +286,11 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
               (error) => {
                 contractViolation = error;
               },
-              checkpoint
+              checkpoint,
+              strict,
+              (paths) => {
+                missingChildParts = paths;
+              }
             )
           }
         : {}),
@@ -290,6 +319,12 @@ export function restoreMachineSnapshot<TMachine extends AnyStateMachine>(
     if (contractViolation) {
       discardChildren();
       throw contractViolation;
+    }
+    if (missingChildParts) {
+      throw missingPartsError(
+        machine,
+        missingChildParts.map((path) => `children.${actorId}.snapshot.${path}`)
+      );
     }
   }
 

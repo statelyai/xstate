@@ -2,8 +2,10 @@ import isDevelopment from '#is-development';
 import { upgradeLegacyPersistedSnapshot } from '../legacySnapshot.ts';
 import {
   InvalidSnapshotError,
+  isSnapshotRecord,
   validatePersistedSnapshot
 } from '../persistedSnapshotValidation.ts';
+import { assertNoMissingParts } from '../persistedSnapshotCompleteness.ts';
 import { StateMachine } from '../StateMachine.ts';
 import type { AnyActorLogic, AnyStateMachine, Snapshot } from '../types.ts';
 import { describeMachine } from '../utils.ts';
@@ -21,7 +23,8 @@ export interface CheckpointRestore {
 export function prepareMachineSnapshot(
   machine: AnyStateMachine,
   snapshot: Snapshot<unknown>,
-  migrationInput?: (snapshot: Snapshot<unknown>) => unknown
+  migrationInput?: (snapshot: Snapshot<unknown>) => unknown,
+  strict?: boolean
 ) {
   // A reactive Proxy wraps state nodes but bound transitions use raw nodes.
   // Normalize here for both restoreActor and direct callers.
@@ -91,6 +94,9 @@ export function prepareMachineSnapshot(
     );
   }
 
+  if (strict && isSnapshotRecord(snapshot)) {
+    assertNoMissingParts(machine, snapshot);
+  }
   const validated = validatePersistedSnapshot(machine, snapshot);
   const snapshotChildren = (snapshot as any).children as Record<
     string,

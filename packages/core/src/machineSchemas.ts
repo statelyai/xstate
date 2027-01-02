@@ -13,6 +13,10 @@ import type {
   Snapshot
 } from './types.ts';
 import { findEventSchema } from './eventUtils.ts';
+import {
+  findNestedMissingParts,
+  missingPartsError
+} from './persistedSnapshotCompleteness.ts';
 
 type PublicEventOf<TMachine extends AnyStateMachine> = PublicEventFromMachine<
   EventFrom<TMachine>,
@@ -38,21 +42,25 @@ function memo<T>(cache: WeakMap<object, T>, key: object, create: () => T): T {
 }
 
 const snapshotSchemas = new WeakMap<object, StandardSchemaV1>();
+const strictSnapshotSchemas = new WeakMap<object, StandardSchemaV1>();
 const historicalEventSchemas = new WeakMap<object, StandardSchemaV1>();
 const eventSchemas = new WeakMap<object, StandardSchemaV1>();
 
 /**
  * Standard Schema for snapshots persisted by `machine` (its version): checks
  * the snapshot structure against the machine's states and children, and the
- * context against `schemas.context`.
+ * context against `schemas.context`. With `strict: true`, it also refuses a
+ * snapshot that restoration would have to fill in.
  *
  * @public
  */
 export function snapshotSchema<TMachine extends AnyStateMachine>(
-  machine: TMachine
+  machine: TMachine,
+  options?: { strict?: boolean }
 ): MachinePersistedSnapshotSchema<TMachine> {
+  const strict = options?.strict === true;
   return memo(
-    snapshotSchemas,
+    strict ? strictSnapshotSchemas : snapshotSchemas,
     machine,
     (): MachinePersistedSnapshotSchema<TMachine> => ({
       '~standard': {
@@ -61,6 +69,19 @@ export function snapshotSchema<TMachine extends AnyStateMachine>(
         validate: async (value) => {
           if (value === null || typeof value !== 'object') {
             return { issues: [{ message: 'Expected a persisted snapshot.' }] };
+          }
+          if (strict) {
+            const missing = findNestedMissingParts(
+              machine,
+              value as Record<string, unknown>
+            );
+            if (missing.length) {
+              return {
+                issues: [
+                  { message: missingPartsError(machine, missing).message }
+                ]
+              };
+            }
           }
           const snapshot: Record<string, unknown> = {
             historyValue: {},
