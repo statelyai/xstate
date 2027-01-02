@@ -325,6 +325,34 @@ describe('json', () => {
       }
     });
 
+    it.each([
+      ['to', { to: () => ({ target: 'done' }) }],
+      ['target', { target: 'done' }]
+    ])('passes completion output to the %s input mapper', (_, transition) => {
+      const machine = createMachine({
+        initial: 'working',
+        states: {
+          working: {
+            initial: 'finished',
+            states: { finished: { type: 'final', output: { name: 'David' } } },
+            onDone: {
+              ...transition,
+              input: ({ output }: any) => ({ name: output.name })
+            }
+          },
+          done: {}
+        }
+      } as any);
+
+      for (const logic of [machine as AnyStateMachine, revive(machine)]) {
+        const [snapshot] = initialTransition(logic);
+        expect(snapshot.value).toBe('done');
+        expect(Object.values(snapshot.getInputs())).toEqual([
+          { name: 'David' }
+        ]);
+      }
+    });
+
     it('uses the wrapper `input` when the result has none', () => {
       const machine = createMachine({
         initial: 'idle',

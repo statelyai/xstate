@@ -1157,7 +1157,7 @@ export function machineFromJSON(
               resolveValue(
                 item.input,
                 'input',
-                makeScope(x),
+                makeScope(x, { output: x.output }),
                 `${transitionPath}.input`
               )
           : undefined;
