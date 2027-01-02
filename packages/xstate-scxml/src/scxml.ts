@@ -51,10 +51,10 @@ function parseXml(xml: string): XMLElement {
   const stack = [root];
   const append = (element: XMLElement) =>
     stack[stack.length - 1].elements!.push(element);
-  // Whitespace is kept between two pieces of text, but not as indentation.
-  let whitespace = '';
+  // Only keep whitespace between text fragments. Comments leave it intact.
+  let whitespace: string | undefined;
   const appendText = (element: XMLElement) => {
-    if (whitespace && stack[stack.length - 1].elements!.findLast(isText)) {
+    if (whitespace) {
       append({ type: 'text', text: whitespace });
     }
     whitespace = '';
@@ -63,7 +63,7 @@ function parseXml(xml: string): XMLElement {
   const parser = new SaxesParser();
 
   parser.on('opentag', (tag) => {
-    whitespace = '';
+    whitespace = undefined;
     const attributes = { ...tag.attributes };
     const element: XMLElement = {
       type: 'element',
@@ -75,7 +75,7 @@ function parseXml(xml: string): XMLElement {
     stack.push(element);
   });
   parser.on('closetag', () => {
-    whitespace = '';
+    whitespace = undefined;
     const element = stack.pop()!;
     if (!element.elements?.length) {
       delete element.elements;
@@ -83,7 +83,7 @@ function parseXml(xml: string): XMLElement {
   });
   parser.on('text', (text) => {
     if (text.trim()) appendText({ type: 'text', text });
-    else whitespace += text;
+    else if (whitespace !== undefined) whitespace += text;
   });
   parser.on('cdata', (cdata) => appendText({ type: 'cdata', cdata }));
   parser.on('comment', (text) => append({ type: 'comment', text }));

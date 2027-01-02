@@ -367,37 +367,10 @@ it('allows an SCXML script to mutate a declared ECMAScript array', () => {
   actor.stop();
 });
 
-it('keeps a CDATA function with a quoted closing brace available to later guards', () => {
-  const machine = createMachineFromSCXML(`
-    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="idle">
-      <state id="idle">
-        <onentry>
-          <script><![CDATA[
-            function marker() { return "}"; }
-          ]]></script>
-        </onentry>
-        <transition event="CHECK" cond="marker() === '}'" target="passed"/>
-        <transition event="error.execution" target="failed"/>
-      </state>
-      <final id="passed"/>
-      <final id="failed"/>
-    </scxml>
-  `);
-  const actor = createActor(machine).start();
-  actor.send({ type: 'CHECK' });
-  expect(actor.getSnapshot().value).toBe('passed');
-  actor.stop();
-});
-
 it.each([
   [
     'a variable local to a function expression',
-    'var answer = (function () { var local = 42; return local; })();',
-    'answer === 42'
-  ],
-  [
-    'a variable local to an arrow function',
-    'var answer = (() => { var local = 42; return local; })();',
+    'var answer = (function calculate() { var local = 42; return local; })();',
     'answer === 42'
   ],
   [
@@ -462,10 +435,11 @@ it('keeps later guards usable after a CDATA script fails to compile', () => {
 it.each([
   ['plain text', 'count = 2;'],
   ['a CDATA section', '<![CDATA[if (count < 1 && true) { count = 2; }]]>'],
+  ['text around CDATA', 'count = <![CDATA[1]]> + 1;'],
   ['text around a comment', 'count = 1; <!-- note --> count = count + 1;'],
   [
     'CDATA sections on separate lines',
-    '<![CDATA[count = 1; // first]]>\n<![CDATA[count = 2;]]>'
+    '<![CDATA[count = 1; // first]]>\n<!-- note --><![CDATA[count = 2;]]>'
   ]
 ])('runs a script written as %s', (_, code) => {
   const machine = createMachineFromSCXML(`

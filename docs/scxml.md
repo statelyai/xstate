@@ -65,11 +65,11 @@ The [parallel states guide](parallel-states.md) describes native region preserva
 
 ## Supported execution profile
 
-The importer evaluates ECMAScript expressions and `<script>` elements as JavaScript. Scripts can mix XML text and CDATA sections. Use CDATA to write operators such as `<` and `&&` without XML escaping. Later guards can call top-level functions declared in a script. Pass data model values as arguments, for example `cond="canRetry(attempts, online)"`.
+The importer evaluates ECMAScript expressions and `<script>` elements as JavaScript. Scripts can mix XML text and CDATA sections. Use CDATA to write operators such as `<` and `&&` without XML escaping. The importer reads the text on both sides of an XML comment in document order.
 
 ```xml
 <script><![CDATA[
-  function canRetry(attempts, online) { return attempts < 3 && online; }
+  if (attempts < 3 && online) { attempts += 1; }
 ]]></script>
 ```
 
