@@ -813,22 +813,28 @@ type InlineInvokeSrcFunction<
   ? (args: InvokeSrcArgs<TContext, TEvent, TActorMap>) => TLogic
   : never;
 
-/** Keys of the registered sources that accept the input of source `K`. */
+type SourceInputs<TActorMap extends Sources['actors']> = {
+  [J in keyof TActorMap & string]: InputFrom<TActorMap[J]>;
+};
+
+// An `any` input only guarantees compatibility with unknown inputs.
+type CheckedInput<T> = 0 extends 1 & T ? unknown : T;
+
+/** Skip pairwise comparisons when every source accepts the same inputs. */
 type SourcesAcceptingInputOf<
   TActorMap extends Sources['actors'],
-  K extends keyof TActorMap
-> = Values<{
-  [J in keyof TActorMap & string]: [InputFrom<TActorMap[K]>] extends [
-    InputFrom<TActorMap[J]>
-  ]
-    ? // `any` is assignable to every input type but proves nothing about them.
-      0 extends 1 & InputFrom<TActorMap[K]>
-      ? unknown extends InputFrom<TActorMap[J]>
-        ? J
-        : never
-      : J
-    : never;
-}>;
+  K extends keyof TActorMap & string,
+  TInputs extends SourceInputs<TActorMap> = SourceInputs<TActorMap>
+> =
+  Record<keyof TInputs, CheckedInput<Values<TInputs>>> extends TInputs
+    ? keyof TActorMap & string
+    : Values<{
+        [J in keyof TActorMap & string]: [CheckedInput<TInputs[K]>] extends [
+          TInputs[J]
+        ]
+          ? J
+          : never;
+      }>;
 
 type InlineChildInvokeConfig<
   TContext extends MachineContext,

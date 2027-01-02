@@ -1508,6 +1508,11 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     return this;
   }
 
+  /** @internal */
+  public get _isInitializing(): boolean {
+    return this._snapshot === undefined;
+  }
+
   public getSnapshot(): SnapshotFrom<TLogic> {
     if (isDevelopment && !this._snapshot) {
       fail(`Snapshot can't be read while the actor initializes itself`);

@@ -2516,6 +2516,8 @@ export interface ActorRuntime<
   /** @internal */
   _processingStatus: ProcessingStatus;
   /** @internal */
+  readonly _isInitializing?: boolean;
+  /** @internal */
   _isRunning: () => boolean;
   src: string | AnyActorLogic;
   /** Registry key used by the actor system receptionist. */

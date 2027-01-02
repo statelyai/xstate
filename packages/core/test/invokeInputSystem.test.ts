@@ -5,6 +5,7 @@ import {
   createMachine,
   createSystem,
   initialTransition,
+  initialSystemTransition,
   setup,
   type AnyActor,
   type AnyActorRef
@@ -80,25 +81,45 @@ describe('system in invoke input', () => {
     });
   });
 
-  it('resolves actors invoked by the same state and in pure transitions', () => {
-    const seen: unknown[] = [];
-    const machine = setup({}).createMachine({
-      invoke: [
-        { src: model, registryKey: 'model' },
-        {
-          src: createMachine({}),
-          input: ({ system }) => {
-            seen.push(system.get('model')?.getSnapshot().context);
-          }
+  it.each([true, false])(
+    'exposes only initialized siblings to invoke input (model first: %s)',
+    (modelFirst) => {
+      const seen: unknown[] = [];
+      const reserved: boolean[] = [];
+      const s = createSystem({ registry: { model } }).setup();
+      const reader = s.createInvoke({
+        src: child,
+        input: ({ system }) => {
+          const ref = system.get('model');
+          const all = system.getAll();
+          seen.push([
+            ref?.getSnapshot().context.total ?? 0,
+            all.model === ref,
+            Object.hasOwn(all, 'model')
+          ]);
+          return { total: ref?.getSnapshot().context.total ?? 0 };
         }
-      ]
-    });
+      });
+      const producer = { src: model, registryKey: 'model' } as const;
+      const machine = s.createMachine({
+        entry: ({ system }) => {
+          reserved.push(!!system?.get('model'));
+        },
+        invoke: modelFirst ? [producer, reader] : [reader, producer]
+      });
 
-    createActor(machine).start().stop();
-    initialTransition(machine);
+      const actor = createActor(machine);
+      expect(actor.getSnapshot().status).toBe('active');
+      expect(actor.system.get('model')?.getSnapshot().context.total).toBe(42);
+      actor.start().stop();
+      initialTransition(machine);
+      initialSystemTransition({ root: machine });
 
-    expect(seen).toEqual([{ total: 42 }, { total: 42 }]);
-  });
+      expect(reserved).toEqual([true, true, true]);
+      const expected = [modelFirst ? 42 : 0, true, modelFirst];
+      expect(seen).toEqual([expected, expected, expected]);
+    }
+  );
 });
 
 describe('invoke src chosen from context', () => {

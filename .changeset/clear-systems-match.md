@@ -2,13 +2,15 @@
 'xstate': minor
 ---
 
-`system.createActor(machine)` now reports a type error when the machine was made with another `createSystem(...)` registry that the system does not satisfy. A machine can declare the actors it needs with types only:
+TypeScript now checks that `system.createActor(machine)` provides the registry keys and actor types the machine needs. Previously, a machine that reads `model` could run in a system that declared only `cart`.
 
 ```ts
 const step = createSystem<{ model: typeof modelMachine }>()
   .setup()
   .createMachine({
-    /* system.get('model') is typed */
+    entry: ({ system }) => {
+      system?.get('model');
+    }
   });
 
 createSystem({ registry: { model: modelMachine } }).createActor(step); // ok

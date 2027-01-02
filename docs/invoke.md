@@ -82,7 +82,7 @@ invoke: {
 }
 ```
 
-Invokes on one state initialize in the order they are listed, so a mapper can read the snapshot of an actor listed before it. An actor listed later is already registered but has no snapshot yet, and calling `getSnapshot()` on it throws.
+Actors invoked by the same state initialize in declaration order. In an `input` function, `system.get('cart')` returns `undefined` until the cart has its first snapshot. `system.getAll()` also omits actors that are still initializing. List the cart first if another actor needs its initial total.
 
 ## Choosing the actor at runtime
 

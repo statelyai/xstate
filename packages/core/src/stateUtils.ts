@@ -1,3 +1,4 @@
+import { resolveInvokeInput } from './snapshotActorRef.ts';
 import { resolveRegisteredActorSource } from './actorSource.ts';
 import {
   assertMachineInvariants,
@@ -2061,7 +2062,7 @@ function microstep(
           // context patch, before resolving the queued sends and listeners.
           for (const { actor, input, effect } of pendingInvokes) {
             const resolvedInput = isFn(input)
-              ? input({
+              ? resolveInvokeInput(input, {
                   self: actorScope.self,
                   system: actorScope.system,
                   context: nextState.context,

@@ -2,7 +2,7 @@
 'xstate': patch
 ---
 
-In machines created with `setup(...)`, an invoke `src` function can now return different actors without a type error. `input` is checked against every actor the function can return:
+An invoke `src` function can now choose between actors registered with `setup(...)`. Previously, returning different keys could cause a type error. TypeScript checks `input` against every actor the function can return.
 
 ```ts
 setup({

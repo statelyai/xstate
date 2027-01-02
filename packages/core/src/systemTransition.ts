@@ -1,3 +1,4 @@
+import { visibleRegistryActor, registryActors } from './snapshotActorRef.ts';
 import { upgradeLegacySystemSnapshot } from './legacySnapshot.ts';
 import { createMachineSnapshot, isMachineSnapshot } from './State.ts';
 import { createDoneActorEvent, createErrorActorEvent } from './eventUtils.ts';
@@ -33,6 +34,13 @@ import type {
   TimerKey,
   LogicalTimer
 } from './types.ts';
+
+// A reserved handle has an address before its first snapshot is stored.
+const initializingSnapshot = Object.freeze({
+  status: 'active',
+  output: undefined,
+  error: undefined
+});
 
 /** Immutable definitions for a pure actor system. @experimental */
 export interface SystemLogic<TLogic extends AnyActorLogic = AnyActorLogic> {
@@ -629,6 +637,9 @@ class SystemReduction {
       get _parent() {
         return getParent();
       },
+      get _isInitializing() {
+        return getState()?.snapshot === initializingSnapshot;
+      },
       get _snapshot() {
         return getSnapshot();
       },
@@ -678,7 +689,7 @@ class SystemReduction {
       this.readingCommittedRegistry
         ? (this.committedRegistry ?? this.snapshot.registry)
         : this.snapshot.registry;
-    return {
+    const system = {
       createActorRef: (logic: AnyActorLogic, options: any) =>
         this.allocate(logic, options),
       initializeActorRef: (actor: AnyActor, input: unknown) =>
@@ -707,10 +718,11 @@ class SystemReduction {
       },
       get: (key: string) => {
         const ref = registryForRead()[key];
-        return ref && this.handle(ref);
+        return ref && visibleRegistryActor(system, this.handle(ref));
       },
       getAll: () =>
-        Object.fromEntries(
+        registryActors(
+          system,
           Object.entries(registryForRead()).map(([key, ref]) => [
             key,
             this.handle(ref)
@@ -728,6 +740,7 @@ class SystemReduction {
         }
       }
     };
+    return system;
   }
 
   private scope(
@@ -790,7 +803,7 @@ class SystemReduction {
       ...(options._relayRejections && parent && { relayRejections: true }),
       started: false,
       input: this.encode(options.input),
-      snapshot: { status: 'active', output: undefined, error: undefined }
+      snapshot: initializingSnapshot
     };
     if (options.registryKey && this.snapshot.registry[options.registryKey]) {
       throw new Error(
