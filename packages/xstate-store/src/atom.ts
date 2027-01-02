@@ -209,8 +209,49 @@ let notifyIndex = 0;
 let queuedEffectsLength = 0;
 let activeSub: SignalNode | undefined;
 const UNINITIALIZED: any = Symbol();
+let evaluationDepth = 0;
+// An unobserved source refreshes once per outermost evaluation, so evaluating
+// again always ends, even if every snapshot is different.
+let evaluationId = 0;
+let refreshCount = 0;
+
+/**
+ * Whether a source refreshed since `previousRefreshCount` and changed an atom
+ * that the getter of `atom` had already read.
+ */
+function isOutdated(atom: SignalNode, previousRefreshCount: number): boolean {
+  return (
+    refreshCount !== previousRefreshCount &&
+    !!(atom.flags & (ReactiveFlags.Dirty | ReactiveFlags.Pending))
+  );
+}
 
 function updateComputed(atom: SignalNode): boolean {
+  if (!evaluationDepth++) {
+    ++evaluationId;
+  }
+  const oldValue = atom._value;
+  try {
+    while (true) {
+      const previousRefreshCount = refreshCount;
+      try {
+        const changed = evaluateComputed(atom);
+        if (!isOutdated(atom, previousRefreshCount)) {
+          return changed;
+        }
+      } catch (error) {
+        if (!isOutdated(atom, previousRefreshCount)) {
+          throw error;
+        }
+      }
+      atom._value = oldValue;
+    }
+  } finally {
+    --evaluationDepth;
+  }
+}
+
+function evaluateComputed(atom: SignalNode): boolean {
   const prevSub = activeSub;
   activeSub = atom;
   ++cycle;
@@ -265,7 +306,12 @@ function purgeDeps(sub: SignalNode): void {
 
 function reconcileComputedInner(atom: SignalNode): void {
   const flags = atom.flags;
-  if (flags & ReactiveFlags.Dirty || checkDirty(atom.deps!, atom)) {
+  const previousRefreshCount = refreshCount;
+  if (
+    flags & ReactiveFlags.Dirty ||
+    checkDirty(atom.deps!, atom) ||
+    refreshCount !== previousRefreshCount
+  ) {
     if (updateComputed(atom)) {
       const subs = atom.subs;
       if (subs !== undefined) {
@@ -281,6 +327,9 @@ function reconcileComputed(atom: SignalNode): void {
   ++operationDepth;
   try {
     reconcileComputedInner(atom);
+    if (queuedEffectsLength > 0 && !notifyIndex && !evaluationDepth) {
+      flush();
+    }
   } finally {
     endOperation();
   }
@@ -381,11 +430,11 @@ export interface AsyncAtomOptions {
   signal: AbortSignal;
 }
 
-function notifySubscribers(subs: Link): void {
+function notifySubscribers(subs: Link, shouldFlush = true): void {
   ++operationDepth;
   try {
     propagateRoot(subs);
-    if (queuedEffectsLength > 0) {
+    if (shouldFlush && queuedEffectsLength > 0) {
       flush();
     }
   } finally {
@@ -396,16 +445,19 @@ function notifySubscribers(subs: Link): void {
 function updateNodeSnapshot<T>(
   node: SignalNode,
   nextValue: T,
-  compare: (previous: T, next: T) => boolean = Object.is
-): void {
+  compare: (previous: T, next: T) => boolean = Object.is,
+  shouldFlush?: boolean
+): boolean {
   // Settling changes the value without recollecting the getter's dependencies.
-  if (!compare(node._value, nextValue)) {
-    node._value = nextValue;
-    const subs = node.subs;
-    if (subs !== undefined) {
-      notifySubscribers(subs);
-    }
+  if (compare(node._value, nextValue)) {
+    return false;
   }
+  node._value = nextValue;
+  const subs = node.subs;
+  if (subs !== undefined) {
+    notifySubscribers(subs, shouldFlush);
+  }
+  return true;
 }
 
 function stopAndSettle(sub: SignalNode): void {
@@ -682,6 +734,7 @@ export function createSourceAtom<T>(
     compare
   );
   let initialized = false;
+  let lastEvaluationId = 0;
   let currentRun: object | undefined;
   let subscription: Subscription | undefined;
 
@@ -694,20 +747,28 @@ export function createSourceAtom<T>(
       activeSub = previous;
     }
   };
-  const refresh = (): void => {
+  const refresh = (shouldFlush?: boolean): boolean => {
     const value = readSnapshot();
     if (!initialized) {
       initialized = true;
       node._value = value;
-    } else {
-      updateNodeSnapshot(node, value, options?.compare);
+      return false;
     }
+    return updateNodeSnapshot(node, value, options?.compare, shouldFlush);
   };
 
   const get = (): T =>
     atomOperation(() => {
       if (!currentRun) {
-        refresh();
+        if (activeSub === undefined || !evaluationDepth) {
+          refresh();
+        } else if (lastEvaluationId !== evaluationId) {
+          // Notify after the evaluation, when the atoms are up to date.
+          if (refresh(false)) {
+            ++refreshCount;
+          }
+          lastEvaluationId = evaluationId;
+        }
       }
       if (activeSub !== undefined) {
         link(node, activeSub, cycle);

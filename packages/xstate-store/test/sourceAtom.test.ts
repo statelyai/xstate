@@ -56,6 +56,120 @@ it('refreshes unobserved source reads', () => {
   expect(source.subscribe).not.toHaveBeenCalled();
 });
 
+it('does not mix old and new values when reading a source refreshes it', () => {
+  const dark = externalSource(false);
+  const theme = createAtom(() => (dark.atom.get() ? 'dark' : 'light'));
+  const label = createAtom(() => `${theme.get()} ${dark.atom.get()}`);
+  expect(theme.get()).toBe('light');
+
+  dark.set(true);
+
+  expect(label.get()).toBe('dark true');
+  expect(label.get()).toBe('dark true');
+});
+
+it('retries a getter that throws on a mix of old and new values', () => {
+  const user = externalSource<{ name: string } | null>(null);
+  const isLoggedIn = createAtom(() => user.atom.get() !== null);
+  const name = createAtom(() => {
+    const loggedIn = isLoggedIn.get();
+    if ((user.atom.get() !== null) !== loggedIn) {
+      throw new Error('mixed');
+    }
+    return user.atom.get()?.name ?? 'nobody';
+  });
+  expect(isLoggedIn.get()).toBe(false);
+
+  user.set({ name: 'Ann' });
+
+  expect(name.get()).toBe('Ann');
+});
+
+it('subscribes to sources that are only read after another source refreshed', () => {
+  const online = externalSource(false);
+  const user = externalSource('Ann');
+  const profile = createAtom(() =>
+    online.atom.get() ? user.atom.get() : 'nobody'
+  );
+  const label = createAtom(() => `${profile.get()} ${online.atom.get()}`);
+  expect(profile.get()).toBe('nobody');
+  online.set(true);
+
+  const log = vi.fn();
+  label.subscribe(log);
+  expect(user.listeners.size).toBe(1);
+  user.set('Bob');
+
+  expect(log.mock.calls).toEqual([['Bob true']]);
+});
+
+it('updates a derived atom when a source refreshes without changing its other dependency', () => {
+  const source = externalSource(3);
+  const offset = createAtom(1);
+  const sum = createAtom(() => offset.get() + source.atom.get());
+  const total = createAtom(() => source.atom.get() + sum.get());
+  expect(total.get()).toBe(7);
+
+  source.set(0);
+  offset.set(4);
+
+  expect(total.get()).toBe(4);
+});
+
+it('notifies every subscriber when a source refreshes during an update', () => {
+  const source = externalSource(5);
+  const isOpen = createAtom(false);
+  const doubled = createAtom(() => source.atom.get() * 2);
+  const label = createAtom(() => (isOpen.get() ? source.atom.get() : 0));
+  expect(doubled.get()).toBe(10);
+  const first = vi.fn();
+  const second = vi.fn();
+  label.subscribe(first);
+  label.subscribe(second);
+  source.set(4);
+
+  isOpen.set(true);
+
+  expect(first.mock.calls).toEqual([[4]]);
+  expect(second.mock.calls).toEqual([[4]]);
+});
+
+it('notifies subscribers of a source without a listener when a derived read refreshes it', () => {
+  let value = 1;
+  const source = createSourceAtom({
+    getSnapshot: () => value,
+    subscribe: () => {
+      throw new Error('unavailable');
+    }
+  });
+  const isOpen = createAtom(false);
+  const label = createAtom(() => (isOpen.get() ? source.get() : 0));
+  const log = vi.fn();
+  const subscription = label.subscribe(log);
+  expect(() => isOpen.set(true)).toThrow('unavailable');
+  expect(log.mock.calls).toEqual([[1]]);
+
+  value = 2;
+  const doubled = createAtom(() => source.get() * 2);
+  expect(() => doubled.get()).toThrow('unavailable');
+
+  expect(log.mock.calls).toEqual([[1], [2]]);
+  subscription.unsubscribe();
+});
+
+it('finishes reading a source that is different every time', () => {
+  let value = 0;
+  const clock = createSourceAtom({
+    getSnapshot: () => ++value,
+    subscribe: () => () => {}
+  });
+  const seconds = createAtom(() => clock.get());
+  const label = createAtom(() => seconds.get() - clock.get());
+  seconds.get();
+
+  expect(label.get()).toBe(0);
+});
+
 it('does not activate through unobserved derived reads', () => {
   const source = externalSource(1);
   const derived = createAtom(() => source.atom.get() * 2);
