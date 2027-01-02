@@ -1,5 +1,6 @@
 import isDevelopment from '#is-development';
 import { StandardSchemaV1 } from './schema.ts';
+import { PERSIST_REHYDRATE_EVENT_TYPE } from './store.ts';
 import {
   EventObject,
   EventPayloadMap,
@@ -124,7 +125,11 @@ function validateEvent(
     : undefined;
 
   if (!schema) {
-    if (eventTypesSet?.has(event.type) || unknownEvents !== 'throw') {
+    if (
+      eventTypesSet?.has(event.type) ||
+      event.type === PERSIST_REHYDRATE_EVENT_TYPE ||
+      unknownEvents !== 'throw'
+    ) {
       return;
     }
 
