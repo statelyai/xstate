@@ -9,6 +9,49 @@ import type { ActorSystemRuntime } from './system.ts';
 import type { AnyActor, Snapshot } from './types.ts';
 import { fail, isFn } from './utils.ts';
 
+// Entry can send to reserved refs, but invoke input needs a readable snapshot.
+// Scope the filter to the mapper so reservations and system identity stay intact.
+let inputSystem: object | undefined;
+
+/** @internal */
+export function resolveInvokeInput<T extends { system: object }>(
+  mapper: (args: T) => unknown,
+  args: T
+): unknown {
+  const previous = inputSystem;
+  inputSystem = args.system;
+  try {
+    return mapper(args);
+  } finally {
+    inputSystem = previous;
+  }
+}
+
+/** @internal */
+export function visibleRegistryActor(
+  system: object,
+  actor: AnyActor | undefined
+): AnyActor | undefined {
+  return inputSystem === system && actor?._isInitializing ? undefined : actor;
+}
+
+/** @internal */
+export function registryActors(
+  system: object,
+  entries: Iterable<readonly [PropertyKey, AnyActor | undefined]>
+) {
+  const actors: Record<PropertyKey, AnyActor | undefined> =
+    Object.fromEntries(entries);
+  if (inputSystem === system) {
+    for (const key of Reflect.ownKeys(actors)) {
+      if (actors[key]?._isInitializing) {
+        delete actors[key];
+      }
+    }
+  }
+  return actors;
+}
+
 /** @internal */
 export function assertRegistryKeyAvailable(
   key: PropertyKey,
@@ -315,8 +358,9 @@ export function createSnapshotSystem(
           readingCommitted = previous;
         }
       },
-      get: (registryKey: PropertyKey) => keysForRead().get(registryKey),
-      getAll: () => Object.fromEntries(keysForRead()),
+      get: (registryKey: PropertyKey) =>
+        visibleRegistryActor(system, keysForRead().get(registryKey)),
+      getAll: () => registryActors(system, keysForRead()),
       onEmitted: (listener: Parameters<AnyActor['system']['onEmitted']>[0]) =>
         rootSystem.onEmitted.call(execution(), listener),
       _notifyEmitted: (

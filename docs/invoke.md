@@ -51,7 +51,7 @@ Invoke a payment actor for the `authorizing` state. Spawn one upload actor per s
 | --- | --- |
 | `src` | Required. The [actor logic](actor-logic.md) to run: a logic value, the name of logic registered in `actors`, or a function that returns either. |
 | `id` | Identifier for the child. Defaults to `<stateId>:<index>`, such as `loading:0` for the first invoke of state `loading`. |
-| `input` | [Input](input-output.md) for the child: a value, or a function of `{ context, event, self }`. Required when the logic's input type excludes `undefined`, for example when it declares `schemas.input`. |
+| `input` | [Input](input-output.md) for the child: a value, or a function of `{ context, event, self, system }`. Required when the logic's input type excludes `undefined`, for example when it declares `schemas.input`. |
 | `registryKey` | Registers the child in the [actor registry](systems.md) under that key. |
 | `timeout` | Milliseconds, or a function of `{ context, event }` returning milliseconds. |
 | `onTimeout` | Transition taken when `timeout` elapses. Required when `timeout` is set. |
@@ -70,6 +70,62 @@ invoke: [
 ```
 
 An input mapper receives the parent machine's typed `context` and `event`, including when a registered actor accepts `unknown` or `any` input. Actors with a specific input type still check both static inputs and mapper return values.
+
+The mapper's `system` is the parent's [actor system](systems.md), typed when the machine comes from `createSystem(...).setup(...)`. Use it to read a registered actor without capturing the system in a closure:
+
+```ts
+invoke: {
+  src: 'pricing',
+  input: ({ system }) => ({
+    total: system.get('cart')?.getSnapshot().context.total ?? 0
+  })
+}
+```
+
+Actors invoked by the same state initialize in declaration order. In an `input` function, `system.get('cart')` returns `undefined` until the cart has its first snapshot. `system.getAll()` also omits actors that are still initializing. List the cart first if another actor needs its initial total.
+
+## Choosing the actor at runtime
+
+Pass a function as `src` to choose the actor when the state is entered. Register the actors and return a key:
+
+```ts
+const s = setup({
+  schemas: {
+    context: types<{
+      steps: Array<'address' | 'payment'>;
+      index: number;
+    }>()
+  },
+  actors: { address: addressMachine, payment: paymentMachine }
+});
+
+const machine = s.createMachine({
+  context: { steps: ['address', 'payment'], index: 0 },
+  initial: 'step',
+  states: {
+    step: {
+      invoke: {
+        id: 'step',
+        src: ({ context }) => context.steps[context.index],
+        onDone: { target: 'done' }
+      }
+    },
+    done: { type: 'final' }
+  }
+});
+```
+
+`input` must be accepted by every actor the function can return. Unregistered logic that takes `input` needs to be registered when the setup already registers other actors.
+
+When a setup registers several actors, TypeScript cannot infer the `onDone` arguments from a `src` function unless the invoke has an `id` whose type in `schemas.children` matches only one of them. Otherwise, annotate the arguments when `onDone` is a function. The annotation is checked against the registered actors' outputs:
+
+```ts
+onDone: ({ output }: { output: { total: number } }) => ({ target: 'done' });
+```
+
+Return a key or registered logic rather than unregistered logic if you [persist](persist-and-restore-actors.md) the machine: a child whose `src` function returned unregistered logic cannot be restored.
+
+`id` and `registryKey` are fixed. To choose those at runtime, [spawn](spawn.md) the child in `entry` and stop it in `exit`.
 
 ## Entry ordering
 

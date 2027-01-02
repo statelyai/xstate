@@ -56,6 +56,8 @@ import {
   ErrorFrom,
   ErrorActorEvent,
   SystemRegistry,
+  SystemActorMap,
+  SystemRuntime,
   RegistryKeyForLogic,
   ActorOptions,
   Observer,
@@ -506,27 +508,11 @@ export type SystemConfig<TSystemRegistry extends SystemRegistry> = {
   onEmitted?: Parameters<AnyActorSystem['onEmitted']>[0];
 };
 
-/** @public */
-export type SystemActorMap<TSystemRegistry extends SystemRegistry> = {
-  [K in keyof TSystemRegistry & string]: ActorRefFrom<TSystemRegistry[K]>;
-};
-
 type MachineIdentity<TConfig> = {
   readonly id: TConfig extends { id: infer TId extends string } ? TId : '';
   readonly version: TConfig extends { version: infer TVersion extends string }
     ? TVersion
     : undefined;
-};
-
-/** @public */
-export type SystemRuntime<TSystemRegistry extends SystemRegistry> = Omit<
-  AnyActorSystem,
-  'get' | 'getAll'
-> & {
-  get<K extends keyof SystemActorMap<TSystemRegistry> & string>(
-    key: K
-  ): SystemActorMap<TSystemRegistry>[K] | undefined;
-  getAll(): Partial<SystemActorMap<TSystemRegistry>>;
 };
 
 type LogicMatchesRegistryKey<TLogic, TSystemLogic> =
@@ -552,7 +538,12 @@ type RegistryKeyMatchesSrc<
     ? LogicMatchesRegistryKey<TActorMap[TSrc], TSystemRegistry[TKey]>
     : TSrc extends AnyActorLogic
       ? LogicMatchesRegistryKey<TSrc, TSystemRegistry[TKey]>
-      : true
+      : // A resolver function: every actor it can return must match the key.
+        TSrc extends (...args: any[]) => infer TResult
+        ? [0] extends [1 & TResult]
+          ? true
+          : RegistryKeyMatchesSrc<TKey, TResult, TSystemRegistry, TActorMap>
+        : true
   : false;
 
 type ValidateSystemInvoke<
@@ -4386,7 +4377,14 @@ export type CreateInvokeConfig<
 > = CreatedInvokeId<NoInfer<TLogic>, TChildren> &
   CreatedInvokeInput<
     TLogic,
-    InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TStateInput>
+    InvokeInputArgs<
+      TContext,
+      TEvent,
+      TEmitted,
+      TChildren,
+      TStateInput,
+      TSystemRegistry
+    >
   > &
   Omit<
     Next_InvokeConfigBase<
@@ -4559,7 +4557,14 @@ export type CreateAsyncInvokeConfig<
       unknown,
       AsyncInvokeSchemaOutput<NoInfer<TInputSchema>, NonReducibleUnknown>
     >,
-    InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TStateInput>
+    InvokeInputArgs<
+      TContext,
+      TEvent,
+      TEmitted,
+      TChildren,
+      TStateInput,
+      TSystemRegistry
+    >
   > &
   Omit<
     Next_InvokeConfigBase<
@@ -5979,7 +5984,8 @@ export interface SetupReturn<
           MergeSourceMaps<TSetupDelayMap, TDelayMap>
         >,
         SetupInternalEvents<TSchemas, TInternalEventSchemaMap>,
-        SetupTransitionMeta<TSchemas, TMetaSchema, TTransitionMetaSchema>
+        SetupTransitionMeta<TSchemas, TMetaSchema, TTransitionMetaSchema>,
+        string extends keyof TSystemRegistry ? {} : TSystemRegistry
       > &
         MachineIdentity<TConfig>;
 
@@ -6376,9 +6382,68 @@ type SystemActorOptions<
   registryKey?: RegistryKeyForLogic<TLogic, TSystemRegistry>;
 };
 
+/** Keys a machine's own registry declares that a system does not satisfy. */
+type UnsatisfiedKeys<TNeeded, TSystemRegistry> = [TSystemRegistry] extends [
+  TNeeded
+]
+  ? never
+  : {
+      [K in keyof TNeeded & string]: K extends keyof TSystemRegistry
+        ? [TSystemRegistry[K]] extends [TNeeded[K]]
+          ? never
+          : TSystemRegistry[K] extends AnyActorLogic
+            ? TNeeded[K] extends AnyActorLogic
+              ? ActorRefFrom<TSystemRegistry[K]> extends ActorRefFrom<
+                  TNeeded[K]
+                >
+                ? never
+                : K
+              : never
+            : K
+        : K;
+    }[keyof TNeeded & string];
+
+/** Unsatisfied keys of a machine and of the machines in its `actors`. */
+type UnsatisfiedRegistryKeys<TLogic, TSystemRegistry> = [0] extends [1 & TLogic]
+  ? never
+  : TLogic extends {
+        _systemRegistry: infer TNeeded;
+        _actorMap: infer TActorMap;
+      }
+    ?
+        | ([0] extends [1 & TNeeded]
+            ? never
+            : UnsatisfiedKeys<TNeeded, TSystemRegistry>)
+        | (string extends keyof TActorMap
+            ? never
+            : {
+                [K in keyof TActorMap & string]: UnsatisfiedRegistryKeys<
+                  TActorMap[K],
+                  TSystemRegistry
+                >;
+              }[keyof TActorMap & string])
+    : never;
+
+/**
+ * Rejects a machine whose declared registry the system does not satisfy. A
+ * system without a declared registry is not checked.
+ */
+type ValidateSystemRegistry<TLogic, TSystemRegistry> = [
+  keyof TSystemRegistry
+] extends [never]
+  ? unknown
+  : [UnsatisfiedRegistryKeys<TLogic, TSystemRegistry>] extends [never]
+    ? unknown
+    : {
+        _systemRegistry: `This machine needs a compatible '${UnsatisfiedRegistryKeys<
+          TLogic,
+          TSystemRegistry
+        >}' in the system's registry.`;
+      };
+
 type SystemBuilder<TSystemRegistry extends SystemRegistry> = {
   createActor<TLogic extends AnyActorLogic>(
-    logic: TLogic,
+    logic: TLogic & ValidateSystemRegistry<TLogic, TSystemRegistry>,
     ...[options]: [RequiredActorOptionsKeys<TLogic>] extends [never]
       ? [options?: SystemActorOptions<TLogic, TSystemRegistry>]
       : [
@@ -6481,7 +6546,7 @@ export function createSystem<const TSystemRegistry extends SystemRegistry = {}>(
     onRejectedEvent(listener) {
       return subscribeToSystem((system) => system.onRejectedEvent(listener));
     },
-    setup: setup as SetupFunction<TSystemRegistry>
+    setup: setup as unknown as SetupFunction<TSystemRegistry>
   };
 }
 

@@ -52,6 +52,7 @@ import {
   Values,
   AnyStateNode,
   SystemRegistry,
+  SystemRuntime,
   TimeoutEvent,
   RequiredLogicInput
 } from './types';
@@ -59,6 +60,7 @@ import type {
   Compute,
   DoNotInfer,
   IsNever,
+  IsUnion,
   NonReducibleUnknown,
   SingleOrArray
 } from './typeUtils.ts';
@@ -584,11 +586,13 @@ export type InvokeInputArgs<
   TEvent extends EventObject,
   TEmitted extends EventObject,
   TChildren extends Record<string, AnyActorRef | undefined>,
-  TInput = undefined
+  TInput = undefined,
+  TSystemRegistry extends SystemRegistry = SystemRegistry
 > = {
   context: TContext;
   event: TEvent;
   input: TInput;
+  system: SystemRuntime<TSystemRegistry>;
   self: ActorSelf<
     MachineSnapshot<
       TContext,
@@ -629,14 +633,20 @@ export type ChildCompletionEvents<
       }>
     : never;
 
+// Distributes: when `src` can return several actors, each must match the child.
 type ChildIdForLogic<
   TLogic extends AnyActorLogic,
   TChildren extends Record<string, AnyActorRef | undefined>
 > =
   HasExplicitChildren<TChildren> extends true
     ? Values<{
-        [K in keyof TChildren &
-          string]: ActorRefFrom<TLogic> extends NonNullable<TChildren[K]>
+        [K in keyof TChildren & string]: [
+          TLogic extends AnyActorLogic
+            ? ActorRefFrom<TLogic> extends NonNullable<TChildren[K]>
+              ? true
+              : false
+            : never
+        ] extends [true]
           ? K
           : never;
       }>
@@ -749,24 +759,83 @@ type InlineInvokeInput<
   TEmitted extends EventObject,
   TChildren extends Record<string, AnyActorRef | undefined>,
   TActorMap extends Sources['actors'],
-  TInput = undefined
+  TInput = undefined,
+  TSystemRegistry extends SystemRegistry = SystemRegistry
 > = [keyof TActorMap & string] extends [never]
   ?
       | ((
-          args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
+          args: InvokeInputArgs<
+            TContext,
+            TEvent,
+            TEmitted,
+            TChildren,
+            TInput,
+            TSystemRegistry
+          >
         ) => unknown)
       | NonReducibleUnknown
   : string extends keyof TActorMap
     ?
         | ((
-            args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
+            args: InvokeInputArgs<
+              TContext,
+              TEvent,
+              TEmitted,
+              TChildren,
+              TInput,
+              TSystemRegistry
+            >
           ) => unknown)
         | NonReducibleUnknown
     :
         | ((
-            args: InvokeInputArgs<TContext, TEvent, TEmitted, TChildren, TInput>
+            args: InvokeInputArgs<
+              TContext,
+              TEvent,
+              TEmitted,
+              TChildren,
+              TInput,
+              TSystemRegistry
+            >
           ) => never)
         | NonReducibleUnknown;
+
+/**
+ * A `src` function returning unregistered logic. With registered sources, such
+ * functions belong to `DynamicInvokeConfig`, which keeps
+ * `input` checked.
+ */
+type InlineInvokeSrcFunction<
+  TContext extends MachineContext,
+  TEvent extends EventObject,
+  TActorMap extends Sources['actors'],
+  TLogic
+> = [keyof TActorMap & string] extends [never]
+  ? (args: InvokeSrcArgs<TContext, TEvent, TActorMap>) => TLogic
+  : never;
+
+type SourceInputs<TActorMap extends Sources['actors']> = {
+  [J in keyof TActorMap & string]: InputFrom<TActorMap[J]>;
+};
+
+// An `any` input only guarantees compatibility with unknown inputs.
+type CheckedInput<T> = 0 extends 1 & T ? unknown : T;
+
+/** Skip pairwise comparisons when every source accepts the same inputs. */
+type SourcesAcceptingInputOf<
+  TActorMap extends Sources['actors'],
+  K extends keyof TActorMap & string,
+  TInputs extends SourceInputs<TActorMap> = SourceInputs<TActorMap>
+> =
+  Record<keyof TInputs, CheckedInput<Values<TInputs>>> extends TInputs
+    ? keyof TActorMap & string
+    : Values<{
+        [J in keyof TActorMap & string]: [CheckedInput<TInputs[K]>] extends [
+          TInputs[J]
+        ]
+          ? J
+          : never;
+      }>;
 
 type InlineChildInvokeConfig<
   TContext extends MachineContext,
@@ -820,14 +889,22 @@ type InlineChildInvokeConfig<
       TInput
     >;
     id: K;
-    src: LogicForChildRef<TChildren[K]>;
+    src:
+      | LogicForChildRef<TChildren[K]>
+      | InlineInvokeSrcFunction<
+          TContext,
+          TEvent,
+          TActorMap,
+          LogicForChildRef<TChildren[K]>
+        >;
     input?: InlineInvokeInput<
       TContext,
       TEvent,
       TEmitted,
       TChildren,
       TActorMap,
-      TInput
+      TInput,
+      TSystemRegistry
     >;
   };
 }>;
@@ -898,16 +975,248 @@ type InlineInvokeConfig<
           TRejection,
           TInput
         >;
-        src: AnyActorLogic;
+        src:
+          | AnyActorLogic
+          | InlineInvokeSrcFunction<TContext, TEvent, TActorMap, AnyActorLogic>;
         input?: InlineInvokeInput<
           TContext,
           TEvent,
           TEmitted,
           TChildren,
           TActorMap,
-          TInput
+          TInput,
+          TSystemRegistry
         >;
       };
+
+// Symbol-keyed, so editors do not suggest the key.
+declare const unsatisfiable: unique symbol;
+
+// Unsatisfiable rather than `undefined`: a unit type would make `input` a
+// discriminant and drop contextual typing from the other invoke branches.
+// Errors show this name: register the logic in `actors` to give it `input`.
+interface UnregisteredLogicInput {
+  [unsatisfiable]: never;
+}
+
+/** Distributes, so a child declared as several refs accepts logic for each. */
+type LogicForEachChildRef<TActorRef> = TActorRef extends unknown
+  ? LogicForChildRef<TActorRef>
+  : never;
+
+/** Keys among `TKeys` whose actors match the child declared as `TChildRef`. */
+type SourcesMatchingChild<
+  TActorMap extends Sources['actors'],
+  TKeys extends keyof TActorMap,
+  TChildRef
+> = TKeys extends unknown
+  ? ActorRefFrom<TActorMap[TKeys]> extends NonNullable<TChildRef>
+    ? TKeys
+    : never
+  : never;
+
+// Has no call signature, so it leaves callback inference to other branches.
+interface HandledByRegisteredBranch {
+  [unsatisfiable]: never;
+}
+
+/**
+ * With fewer than two `TKeys`, a registered branch already types the invoke,
+ * and a second callback signature here would lose its `event.output` inference.
+ * The check is per property: a conditional around the whole branch would stay
+ * unresolved in generic functions and drop inference there.
+ */
+type DynamicInvokeHandlers<TBase, TKeys> = {
+  [P in keyof TBase]: P extends 'onDone' | 'onError'
+    ? true extends IsUnion<TKeys>
+      ? TBase[P]
+      : HandledByRegisteredBranch
+    : TBase[P];
+};
+
+/**
+ * An invoke whose `src` function returns one of `TKeys`, with `input` accepted
+ * by source `K`.
+ */
+type DynamicInvokeBranch<
+  TContext extends MachineContext,
+  TEvent extends EventObject,
+  TEmitted extends EventObject,
+  TChildren extends Record<string, AnyActorRef | undefined>,
+  TActionMap extends Sources['actions'],
+  TActorMap extends Sources['actors'],
+  TGuardMap extends Sources['guards'],
+  TDelayMap extends Sources['delays'],
+  TMeta extends MetaObject,
+  TSystemRegistry extends SystemRegistry,
+  TInput,
+  TRejection extends EventObject,
+  K extends keyof TActorMap,
+  TKeys extends keyof TActorMap,
+  TId
+> = DynamicInvokeHandlers<
+  Next_InvokeConfigBase<
+    TContext,
+    TEvent,
+    TEmitted,
+    TChildren,
+    TActionMap,
+    TActorMap,
+    TGuardMap,
+    TDelayMap,
+    TMeta,
+    TSystemRegistry,
+    DoneActorEvent<OutputFrom<TActorMap[TKeys]>>,
+    ErrorActorEvent<ErrorFrom<TActorMap[TKeys]>>,
+    TRejection,
+    RejectionActorEvent<
+      RejectionFromLogic<TActorMap[TKeys]>,
+      EventFromLogic<TActorMap[TKeys]>
+    >,
+    TInput
+  >,
+  TKeys
+> & {
+  src: (
+    args: InvokeSrcArgs<TContext, TEvent, TActorMap>
+  ) => TKeys | TActorMap[TKeys];
+  input?:
+    | ((
+        args: InvokeInputArgs<
+          TContext,
+          TEvent,
+          TEmitted,
+          TChildren,
+          TInput,
+          TSystemRegistry
+        >
+      ) => InputFrom<TActorMap[K]>)
+    | ([unknown] extends [InputFrom<TActorMap[K]>]
+        ? NonReducibleUnknown
+        : InputFrom<TActorMap[K]>);
+} & TId;
+
+/**
+ * Invoke config whose `src` function chooses between several actors. Registered
+ * sources are grouped by the input they accept, so `input` stays checked
+ * against every source the function can return. Unregistered logic has no
+ * declared input to check, so it cannot take `input` here.
+ */
+type DynamicInvokeConfig<
+  TContext extends MachineContext,
+  TEvent extends EventObject,
+  TEmitted extends EventObject,
+  TChildren extends Record<string, AnyActorRef | undefined>,
+  TActionMap extends Sources['actions'],
+  TActorMap extends Sources['actors'],
+  TGuardMap extends Sources['guards'],
+  TDelayMap extends Sources['delays'],
+  TMeta extends MetaObject,
+  TSystemRegistry extends SystemRegistry,
+  TInput = undefined,
+  TRejection extends EventObject = EventObject
+> =
+  | (IsUnion<keyof TActorMap & string> extends true
+      ? {
+          [K in keyof TActorMap & string]:
+            | DynamicInvokeBranch<
+                TContext,
+                TEvent,
+                TEmitted,
+                TChildren,
+                TActionMap,
+                TActorMap,
+                TGuardMap,
+                TDelayMap,
+                TMeta,
+                TSystemRegistry,
+                TInput,
+                TRejection,
+                K,
+                SourcesAcceptingInputOf<TActorMap, K>,
+                HasExplicitChildren<TChildren> extends true
+                  ? { id?: undefined }
+                  : { id?: string }
+              >
+            // With an `id` declared in `schemas.children`, the function can only
+            // return sources that match that child.
+            | (HasExplicitChildren<TChildren> extends true
+                ? Values<{
+                    [C in keyof TChildren & string]: DynamicInvokeBranch<
+                      TContext,
+                      TEvent,
+                      TEmitted,
+                      TChildren,
+                      TActionMap,
+                      TActorMap,
+                      TGuardMap,
+                      TDelayMap,
+                      TMeta,
+                      TSystemRegistry,
+                      TInput,
+                      TRejection,
+                      K,
+                      SourcesMatchingChild<
+                        TActorMap,
+                        SourcesAcceptingInputOf<TActorMap, K>,
+                        TChildren[C]
+                      >,
+                      { id: C }
+                    >;
+                  }>
+                : never);
+        }[keyof TActorMap & string]
+      : never)
+  | ([keyof TActorMap & string] extends [never]
+      ? never
+      : Omit<
+          Next_InvokeConfigBase<
+            TContext,
+            TEvent,
+            TEmitted,
+            TChildren,
+            TActionMap,
+            TActorMap,
+            TGuardMap,
+            TDelayMap,
+            TMeta,
+            TSystemRegistry,
+            DoneActorEvent,
+            ErrorActorEvent,
+            TRejection,
+            RejectionActorEvent,
+            TInput
+          >,
+          'onDone'
+        > & {
+          onDone?: InlineInvokeOnDone<
+            TContext,
+            TEvent,
+            TEmitted,
+            TActionMap,
+            TActorMap,
+            TGuardMap,
+            TDelayMap,
+            TMeta,
+            TChildren,
+            TRejection,
+            TInput
+          >;
+          input?: UnregisteredLogicInput;
+        } & (HasExplicitChildren<TChildren> extends true
+            ? Values<{
+                [C in keyof TChildren & string]: {
+                  id: C;
+                  src: (
+                    args: InvokeSrcArgs<TContext, TEvent, TActorMap>
+                  ) => LogicForEachChildRef<NonNullable<TChildren[C]>>;
+                };
+              }>
+            : {
+                src: (
+                  args: InvokeSrcArgs<TContext, TEvent, TActorMap>
+                ) => AnyActorLogic;
+              }));
 
 /**
  * Invoke config. A union of:
@@ -916,6 +1225,7 @@ type InlineInvokeConfig<
  *   where `src` — a key, the logic itself, or a resolver function returning
  *   either — is correlated with `input`, so static and mapped inputs typecheck
  *   against that logic's input type.
+ * - Branches for a resolver function that chooses between several actors.
  * - A branch for inline (unregistered) actor logic values, whose `input` cannot
  *   be correlated (the config is not generic over inline logic).
  *
@@ -987,7 +1297,8 @@ export type Next_InvokeConfig<
                 TEvent,
                 TEmitted,
                 TChildren,
-                TInput
+                TInput,
+                TSystemRegistry
               >
             ) => unknown)
           | NonReducibleUnknown;
@@ -1022,7 +1333,8 @@ export type Next_InvokeConfig<
                     TEvent,
                     TEmitted,
                     TChildren,
-                    TInput
+                    TInput,
+                    TSystemRegistry
                   >
                 ) => InputFrom<TActorMap[K]>)
               | ([unknown] extends [InputFrom<TActorMap[K]>]
@@ -1042,6 +1354,20 @@ export type Next_InvokeConfig<
                 }
             );
         }[keyof TActorMap & string]
+      | DynamicInvokeConfig<
+          TContext,
+          TEvent,
+          TEmitted,
+          TChildren,
+          TActionMap,
+          TActorMap,
+          TGuardMap,
+          TDelayMap,
+          TMeta,
+          TSystemRegistry,
+          TInput,
+          TRejection
+        >
       | InlineInvokeConfig<
           TContext,
           TEvent,
@@ -2334,9 +2660,7 @@ type InvokeMissesRequiredInput<TInvoke, TActorMap> = [0] extends [1 & TInvoke]
       : [Extract<keyof TInvoke, symbol>] extends [never]
         ? [InvokeSrcLogic<TSrc, TActorMap>] extends [never]
           ? false
-          : [RequiredLogicInput<InvokeSrcLogic<TSrc, TActorMap>>] extends [
-                never
-              ]
+          : [RequiredInputOf<InvokeSrcLogic<TSrc, TActorMap>>] extends [never]
             ? false
             : true
         : false
@@ -2348,9 +2672,15 @@ type InvokeInputValue<TInvoke> = TInvoke extends { input: infer TInput }
     : TInput
   : undefined;
 
+// Distributes, so one actor that requires input is enough when `src` can
+// return several.
+type RequiredInputOf<TLogic> = TLogic extends AnyActorLogic
+  ? RequiredLogicInput<TLogic>
+  : never;
+
 type RequiresInput<TLogic> = [TLogic] extends [never]
   ? false
-  : [RequiredLogicInput<TLogic & AnyActorLogic>] extends [never]
+  : [RequiredInputOf<TLogic>] extends [never]
     ? false
     : true;
 

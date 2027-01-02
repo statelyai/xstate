@@ -89,6 +89,7 @@ import type {
   StateValue,
   StateSchema,
   SnapshotStatus,
+  SystemRegistry,
   AnyStateNode
 } from './types.ts';
 import type { Equals, IsAny } from './typeUtils.ts';
@@ -304,7 +305,8 @@ export class StateMachine<
   TGuardMap extends Sources['guards'],
   TDelayMap extends Sources['delays'],
   TInternalEvent extends EventObject = never,
-  TTransitionMeta extends MetaObject = TMeta
+  TTransitionMeta extends MetaObject = TMeta,
+  TSystemRegistry extends SystemRegistry = {}
 > implements ActorLogic<
   MachineSnapshot<
     TContext,
@@ -347,6 +349,11 @@ export class StateMachine<
   readonly _actionMap!: TActionMap;
   readonly _actorMap!: TActorMap;
   readonly _stateSchema!: TConfig;
+  /**
+   * The registry declared by the `createSystem(...)` whose `setup` made this
+   * machine. `system.createActor(...)` checks it against its own registry.
+   */
+  readonly _systemRegistry!: TSystemRegistry;
 
   /** The machine's own version. */
   public version: TConfig extends { version: infer TVersion extends string }
@@ -517,7 +524,8 @@ export class StateMachine<
     TGuardMap,
     TDelayMap,
     TInternalEvent,
-    TTransitionMeta
+    TTransitionMeta,
+    TSystemRegistry
   > {
     const merged = {} as Sources;
     for (const k of SOURCE_KEYS) {
@@ -543,7 +551,8 @@ export class StateMachine<
       TGuardMap,
       TDelayMap,
       TInternalEvent,
-      TTransitionMeta
+      TTransitionMeta,
+      TSystemRegistry
     >;
     // Providing sources does not change the serializable definition.
     provided._json = this._json;

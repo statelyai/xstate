@@ -27,6 +27,8 @@ import { addSub, isFn, isStr, noop, toObserver } from './utils.ts';
 import { reportUnhandledError } from './reportUnhandledError.ts';
 import { attachAmbientInspector } from './inspectionAmbient.ts';
 import {
+  visibleRegistryActor,
+  registryActors,
   assertRegistryKeyAvailable,
   markSystemSnapshotDirty,
   isStoppedRegistryActor
@@ -1004,11 +1006,13 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
   public get<K extends keyof T['actors']>(
     registryKey: K
   ): T['actors'][K] | undefined {
-    return this.getRegistryActor(registryKey) as T['actors'][K] | undefined;
+    return visibleRegistryActor(this, this.getRegistryActor(registryKey)) as
+      | T['actors'][K]
+      | undefined;
   }
 
   public getAll(): Partial<T['actors']> {
-    return Object.fromEntries(this._peekKeyedActors() ?? []) as Partial<
+    return registryActors(this, this._peekKeyedActors() ?? []) as Partial<
       T['actors']
     >;
   }
