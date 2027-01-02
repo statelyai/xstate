@@ -709,6 +709,13 @@ function persistEventFromLogic<
       // Delegate to wrapped logic
       const result = logic.transition(snapshot, event);
       const [nextSnapshot, effects] = result;
+      if (
+        result._allowed === false &&
+        nextSnapshot === snapshot &&
+        (event.type === 'undo' || event.type === 'redo')
+      ) {
+        return result;
+      }
       // Skipped edits can change the result without clearing the redo stack.
       let synced = redo?.compare(nextSnapshot.context, redo.expected)
         ? redo.history
@@ -730,38 +737,61 @@ function persistEventFromLogic<
       const revision = (snapshot[PERSIST_REVISION] ?? 0) + 1;
       const persistMeta = snapshot._persist ?? { hydrated: false };
 
-      // Don't write to storage until hydrated
-      if (!persistMeta.hydrated) {
-        return createTransitionResult(
-          {
-            ...nextSnapshot,
-            [PERSIST_REVISION]: revision,
-            [PERSIST_HISTORY_VERSION]: snapshotHistoryVersion,
-            _persistEvents: prevEvents,
-            _persistCheckpoint: prevCheckpoint,
-            _persist: persistMeta,
-            [PERSIST_INTERNALS]: internals
-          },
-          effects,
-          result._allowed
-        );
-      }
-
       // Append event to persisted list
       let nextEvents = synced
         ? synced._persistEvents
         : [...prevEvents, event as TEvent];
       let nextCheckpoint = synced ? synced._persistCheckpoint : prevCheckpoint;
 
-      if (nextEvents.length > maxEvents) {
-        // Compute checkpoint by replaying dropped events from previous checkpoint
-        const droppedEvents = nextEvents.slice(0, -maxEvents);
+      // Context checkpoints cannot recreate the undo stack. Fold a history
+      // operation into the checkpoint when replay would cross that boundary.
+      const hasUndoStack =
+        'undoStack' in snapshot || ('past' in snapshot && 'future' in snapshot);
+      const isHistoryEvent = ({ type }: EventObject) =>
+        hasUndoStack && (type === 'undo' || type === 'redo');
+      if (
+        (nextEvents.length > maxEvents || nextCheckpoint != null) &&
+        isHistoryEvent(event) &&
+        nextSnapshot !== snapshot
+      ) {
+        nextCheckpoint = nextSnapshot.context;
+        nextEvents = [];
+      } else if (nextEvents.length > maxEvents) {
+        // Compute checkpoint by replaying dropped events from previous
+        // checkpoint. Undo and redo may need a dropped event, so drop them too.
+        let droppedCount = nextEvents.length - maxEvents;
+        if (hasUndoStack) {
+          for (let i = nextEvents.length - 1; i >= droppedCount; i--) {
+            if (isHistoryEvent(nextEvents[i])) {
+              droppedCount = i + 1;
+              break;
+            }
+          }
+        }
         nextCheckpoint = replayEvents(
           logic.getInitialSnapshot(),
           nextCheckpoint,
-          droppedEvents
+          nextEvents.slice(0, droppedCount)
         ).context;
-        nextEvents = nextEvents.slice(-maxEvents);
+        nextEvents = nextEvents.slice(droppedCount);
+      }
+
+      // Don't write to storage until hydrated. These events are saved with the
+      // next one, unless hydration restores a stored history.
+      if (!persistMeta.hydrated) {
+        return createTransitionResult(
+          {
+            ...nextSnapshot,
+            [PERSIST_REVISION]: revision,
+            [PERSIST_HISTORY_VERSION]: snapshotHistoryVersion,
+            _persistEvents: nextEvents,
+            _persistCheckpoint: nextCheckpoint,
+            _persist: persistMeta,
+            [PERSIST_INTERNALS]: internals
+          },
+          effects,
+          result._allowed
+        );
       }
 
       const snapshotWithEvents = {

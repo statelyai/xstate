@@ -1504,6 +1504,330 @@ describe('persist - strategy: event', () => {
     expect(isHydrated(store)).toBe(true);
   });
 
+  describe('events sent before hydration', () => {
+    const createCounter = (
+      storage: StateStorage,
+      options?: { maxEvents?: number; onError?: (error: unknown) => void }
+    ) =>
+      createStore({
+        context: { count: 0 },
+        on: { inc: (ctx) => ({ count: ctx.count + 1 }) }
+      }).with(
+        persist({
+          name: 'test',
+          storage,
+          strategy: 'event',
+          skipHydration: true,
+          ...options
+        })
+      );
+
+    it.each([undefined, 1, 2])(
+      'should be saved after hydrating from empty storage (maxEvents: %s)',
+      async (maxEvents) => {
+        const storage = createAsyncMockStorage();
+        const store = createCounter(storage, { maxEvents });
+        store.trigger.inc();
+        store.trigger.inc();
+        await rehydrateStore(store);
+        store.trigger.inc();
+        await flushStorage(store);
+        expect(store.getSnapshot().context.count).toBe(3);
+
+        const reloadedStore = createCounter(storage, { maxEvents });
+        await rehydrateStore(reloadedStore);
+        expect(reloadedStore.getSnapshot().context.count).toBe(3);
+      }
+    );
+
+    it('should be saved when stored data cannot be read', async () => {
+      const storage = createMockStorage();
+      storage.setItem('test', 'invalid json');
+      const onError = vi.fn();
+      const store = createCounter(storage, { onError });
+      store.trigger.inc();
+      await rehydrateStore(store);
+      expect(onError).toHaveBeenCalledTimes(1);
+      store.trigger.inc();
+
+      const reloadedStore = createCounter(storage);
+      await rehydrateStore(reloadedStore);
+      expect(reloadedStore.getSnapshot().context.count).toBe(2);
+    });
+
+    it('should be replaced by stored history', async () => {
+      const storage = createMockStorage();
+      const events = [{ type: 'inc' }, { type: 'inc' }, { type: 'inc' }];
+      storage.setItem('test', JSON.stringify({ events, version: 0 }));
+      const store = createCounter(storage);
+      store.trigger.inc();
+      await rehydrateStore(store);
+      expect(store.getSnapshot().context.count).toBe(3);
+      store.trigger.inc();
+
+      const stored = JSON.parse(storage.getItem('test') as string);
+      expect(stored.events).toHaveLength(4);
+    });
+
+    it('should not be saved again after clearStorage', async () => {
+      const storage = createMockStorage();
+      const store = createCounter(storage);
+      store.trigger.inc();
+      clearStorage(store);
+      store.trigger.inc();
+      await rehydrateStore(store);
+      store.trigger.inc();
+
+      const stored = JSON.parse(storage.getItem('test') as string);
+      expect(stored.events).toEqual([{ type: 'inc' }]);
+      expect(stored.checkpoint).toEqual({ count: 2 });
+    });
+
+    it.each(['event', 'snapshot'] as const)(
+      'should stay undone after a reload (undoRedo strategy: %s)',
+      async (strategy) => {
+        const storage = createMockStorage();
+        const makeStore = () =>
+          createStore({
+            context: { count: 0 },
+            on: { inc: (ctx) => ({ count: ctx.count + 1 }) }
+          })
+            .with(undoRedo({ strategy }))
+            .with(
+              persist({
+                name: 'test',
+                storage,
+                strategy: 'event',
+                skipHydration: true
+              })
+            );
+        const store = makeStore();
+        store.trigger.inc();
+        await rehydrateStore(store);
+        store.trigger.undo();
+        expect(store.getSnapshot().context.count).toBe(0);
+
+        const reloadedStore = makeStore();
+        await rehydrateStore(reloadedStore);
+        expect(reloadedStore.getSnapshot().context.count).toBe(0);
+      }
+    );
+
+    it.each(['event', 'snapshot'] as const)(
+      'keeps undo across startup truncation with %s history',
+      async (strategy) => {
+        const storage = createMockStorage();
+        const makeStore = () =>
+          createStore({
+            context: { count: 0 },
+            on: { inc: (ctx) => ({ count: ctx.count + 1 }) }
+          })
+            .with(undoRedo({ strategy }))
+            .with(
+              persist({
+                name: 'test',
+                storage,
+                strategy: 'event',
+                skipHydration: true,
+                maxEvents: 1
+              })
+            );
+        const store = makeStore();
+        store.trigger.inc();
+        store.trigger.undo();
+        await rehydrateStore(store);
+        store.trigger.inc();
+        const restored = makeStore();
+        await rehydrateStore(restored);
+        expect(restored.getSnapshot().context.count).toBe(1);
+      }
+    );
+
+    describe.each(['event', 'snapshot'] as const)(
+      'with undo and redo next to a checkpoint (undoRedo strategy: %s)',
+      (strategy) => {
+        const createLetters = (
+          storage: StateStorage,
+          options: { maxEvents?: number; onError?: (error: unknown) => void }
+        ) =>
+          createStore({
+            context: { letters: '', big: null as bigint | null },
+            on: {
+              add: (ctx, event: { letter: string }) => ({
+                ...ctx,
+                letters: ctx.letters + event.letter
+              }),
+              setBig: (ctx) => ({ ...ctx, big: 1n })
+            }
+          })
+            .with(undoRedo({ strategy }))
+            .with(
+              persist({ name: 'test', storage, strategy: 'event', ...options })
+            );
+
+        it('should not write the context for a redo without a step', () => {
+          const storage = createMockStorage();
+          const checkpoint = { letters: '', big: null };
+          storage.setItem(
+            'test',
+            JSON.stringify({ events: [], checkpoint, version: 0 })
+          );
+          const onError = vi.fn();
+          const store = createLetters(storage, { onError });
+          store.trigger.setBig();
+          store.trigger.redo();
+          store.trigger.add({ letter: 'a' });
+          expect(onError).not.toHaveBeenCalled();
+          expect(createLetters(storage, {}).getSnapshot().context).toEqual({
+            letters: 'a',
+            big: 1n
+          });
+        });
+
+        it('keeps a serializable checkpoint after clearStorage and a rejected redo', () => {
+          const storage = createMockStorage();
+          const onError = vi.fn();
+          const store = createLetters(storage, { onError });
+          clearStorage(store);
+          store.trigger.setBig();
+          store.trigger.redo();
+          store.trigger.add({ letter: 'a' });
+          expect(onError).not.toHaveBeenCalled();
+          expect(createLetters(storage, {}).getSnapshot().context).toEqual({
+            letters: 'a',
+            big: 1n
+          });
+        });
+
+        it('does not extend a checkpoint through a rejected redo', () => {
+          const storage = createMockStorage();
+          const onError = vi.fn();
+          const store = createLetters(storage, { maxEvents: 3, onError });
+          store.trigger.add({ letter: 'a' });
+          store.trigger.setBig();
+          store.trigger.redo();
+          store.trigger.add({ letter: 'b' });
+          expect(onError).not.toHaveBeenCalled();
+          expect(
+            createLetters(storage, { maxEvents: 3 }).getSnapshot().context
+          ).toEqual({ letters: 'ab', big: 1n });
+        });
+
+        // a adds a letter, u is undo and r is redo
+        it.each([
+          ['aaau', 3],
+          ['aauaa', 3],
+          ['aaauaaa', 4],
+          ['aaaura', 4],
+          ['aaauura', 5]
+        ])(
+          'should restore the context after %s (maxEvents: %i)',
+          (steps, maxEvents) => {
+            const storage = createMockStorage();
+            const store = createLetters(storage, { maxEvents });
+            [...steps].forEach((step, i) => {
+              if (step === 'u') store.trigger.undo();
+              else if (step === 'r') store.trigger.redo();
+              else store.trigger.add({ letter: String(i) });
+              expect(
+                createLetters(storage, { maxEvents }).getSnapshot().context
+              ).toEqual(store.getSnapshot().context);
+            });
+          }
+        );
+      }
+    );
+
+    it('should be saved when context cannot be serialized', async () => {
+      const storage = createMockStorage();
+      const onError = vi.fn();
+      const makeStore = () =>
+        createStore({
+          context: { count: 0, seed: 1n },
+          on: { inc: (ctx) => ({ ...ctx, count: ctx.count + 1 }) }
+        }).with(
+          persist({
+            name: 'test',
+            storage,
+            strategy: 'event',
+            skipHydration: true,
+            onError
+          })
+        );
+      const store = makeStore();
+      store.trigger.inc();
+      await rehydrateStore(store);
+      store.trigger.inc();
+      expect(onError).not.toHaveBeenCalled();
+
+      const reloadedStore = makeStore();
+      await rehydrateStore(reloadedStore);
+      expect(reloadedStore.getSnapshot().context).toEqual({
+        count: 2,
+        seed: 1n
+      });
+    });
+
+    it.each([true, false])(
+      'migrates events over a saved checkpoint when the context is compatible (%s)',
+      (compatible) => {
+        const storage = createMockStorage();
+        const saved = JSON.stringify({
+          checkpoint: compatible ? { total: 2 } : { count: 2 },
+          events: [{ type: 'inc' }],
+          version: compatible ? 1 : 0
+        });
+        storage.setItem('test', saved);
+        const onError = vi.fn();
+        const store = createStore({
+          context: { total: 0 },
+          on: { add: (ctx) => ({ total: ctx.total + 1 }) }
+        }).with(
+          persist({
+            name: 'test',
+            storage,
+            strategy: 'event',
+            version: 2,
+            onError,
+            migrate(events, version) {
+              if (version === 0) throw new Error('Incompatible checkpoint');
+              return events.map(() => ({ type: 'add' }));
+            }
+          })
+        );
+        expect(store.getSnapshot().context.total).toBe(compatible ? 3 : 0);
+        expect(onError).toHaveBeenCalledTimes(compatible ? 0 : 1);
+        expect(storage.getItem('test')).toBe(saved);
+      }
+    );
+
+    it('migrates startup edits from count to total without an implicit checkpoint', async () => {
+      const storage = createMockStorage();
+      const store = createCounter(storage);
+      store.trigger.inc();
+      await rehydrateStore(store);
+      store.trigger.inc();
+
+      const saved = JSON.parse(storage.getItem('test') as string);
+      expect(saved.checkpoint ?? null).toBeNull();
+      expect(saved.events).toEqual([{ type: 'inc' }, { type: 'inc' }]);
+
+      const upgradedStore = createStore({
+        context: { total: 0 },
+        on: { add: (ctx) => ({ total: ctx.total + 1 }) }
+      }).with(
+        persist({
+          name: 'test',
+          storage,
+          strategy: 'event',
+          version: 1,
+          migrate: (events) => events.map(() => ({ type: 'add' }))
+        })
+      );
+      expect(upgradedStore.getSnapshot().context).toEqual({ total: 2 });
+    });
+  });
+
   it('should continue accumulating events after rehydration', () => {
     const storage = createMockStorage();
 
