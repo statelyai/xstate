@@ -2,6 +2,8 @@
 
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
+  ActorLogic,
+  AnyActorRef,
   AnyEventObject,
   assign,
   createActor,
@@ -10,7 +12,8 @@ import {
   fromCallback,
   fromPromise,
   fromTransition,
-  setup
+  setup,
+  spawnChild
 } from '../src';
 
 // mocked reportUnhandledError due to unknown issue with vitest and global error
@@ -238,6 +241,361 @@ describe('error handling', () => {
 
     return promise;
   });
+
+  it.each([
+    ['a transition action', { EV: { actions: 'fail' } }],
+    ['a guard', { EV: { guard: 'fail' } }]
+  ] as const)('should stop child actors when %s throws', (_description, on) => {
+    const calls: string[] = [];
+    const fail = () => {
+      throw new Error('oops');
+    };
+    const grandchild = fromCallback(() => () => {
+      calls.push('grandchild stopped');
+    });
+    const machine = setup({
+      actors: {
+        callback: fromCallback(() => () => {
+          calls.push('child stopped');
+        }),
+        nested: createMachine({ invoke: { src: grandchild } })
+      },
+      actions: { fail },
+      guards: { fail }
+    }).createMachine({
+      invoke: [
+        { id: 'callback', src: 'callback' },
+        { id: 'nested', src: 'nested' }
+      ],
+      on
+    });
+
+    const actorRef = createActor(machine);
+    actorRef.subscribe({
+      error: (err) => {
+        calls.push(`observed ${(err as Error).message.includes('oops')}`);
+      }
+    });
+    actorRef.start();
+    const children = Object.values(actorRef.getSnapshot().children);
+    actorRef.send({ type: 'EV' });
+
+    expect(calls).toEqual([
+      'child stopped',
+      'grandchild stopped',
+      'observed true'
+    ]);
+    expect(actorRef.getSnapshot().status).toBe('error');
+    expect(actorRef.getSnapshot().children).toEqual({});
+    expect(children.map((child) => child!.getSnapshot().status)).toEqual([
+      'stopped',
+      'stopped'
+    ]);
+  });
+
+  it('should stop child actors when an initial entry action throws', () => {
+    const cleanup = vi.fn();
+    const error = vi.fn();
+    const machine = createMachine({
+      invoke: { src: fromCallback(() => cleanup) },
+      entry: () => {
+        throw new Error('oops');
+      }
+    });
+
+    const actorRef = createActor(machine);
+    actorRef.subscribe({ error });
+    actorRef.start();
+
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(actorRef.getSnapshot().children).toEqual({});
+  });
+
+  it('should stop the remaining children and keep the original error when a child cleanup throws', () => {
+    const cleanup = vi.fn();
+    const error = vi.fn();
+    const failure = new Error('oops');
+    const machine = createMachine({
+      invoke: [
+        {
+          src: fromCallback(() => () => {
+            throw new Error('cleanup failed');
+          })
+        },
+        { src: fromCallback(() => cleanup) }
+      ],
+      on: {
+        EV: {
+          actions: () => {
+            throw failure;
+          }
+        }
+      }
+    });
+
+    const actorRef = createActor(machine);
+    actorRef.subscribe({ error });
+    actorRef.start();
+    actorRef.send({ type: 'EV' });
+
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(failure);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it("should release a child's systemId before the parent handles the error", () => {
+    const errors: unknown[] = [];
+    const session = setup({
+      actors: {
+        socket: fromCallback(({ receive, sendBack }) => {
+          receive(() => sendBack({ type: 'MESSAGE' }));
+        })
+      }
+    }).createMachine({
+      invoke: { src: 'socket', systemId: 'socket' },
+      on: {
+        MESSAGE: {
+          actions: () => {
+            throw new Error('oops');
+          }
+        }
+      }
+    });
+    const machine = createMachine({
+      initial: 'connected',
+      states: {
+        connected: {
+          invoke: {
+            id: 'session',
+            src: session,
+            onError: {
+              target: 'reconnected',
+              actions: ({ event }) => errors.push(event.error)
+            }
+          }
+        },
+        reconnected: { invoke: { id: 'session', src: session } }
+      }
+    });
+
+    const actorRef = createActor(machine).start();
+    const socket = actorRef.system.get('socket');
+    // the socket is still processing this event when the session errors
+    socket.send({ type: 'PING' });
+
+    expect(errors).toEqual([new Error('oops')]);
+    expect(socket.getSnapshot().status).toBe('stopped');
+    expect(actorRef.system.get('socket')).not.toBe(socket);
+    expect(actorRef.getSnapshot().children.session!.getSnapshot().status).toBe(
+      'active'
+    );
+  });
+
+  it('should release the systemId of an actor spawned in the initial context when a guard throws during startup', () => {
+    let shouldThrow = true;
+    const session = createMachine({
+      context: ({ spawn }) => ({
+        ref: spawn(
+          fromCallback(() => {}),
+          { systemId: 'logger' }
+        )
+      }),
+      always: {
+        guard: () => {
+          if (shouldThrow) {
+            throw new Error('oops');
+          }
+          return false;
+        },
+        target: '.never'
+      },
+      initial: 'idle',
+      states: { idle: {}, never: {} }
+    });
+    const machine = createMachine({
+      initial: 'on',
+      states: {
+        on: { invoke: { src: session, onError: 'failed' } },
+        failed: { on: { RETRY: 'on' } }
+      }
+    });
+
+    const actorRef = createActor(machine).start();
+    expect(actorRef.getSnapshot().value).toBe('failed');
+    expect(actorRef.system.get('logger')).toBeUndefined();
+
+    shouldThrow = false;
+    actorRef.send({ type: 'RETRY' });
+
+    expect(actorRef.getSnapshot().value).toBe('on');
+    expect(actorRef.system.get('logger')).toBeDefined();
+  });
+
+  it('should keep the parent reachable while its children are cleaned up after an error', () => {
+    const parents: unknown[] = [];
+    const machine = createMachine({
+      invoke: {
+        src: fromCallback(({ system }) => () => {
+          parents.push(system.get('root'));
+        })
+      },
+      on: {
+        EV: {
+          actions: () => {
+            throw new Error('oops');
+          }
+        }
+      }
+    });
+
+    const actorRef = createActor(machine, { systemId: 'root' });
+    actorRef.subscribe({ error: () => {} });
+    actorRef.start();
+    actorRef.send({ type: 'EV' });
+
+    expect(parents).toEqual([actorRef]);
+    expect(actorRef.system.get('root')).toBeUndefined();
+  });
+
+  it('should report the original error when a nested actor source is not implemented', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.fn();
+    const failure = new Error('oops');
+    const machine = createMachine({
+      invoke: {
+        id: 'child',
+        src: createMachine({
+          on: { SPAWN: { actions: spawnChild('missing') } }
+        })
+      },
+      on: {
+        EV: {
+          actions: () => {
+            throw failure;
+          }
+        }
+      }
+    });
+
+    const actorRef = createActor(machine);
+    actorRef.subscribe({ error });
+    actorRef.start();
+    actorRef.getSnapshot().children.child!.send({ type: 'SPAWN' });
+    actorRef.send({ type: 'EV' });
+
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(failure);
+    warn.mockRestore();
+  });
+
+  it('should stop a child that has spawned an actor with an unimplemented source', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.fn();
+    const child = createMachine({
+      on: { SPAWN: { actions: spawnChild('missing') } }
+    });
+    const machine = createMachine({
+      initial: 'a',
+      states: {
+        a: { invoke: { id: 'child', src: child }, on: { NEXT: 'b' } },
+        b: {}
+      }
+    });
+
+    const actorRef = createActor(machine);
+    actorRef.subscribe({ error });
+    actorRef.start();
+    actorRef.getSnapshot().children.child!.send({ type: 'SPAWN' });
+    actorRef.send({ type: 'NEXT' });
+
+    expect(error).not.toHaveBeenCalled();
+    expect(actorRef.getSnapshot().value).toBe('b');
+    warn.mockRestore();
+  });
+
+  it('should report the original error and stop the other children when stopping a child throws', async () => {
+    const cleanup = vi.fn();
+    const error = vi.fn();
+    const failure = new Error('oops');
+    const inspectFailure = new Error('inspect');
+    const { resolve, promise } = Promise.withResolvers<unknown>();
+    installGlobalOnErrorHandler((ev) => resolve(ev.error));
+    const machine = createMachine({
+      invoke: [
+        { id: 'first', src: fromCallback(() => {}) },
+        { src: fromCallback(() => cleanup) }
+      ],
+      on: {
+        EV: {
+          actions: () => {
+            throw failure;
+          }
+        }
+      }
+    });
+
+    let first: AnyActorRef | undefined;
+    const actorRef = createActor(machine, {
+      inspect: (ev) => {
+        if (
+          ev.type === '@xstate.snapshot' &&
+          ev.actorRef === first &&
+          ev.snapshot.status === 'stopped'
+        ) {
+          throw inspectFailure;
+        }
+      }
+    });
+    actorRef.subscribe({ error });
+    actorRef.start();
+    first = actorRef.getSnapshot().children.first;
+    actorRef.send({ type: 'EV' });
+
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(failure);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(await promise).toBe(inspectFailure);
+  });
+
+  it.each([[null], [['a']], [{ a: { b: 1 } }]])(
+    "should not read unrelated `children` (%j) in a custom logic's snapshot as actors",
+    (children) => {
+      const cleanup = vi.fn();
+      const error = vi.fn();
+      const failure = new Error('oops');
+      const snapshot = {
+        status: 'active' as const,
+        output: undefined,
+        error: undefined,
+        children
+      };
+      const custom: ActorLogic<typeof snapshot, AnyEventObject> = {
+        transition: (state) => state,
+        getInitialSnapshot: () => snapshot,
+        getPersistedSnapshot: (state) => state
+      };
+      const machine = createMachine({
+        invoke: [{ src: custom }, { src: fromCallback(() => cleanup) }],
+        on: {
+          EV: {
+            actions: () => {
+              throw failure;
+            }
+          }
+        }
+      });
+
+      const actorRef = createActor(machine);
+      actorRef.subscribe({ error });
+      actorRef.start();
+      actorRef.send({ type: 'EV' });
+
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error).toHaveBeenCalledWith(failure);
+      expect(cleanup).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it('should stop other invoked actors when an invoked actor errors without a handler', async () => {
     const cleanup = vi.fn();

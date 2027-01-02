@@ -9,7 +9,13 @@ import {
 } from './eventUtils.ts';
 import { reportUnhandledError } from './reportUnhandledError.ts';
 import { symbolObservable } from './symbolObservable.ts';
-import { AnyActorSystem, Clock, createSystem } from './system.ts';
+import {
+  AnyActorSystem,
+  Clock,
+  createSystem,
+  getOwnChildren,
+  unregisterRecursively
+} from './system.ts';
 
 // those are needed to make JSDoc `@link` work properly
 // oxlint-disable no-unused-vars
@@ -689,6 +695,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorRef<
     }
   }
   private _error(err: unknown): void {
+    this._stopChildren();
     this._stopProcedure();
     this._reportError(err);
     if (this._parent) {
@@ -699,11 +706,27 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorRef<
       );
     }
   }
-  // TODO: atm children don't belong entirely to the actor so
-  // in a way - it's not even super aware of them
-  // so we can't stop them from here but we really should!
-  // right now, they are being stopped within the machine's transition
-  // but that could throw and leave us with "orphaned" active actors
+  // A machine stops its children within its transition. A transition that throws
+  // never gets there, so its children have to be stopped here.
+  private _stopChildren(): void {
+    const children = getOwnChildren(this);
+    if (!children.length) {
+      return;
+    }
+    this._snapshot = { ...(this._snapshot as any), children: {} };
+    // A child that is processing an event stops only once it's done with it. The
+    // `systemId`s have to be free by the time the parent handles the error.
+    for (const child of children) {
+      unregisterRecursively(this.system, child);
+    }
+    for (const child of children) {
+      try {
+        (child as Actor<AnyActorLogic>)._stop();
+      } catch (err) {
+        reportUnhandledError(err);
+      }
+    }
+  }
   private _stopProcedure(): this {
     if (this._processingStatus !== ProcessingStatus.Running) {
       // Actor already stopped; do nothing
