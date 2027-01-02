@@ -138,6 +138,30 @@ describe('clock', () => {
     );
   });
 
+  it('uses the default clock when the `clock` option is undefined', () => {
+    vi.useFakeTimers();
+    try {
+      const actor = createActor(
+        createMachine({
+          initial: 'waiting',
+          states: {
+            waiting: { after: { 100: { target: 'done' } } },
+            done: {}
+          }
+        }),
+        { clock: undefined }
+      );
+      actor.subscribe({ error: () => {} });
+      actor.start();
+
+      expect(actor.getSnapshot().status).toBe('active');
+      vi.advanceTimersByTime(100);
+      expect(actor.getSnapshot().value).toBe('done');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not expose an unimplemented start method', () => {
     const clock = new SimulatedClock();
     expect('start' in clock).toBe(false);

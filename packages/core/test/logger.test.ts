@@ -43,4 +43,26 @@ describe('logger', () => {
 
     actor.start();
   });
+
+  it('uses the default logger when the `logger` option is undefined', () => {
+    const machine = createMachine({
+      invoke: {
+        id: 'child',
+        src: createMachine({
+          entry: (_, enq) => {
+            enq.log('hello');
+          }
+        })
+      }
+    });
+
+    const actor = createActor(machine, { logger: undefined });
+    actor.subscribe({ error: () => {} });
+    actor.start();
+
+    expect(actor.getSnapshot().status).toBe('active');
+    expect(actor.getSnapshot().children.child!.getSnapshot().status).toBe(
+      'active'
+    );
+  });
 });
