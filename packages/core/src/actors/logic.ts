@@ -575,7 +575,11 @@ export function createStepLogic<
     getInitialSnapshot: (actorScope, input) =>
       logic.initialTransition(input, actorScope)[0],
     getPersistedSnapshot: (snapshot) => snapshot,
-    restoreSnapshot: (snapshot: any) => snapshot
+    // `start` updates the snapshot of a restored actor in place, so it needs
+    // its own copy. The persisted snapshot belongs to the caller.
+    // A malformed snapshot is passed on, so that it gets reported.
+    restoreSnapshot: (snapshot: any) =>
+      typeof snapshot === 'object' && snapshot ? { ...snapshot } : snapshot
   };
 
   return logic;
