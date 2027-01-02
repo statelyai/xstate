@@ -232,6 +232,60 @@ it('notifies subscribers of a refreshed source when the getter that read it thro
   subscription.unsubscribe();
 });
 
+it('reads what a listener changed when a source refreshes', () => {
+  let value = 1;
+  let isAvailable = false;
+  const source = createSourceAtom({
+    getSnapshot: () => value,
+    subscribe: () => {
+      if (!isAvailable) {
+        throw new Error('unavailable');
+      }
+      return () => {};
+    }
+  });
+  const isOpen = createAtom(false);
+  const copy = createAtom(1);
+  const label = createAtom(() => (isOpen.get() ? source.get() : 0));
+  const subscription = label.subscribe((next) => copy.set(next));
+  expect(() => isOpen.set(true)).toThrow('unavailable');
+
+  value = 2;
+  isAvailable = true;
+  const pair = createAtom(() => `${source.get()} ${copy.get()}`);
+
+  expect(pair.get()).toBe('2 2');
+  subscription.unsubscribe();
+});
+
+it('finishes when a listener changes a dependency on every refresh', () => {
+  let value = 0;
+  let isAvailable = false;
+  const clock = createSourceAtom({
+    getSnapshot: () => ++value,
+    subscribe: () => {
+      if (!isAvailable) {
+        throw new Error('unavailable');
+      }
+      return () => {};
+    }
+  });
+  const isOpen = createAtom(false);
+  const count = createAtom(0);
+  const label = createAtom(() => (isOpen.get() ? clock.get() : 0));
+  const listener = vi.fn(() => count.set((prev) => prev + 1));
+  const subscription = label.subscribe(listener);
+  expect(() => isOpen.set(true)).toThrow('unavailable');
+  listener.mockClear();
+
+  const pair = createAtom(() => [count.get(), clock.get()]);
+  expect(() => pair.get()).toThrow('unavailable');
+
+  expect(listener.mock.calls.length).toBeLessThan(5);
+  isAvailable = true;
+  subscription.unsubscribe();
+});
+
 it('reads again after a source failed while another source refreshed', () => {
   const source = externalSource(1);
   let isAvailable = false;
