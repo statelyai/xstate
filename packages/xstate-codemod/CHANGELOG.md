@@ -1,5 +1,56 @@
 # @xstate/codemod
 
+## 0.1.0-beta.5
+
+### Patch Changes
+
+- 4b7088e: The codemod now converts string targets in `invoke.onSnapshot`, including inside parentheses. Previously, migrated machines could fail to start.
+  
+  ```ts
+  // Before migration
+  const before = { invoke: { src: loader, onSnapshot: 'progress' } };
+  
+  // After migration
+  const after = { invoke: { src: loader, onSnapshot: { target: 'progress' } } };
+  ```
+- 1742aaa: The migration command now reports removed APIs and `systemId` options that need manual edits. It exits with code 2 when you need to review a call.
+  
+  ```ts
+  // Before
+  createActor(machine, { systemId: 'worker' });
+  // After
+  createActor(machine, { registryKey: 'worker' });
+  ```
+- Updated dependencies [3b3433c]
+- Updated dependencies [d4e32b0]
+- Updated dependencies [9d80836]
+- Updated dependencies [ae88710]
+- Updated dependencies [3cbe184]
+- Updated dependencies [fe3cc2d]
+- Updated dependencies [6e92908]
+- Updated dependencies [70fd50c]
+- Updated dependencies [e42375a]
+- Updated dependencies [501e36c]
+- Updated dependencies [3849bb3]
+- Updated dependencies [6b42523]
+- Updated dependencies [32b6f1b]
+- Updated dependencies [b8fb1a6]
+- Updated dependencies [9588df7]
+- Updated dependencies [4f9f643]
+- Updated dependencies [39b8207]
+- Updated dependencies [cc8492c]
+- Updated dependencies [31674fb]
+- Updated dependencies [5053b8d]
+- Updated dependencies [b94c40d]
+- Updated dependencies [df0ab0d]
+- Updated dependencies [491a684]
+- Updated dependencies [5015f9e]
+- Updated dependencies [e22c6fd]
+- Updated dependencies [8434843]
+- Updated dependencies [320f015]
+- Updated dependencies [dd160c1]
+  - xstate@6.0.0-beta.17
+
 ## 0.1.0-beta.4
 
 ### Minor Changes

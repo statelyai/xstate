@@ -1,5 +1,340 @@
 # xstate
 
+## 6.0.0-beta.17
+
+### Minor Changes
+
+- 6e92908: Use the experimental `selectNextDelivery()` from `xstate/durable` to choose the next command or timer by its recorded time. For example, a host that wakes up late still processes a payment accepted at 900 ms before a timeout due at 1,000 ms.
+  
+  ```ts
+  import { selectNextDelivery } from 'xstate/durable';
+  
+  const next = selectNextDelivery({
+    commands: [{ acceptedAt: 900, event: { type: 'pay' } }],
+    timers: [{ dueAt: 1_000, event: { type: 'xstate.timer', id: 'expire' } }],
+    now: 5_000
+  });
+  // { type: 'command', command: { acceptedAt: 900, event: { type: 'pay' } } }
+  ```
+  
+  The earliest time goes first, and a timer wins an exact tie. When nothing is ready, the result is `{ type: 'wait', wakeAt }`.
+
+### Patch Changes
+
+- 3b3433c: `enq.ask` now reports `ActorStoppedError` without sending a request to a stopped, completed or failed actor. If the actor failed, both `actor.ask` and `enq.ask` now preserve the original error.
+  
+  ```ts
+  try {
+    await actor.ask({ type: 'ping' });
+  } catch (error) {
+    if (error instanceof ActorStoppedError) {
+      // Before, a previous failure was lost. Now cause holds that error.
+      console.error(error.cause);
+    }
+  }
+  ```
+- d4e32b0: `machineFromJSON` now restores state completion transitions and the machine's iteration limit. Previously, it rejected `onDone` and `options` in JSON that `machineToJSON` produced.
+  
+  ```ts
+  const machine = createMachine({
+    options: { maxIterations: 1000 },
+    initial: 'work',
+    states: {
+      work: {
+        initial: 'done',
+        states: { done: { type: 'final' } },
+        onDone: { target: 'shipped' }
+      },
+      shipped: {}
+    }
+  });
+  const json = JSON.parse(JSON.stringify(machineToJSON(machine)));
+  const restored = machineFromJSON(json);
+  createActor(restored).start().getSnapshot().value; // 'shipped'
+  ```
+- 9d80836: When a history target resolves to an active region, the region keeps its invoked actors and its siblings keep their current states. This also works when one history state defaults to another.
+  
+  ```ts
+  const machine = createMachine({
+    type: 'parallel',
+    on: { RESET: { target: '.hist' } },
+    states: {
+      player: {
+        invoke: { src: playerLogic },
+        initial: 'paused',
+        states: { paused: {}, playing: {} }
+      },
+      volume: {},
+      hist: { type: 'history', target: 'player' }
+    }
+  });
+  
+  const actor = createActor(machine).start();
+  actor.send({ type: 'RESET' });
+  // Before, entering player again could cause a duplicate actor ID error.
+  // Now player returns to paused and the same player actor keeps running.
+  ```
+- ae88710: Snapshots with recorded history now serialize state IDs. Previously, `JSON.stringify` could throw a circular reference error.
+  
+  ```ts
+  const json = JSON.stringify(actor.getSnapshot());
+  const snapshot = machine.resolveState(JSON.parse(json));
+  // A transition to a history state resumes the recorded state.
+  ```
+- 3cbe184: Durable checkpoints preserve child sessions when you pin `executionId`. Previously a restart could renumber a finished child and discard its queued reply.
+  
+  ```ts
+  // Both hosts use the same executionId.
+  const saved = execution.checkpoint(snapshot);
+  const [restored] = restartedExecution.restore(saved);
+  // The parent accepts the queued reply and ignores replies from replaced children.
+  ```
+- fe3cc2d: The migration tools use the same prerelease tag as the installed XState CLI.
+  
+  ```sh
+  # With XState 6 beta, this used to run @xstate/codemod@latest.
+  # It now runs @xstate/codemod@beta.
+  xstate migrate src --dry
+  ```
+- 70fd50c: Final states ignore `always` and warn in development.
+  
+  ```ts
+  states: {
+    done: { type: 'final', always: { target: 'retry' } },
+    retry: {}
+  }
+  // Before, entering done could restart the work in retry.
+  // Now, done completes its region.
+  ```
+- e42375a: Canceling a timer by event now clears the matching host timer in core and Effect. Previously, a partial event could remove the logical timer but leave the host waiting.
+  
+  ```ts
+  // Cancel all after timers for this state.
+  enq.cancel({ event: { type: 'xstate.after', stateId: 'm.waiting' } });
+  ```
+  
+  An invocation timeout with a different session ID stays scheduled.
+- 501e36c: After a JSON round trip, `eventSchema` now rejects internal events, including names that match an internal wildcard. Previously, public validation could accept them.
+  
+  ```ts
+  // The machine declares change.* as internal.
+  const saved = JSON.stringify(machineToJSON(machine));
+  const restored = machineFromJSON(JSON.parse(saved));
+  const result = await eventSchema(restored)['~standard'].validate({
+    type: 'change.value'
+  });
+  // result.issues reports the internal event.
+  ```
+- 3849bb3: Observable actors now update their `context` when the observable emits `null`. Previously, the actor kept the last non-null value.
+  
+  ```ts
+  const actor = createActor(createObservableLogic(() => of('user', null)));
+  actor.start();
+  
+  actor.getSnapshot().context; // null (previously 'user')
+  ```
+  
+  The same applies to `createStepLogic(...)` when `run` returns `{ context: null }`.
+- 6b42523: When you restore an actor with the default clock, overdue timers now run in deadline order. Previously, a later deadline could run first if you scheduled it first.
+  
+  ```ts
+  // Both deadlines have passed. The reminder was due before the expiry.
+  const actor = restoreActor(machine, saved).start();
+  // Before, the actor could expire before sending the reminder.
+  // Now it handles the reminder first.
+  ```
+- 32b6f1b: Only declared state names count as targets. Previously, a name such as `toString` could match an inherited property and leave the actor in the wrong state. Restoring an undeclared state now reports `InvalidSnapshotError`.
+  
+  ```ts
+  createMachine({
+    initial: 'idle',
+    states: { idle: { on: { GO: { target: 'toString' } } } }
+  });
+  // Before, GO left the actor idle.
+  // Now machine creation fails because no state named toString exists.
+  ```
+- b8fb1a6: Exiting a state no longer stops another state's actor when it reuses an invocation ID. Stop the replacement before reentering a state that needs the same ID.
+  
+  ```ts
+  const replacement = actor.getSnapshot().children.slot;
+  actor.send({ type: 'leave' }); // Exit the original owner.
+  // Previously this stopped the replacement. It now stays active.
+  replacement.getSnapshot().status; // 'active'
+  ```
+- 9588df7: `waitFor` now waits for the full timeout even when it exceeds the native timer limit of about 24.8 days.
+  
+  ```ts
+  await waitFor(actor, (snapshot) => snapshot.matches('approved'), {
+    timeout: 30 * 24 * 60 * 60 * 1000
+  });
+  // Before, the timeout could fire immediately.
+  // Now the actor has 30 days to reach approved.
+  ```
+- 4f9f643: `snapshot.can(event)` and `snapshot.check(event)` now give transition functions the `self`, `system` and `parent` that belong to the snapshot. Before, reading state from `self.getSnapshot()` could throw, and a transition that depends on `system.get(…)` or `parent` could be reported as not available:
+  
+  ```ts
+  const machine = createMachine({
+    initial: 'open',
+    states: {
+      open: {
+        on: {
+          approve: ({ self }) => {
+            if (self.getSnapshot().matches('open')) {
+              return { target: 'approved' };
+            }
+          }
+        }
+      },
+      approved: {}
+    }
+  });
+  
+  createActor(machine).start().getSnapshot().can({ type: 'approve' });
+  // true (before: "self.getSnapshot(...).matches is not a function")
+  ```
+- 39b8207: Saving an actor with an active `enq.listen`, `enq.subscribeTo` or `enq.ask` helper now reports E84. Previously, restoring the snapshot silently lost the helper. Stop the helper or wait for the request to finish before saving.
+  
+  ```ts
+  // STOP_LISTENING calls enq.stop on the stored listener reference.
+  actor.send({ type: 'STOP_LISTENING' });
+  const saved = actor.getPersistedSnapshot();
+  ```
+- cc8492c: `invoke`, `spawn` and `enq.spawn` now reject the old `systemId` option. Previously, the child started without registering its name. Use `registryKey` to register it.
+  
+  ```ts
+  // Before
+  const oldOptions = { systemId: 'socket' };
+  
+  // After
+  createMachine({
+    invoke: { src: socket, registryKey: 'socket' }
+  });
+  ```
+- 31674fb: The guide for error E48 now shows how to resume a stopped actor. Save the snapshot before stopping. Use `restoreActor` in place of the removed `snapshot` option.
+  
+  ```ts
+  import { restoreActor } from 'xstate/persist';
+  
+  const saved = actor.getPersistedSnapshot();
+  actor.stop();
+  
+  // Before: createActor(machine, { snapshot: saved })
+  const resumed = restoreActor(machine, saved).start();
+  ```
+- 5053b8d: A parent can stop a child and start its replacement with the same registry key in one transition. Previously, the replacement could fail with a duplicate key error.
+  
+  ```js
+  const restart = ({ children }, enq) => {
+    enq.stop(children.worker);
+    enq.spawn(workerLogic, { id: 'worker', registryKey: 'worker' });
+  };
+  ```
+- b94c40d: A compound state that targets itself without `reenter: true` now passes `initial.input` to its initial state again. Before, the initial state was entered without input.
+  
+  ```ts
+  form: {
+    initial: { target: 'step', input: { id: 'a1' } },
+    on: { RESET: { target: 'form' } },
+    states: {
+      step: { entry: ({ input }) => console.log(input.id) }
+    }
+  }
+  ```
+- df0ab0d: TypeScript no longer suggests `SimulatedClock.start()`. That method never existed at runtime. Use `increment` to advance the clock.
+  
+  ```ts
+  const clock = new SimulatedClock();
+  // Before, TypeScript accepted clock.start(1), which threw at runtime.
+  clock.increment(1000); // Advance one second.
+  ```
+- 491a684: Parallel states keep each region's output until the last region finishes, including nested parallel regions.
+  
+  ```ts
+  // The upload region finishes first with 'saved'. Validation finishes later.
+  onDone: ({ event }) => {
+    // Before, event.output.upload could be undefined.
+    // Now, event.output.upload is 'saved'.
+    return { target: 'ready' };
+  }
+  ```
+  
+  Graph traversal distinguishes snapshots with different region outputs. Existing Effect schemas preserve JSON region outputs.
+  
+  Imported SCXML parallel completion events leave `_event.data` undefined. Compound state completion still carries `<donedata>`.
+- 5015f9e: Stopping an invoked actor or handling its failure now cancels its timeout, even if the invoking state stays active. Reusing the child ID no longer transfers that timeout to a replacement.
+  
+  When restoring an older snapshot, XState can apply the original timeout to a replacement with the same ID and source. If a function selects the source, XState does not rerun it during restore. A replacement with the same ID may then inherit the timeout even if its saved source differs.
+  
+  ```ts
+  // Inside a transition, stop the original invocation and reuse its ID.
+  enq.stop(children.worker);
+  enq.spawn(workerLogic, { id: 'worker' });
+  // The original timeout no longer fires for this replacement.
+  ```
+- e22c6fd: When a transition replaces a timer, the replacement keeps its own deadline. Previously, a retry could use the first timer's deadline and inspection could report the replacement twice.
+  
+  ```ts
+  const machine = createMachine({
+    on: {
+      GO: (_, enq) => {
+        enq.raise({ type: 'FIRST' }, { id: 'shared', delay: 100 });
+        enq.raise({ type: 'SECOND' }, { id: 'shared', delay: 5000 });
+      }
+    }
+  });
+  // Only SECOND remains pending, with a delay of 5000 ms.
+  ```
+- 8434843: Paths generated from an event list now keep the types of the invoke completion, invoke error and delay events in that list. This applies to `getShortestPaths()`, `getSimplePaths()` and `getAdjacencyMap()`. `getPathsFromEvents()` now accepts these events too.
+  
+  ```ts
+  const paths = getShortestPaths(machine, {
+    events: [
+      { type: 'SUBMIT', value: 1 },
+      { type: 'xstate.done.actor', actorId: 'payment' }
+    ]
+  });
+  
+  for (const { event } of paths.at(-1)!.steps) {
+    if (event.type === 'xstate.done.actor') {
+      event.actorId; // string
+    }
+  }
+  ```
+- 320f015: When you declare `schemas.children`, TypeScript now checks child IDs and event types in `entry` and `exit`. Previously, it could accept a misspelled child ID.
+  
+  ```ts
+  const worker = createCallbackLogic<{ type: 'ping' }>(() => {});
+  createMachine({
+    schemas: { children: { slot: types<ActorRefFrom<typeof worker>>() } },
+    entry: ({ children }) => {
+      // Before, TypeScript also accepted children.solt.
+      children.slot?.send({ type: 'ping' });
+    }
+  });
+  ```
+- dd160c1: A generic machine can now update its context without changing states. Previously, TypeScript could report a missing target even when the event and context used the same type.
+  
+  ```ts
+  function editor<T extends object>(data: T) {
+    return setup({
+      schemas: {
+        context: types<{ data: T }>(),
+        events: { replace: types<{ data: T }>() }
+      }
+    }).createMachine({
+      context: { data },
+      initial: 'editing',
+      states: {
+        editing: {
+          on: {
+            replace: ({ event }) => ({ context: { data: event.data } })
+          }
+        }
+      }
+    });
+  }
+  ```
+
 ## 6.0.0-beta.16
 
 ### Minor Changes

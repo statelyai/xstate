@@ -1,5 +1,31 @@
 # @xstate/scxml
 
+## 1.0.0-beta.4
+
+### Patch Changes
+
+- e60512d: Inline SCXML scripts now run code inside CDATA sections and after XML comments. The importer also keeps all the text in `<donedata><content>`.
+  
+  ```xml
+  <script><![CDATA[if (count < 1 && ready) { count = 2; }]]></script>
+  ```
+  
+  With `count` set to `0` and `ready` set to `true`, the script used to leave `count` at `0`. It now sets `count` to `2`.
+- 491a684: Parallel states keep each region's output until the last region finishes, including nested parallel regions.
+  
+  ```ts
+  // The upload region finishes first with 'saved'. Validation finishes later.
+  onDone: ({ event }) => {
+    // Before, event.output.upload could be undefined.
+    // Now, event.output.upload is 'saved'.
+    return { target: 'ready' };
+  }
+  ```
+  
+  Graph traversal distinguishes snapshots with different region outputs. Existing Effect schemas preserve JSON region outputs.
+  
+  Imported SCXML parallel completion events leave `_event.data` undefined. Compound state completion still carries `<donedata>`.
+
 ## 1.0.0-beta.3
 
 ### Patch Changes
