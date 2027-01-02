@@ -1,11 +1,19 @@
 import { fireEvent, render } from '@testing-library/vue';
-import { defineComponent } from 'vue';
+import {
+  defineComponent,
+  effectScope,
+  nextTick,
+  reactive,
+  ref,
+  watchEffect
+} from 'vue';
 import TestCounter from './TestCounter.vue';
 import {
   createStore,
   createStoreLogic,
   createAtom,
   createAtomConfig,
+  shallowEqual,
   useSelector,
   useStore,
   useAtom,
@@ -61,6 +69,38 @@ describe('@xstate/store-vue', () => {
       store.send({ type: 'different' }); // Different content
       await new Promise((r) => setTimeout(r, 0));
       expect(updateCount).toBe(2);
+    });
+
+    it('should not rerun an effect that sends an event when the selected value changes', async () => {
+      const store = createStore({
+        context: { query: '', page: 1 },
+        on: {
+          search: (_, event: { query: string }) => ({
+            query: event.query,
+            page: 1
+          }),
+          nextPage: (ctx) => ({ ...ctx, page: ctx.page + 1 })
+        }
+      });
+      const query = ref('a');
+      const scope = effectScope();
+      try {
+        const context = scope.run(() => {
+          const selected = useSelector(store, (s) => s.context);
+          watchEffect(() => store.trigger.search({ query: query.value }));
+          return selected;
+        })!;
+
+        store.trigger.nextPage();
+        await nextTick();
+        expect(context.value).toEqual({ query: 'a', page: 2 });
+
+        query.value = 'b';
+        await nextTick();
+        expect(context.value).toEqual({ query: 'b', page: 1 });
+      } finally {
+        scope.stop();
+      }
     });
   });
 
@@ -164,6 +204,25 @@ describe('@xstate/store-vue', () => {
 
       const { getByTestId } = render(Counter);
       expect(getByTestId('count').textContent).toBe('10');
+    });
+  });
+
+  describe('useAtom with a reactive value', () => {
+    it('should replace a reactive value with plain data that looks equal', () => {
+      const quantity = ref(1);
+      const atom = createAtom<{ quantity: number }>(reactive({ quantity }));
+      const scope = effectScope();
+      try {
+        const selected = scope.run(() =>
+          useAtom(atom, (value) => value, shallowEqual)
+        )!;
+
+        atom.set({ quantity: 1 });
+        quantity.value = 2;
+        expect(selected.value.quantity).toBe(1);
+      } finally {
+        scope.stop();
+      }
     });
   });
 

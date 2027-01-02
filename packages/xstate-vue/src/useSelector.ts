@@ -23,18 +23,23 @@ export function useSelector<
   compare: (a: T, b: T) => boolean = defaultCompare
 ): Ref<T> {
   const actorRefRef: Ref<TActor> = isRef(actor) ? actor : shallowRef(actor);
-  const selected = shallowRef(selector(actorRefRef.value?.getSnapshot()));
+  let current = selector(actorRefRef.value?.getSnapshot());
+  const selected = shallowRef(current);
 
+  // Does not read `selected.value`: this runs inside `actor.send(...)`, so an
+  // effect that sends an event would track the ref and rerun when it changes.
   const updateSelectedIfChanged = (nextSelected: T) => {
-    if (!compare(selected.value, nextSelected)) {
-      selected.value = nextSelected;
+    if (!compare(current, nextSelected)) {
+      current = nextSelected;
     }
+    selected.value = current;
   };
 
   watch(
     actorRefRef,
     (newActor, _, onCleanup) => {
-      selected.value = selector(newActor?.getSnapshot());
+      current = selector(newActor?.getSnapshot());
+      selected.value = current;
       if (!newActor) {
         return;
       }
