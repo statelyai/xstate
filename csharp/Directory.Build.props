@@ -17,7 +17,7 @@
   <PropertyGroup>
     <!-- Release version. Managed by Release Please (.github/workflows/csharp-release-please.yml at the repository root):
          merge the release PR to bump this, tag, and publish to NuGet. -->
-    <Version>0.1.0-beta.2</Version>
+    <Version>0.1.0-beta.3</Version>
     <Authors>Stately</Authors>
     <Company>Stately</Company>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
