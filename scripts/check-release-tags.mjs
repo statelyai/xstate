@@ -14,8 +14,32 @@ const packages = [
   'xstate-test',
   'xstate-effect',
   'xstate-scxml',
-  'xstate-codemod'
+  'xstate-codemod',
+  'xstate-webmcp'
 ];
+
+export function npmViewCommand(
+  name,
+  tag,
+  platform = process.platform,
+  ...rest
+) {
+  const args = [
+    'view',
+    `${name}@${tag}`,
+    'version',
+    '--json',
+    '--prefer-online'
+  ];
+  if (platform === 'win32') {
+    const comSpec = rest.length > 0 ? rest[0] : process.env.ComSpec;
+    return {
+      command: comSpec || 'cmd.exe',
+      args: ['/d', '/c', 'npm.cmd', ...args]
+    };
+  }
+  return { command: 'npm', args };
+}
 
 export function releaseTagMismatches(expected, observed) {
   return Object.entries(expected).flatMap(([name, version]) =>
@@ -49,16 +73,13 @@ async function main() {
     const observed = {};
     for (const name of Object.keys(expected)) {
       try {
-        const output = execFileSync(
-          process.platform === 'win32' ? 'npm.cmd' : 'npm',
-          ['view', `${name}@${tag}`, 'version', '--json', '--prefer-online'],
-          {
-            cwd: root,
-            encoding: 'utf8',
-            stdio: ['ignore', 'pipe', 'pipe'],
-            timeout: 15000
-          }
-        );
+        const { command, args } = npmViewCommand(name, tag);
+        const output = execFileSync(command, args, {
+          cwd: root,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 15000
+        });
         observed[name] = JSON.parse(output);
       } catch {
         observed[name] = null;
