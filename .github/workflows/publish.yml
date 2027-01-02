@@ -77,6 +77,9 @@ jobs:
     if: needs.select-mode.outputs.mode == 'version'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      beta-sha: ${{ steps.beta.outputs.sha }}
+      pr-number: ${{ steps.version.outputs.pr-number }}
     permissions:
       contents: write # to create version commits (changesets/action)
       pull-requests: write # to create pull request (changesets/action)
@@ -84,10 +87,68 @@ jobs:
       - uses: $/.github/actions/ci-setup
 
       - name: Create or update release pull request
+        id: version
         # https://github.com/changesets/action
         uses: changesets/action/version@22ccf9aa43179fe9e27dc62e575971d28cce197c # v2.0.0
         with:
           script: pnpm run version
+
+      - name: Resolve generated beta commit
+        id: beta
+        if: github.ref == 'refs/heads/next'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.version.outputs.pr-number }}
+        run: |
+          if [ ! -f .changeset/pre.json ]; then
+            exit 0
+          fi
+          beta=$(jq -r '.mode == "pre" and .tag == "beta"' .changeset/pre.json)
+          if [ "$beta" != true ]; then
+            exit 0
+          fi
+
+          if [[ ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo 'Changesets did not return a beta PR number.' >&2
+            exit 1
+          fi
+          git add -A
+          tree=$(git write-tree)
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/heads/changeset-release/next" |
+            jq -er --arg tree "$tree" '
+              (select(.commit.tree.sha == $tree and [.parents[].sha] == [env.GITHUB_SHA])
+              | .sha | select(test("^[0-9a-f]{40}$")))
+              // error("Beta branch does not match the generated version commit")')
+          echo "Checking beta PR #$PR_NUMBER at $sha against $GITHUB_SHA"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  validate-beta:
+    name: 'Typecheck beta PR #${{ needs.version.outputs.pr-number }} at ${{ needs.version.outputs.beta-sha }}'
+    needs: version
+    if: needs.version.outputs.beta-sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: $/.github/actions/ci-setup
+        with:
+          ref: ${{ needs.version.outputs.beta-sha }}
+
+      - run: pnpm typecheck
+
+      - name: Check that the beta PR still matches this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.version.outputs.pr-number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+            jq -e --arg head "$(git rev-parse HEAD)" '
+              .state == "open" and .head.repo.full_name == env.GITHUB_REPOSITORY and
+              .head.ref == "changeset-release/next" and .head.sha == $head and
+              .base.ref == "next" and .base.sha == env.GITHUB_SHA
+              or error("The beta PR changed or closed during validation")'
 
   pack:
     name: Pack
