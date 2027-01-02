@@ -5,10 +5,13 @@ import {
   createAsyncLogic,
   createMachine,
   createObservableLogic,
+  initialTransition,
+  transition,
   machineToJSON,
   SimulatedClock,
   type EventRejection,
-  type MachineJSON
+  type MachineJSON,
+  type TransitionJSON
 } from '../src/index.ts';
 import { standardSchemaValidator } from '../src/validation/index.ts';
 import { BehaviorSubject } from 'rxjs';
@@ -348,6 +351,71 @@ describe('json', () => {
 
       expect(getInput({ type: 'GO' })).toEqual({ name: 'fallback' });
       expect(getInput({ type: 'GO', name: 'own' })).toEqual({ name: 'own' });
+    });
+
+    it('only extends evaluator scope for transition functions', () => {
+      const scopes = new Map<string, Record<string, unknown>>();
+      const actor = createActor(
+        machineFromJSON(
+          {
+            '@exprLang': 'test',
+            context: { count: { '@expr': 'initial' } },
+            on: {
+              GO: { guard: { '@expr': 'allow' }, to: { '@expr': 'update' } },
+              NEXT: { '@expr': 'bare' },
+              END: { actions: [{ '@expr': 'record' }] }
+            }
+          },
+          {
+            evaluators: {
+              test: ({ source, scope }) => {
+                scopes.set(source, scope);
+                if (source === 'initial') return 0;
+                if (source === 'allow') return true;
+                return {};
+              }
+            }
+          }
+        )
+      ).start();
+      actor.send({ type: 'GO' });
+      actor.send({ type: 'NEXT' });
+      actor.send({ type: 'END' });
+      for (const name of ['initial', 'allow', 'record']) {
+        const scope = scopes.get(name)!;
+        for (const key of ['value', 'output', 'parent', 'system']) {
+          expect(Object.hasOwn(scope, key)).toBe(false);
+        }
+      }
+      expect(scopes.get('allow')).not.toHaveProperty('enq');
+      for (const name of ['update', 'bare']) {
+        const scope = scopes.get(name)!;
+        expect(scope.enq).toBeTypeOf('function');
+        expect(scope.system).toBe(actor.system);
+        expect(scope.self).toBe(actor);
+        expect(Object.hasOwn(scope, 'parent')).toBe(true);
+      }
+      const [initial] = initialTransition(actor.logic);
+      transition(actor.logic, initial, { type: 'GO' });
+      const pureScope = scopes.get('update')!;
+      for (const key of ['self', 'parent', 'system']) {
+        expect(Object.getOwnPropertyDescriptor(pureScope, key)?.get).toBeTypeOf(
+          'function'
+        );
+      }
+      actor.stop();
+    });
+
+    it('types transition functions separately from actions and rejection', () => {
+      const to = { '@expr': 'submit' };
+      const valid: TransitionJSON = { to, input: { id: 1 } };
+      // @ts-expect-error A transition function cannot also list actions.
+      const actions: TransitionJSON = { to, actions: [] };
+      // @ts-expect-error A rejecting transition cannot also run a function.
+      const reject: TransitionJSON = { to, reject: [{ type: 'no' }] };
+      expectSchemaValid({ on: { GO: valid } });
+      expectSchemaInvalid({ on: { GO: actions } });
+      expectSchemaInvalid({ on: { GO: reject } });
     });
 
     it('rejects invalid `to` definitions', () => {

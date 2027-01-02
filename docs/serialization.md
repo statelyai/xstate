@@ -37,7 +37,9 @@ Inline functions become code expressions:
 }
 ```
 
-This applies to a bare transition function and to the `to` function of a transition object. The other fields of that object, such as `matches`, `description` and `meta`, stay as data.
+You can serialize a transition function on its own or in the `to` field of a transition object. Fields such as `matches`, `description` and `meta` stay as data. A transition with `to` cannot also specify `actions` or `reject`.
+
+For both forms, the evaluator receives `value`, `output`, `parent`, `system` and `enq` in `scope`. A transition can return its own `input`. Otherwise, the machine uses the transition object's `input` if present.
 
 A definition is fully portable when it contains no `@code` expressions. A code expression is text, so a revived machine only runs it when you supply an evaluator.
 

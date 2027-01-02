@@ -2,7 +2,7 @@
 'xstate': patch
 ---
 
-`machineFromJSON()` now accepts transition objects with a `to` function. Before, `machineToJSON()` could serialize them, but reviving the definition threw an error:
+`machineFromJSON()` now restores transitions with a `to` function. Previously, it rejected the `to` field that `machineToJSON()` wrote.
 
 ```ts
 const machine = createMachine({
@@ -22,17 +22,9 @@ const machine = createMachine({
 
 const json = JSON.parse(JSON.stringify(machineToJSON(machine)));
 
-machineFromJSON(json, { evaluators: { ts: evaluate } });
-// before: Unknown key "to" at $.states.editing.on.submit
+// Before, this threw 'Unknown key "to" at $.states.editing.on.submit'.
+// Now, sending submit to the restored machine takes it to submitted.
+const restored = machineFromJSON(json, { evaluators: { ts: evaluate } });
 ```
 
-Evaluators now also receive `value`, `output`, `parent` and `system` in `scope`, so a revived transition function can read the same arguments as the original:
-
-```ts
-const invoke = {
-  src: 'loadUser',
-  onDone: {
-    to: ({ output }) => ({ target: 'ready', context: { name: output.name } })
-  }
-};
-```
+Evaluators for transition functions can read `value`, `output`, `parent` and `system` from `scope`.

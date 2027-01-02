@@ -118,11 +118,8 @@ export interface InvokeJSON {
 interface AcceptedTransitionJSON {
   reject?: never;
   target?: string | string[];
-  /** A code expression for the transition function of a `{ to }` transition. */
-  to?: ResolvableJSON;
   matches?: Record<string, unknown>;
   context?: MachineContext;
-  actions?: ActionJSON[];
   guard?: ConditionJSON;
   description?: string;
   reenter?: boolean;
@@ -132,7 +129,11 @@ interface AcceptedTransitionJSON {
 
 /** @public */
 export type TransitionJSON =
-  | AcceptedTransitionJSON
+  | (AcceptedTransitionJSON &
+      (
+        | { to: ResolvableJSON; actions?: never }
+        | { to?: never; actions?: ActionJSON[] }
+      ))
   | {
       reject: readonly [AnyEventObject, ...AnyEventObject[]];
       matches?: Record<string, unknown>;
@@ -411,15 +412,6 @@ function createExpressionResolver(
       input: x.input,
       self: x.self,
       children: x.children,
-      value: x.value,
-      output: x.output,
-      // Lazy, because reading these from a pure transition can create actors.
-      get parent() {
-        return x.parent;
-      },
-      get system() {
-        return x.system;
-      },
       params: x.params,
       // Named sources, so revived `@code` can call `guards.name(...)` and
       // `enq(actions.name)` like the code-authored function it came from.
@@ -1107,6 +1099,16 @@ export function machineFromJSON(
     return (x: any, enq: any) => executeActions(actionArray, x, enq, path);
   }
 
+  function resolveTransitionFunction(value: ResolvableJSON, path: string) {
+    return (args: Record<string, unknown>, enq: unknown) => {
+      // Each transition gets fresh arguments. Preserve lazy actor getters
+      // during pure transitions instead of reading them to build a scope.
+      args.enq = enq;
+      args.params = undefined;
+      return evaluateResolvable(value, 'transition', args, path);
+    };
+  }
+
   function getTransitionConfig(
     transition: TransitionConfigJSON | TransitionConfigJSON[],
     path: string
@@ -1117,13 +1119,7 @@ export function machineFromJSON(
         ? `${path}[${index}]`
         : path;
       if (isResolvable(item)) {
-        return (x: any, enq: any) =>
-          evaluateResolvable(
-            item,
-            'transition',
-            makeScope(x, { enq }),
-            transitionPath
-          );
+        return resolveTransitionFunction(item, transitionPath);
       }
       if (item.reject !== undefined) {
         return {
@@ -1171,13 +1167,7 @@ export function machineFromJSON(
         return {
           matches: item.matches,
           target: item.target,
-          to: (x: any, enq: any) =>
-            evaluateResolvable(
-              item.to!,
-              'transition',
-              makeScope(x, { enq }),
-              `${transitionPath}.to`
-            ),
+          to: resolveTransitionFunction(item.to, `${transitionPath}.to`),
           guard: resolveCondition(
             item.guard,
             'guard',
