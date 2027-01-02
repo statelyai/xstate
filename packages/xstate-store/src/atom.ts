@@ -192,6 +192,7 @@ let cycle = 0;
 const { link, unlink, propagateRoot, checkDirty, shallowPropagate } =
   createReactiveSystem({
     update: updateComputed,
+    getRefreshCount: () => refreshCount,
     notify(effect: SignalNode): void {
       queuedEffects[queuedEffectsLength++] = effect;
       effect.flags &= ~ReactiveFlags.Watching;
@@ -215,39 +216,71 @@ let evaluationDepth = 0;
 let evaluationId = 0;
 let refreshCount = 0;
 
-/**
- * Whether a source refreshed since `previousRefreshCount` and changed an atom
- * that the getter of `atom` had already read.
- */
-function isOutdated(atom: SignalNode, previousRefreshCount: number): boolean {
-  return (
-    refreshCount !== previousRefreshCount &&
-    !!(atom.flags & (ReactiveFlags.Dirty | ReactiveFlags.Pending))
-  );
-}
-
-function updateComputed(atom: SignalNode): boolean {
+function startEvaluation(): void {
   if (!evaluationDepth++) {
     ++evaluationId;
   }
-  const oldValue = atom._value;
-  try {
-    while (true) {
-      const previousRefreshCount = refreshCount;
-      try {
-        const changed = evaluateComputed(atom);
-        if (!isOutdated(atom, previousRefreshCount)) {
-          return changed;
-        }
-      } catch (error) {
-        if (!isOutdated(atom, previousRefreshCount)) {
-          throw error;
-        }
-      }
-      atom._value = oldValue;
+}
+
+/**
+ * Whether a dependency of `node` changed, clears `Pending` if not. Checks again
+ * when a source refreshed during the check, because that can change a
+ * dependency that was already checked.
+ */
+function isOutdated(node: SignalNode): boolean {
+  while (!(node.flags & ReactiveFlags.Dirty)) {
+    const previousRefreshCount = refreshCount;
+    if (checkDirty(node.deps!, node)) {
+      break;
     }
+    if (refreshCount === previousRefreshCount) {
+      node.flags &= ~ReactiveFlags.Pending;
+      return false;
+    }
+  }
+  return true;
+}
+
+function updateComputed(atom: SignalNode): boolean {
+  const oldValue = atom._value;
+  while (true) {
+    const previousRefreshCount = refreshCount;
+    let changed = false;
+    let didThrow = false;
+    let error: unknown;
+    try {
+      changed = evaluateComputed(atom);
+    } catch (err) {
+      didThrow = true;
+      error = err;
+    }
+    // A source that refreshed in the getter can change what it already read.
+    if (
+      refreshCount === previousRefreshCount ||
+      !(atom.flags & (ReactiveFlags.Dirty | ReactiveFlags.Pending)) ||
+      !isOutdatedAfterRun(atom, oldValue)
+    ) {
+      if (didThrow) {
+        throw error;
+      }
+      return changed;
+    }
+    atom._value = oldValue;
+  }
+}
+
+/** Like `isOutdated`, but evaluates `atom` again next time if the check throws. */
+function isOutdatedAfterRun(atom: SignalNode, oldValue: unknown): boolean {
+  let settled = false;
+  try {
+    const outdated = isOutdated(atom);
+    settled = true;
+    return outdated;
   } finally {
-    --evaluationDepth;
+    if (!settled) {
+      atom._value = oldValue;
+      atom.flags |= ReactiveFlags.Dirty;
+    }
   }
 }
 
@@ -305,21 +338,16 @@ function purgeDeps(sub: SignalNode): void {
 }
 
 function reconcileComputedInner(atom: SignalNode): void {
-  const flags = atom.flags;
-  const previousRefreshCount = refreshCount;
-  if (
-    flags & ReactiveFlags.Dirty ||
-    checkDirty(atom.deps!, atom) ||
-    refreshCount !== previousRefreshCount
-  ) {
-    if (updateComputed(atom)) {
+  startEvaluation();
+  try {
+    if (isOutdated(atom) && updateComputed(atom)) {
       const subs = atom.subs;
       if (subs !== undefined) {
         shallowPropagate(subs);
       }
     }
-  } else {
-    atom.flags = flags & ~ReactiveFlags.Pending;
+  } finally {
+    --evaluationDepth;
   }
 }
 
@@ -327,11 +355,14 @@ function reconcileComputed(atom: SignalNode): void {
   ++operationDepth;
   try {
     reconcileComputedInner(atom);
-    if (queuedEffectsLength > 0 && !notifyIndex && !evaluationDepth) {
-      flush();
-    }
   } finally {
-    endOperation();
+    try {
+      if (queuedEffectsLength > 0 && !notifyIndex && !evaluationDepth) {
+        flush();
+      }
+    } finally {
+      endOperation();
+    }
   }
 }
 
@@ -340,10 +371,16 @@ function notifySubscription(sub: SignalNode): void {
   if (flags === ReactiveFlags.None) {
     return;
   }
-  if (
-    flags & ReactiveFlags.Dirty ||
-    (flags & ReactiveFlags.Pending && checkDirty(sub.deps!, sub))
-  ) {
+  let outdated = !!(flags & ReactiveFlags.Dirty);
+  if (!outdated && flags & ReactiveFlags.Pending) {
+    startEvaluation();
+    try {
+      outdated = isOutdated(sub);
+    } finally {
+      --evaluationDepth;
+    }
+  }
+  if (outdated) {
     const atom = sub._value as SignalNode;
     const prevSub = activeSub;
     activeSub = undefined;
