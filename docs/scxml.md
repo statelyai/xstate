@@ -57,6 +57,19 @@ Imported machines finish all state exits before running selected transition cont
 
 A parallel state’s `done.state.<id>` event has no data payload. A compound state’s completion event carries its final state’s `<donedata>` in `_event.data`.
 
+ECMAScript `<assign>` locations can use dot notation, bracket notation, or both. For example, if `scores` is `[0, 0]` and `index` is `1`, the first assignment updates `scores` to `[0, 5]`. The second reads that updated value.
+
+```xml
+<assign location="scores[index]" expr="5"/>
+<assign location="user['score']" expr="scores[index]"/>
+```
+
+Declare the root data and create intermediate objects before assigning nested fields. Missing intermediate objects, inherited paths, getters that return an object the importer cannot copy, class instances with a custom `Symbol.toStringTag`, and writes to SCXML system variables raise `error.execution`. Use side-effect-free expressions in `<finalize>` because the importer evaluates assignments when checking guards and again when running the selected transition. The second evaluation runs after exit handlers, so a finalizer location or expression must not read data that those handlers change.
+
+For arrays and plain objects in the data model, assignments preserve earlier snapshots, including shared references and cycles. This applies to updates such as `cursor.index++` and `scores.push(1)` in a location or expression. Expressions that can change data operate on copies of the arrays and plain objects they read. A copy has a different identity from the original object outside the data model.
+
+Use plain objects and arrays for data you assign. The importer cannot isolate changes to objects held in closures, values reached through `_event`, or built-in objects such as `Map`. For example, if `lookup()` returns an array from a closure, `lookup().pop()` can change an earlier snapshot in production. Development builds [freeze snapshot context](./context.md), so this operation raises `error.execution`. Assigning to a property of a class instance can also leave the copy without its private fields.
+
 ECMAScript `<script>` elements can mutate declared arrays and plain objects. Those mutations preserve earlier XState snapshots, including shared references and cycles within the data model.
 
 Both process enabled eventless transitions before queued internal events and finish the macrostep before the next external event. Leaving a state stops its invoked actors. Restoring history recreates those actors rather than resuming the stopped instances.

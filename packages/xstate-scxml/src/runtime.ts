@@ -873,20 +873,27 @@ function getFunctionDeclarations(code: string): string[] {
   return declarations;
 }
 
+function createDataScope(context: MachineContext): MachineContext {
+  const scope = { ...context };
+  for (const key of SCXML_SYSTEM_VARIABLES) {
+    if (Object.hasOwn(scope, key)) delete scope[key];
+  }
+  return scope;
+}
+
 /** Evaluates an SCXML expression with context variables available via `with`. */
 function evaluateScxmlExpression(
   context: MachineContext,
   expr: string,
   event: AnyEventObject | null,
   parallelStateIds: ReadonlySet<string>,
-  self?: AnyActorRef
+  self?: AnyActorRef,
+  dataContext = createDataScope(context),
+  compiled?: Map<string, (...args: unknown[]) => unknown>
 ): unknown {
   const normalizedExpr = expr.replace(/;+\s*$/, '');
   const sessionId = (self as any)?.sessionId ?? 'session_scxml';
   const machineName = self ? (scxmlMachineNames.get(self) ?? '') : '';
-  const dataContext = Object.fromEntries(
-    Object.entries(context).filter(([key]) => !SCXML_SYSTEM_VARIABLES.has(key))
-  );
   const fnBody = `
 ${self ? (scxmlScriptEnvironments.get(self)?.declarations.join('\n') ?? '') : ''}
 with (context) {
@@ -894,16 +901,24 @@ with (context) {
   );
 }
   `.trim();
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval
-  const fn = new Function(
-    'context',
-    '_event',
-    '_sessionid',
-    '_name',
-    '_ioprocessors',
-    'In',
-    fnBody
-  );
+  // A script can add declarations to the expression environment. Cache
+  // only the static bodies of assignment expressions.
+  const cache =
+    self && scxmlScriptEnvironments.has(self) ? undefined : compiled;
+  let fn = cache?.get(expr);
+  if (!fn) {
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    fn = new Function(
+      'context',
+      '_event',
+      '_sessionid',
+      '_name',
+      '_ioprocessors',
+      'In',
+      fnBody
+    ) as (...args: unknown[]) => unknown;
+    cache?.set(expr, fn);
+  }
   const In = (stateId: string) => {
     if (!self) return false;
     const sanitized = stateId.replace(/\./g, '$');
@@ -989,6 +1004,308 @@ with (context) {
   );
 
   return result;
+}
+
+// The root and dotted segments must be identifiers. A bracket can contain
+// any ECMAScript expression, including nested brackets or quoted ']'.
+const identifier = /^[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*/u;
+
+function parseAssign({ location, expr }: ScxmlAssignJSON) {
+  const invalid = () => new Error(`Invalid assign location: ${location}`);
+  let rest = location.trim();
+  function readName() {
+    const name = identifier.exec(rest)?.[0];
+    if (!name || name === '__proto__') throw invalid();
+    rest = rest.slice(name.length).trimStart();
+    return name;
+  }
+
+  const root = readName();
+  if (SCXML_SYSTEM_VARIABLES.has(root)) throw invalid();
+  const keys: Array<{ name: string } | { expr: string }> = [];
+  while (rest) {
+    if (rest.startsWith('.')) {
+      rest = rest.slice(1).trimStart();
+      keys.push({ name: readName() });
+      continue;
+    }
+    if (!rest.startsWith('[')) throw invalid();
+    let end = rest.indexOf(']');
+    while (end !== -1) {
+      const key = rest.slice(1, end);
+      try {
+        // Only compile the expression here. Evaluating it to find the
+        // boundary would run side effects twice.
+        // eslint-disable-next-line @typescript-eslint/no-implied-eval
+        new Function(`return (\n${key}\n)`);
+        keys.push({ expr: key });
+        break;
+      } catch {
+        end = rest.indexOf(']', end + 1);
+      }
+    }
+    if (end === -1) throw invalid();
+    rest = rest.slice(end + 1).trimStart();
+  }
+
+  // Plain reads and arithmetic do not need isolated data. For calls and
+  // mutation operators, copy the variables the expression actually reads.
+  const mayWrite = (code: string) =>
+    /[=(`]|\+\+|--|\b(?:delete|new)\b/.test(code);
+  return {
+    root,
+    keys,
+    compiled: new Map<string, (...args: unknown[]) => unknown>(),
+    mayWrite:
+      mayWrite(expr) || keys.some((key) => 'expr' in key && mayWrite(key.expr))
+  };
+}
+
+const parsedAssigns = new WeakMap<
+  ScxmlAssignJSON,
+  ReturnType<typeof parseAssign>
+>();
+
+function isPlainObject(value: unknown): value is object {
+  if (!value || typeof value !== 'object') return false;
+  if (Array.isArray(value)) return true;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+/** Copies own properties, without reading accessors. */
+function copyObject(value: object): object {
+  const copy = Array.isArray(value)
+    ? new Array(value.length)
+    : Object.create(Object.getPrototypeOf(value));
+  for (const key of Reflect.ownKeys(value)) {
+    if (key === 'length' && Array.isArray(value)) continue;
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
+    // The copy of a frozen object is writable.
+    if ('value' in descriptor) descriptor.writable = true;
+    descriptor.configurable = true;
+    Object.defineProperty(copy, key, descriptor);
+  }
+  return copy;
+}
+
+type References = Map<object, Array<[object, PropertyKey]>>;
+
+// Cache incoming edges of immutable subtrees. Weak keys let a subtree and
+// its index go away together when the last snapshot drops the subtree.
+const referenceIndexes = new WeakMap<object, References>();
+
+function indexReferences(
+  from: object[],
+  include: (value: unknown) => value is object,
+  descend?: (value: object) => boolean
+) {
+  const references: References = new Map(from.map((root) => [root, []]));
+  for (const holder of references.keys()) {
+    if (descend && !descend(holder)) continue;
+    for (const key of Reflect.ownKeys(holder)) {
+      const value = Object.getOwnPropertyDescriptor(holder, key)?.value;
+      if (!include(value)) continue;
+      const known = references.get(value);
+      if (known) known.push([holder, key]);
+      else references.set(value, [[holder, key]]);
+    }
+  }
+  return references;
+}
+
+function assignLocation(
+  context: MachineContext,
+  action: ScxmlAssignJSON,
+  event: AnyEventObject,
+  parallelStateIds: ReadonlySet<string>,
+  self: AnyActorRef,
+  /** Objects created by earlier assignments that only `context` refers to. */
+  owned = new WeakSet<object>(),
+  /** Pending `<foreach>` items, which follow an object when it is copied. */
+  loops: unknown[][] = []
+): MachineContext {
+  let parsed = parsedAssigns.get(action);
+  if (!parsed) {
+    parsed = parseAssign(action);
+    parsedAssigns.set(action, parsed);
+  }
+  // A failed assignment must not leave its mutations in shared copies.
+  const blockOwned = owned;
+  if (parsed.mayWrite) owned = new WeakSet();
+  // Expressions share one scope, so `scores[++index]` updates `index`.
+  const scope = createDataScope(context);
+  // The objects along the location, then the assigned value. These references
+  // follow an object when it is copied.
+  const held: any[] = [scope];
+  const path = new Set<object>();
+  const roots = [scope, held, ...loops];
+  for (const root of roots) owned.add(root);
+  const canCopy = (value: unknown): value is object =>
+    isPlainObject(value) ||
+    path.has(value as object) ||
+    owned.has(value as object);
+
+  function referencesFrom(holder: object) {
+    let index = referenceIndexes.get(holder);
+    if (!index) {
+      index = indexReferences([holder], isPlainObject);
+      // Objects still editable by this block cannot be cached.
+      if (
+        ![...index.keys()].some(
+          (value) => owned.has(value) || blockOwned.has(value)
+        )
+      ) {
+        referenceIndexes.set(holder, index);
+      }
+    }
+    return index;
+  }
+
+  // A direct write to a data variable's object needs only a shallow copy
+  // if no other variable or child points back to it.
+  function hasAlias(receiver: object, root: string) {
+    const pointsBack = (value: unknown) =>
+      value === receiver ||
+      (isPlainObject(value) && referencesFrom(value).has(receiver));
+    for (const key of Reflect.ownKeys(scope)) {
+      if (key !== root && pointsBack(Reflect.get(scope, key))) return true;
+    }
+    for (const key of Reflect.ownKeys(receiver)) {
+      if (pointsBack(Object.getOwnPropertyDescriptor(receiver, key)?.value))
+        return true;
+    }
+    return false;
+  }
+
+  // Follow incoming edges from the changed objects to their ancestors.
+  // A change to a sibling of a large array must not visit every array item.
+  function own(targets: object[]) {
+    targets = targets.filter((target) => canCopy(target) && !owned.has(target));
+    if (!targets.length) return;
+    const branches = new Set<References>();
+    let largest: References | undefined;
+    const current = indexReferences(roots, canCopy, (holder) => {
+      if (owned.has(holder) || path.has(holder)) return true;
+      // A foreach item can already be in its array's index.
+      if (largest?.has(holder)) return false;
+      const index = referencesFrom(holder);
+      if (!largest || largest.size < index.size) largest = index;
+      if (targets.some((value) => index.has(value))) branches.add(index);
+      return false;
+    });
+    branches.add(current);
+    const copies = new Map(targets.map((value) => [value, copyObject(value)]));
+    const edges: Array<[object, PropertyKey, object]> = [];
+    for (const [original, copy] of copies) {
+      for (const branch of branches) {
+        for (const [holder, key] of branch.get(original) ?? []) {
+          if (!owned.has(holder) && !copies.has(holder)) {
+            copies.set(holder, copyObject(holder));
+          }
+          edges.push([holder, key, copy]);
+        }
+      }
+    }
+    for (const [holder, key, copy] of edges) {
+      Reflect.set(copies.get(holder) ?? holder, key, copy);
+    }
+    for (const copy of copies.values()) owned.add(copy);
+  }
+
+  let data = scope;
+  if (parsed.mayWrite) {
+    // A shallow copy made to redirect an alias can still share children
+    // with the input. Isolate the whole branch before exposing it to code.
+    const isolated = new WeakSet();
+    data = new Proxy(scope, {
+      get(target, key) {
+        const value = Reflect.get(target, key);
+        if (!isPlainObject(value) || isolated.has(value)) return value;
+        own([...indexReferences([value], isPlainObject).keys()]);
+        const copy = Reflect.get(target, key);
+        isolated.add(copy);
+        return copy;
+      }
+    });
+  }
+  const evaluate = (expr: string) =>
+    evaluateScxmlExpression(
+      context,
+      expr,
+      event,
+      parallelStateIds,
+      self,
+      data,
+      parsed.compiled
+    );
+  const accessors: Array<[index: number, key: PropertyKey]> = [];
+  let key: PropertyKey = parsed.root;
+  for (const segment of parsed.keys) {
+    const parent = held[held.length - 1];
+    const descriptor = Object.getOwnPropertyDescriptor(parent, key);
+    const child: unknown = descriptor && parent[key];
+    // Assignments can also address own fields of script-created objects
+    // (W3C test 452), but not of built-ins such as `Date`.
+    if (
+      !isPlainObject(child) &&
+      Object.prototype.toString.call(child) !== '[object Object]'
+    ) {
+      throw new Error(`Invalid assign location: ${action.location}`);
+    }
+    if (descriptor!.get) accessors.push([held.length - 1, key]);
+    path.add(child as object);
+    held.push(child);
+    if ('name' in segment) {
+      key = segment.name;
+    } else {
+      // An object literal converts the value to a property key.
+      [key] = Reflect.ownKeys({ [evaluate(segment.expr) as PropertyKey]: 0 });
+    }
+    if (key === '__proto__')
+      throw new Error(`Invalid assign location: ${action.location}`);
+  }
+  const value = held.push(evaluate(action.expr)) - 1;
+  const target = Object.getOwnPropertyDescriptor(held[value - 1], key);
+  // Accessors and array lengths can reject the assignment after the copy. Copy
+  // the objects from earlier assignments too, so that a failure changes none.
+  if (accessors.length || target?.get || target?.set || key === 'length') {
+    owned = new WeakSet(roots);
+  }
+  const object = held[value - 1];
+  if (target?.set) {
+    // A setter can change nested values on the receiver or its argument.
+    const inputs = [object, held[value]].filter(canCopy);
+    own([...indexReferences(inputs, isPlainObject).keys()]);
+  } else if (
+    value === 2 &&
+    !loops.length &&
+    !parsed.mayWrite &&
+    !owned.has(object) &&
+    !isPlainObject(held[value]) &&
+    !hasAlias(object, parsed.root)
+  ) {
+    held[1] = copyObject(object);
+    scope[parsed.root] = held[1];
+    owned.add(held[1]);
+  } else {
+    own([object]);
+  }
+  // A getter can keep returning the original instead of the copy.
+  if (accessors.some(([index, name]) => held[index][name] !== held[index + 1]))
+    throw new Error(`Invalid assign location: ${action.location}`);
+  const receiver = held[value - 1];
+  if (Object.hasOwn(receiver, key)) {
+    receiver[key] = held[value];
+  } else {
+    Object.defineProperty(receiver, key, {
+      value: held[value],
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  }
+  return { ...context, ...scope };
 }
 
 function cloneDatamodelValue(
@@ -1245,6 +1562,22 @@ export function createMachineFromSCXMLConfig(
     }
     return scratch;
   }
+  function queueGuardError(self: AnyActorRef, tagname: string, err: unknown) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'string'
+          ? err
+          : 'unknown error';
+    getScratch(self).pendingPlatformErrors.push({
+      tagname,
+      message,
+      line: NaN,
+      column: NaN,
+      reason: message
+    });
+  }
+
   const transitionContent = new WeakMap<
     NonNullable<AnyTransitionDefinition['to']>,
     ActionJSON[]
@@ -1519,6 +1852,10 @@ export function createMachineFromSCXMLConfig(
     enq: any;
     self: AnyActorRef;
     errored: boolean;
+    /** Lets consecutive assignments reuse their copies. */
+    owned?: WeakSet<object>;
+    /** Pending items of the running `<foreach>` loops, outermost first. */
+    loops?: unknown[][];
   }
 
   function executeActionDefinition(
@@ -1570,6 +1907,13 @@ export function createMachineFromSCXMLConfig(
     let context: MachineContext | undefined;
     for (const action of actions) {
       if (state.errored) break;
+      // Other actions can keep a reference to the data, for example in an event.
+      if (
+        isResolvable(action) ||
+        !['scxml.assign', 'scxml.foreach', 'scxml.if'].includes(action.type)
+      ) {
+        state.owned = undefined;
+      }
       if (isResolvable(action)) {
         const result = evaluateResolvable(
           action,
@@ -1689,70 +2033,19 @@ export function createMachineFromSCXMLConfig(
           raiseErrorExecution(state, 'log', err);
         }
       } else if (action.type === 'scxml.assign') {
-        const scxmlAction = action as ScxmlAssignJSON;
-        const mergedContext = { ...x.context, ...context };
-        let value: unknown;
         try {
-          value = evaluateExpr(
-            mergedContext,
-            scxmlAction.expr,
+          context = assignLocation(
+            { ...x.context, ...context },
+            action as ScxmlAssignJSON,
             x.event,
-            x.self
+            parallelStateIds,
+            x.self,
+            (state.owned ??= new WeakSet()),
+            state.loops
           );
         } catch (err) {
           raiseErrorExecution(state, 'assign', err);
-          continue;
         }
-        if (SCXML_SYSTEM_VARIABLES.has(scxmlAction.location.split('.')[0])) {
-          raiseErrorExecution(
-            state,
-            'assign',
-            new Error(
-              `Cannot assign to SCXML system variable: ${scxmlAction.location}`
-            )
-          );
-          continue;
-        }
-        if (scxmlAction.location.includes('.')) {
-          const path = scxmlAction.location.split('.');
-          const root = path.shift()!;
-          let target = mergedContext[root];
-          if (!target || typeof target !== 'object') {
-            raiseErrorExecution(
-              state,
-              'assign',
-              new Error(`Invalid assign location: ${scxmlAction.location}`)
-            );
-            continue;
-          }
-          const clonedRoot = Array.isArray(target)
-            ? [...target]
-            : { ...target };
-          target = clonedRoot;
-          for (const segment of path.slice(0, -1)) {
-            const child = (target as Record<string, unknown>)[segment];
-            if (!child || typeof child !== 'object') {
-              raiseErrorExecution(
-                state,
-                'assign',
-                new Error(`Invalid assign location: ${scxmlAction.location}`)
-              );
-              break;
-            }
-            const clonedChild = Array.isArray(child)
-              ? [...child]
-              : { ...child };
-            (target as Record<string, unknown>)[segment] = clonedChild;
-            target = clonedChild;
-          }
-          if (state.errored) continue;
-          (target as Record<string, unknown>)[path.at(-1)!] = value;
-          context ??= {};
-          context[root] = clonedRoot;
-          continue;
-        }
-        context ??= {};
-        context[scxmlAction.location] = value;
       } else if (action.type === 'scxml.datamodel') {
         const scxmlAction = action as ScxmlDatamodelJSON;
         context ??= {};
@@ -2089,8 +2382,11 @@ export function createMachineFromSCXMLConfig(
           continue;
         }
         context ??= {};
-        for (let i = 0; i < arr.length; i++) {
-          context[scxmlAction.item] = arr[i];
+        // Reversed, so that removing the next item does not move the others.
+        const items = [...arr].reverse();
+        (state.loops ??= []).push(items);
+        for (let i = 0; items.length; i++) {
+          context[scxmlAction.item] = items.pop();
           if (scxmlAction.index) {
             context[scxmlAction.index] = i;
           }
@@ -2106,6 +2402,7 @@ export function createMachineFromSCXMLConfig(
           }
           if (state.errored) break;
         }
+        state.loops.pop();
       } else if (action.type === 'scxml.block') {
         const scxmlAction = action as ScxmlBlockJSON;
         const blockX = { ...x, context: { ...x.context, ...context } };
@@ -2200,16 +2497,16 @@ export function createMachineFromSCXMLConfig(
     finalizers: NonNullable<TransitionJSON['_scxml']>['finalize']
   ): MachineContext {
     const invokeId = (event as any)._scxmlInvokeId ?? (event as any).actorId;
-    const finalized = { ...context };
+    let finalized = context;
     for (const finalizer of finalizers ?? []) {
       if (finalizer.invokeId !== invokeId) continue;
       for (const action of finalizer.actions) {
         if (!('type' in action) || action.type !== 'scxml.assign') continue;
-        const assignAction = action as ScxmlAssignJSON;
-        finalized[assignAction.location] = evaluateExpr(
+        finalized = assignLocation(
           finalized,
-          assignAction.expr,
+          action as ScxmlAssignJSON,
           event,
+          parallelStateIds,
           self
         );
       }
@@ -2245,16 +2542,21 @@ export function createMachineFromSCXMLConfig(
       );
       const guard =
         resolvedGuard && t._scxml?.finalize?.length
-          ? (args: any) =>
-              resolvedGuard({
-                ...args,
-                context: getFinalizedGuardContext(
+          ? (args: any) => {
+              let context;
+              try {
+                context = getFinalizedGuardContext(
                   args.context,
                   args.event,
                   args.self,
                   t._scxml!.finalize
-                )
-              })
+                );
+              } catch (err) {
+                queueGuardError(args.self, 'assign', err);
+                return false;
+              }
+              return resolvedGuard({ ...args, context });
+            }
           : resolvedGuard;
       const resolveTransitionContext = (x: any) =>
         t.context
@@ -2388,7 +2690,6 @@ export function createMachineFromSCXMLConfig(
   // Register SCXML guard sources
   const providedGuards: Record<string, (args: any, params: any) => boolean> = {
     'scxml.cond': ({ context, event, self, _snapshot }: any, params: any) => {
-      const scratch = getScratch(self);
       const expr = params?.expr as string;
       if (!expr) return true;
       const previousStates = scxmlTransitionStates.get(self);
@@ -2405,19 +2706,7 @@ export function createMachineFromSCXMLConfig(
         // Per SCXML spec, a cond that fails to evaluate is treated as false
         // AND raises error.execution. We can't enqueue from a guard, so
         // queue it for the current microstep to drain, even without entry.
-        const message =
-          err instanceof Error
-            ? err.message
-            : typeof err === 'string'
-              ? err
-              : 'unknown error';
-        scratch.pendingPlatformErrors.push({
-          tagname: 'cond',
-          message,
-          line: NaN,
-          column: NaN,
-          reason: message
-        });
+        queueGuardError(self, 'cond', err);
         return false;
       } finally {
         if (previousStates) scxmlTransitionStates.set(self, previousStates);
