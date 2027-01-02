@@ -38,10 +38,12 @@ const FLAG_CLEAN_MASK =
 
 export function createReactiveSystem({
   update,
+  getRefreshCount,
   notify,
   unwatched
 }: {
   update(sub: ReactiveNode): boolean;
+  getRefreshCount(): number;
   notify(sub: ReactiveNode): void;
   unwatched(sub: ReactiveNode): void;
 }) {
@@ -294,6 +296,7 @@ export function createReactiveSystem({
 
   function checkDirty(link: Link, sub: ReactiveNode): boolean {
     const stackBase = checkStackTop;
+    const refreshCount = getRefreshCount();
     let top = stackBase;
     let checkDepth = 0;
     let dirty = false;
@@ -362,7 +365,7 @@ export function createReactiveSystem({
             continue;
           }
           dirty = false;
-        } else {
+        } else if (getRefreshCount() === refreshCount) {
           sub.flags &= ~ReactiveFlags.Pending;
         }
         sub = link.sub;
