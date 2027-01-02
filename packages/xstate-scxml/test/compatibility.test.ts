@@ -368,6 +368,124 @@ it('allows an SCXML script to mutate a declared ECMAScript array', () => {
 });
 
 it.each([
+  [
+    'a variable local to a function expression',
+    'var answer = (function calculate() { var local = 42; return local; })();',
+    'answer === 42'
+  ],
+  [
+    'a function declared in a block',
+    'if (true) { function helper() { return true; } }',
+    'helper()'
+  ],
+  [
+    'a top-level return',
+    'var answer = 42; if (answer === 0) { return; }',
+    'answer === 42'
+  ],
+  [
+    'a function that takes data model values',
+    'function canRetry(attempts, online) { return attempts < 3 && online; }',
+    'canRetry(attempts, online)'
+  ]
+])('runs a global script with %s', (_, script, cond) => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="idle">
+      <datamodel>
+        <data id="attempts" expr="1"/>
+        <data id="online" expr="true"/>
+      </datamodel>
+      <script><![CDATA[${script}]]></script>
+      <state id="idle">
+        <transition event="CHECK" cond="${cond}" target="passed"/>
+        <transition event="error.execution" target="failed"/>
+      </state>
+      <final id="passed"/>
+      <final id="failed"/>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  actor.send({ type: 'CHECK' });
+  expect(actor.getSnapshot().value).toBe('passed');
+  actor.stop();
+});
+
+it('keeps later guards usable after a CDATA script fails to compile', () => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="idle">
+      <state id="idle">
+        <onentry><script><![CDATA[function broken() {]]></script></onentry>
+        <transition event="error.execution" target="recovered"/>
+      </state>
+      <state id="recovered">
+        <transition event="CHECK" cond="true" target="passed"/>
+        <transition event="error.execution" target="failed"/>
+      </state>
+      <final id="passed"/>
+      <final id="failed"/>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+  expect(actor.getSnapshot().value).toBe('recovered');
+  actor.send({ type: 'CHECK' });
+  expect(actor.getSnapshot().value).toBe('passed');
+  actor.stop();
+});
+
+it.each([
+  ['plain text', 'count = 2;'],
+  ['a CDATA section', '<![CDATA[if (count < 1 && true) { count = 2; }]]>'],
+  ['text around CDATA', 'count = <![CDATA[1]]> + 1;'],
+  ['text around a comment', 'count = 1; <!-- note --> count = count + 1;'],
+  [
+    'CDATA sections on separate lines',
+    '<![CDATA[count = 1; // first]]>\n<!-- note --><![CDATA[count = 2;]]>'
+  ]
+])('runs a script written as %s', (_, code) => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="active">
+      <datamodel><data id="count" expr="0" /></datamodel>
+      <state id="active">
+        <onentry>
+          <script>
+            ${code}
+          </script>
+        </onentry>
+      </state>
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+
+  expect(actor.getSnapshot().context.count).toBe(2);
+  actor.stop();
+});
+
+it.each([
+  ['a comment', 'one <!-- note --> two'],
+  ['CDATA sections', '<![CDATA[one]]> <![CDATA[two]]>']
+])('keeps all the text of <donedata> content with %s', (_, content) => {
+  const machine = createMachineFromSCXML(`
+    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="active">
+      <datamodel><data id="result" /></datamodel>
+      <state id="active" initial="done">
+        <transition event="done.state.active" target="end">
+          <assign location="result" expr="_event.data" />
+        </transition>
+        <final id="done">
+          <donedata><content>${content}</content></donedata>
+        </final>
+      </state>
+      <state id="end" />
+    </scxml>
+  `);
+  const actor = createActor(machine).start();
+
+  expect(actor.getSnapshot().value).toBe('end');
+  expect(actor.getSnapshot().context.result).toMatch(/^one\s+two$/);
+  actor.stop();
+});
+
+it.each([
   ['no state ID', '<raise event="xstate.done.state" />'],
   [
     'an unknown state ID',

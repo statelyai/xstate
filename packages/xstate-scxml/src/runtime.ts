@@ -1061,13 +1061,6 @@ function executeScript(
   const environment = scxmlScriptEnvironments.get(self) ?? {
     declarations: []
   };
-  scxmlScriptEnvironments.set(self, environment);
-  for (const declaration of declarations) {
-    if (!environment.declarations.includes(declaration)) {
-      environment.declarations.push(declaration);
-    }
-  }
-
   const fnBody = `
 ${varDeclarations}
 ${environment.declarations.join('\n')}
@@ -1087,6 +1080,15 @@ return updates;
     '_ioprocessors',
     fnBody
   );
+  // Publish declarations only after the script compiles. A failed script
+  // must not invalidate guards that handle error.execution.
+  scxmlScriptEnvironments.set(self, environment);
+  for (const declaration of declarations) {
+    if (!environment.declarations.includes(declaration)) {
+      environment.declarations.push(declaration);
+    }
+  }
+
   return fn(
     cloneDatamodelValue(context),
     updates,
