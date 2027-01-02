@@ -357,25 +357,27 @@ function tryRecover(
     );
     const rejection = takeRejection(a, effects);
     // The failed effect left a committed snapshot but unfinished child lifecycles
-    // and timers. Stop removed children and schedule retained timers first, so
-    // equal deadlines keep their order. Start retained children after recovery
-    // effects.
-    const stopsAndTimers: ExecutableEffect[] = [];
+    // and timers. Stop removed children first, because scheduling a timer can
+    // throw. Schedule retained timers before recovery effects, so equal deadlines
+    // keep their order. Start retained children last.
+    const stops: ExecutableEffect[] = [];
+    const timers: ExecutableEffect[] = [];
     const childStarts: ExecutableEffect[] = [];
     if (isMachineSnapshot(nextSnapshot)) {
       for (const effect of interruptedEffects) {
         if (!isBuiltInExecutableEffect(effect)) {
           continue;
         }
-        if (
-          effect.type === XSTATE_STOP_EFFECT ||
-          ('occurrence' in effect &&
-            effect.occurrence !== undefined &&
-            nextSnapshot.timers.some(
-              (timer) => timer.occurrence === effect.occurrence
-            ))
+        if (effect.type === XSTATE_STOP_EFFECT) {
+          stops.push(effect);
+        } else if (
+          'occurrence' in effect &&
+          effect.occurrence !== undefined &&
+          nextSnapshot.timers.some(
+            (timer) => timer.occurrence === effect.occurrence
+          )
         ) {
-          stopsAndTimers.push(effect);
+          timers.push(effect);
         } else if (
           (effect.type === XSTATE_SPAWN || effect.type === XSTATE_START) &&
           nextSnapshot.children[effect.actor.id] === effect.actor
@@ -387,7 +389,7 @@ function tryRecover(
     commitTransition(
       a,
       nextSnapshot,
-      [...stopsAndTimers, ...effects, ...childStarts],
+      [...stops, ...timers, ...effects, ...childStarts],
       errorEvent
     );
     reportRejections(a, rejection);

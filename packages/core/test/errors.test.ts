@@ -1630,6 +1630,44 @@ describe('error handling', () => {
     }
   );
 
+  it('stops removed children before scheduling a retained timer that fails', () => {
+    const failure = new Error('effect failed');
+    const child = createMachine({
+      invoke: {
+        src: createCallbackLogic(() => {}),
+        registryKey: 'grandchild'
+      }
+    });
+    const machine = createMachine({
+      on: {
+        NEXT: (_, enq) => {
+          const ref = enq.spawn(child, { id: 'child' });
+          enq(() => {
+            throw failure;
+          });
+          enq.raise({ type: 'LATER' }, { delay: 100 });
+          enq.stop(ref);
+        }
+      },
+      onError: () => ({})
+    });
+    const error = vi.fn();
+    const actor = createActor(machine, {
+      clock: {
+        setTimeout: () => {
+          throw new Error('clock failed');
+        },
+        clearTimeout: () => {}
+      }
+    });
+    actor.subscribe({ error });
+    actor.start();
+    actor.send({ type: 'NEXT' });
+
+    expect(error).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(actor.system.get('grandchild')).toBeUndefined();
+  });
+
   it('does not schedule a pending timer of a state that recovery exits', () => {
     const clock = new SimulatedClock();
     const schedule = vi.spyOn(clock, 'setTimeout');
