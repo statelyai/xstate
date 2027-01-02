@@ -481,6 +481,9 @@ function flushInitialEffects(a: any): boolean {
   }
 }
 
+// Track only local lifecycle events, without exposing metadata to the parent.
+const delegatedErrors = new WeakMap<object, () => void>();
+
 function errorActor(
   a: any,
   err: unknown,
@@ -514,37 +517,69 @@ function errorActor(
       reportUnhandledError(error);
     }
   }
-  let reportError = !a._parent && !a.observers?.size;
+  const parent = a._parent;
+  const canDelegate =
+    parent &&
+    parent._processingStatus !== ProcessingStatus.Stopped &&
+    (parent._snapshot == null || parent._snapshot.status === 'active');
+  let hasActiveObserver = false;
+  const currentChild = parent?._snapshot?.children?.[a.id];
+  // An ordinary unobserved invocation delegates to its owner. A passive
+  // callback can stop the parent, and a replacement can reject stale events.
+  let reportError =
+    !canDelegate ||
+    !!a.observers?.size ||
+    (!!parent?._snapshot?.machine &&
+      currentChild != null &&
+      currentChild.sessionId !== a.sessionId);
   if (a.observers?.size) {
-    let handled = false;
     for (const observer of a.observers) {
       const errorListener = observer.error;
       if (!observer.passive) {
+        if (!hasActiveObserver) reportError = false;
+        hasActiveObserver = true;
         reportError ||= !errorListener;
-        handled ||= !!errorListener;
       }
       safeCall(errorListener, err);
     }
-    reportError ||= !handled;
     a.observers.clear();
   }
-  // Both startup and error observation use the original actor through a proxy.
+  let fallback: ReturnType<typeof setTimeout> | undefined;
   const actor = a.ref;
-  if (reportError && !observedErrorActors.has(actor)) {
-    setTimeout(() => {
-      if (!observedErrorActors.has(actor)) {
-        reportUnhandledError(err);
-      }
-    });
+  function scheduleReport() {
+    if (!observedErrorActors.has(actor)) {
+      fallback = setTimeout(() => {
+        if (!observedErrorActors.has(actor)) reportUnhandledError(err);
+      });
+    }
   }
   a.eventListeners?.clear();
   if (a._parent) {
-    relayChildLifecycleEvent(
-      a,
-      a._parent,
-      createErrorActorEvent(a.id, err, a.sessionId)
-    );
+    const failure = createErrorActorEvent(a.id, err, a.sessionId);
+    const delegated = canDelegate && !hasActiveObserver && reportError;
+    if (delegated) {
+      delegatedErrors.set(failure, () => {
+        clearTimeout(fallback);
+        a._markErrorObserved();
+      });
+    }
+    let delivery: void | PromiseLike<void>;
+    try {
+      delivery = relayChildLifecycleEvent(a, a._parent, failure);
+    } catch (cause) {
+      if (reportError && !Object.is(cause, err)) scheduleReport();
+      throw cause;
+    }
+    if (delegated && delivery) {
+      // A runtime may deliver the failure after the current turn.
+      void Promise.resolve(delivery).then(scheduleReport, (cause) => {
+        if (!Object.is(cause, err)) reportUnhandledError(cause);
+        scheduleReport();
+      });
+      return;
+    }
   }
+  if (reportError) scheduleReport();
 }
 
 function prepareSimulatedCompletion(
@@ -714,8 +749,36 @@ function processEvent(a: any, item: ActorMailboxEvent<any>): void {
     commitTransition(a, snap, effects, event, (remaining) => {
       interruptedEffects = remaining;
     });
+    if (
+      event.type === 'xstate.error.actor' &&
+      (a._snapshot.status !== 'error' ||
+        Object.is(a._snapshot.error, event.error)) &&
+      (effects.some(
+        (effect) =>
+          !effect ||
+          typeof effect !== 'object' ||
+          !('kind' in effect) ||
+          effect.kind !== 'builtin' ||
+          !('type' in effect) ||
+          effect.type !== '@xstate.deadLetter'
+      ) ||
+        ('machine' in prev
+          ? next !== prev
+          : // Ignored events can return fresh but equal snapshots.
+            Object.keys({ ...prev, ...next }).some(
+              (key) => !Object.is(next[key], prev[key])
+            )))
+    ) {
+      delegatedErrors.get(event)?.();
+      delegatedErrors.delete(event);
+    }
     reportRejections(a, rejection);
   } catch (err) {
+    // The parent now owns the same error. Keep the fallback for a different failure.
+    if (event.type === 'xstate.error.actor' && Object.is(err, event.error)) {
+      delegatedErrors.get(event)?.();
+      delegatedErrors.delete(event);
+    }
     if (!computed) {
       clearCollected(a);
       if (simulatedCompletion) {

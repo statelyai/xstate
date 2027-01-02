@@ -1705,6 +1705,170 @@ it.each([false, true])(
   }
 );
 
+it('updates fromActorRef on actor error without swallowing unhandled errors', () => {
+  vi.useFakeTimers();
+  try {
+    const actor = createActor(
+      createMachine({
+        on: {
+          FAIL: () => {
+            throw new Error('failed');
+          }
+        }
+      })
+    ).start();
+    render(() => {
+      const snapshot = fromActorRef(actor);
+      return <div data-testid="passive-status">{snapshot().status}</div>;
+    });
+    flush();
+    expect(screen.getByTestId('passive-status').textContent).toBe('active');
+
+    const priorTimerCount = vi.getTimerCount();
+    actor.send({ type: 'FAIL' });
+    flush();
+
+    expect(actor.getSnapshot().status).toBe('error');
+    expect(screen.getByTestId('passive-status').textContent).toBe('error');
+    expect(vi.getTimerCount()).toBe(priorTimerCount + 1);
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
+});
+
+it('does not suppress unhandled errors when subscribing to an already errored actor', () => {
+  vi.useFakeTimers();
+  try {
+    const actor = createActor(
+      createMachine({
+        on: {
+          FAIL: () => {
+            throw new Error('failed');
+          }
+        }
+      })
+    ).start();
+    const priorTimerCount = vi.getTimerCount();
+    actor.send({ type: 'FAIL' });
+
+    render(() => {
+      const snapshot = fromActorRef(actor);
+      return <div data-testid="late-passive-status">{snapshot().status}</div>;
+    });
+    flush();
+
+    expect(actor.getSnapshot().status).toBe('error');
+    expect(screen.getByTestId('late-passive-status').textContent).toBe('error');
+
+    vi.runOnlyPendingTimers();
+    expect(vi.getTimerCount()).toBe(priorTimerCount + 1);
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
+});
+
+it('updates useActor on actor error without swallowing unhandled errors', () => {
+  vi.useFakeTimers();
+  try {
+    const machine = createMachine({
+      on: {
+        FAIL: () => {
+          throw new Error('failed');
+        }
+      }
+    });
+    let sendEvent!: (event: { type: 'FAIL' }) => void;
+    let actorRef!: ActorRefFrom<typeof machine>;
+    render(() => {
+      const [snapshot, send, actor] = useActor(machine);
+      sendEvent = send;
+      actorRef = actor;
+      return (
+        <div data-testid="use-actor-passive-status">{snapshot.status}</div>
+      );
+    });
+    flush();
+    expect(screen.getByTestId('use-actor-passive-status').textContent).toBe(
+      'active'
+    );
+
+    const priorTimerCount = vi.getTimerCount();
+    sendEvent({ type: 'FAIL' });
+    flush();
+
+    expect(actorRef.getSnapshot().status).toBe('error');
+    expect(screen.getByTestId('use-actor-passive-status').textContent).toBe(
+      'error'
+    );
+    expect(vi.getTimerCount()).toBe(priorTimerCount + 1);
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
+});
+
+it('preserves parent onError recovery without scheduling unhandled errors when observing an invoked child', () => {
+  vi.useFakeTimers();
+  try {
+    const childMachine = createMachine({
+      id: 'failingChild',
+      on: {
+        FAIL: () => {
+          throw new Error('failed');
+        }
+      }
+    });
+    const parentMachine = createMachine({
+      initial: 'working',
+      states: {
+        working: {
+          invoke: {
+            id: 'child',
+            src: childMachine,
+            onError: { target: 'recovered' }
+          }
+        },
+        recovered: {}
+      }
+    });
+    const parent = createActor(parentMachine).start();
+    const childRef = parent.getSnapshot().children.child as ActorRefFrom<
+      typeof childMachine
+    >;
+
+    render(() => {
+      const parentSnapshot = fromActorRef(parent);
+      const childSnapshot = fromActorRef(() => childRef);
+      return (
+        <div>
+          <div data-testid="parent-state">{String(parentSnapshot().value)}</div>
+          <div data-testid="child-status">{childSnapshot().status}</div>
+        </div>
+      );
+    });
+    flush();
+
+    expect(screen.getByTestId('parent-state').textContent).toBe('working');
+    expect(screen.getByTestId('child-status').textContent).toBe('active');
+
+    const priorTimerCount = vi.getTimerCount();
+    childRef.send({ type: 'FAIL' });
+    flush();
+
+    expect(parent.getSnapshot().status).toBe('active');
+    expect(parent.getSnapshot().value).toBe('recovered');
+    expect(screen.getByTestId('parent-state').textContent).toBe('recovered');
+    expect(childRef.getSnapshot().status).toBe('error');
+    expect(screen.getByTestId('child-status').textContent).toBe('error');
+    expect(vi.getTimerCount()).toBe(priorTimerCount);
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
+});
+
 it('replaces array and object context values without changing source data', () => {
   const actor = createActor(
     createMachine({
