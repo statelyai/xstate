@@ -1461,6 +1461,326 @@ describe('error handling', () => {
     }
   );
 
+  it('starts pending children when an effect of the initial transition is recovered', async () => {
+    const failure = new Error('analytics is not ready');
+    const caught = vi.fn();
+    const skipped = vi.fn();
+    const stopped = vi.fn();
+    const spawnedLogic = createCallbackLogic(() => stopped);
+    const machine = createMachine({
+      context: ({ spawn }) => ({
+        data: undefined as string | undefined,
+        ref: spawn(spawnedLogic, { id: 'spawned' })
+      }),
+      initial: 'loading',
+      states: {
+        loading: {
+          entry: (_, enq) => {
+            enq(() => {
+              throw failure;
+            });
+            enq(skipped);
+          },
+          invoke: {
+            id: 'load',
+            src: createAsyncLogic({ run: async () => 'data' }),
+            onDone: ({ event }) => ({
+              target: 'ready',
+              context: { data: event.output as string }
+            })
+          },
+          onError: ({ event }) => {
+            caught(event.error);
+            return {};
+          }
+        },
+        ready: {}
+      }
+    });
+
+    const actor = createActor(machine).start();
+
+    expect(actor.getSnapshot().value).toBe('loading');
+    expect(caught).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(skipped).not.toHaveBeenCalled();
+
+    await sleep(0);
+
+    expect(actor.getSnapshot().value).toBe('ready');
+    expect(actor.getSnapshot().context.data).toBe('data');
+    actor.stop();
+    expect(stopped).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['startup', 'event'] as const)(
+    'schedules retained timers when an effect is recovered (%s)',
+    (phase) => {
+      const clock = new SimulatedClock();
+      const machine = createMachine({
+        initial: phase === 'startup' ? 'waiting' : 'idle',
+        states: {
+          idle: { on: { NEXT: { target: 'waiting' } } },
+          waiting: {
+            entry: (_, enq) => {
+              enq(() => {
+                throw new Error('entry effect failed');
+              });
+              enq.raise({ type: 'REMIND' }, { delay: 500 });
+            },
+            on: {
+              REMIND: { context: { reminded: true } }
+            },
+            after: { 1000: { target: 'timedOut' } },
+            onError: () => ({})
+          },
+          timedOut: {}
+        },
+        context: { reminded: false }
+      });
+
+      const actor = createActor(machine, { clock }).start();
+      if (phase === 'event') actor.send({ type: 'NEXT' });
+
+      expect(actor.getSnapshot().value).toBe('waiting');
+      clock.increment(500);
+      expect(actor.getSnapshot().context.reminded).toBe(true);
+      clock.increment(500);
+      expect(actor.getSnapshot().value).toBe('timedOut');
+    }
+  );
+
+  it.each(['startup', 'event'] as const)(
+    'schedules retained timeouts and delayed sends when an effect is recovered (%s)',
+    (phase) => {
+      const clock = new SimulatedClock();
+      const received = vi.fn();
+      const child = createCallbackLogic(({ receive }) => receive(received));
+      const machine = createMachine({
+        context: { timedOut: [] as string[] },
+        initial: phase === 'startup' ? 'waiting' : 'idle',
+        states: {
+          idle: { on: { NEXT: { target: 'waiting' } } },
+          waiting: {
+            entry: ({ children }, enq) => {
+              enq(() => {
+                throw new Error('entry effect failed');
+              });
+              enq.sendTo(children.child, { type: 'PING' }, { delay: 100 });
+            },
+            invoke: {
+              id: 'child',
+              src: child,
+              timeout: 200,
+              onTimeout: ({ context }) => ({
+                context: { timedOut: [...context.timedOut, 'invoke'] }
+              })
+            },
+            timeout: 300,
+            onTimeout: ({ context }) => ({
+              context: { timedOut: [...context.timedOut, 'state'] }
+            }),
+            onError: () => ({})
+          }
+        }
+      });
+
+      const actor = createActor(machine, { clock }).start();
+      if (phase === 'event') actor.send({ type: 'NEXT' });
+
+      clock.increment(100);
+      expect(received).toHaveBeenCalledExactlyOnceWith({ type: 'PING' });
+      clock.increment(200);
+      expect(actor.getSnapshot().context.timedOut).toEqual(['invoke', 'state']);
+    }
+  );
+
+  it.each(['startup', 'event'] as const)(
+    'keeps the order of equal deadlines when an effect is recovered (%s)',
+    (phase) => {
+      const clock = new SimulatedClock();
+      const machine = createMachine({
+        initial: phase === 'startup' ? 'waiting' : 'idle',
+        states: {
+          idle: { on: { NEXT: { target: 'waiting' } } },
+          waiting: {
+            entry: (_, enq) => {
+              enq(() => {
+                throw new Error('entry effect failed');
+              });
+              enq.raise({ type: 'RETRY' }, { delay: 100 });
+            },
+            on: {
+              RETRY: { target: 'retried' },
+              ABORT: { target: 'aborted' }
+            },
+            onError: (_, enq) => {
+              enq.raise({ type: 'ABORT' }, { delay: 100 });
+            }
+          },
+          retried: {},
+          aborted: {}
+        }
+      });
+
+      const actor = createActor(machine, { clock }).start();
+      if (phase === 'event') actor.send({ type: 'NEXT' });
+      clock.increment(100);
+
+      expect(actor.getSnapshot().value).toBe('retried');
+    }
+  );
+
+  it('stops removed children before scheduling a retained timer that fails', () => {
+    const failure = new Error('effect failed');
+    const child = createMachine({
+      invoke: {
+        src: createCallbackLogic(() => {}),
+        registryKey: 'grandchild'
+      }
+    });
+    const machine = createMachine({
+      on: {
+        NEXT: (_, enq) => {
+          const ref = enq.spawn(child, { id: 'child' });
+          enq(() => {
+            throw failure;
+          });
+          enq.raise({ type: 'LATER' }, { delay: 100 });
+          enq.stop(ref);
+        }
+      },
+      onError: () => ({})
+    });
+    const error = vi.fn();
+    const actor = createActor(machine, {
+      clock: {
+        setTimeout: () => {
+          throw new Error('clock failed');
+        },
+        clearTimeout: () => {}
+      }
+    });
+    actor.subscribe({ error });
+    actor.start();
+    actor.send({ type: 'NEXT' });
+
+    expect(error).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(actor.system.get('grandchild')).toBeUndefined();
+  });
+
+  it('does not schedule a pending timer of a state that recovery exits', () => {
+    const clock = new SimulatedClock();
+    const schedule = vi.spyOn(clock, 'setTimeout');
+    const machine = createMachine({
+      initial: 'waiting',
+      states: {
+        waiting: {
+          entry: (_, enq) => {
+            enq(() => {
+              throw new Error('entry effect failed');
+            });
+          },
+          after: { 1000: { target: 'timedOut' } },
+          onError: { target: 'failed' }
+        },
+        timedOut: {},
+        failed: {}
+      }
+    });
+
+    const actor = createActor(machine, { clock }).start();
+
+    expect(actor.getSnapshot().value).toBe('failed');
+    expect(schedule).not.toHaveBeenCalled();
+  });
+
+  it.each(['startup', 'event'] as const)(
+    'delivers a retained delayed event after recovery exits the state (%s)',
+    (phase) => {
+      const clock = new SimulatedClock();
+      const machine = createMachine({
+        initial: phase === 'startup' ? 'waiting' : 'idle',
+        states: {
+          idle: { on: { NEXT: { target: 'waiting' } } },
+          waiting: {
+            entry: (_, enq) => {
+              enq(() => {
+                throw new Error('entry effect failed');
+              });
+              enq.raise({ type: 'RETRY' }, { delay: 100 });
+            },
+            onError: { target: 'failed' }
+          },
+          failed: { on: { RETRY: { target: 'retried' } } },
+          retried: {}
+        }
+      });
+
+      const actor = createActor(machine, { clock }).start();
+      if (phase === 'event') actor.send({ type: 'NEXT' });
+
+      expect(actor.getSnapshot().value).toBe('failed');
+      clock.increment(100);
+      expect(actor.getSnapshot().value).toBe('retried');
+    }
+  );
+
+  it('does not start a pending child that recovery removes during startup', () => {
+    const started = vi.fn();
+    const machine = createMachine({
+      initial: 'loading',
+      states: {
+        loading: {
+          entry: (_, enq) => {
+            enq(() => {
+              throw new Error('entry effect failed');
+            });
+          },
+          invoke: { id: 'load', src: createCallbackLogic(started) },
+          onError: { target: 'failed' }
+        },
+        failed: {}
+      }
+    });
+
+    const actor = createActor(machine).start();
+
+    expect(actor.getSnapshot().value).toBe('failed');
+    expect(actor.getSnapshot().children.load).toBeUndefined();
+    expect(started).not.toHaveBeenCalled();
+  });
+
+  it('does not start a pending child when a recovery effect throws during startup', () => {
+    const started = vi.fn();
+    const failure = new Error('entry effect failed');
+    const machine = createMachine({
+      initial: 'loading',
+      states: {
+        loading: {
+          entry: (_, enq) => {
+            enq(() => {
+              throw failure;
+            });
+          },
+          invoke: { id: 'load', src: createCallbackLogic(started) },
+          onError: (_, enq) => {
+            enq(() => {
+              throw new Error('recovery effect failed');
+            });
+          }
+        }
+      }
+    });
+    const error = vi.fn();
+    const actor = createActor(machine);
+    actor.subscribe({ error });
+    actor.start();
+
+    expect(error).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(actor.getSnapshot().status).toBe('error');
+    expect(started).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])(
     'cleans up the original child once when runtime.stopActor throws (already stopped: %s)',
     (stopFirst) => {

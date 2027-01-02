@@ -230,6 +230,12 @@ function hasInspector(a: any): boolean {
   return a.system._hasInspectionObservers?.() ?? true;
 }
 
+interface DeferredCall {
+  exec: () => void;
+  /** The effect that `exec` runs, if it runs one. */
+  effect?: ExecutableEffect;
+}
+
 function executeAction(a: any, action: ExecutableEffect): void {
   const exec = () => {
     if (hasInspector(a)) {
@@ -272,7 +278,7 @@ function executeAction(a: any, action: ExecutableEffect): void {
   ) {
     exec();
   } else {
-    (a._deferred ??= []).push(exec);
+    (a._deferred ??= []).push({ exec, effect: action });
   }
 }
 
@@ -350,27 +356,40 @@ function tryRecover(
       )
     );
     const rejection = takeRejection(a, effects);
-    // The failed effect left a committed snapshot but unfinished child lifecycles.
-    // Stop removed children first. Start retained children after recovery effects.
-    const lifecycle = isMachineSnapshot(nextSnapshot)
-      ? interruptedEffects.filter(
-          (effect) =>
-            isBuiltInExecutableEffect(effect) &&
-            (effect.type === XSTATE_STOP_EFFECT ||
-              ((effect.type === XSTATE_SPAWN || effect.type === XSTATE_START) &&
-                nextSnapshot.children[effect.actor.id] === effect.actor))
-        )
-      : [];
+    // The failed effect left a committed snapshot but unfinished child lifecycles
+    // and timers. Stop removed children first, because scheduling a timer can
+    // throw. Schedule retained timers before recovery effects, so equal deadlines
+    // keep their order. Start retained children last.
+    const stops: ExecutableEffect[] = [];
+    const timers: ExecutableEffect[] = [];
+    const childStarts: ExecutableEffect[] = [];
+    if (isMachineSnapshot(nextSnapshot)) {
+      for (const effect of interruptedEffects) {
+        if (!isBuiltInExecutableEffect(effect)) {
+          continue;
+        }
+        if (effect.type === XSTATE_STOP_EFFECT) {
+          stops.push(effect);
+        } else if (
+          'occurrence' in effect &&
+          effect.occurrence !== undefined &&
+          nextSnapshot.timers.some(
+            (timer) => timer.occurrence === effect.occurrence
+          )
+        ) {
+          timers.push(effect);
+        } else if (
+          (effect.type === XSTATE_SPAWN || effect.type === XSTATE_START) &&
+          nextSnapshot.children[effect.actor.id] === effect.actor
+        ) {
+          childStarts.push(effect);
+        }
+      }
+    }
     commitTransition(
       a,
       nextSnapshot,
-      lifecycle.length
-        ? [
-            ...lifecycle.filter((effect) => effect.type === XSTATE_STOP_EFFECT),
-            ...effects,
-            ...lifecycle.filter((effect) => effect.type !== XSTATE_STOP_EFFECT)
-          ]
-        : effects,
+      [...stops, ...timers, ...effects, ...childStarts],
       errorEvent
     );
     reportRejections(a, rejection);
@@ -442,10 +461,13 @@ function updateActor(a: any, snapshot: any, event: EventObject): void {
   const deferred = a._deferred;
   for (let i = 0; i < (deferred?.length ?? 0); i++) {
     try {
-      deferred[i]();
+      deferred[i].exec();
     } catch (err) {
+      const interruptedEffects = (deferred as DeferredCall[])
+        .slice(i + 1)
+        .flatMap(({ effect }) => effect ?? []);
       deferred.length = 0;
-      if (recoverOrError(a, err, snapshot)) {
+      if (recoverOrError(a, err, snapshot, undefined, interruptedEffects)) {
         return;
       }
       break;
@@ -1204,7 +1226,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     initializeActorImpl(this, input, register);
   }
 
-  private _deferred: Array<() => void> | undefined;
+  private _deferred: DeferredCall[] | undefined;
   private _restored = false;
 
   /** @internal */
@@ -1248,7 +1270,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
 
   /** @internal */
   public _defer(fn: () => void): void {
-    (this._deferred ??= []).push(fn);
+    (this._deferred ??= []).push({ exec: fn });
   }
 
   /** @internal */
