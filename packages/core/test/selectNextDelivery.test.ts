@@ -48,6 +48,29 @@ describe('selectNextDelivery', () => {
     ).toEqual({ type: 'timer', timer: expire });
   });
 
+  it('uses the validated timestamp without reading the record again', () => {
+    let reads = 0;
+    const pay = {
+      get acceptedAt() {
+        reads++;
+        return 900;
+      }
+    };
+    const expire = {
+      get dueAt() {
+        reads++;
+        return 1_000;
+      }
+    };
+    const next = selectNextDelivery({
+      commands: [pay],
+      timers: [expire],
+      now: 5_000
+    });
+    expect(reads).toBe(2);
+    expect(next.type === 'command' && next.command).toBe(pay);
+  });
+
   it('waits for a future command', () => {
     const pay = command('pay', 1_000);
     const pending = { commands: [pay], timers: [timer('expire', 2_000)] };

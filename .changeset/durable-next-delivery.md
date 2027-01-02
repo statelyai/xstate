@@ -2,7 +2,7 @@
 'xstate': minor
 ---
 
-Add the experimental `selectNextDelivery()` to `xstate/durable`. Durable hosts can use it to order accepted commands against pending timers, by recorded time instead of arrival order.
+Use the experimental `selectNextDelivery()` from `xstate/durable` to choose the next command or timer by its recorded time. For example, a host that wakes up late still processes a payment accepted at 900 ms before a timeout due at 1,000 ms.
 
 ```ts
 import { selectNextDelivery } from 'xstate/durable';

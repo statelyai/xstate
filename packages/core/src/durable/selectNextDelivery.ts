@@ -52,17 +52,19 @@ export function selectNextDelivery<
   // Timers come first and only an earlier time replaces the selection, so a
   // timer wins an exact tie.
   for (const timer of timers) {
-    assertTime('dueAt', timer.dueAt);
-    if (timer.dueAt < nextAt) {
+    const dueAt = timer.dueAt;
+    assertTime('dueAt', dueAt);
+    if (dueAt < nextAt) {
       next = { type: 'timer', timer };
-      nextAt = timer.dueAt;
+      nextAt = dueAt;
     }
   }
   for (const command of commands) {
-    assertTime('acceptedAt', command.acceptedAt);
-    if (command.acceptedAt < nextAt) {
+    const acceptedAt = command.acceptedAt;
+    assertTime('acceptedAt', acceptedAt);
+    if (acceptedAt < nextAt) {
       next = { type: 'command', command };
-      nextAt = command.acceptedAt;
+      nextAt = acceptedAt;
     }
   }
 

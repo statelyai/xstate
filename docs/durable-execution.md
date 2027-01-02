@@ -305,14 +305,13 @@ timer is no longer pending is ignored.
 
 <!-- selection policy from packages/core/src/durable/selectNextDelivery.ts -->
 
-A native wakeup can arrive late, or race a command the host has already
-accepted. `selectNextDelivery()` chooses what to deliver next from recorded
-times instead of arrival order:
+A host can wake up after a timer is due. Use `selectNextDelivery()` to compare
+the times when the host accepted commands with the deadlines of pending timers.
 
 ```ts
 import { createDurable, selectNextDelivery } from 'xstate/durable';
 
-// The time of the delivery being processed, not the time it was processed.
+// Advance this clock to the selected command's acceptance time or timer's deadline.
 let logicalNow = startedAt;
 
 const durable = createDurable(machine, {
@@ -328,9 +327,8 @@ const durable = createDurable(machine, {
     })
 });
 
-// Take the time first, then read both lists in one query or transaction, from
-// the primary rather than a replica that may lag. A command accepted before
-// `now` is then always part of the selection.
+// Sample the clock before reading both lists in one transaction on the primary.
+// The read must include every pending command accepted through this time.
 const now = host.now();
 const { commands, timers } = await db.pendingDeliveries();
 // commands: { acceptedAt, event }[], timers: { address, dueAt, event }[]
@@ -356,8 +354,8 @@ switch (next.type) {
 
 - The earliest `acceptedAt` or `dueAt` goes first. A command accepted before a
   timer's deadline is delivered before that timer, even if both are overdue.
-- **A timer wins an exact tie with a command.** Commands that share a timestamp,
-  and timers that share a deadline, keep their input order.
+- A timer wins an exact tie with a command. Commands with the same acceptance
+  time keep their input order. Timers with the same deadline do too.
 - An entry later than `now` is not ready. If it is the earliest, the result is
   `wait` with its time.
 
@@ -371,10 +369,10 @@ due at 1,000 fires at 5,000 and starts another 1,000 ms timer, the new deadline
 is 2,000. Using 5,000 as the start would let a command accepted at 2,500 overtake
 it only because the wakeup was late.
 
-The host keeps the pending records accurate:
+The host manages the pending records.
 
-- Take `now` before reading, and read pending commands and timers from one
-  consistent snapshot.
+- Sample `now` before reading pending commands and timers. Read both from one
+  consistent snapshot that includes all commands accepted through `now`.
 - When a restored checkpoint schedules an `occurrence` that is already stored,
   keep its stored deadline. A new `occurrence` replaces the timer's record and
   gets `logicalNow + delay`.
