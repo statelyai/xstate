@@ -378,7 +378,7 @@ export function createReactiveSystem({
     } while (true);
   }
 
-  function shallowPropagate(link: Link): void {
+  function shallowPropagate(link: Link, untold?: boolean): void {
     do {
       const sub = link.sub;
       const flags = sub.flags;
@@ -393,6 +393,12 @@ export function createReactiveSystem({
         ) {
           notify(sub);
         }
+      } else if (
+        untold &&
+        !(flags & (ReactiveFlags.RecursedCheck | ReactiveFlags.Dirty))
+      ) {
+        // No event is on its way to this subscriber so the next one updates it
+        sub.flags = flags | ReactiveFlags.Dirty | ReactiveFlags.Recursed;
       }
     } while ((link = link.nextSub!) !== undefined);
   }

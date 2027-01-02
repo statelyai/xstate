@@ -194,6 +194,155 @@ it('retries a computed atom after a failed initial evaluation without exposing i
   expect(computed.get()).toBe(1);
 });
 
+it('keeps throwing instead of returning the previous value while the getter fails', () => {
+  const store = createStore({
+    context: { user: { name: 'Ann' } as { name: string } | null },
+    on: {
+      logout: () => ({ user: null }),
+      login: (_, event: { name: string }) => ({ user: { name: event.name } })
+    }
+  });
+  const name = store.select((context) => context.user!.name);
+
+  expect(name.get()).toBe('Ann');
+  store.trigger.logout();
+  expect(() => name.get()).toThrow(TypeError);
+  expect(() => name.get()).toThrow(TypeError);
+
+  store.trigger.login({ name: 'Bob' });
+  expect(name.get()).toBe('Bob');
+});
+
+it('notifies subscribers again after a getter further up the chain fails', () => {
+  const source = createAtom(1);
+  const parsed = createAtom(() => {
+    if (source.get() === 0) {
+      throw new Error('invalid');
+    }
+    return source.get();
+  });
+  const doubled = createAtom(() => parsed.get() * 2);
+  const label = createAtom(() => `${doubled.get()} of ${source.get()}`);
+  const log = vi.fn();
+  label.subscribe(log);
+
+  expect(() => source.set(0)).toThrow('invalid');
+  source.set(2);
+  source.set(3);
+
+  expect(log.mock.calls).toEqual([['4 of 2'], ['6 of 3']]);
+});
+
+it('updates an atom that handles the error of another atom', () => {
+  const text = createAtom('1');
+  const parsed = createAtom(() => JSON.parse(text.get()) as number);
+  const safe = createAtom(() => {
+    try {
+      return parsed.get();
+    } catch {
+      return 'invalid';
+    }
+  });
+  const log = vi.fn();
+  safe.subscribe(log);
+
+  text.set('{');
+  expect(safe.get()).toBe('invalid');
+  text.set('{{');
+  text.set('1');
+
+  expect(log.mock.calls).toEqual([['invalid'], [1]]);
+});
+
+it('notifies subscribers after a read has already seen the recovery', () => {
+  const names: Record<string, string> = { a: 'Ann' };
+  const store = createStore({
+    context: { id: 'a', count: 0 },
+    on: {
+      open: (context, event: { id: string }) => ({ ...context, id: event.id }),
+      tick: (context) => ({ ...context, count: context.count + 1 })
+    }
+  });
+  const name = store.select((context) => names[context.id].toUpperCase());
+  const log = vi.fn();
+  name.subscribe(log);
+
+  expect(() => store.trigger.open({ id: 'b' })).toThrow(TypeError);
+  names.b = 'Bob';
+  expect(name.get()).toBe('BOB');
+  store.trigger.tick();
+  store.trigger.tick();
+
+  expect(log.mock.calls).toEqual([['BOB']]);
+});
+
+it('recovers on the first read when only the cause outside the atoms changed', () => {
+  const names: Record<string, string> = {};
+  const store = createStore({
+    context: { id: 'a', count: 0 },
+    on: {
+      tick: (context) => ({ ...context, count: context.count + 1 })
+    }
+  });
+  const id = store.select((context) => context.id);
+  const name = createAtom(() => names[id.get()].toUpperCase());
+
+  expect(() => name.get()).toThrow(TypeError);
+  store.trigger.tick();
+  names.a = 'Ann';
+  expect(name.get()).toBe('ANN');
+
+  const log = vi.fn();
+  name.subscribe(log);
+  store.trigger.tick();
+  expect(log).not.toHaveBeenCalled();
+});
+
+it('notifies subscribers after an error even if the value is the same', () => {
+  const store = createStore({
+    context: { user: { name: 'Ann' } as { name: string } | null },
+    on: {
+      logout: () => ({ user: null }),
+      login: (_, event: { name: string }) => ({ user: { name: event.name } })
+    }
+  });
+  const name = store.select((context) => context.user!.name);
+  let view = '';
+  const render = () => {
+    try {
+      view = name.get();
+    } catch {
+      view = 'signed out';
+    }
+  };
+  name.subscribe(render);
+
+  expect(() => store.trigger.logout()).toThrow(TypeError);
+  render();
+  expect(view).toBe('signed out');
+
+  store.trigger.login({ name: 'Ann' });
+  expect(view).toBe('Ann');
+});
+
+it('runs a failing getter once per change', () => {
+  const source = createAtom(1);
+  const getter = vi.fn(() => {
+    if (source.get() === 0) {
+      throw new Error('invalid');
+    }
+    return source.get();
+  });
+  const parsed = createAtom(getter);
+  const doubled = createAtom(() => parsed.get() * 2);
+  const label = createAtom(() => `#${doubled.get()}`);
+  label.subscribe(() => {});
+  getter.mockClear();
+
+  expect(() => source.set(0)).toThrow('invalid');
+  expect(getter).toHaveBeenCalledTimes(1);
+});
+
 it('can subscribe to atom changes', () => {
   const log = vi.fn();
   const atom = createAtom(0);
